@@ -13,7 +13,8 @@ original characters and story. Everything is procedural: **no external assets, n
 | Topic | Rule |
 |---|---|
 | Units | meters, seconds, kilograms, radians. Speeds in m/s (helpers `kmh()`, `ms()` in `core/util.js`). |
-| Axes | Y up. City ground is the plane **y = 0**. |
+| Axes | Y up. City ground is the plane **y = 0**. Compass: **North = −Z, East = +X, South = +Z, West = −X**. The sea lies to the west; the sun rises in the east and sets over the sea. |
+| Traffic | Right-hand traffic. For a travel direction `d = (dx, dz)` the right-hand side is `(−dz, dx)`, the left-hand side is `(dz, −dx)`. |
 | Heading | `yaw` = rotation about Y. **yaw 0 faces +Z**; forward = `(sin yaw, 0, cos yaw)`. Vehicles and characters are modeled facing local **+Z**, local **+X is their left**. |
 | Input signs | `steer` / `moveX`: **+1 = right**. `moveY`: +1 = forward. |
 | Time | `game.time.dt` (scaled sim seconds), `game.time.realDt`, `game.time.elapsed`. Never use `Date.now()` for gameplay. |
@@ -181,6 +182,8 @@ The world (not physics) decides what the ground is. Static geometry is boxes/cyl
 ✱ weather: 'clear' | 'cloudy' | 'rain' | 'storm' | 'fog';  setWeather(type, transitionSec=12)
 ✱ rain 0..1, wetness 0..1 (roads), wind: Vector3 (m/s)
 ✱ sun: DirectionalLight, hemi: HemisphereLight
+✱ uniforms: { time, night, wetness, rain, wind (Vector3), sunDir (Vector3), sunColor (Color), fogColor (Color) }   each `{ value }`, shared by reference with other shaders (vegetation sway, wet roads, windows)
+  sky owns `renderer.toneMappingExposure` (base exposure by time of day); postfx.setExposure() is a multiplier on top
 ✱ setShadowFocus(position)       shadow frustum follows this point (called by cameraRig)
   → events 'time:hour' {hour}, 'weather:changed' {weather}
 ```
@@ -224,7 +227,7 @@ Vehicle:
 ✱ setColor(hex), locked: bool, engineOn: bool, isPlayerVehicle: bool (set by player)
   → events 'vehicle:collision' { vehicle, other, otherEntity, speed, point, normal }, 'vehicle:damaged' { vehicle, amount, info }, 'vehicle:destroyed' { vehicle, info }
 ```
-`vehicleModels.js`: `buildVehicleModel(def, { color, plate }) → { group, wheels: Object3D[4] (FL, FR, RL, RR; spin about local X, steer about Y on a parent pivot), setLights({ head, brake, reverse, siren, time }), setColor(hex), setDamage(0..1), dispose() }`.
+`vehicleModels.js`: `buildVehicleModel(def, { color, plate }) → { group, wheels: [{pivot, spin}]×4 (FL, FR, RL, RR), anchors, setLights(state), setColor(hex), setDamage(0..1), setLOD(level), dispose() }` — the exact interface is documented in the header of `entities/vehicleModels.js`.
 
 ### characters — `entities/characters.js` (+ `characterModel.js`, `characterAnim.js`)
 ```
@@ -359,6 +362,8 @@ Shops and side content: respray garage (clears wanted, repairs), weapon shop, ho
 ✱ menus.showMain(), menus.showPause(), menus.showSettings(), menus.showMap(), menus.showFailed({ reason, onRetry, onQuit }), menus.hide(), menus.isOpen
 ✱ loading(progress 0..1, label?) / loading(null)
 ```
+DOM layers inside `#ui-root` (z-index): `#hud-layer` 10 · `#touch-layer` 20 (owned by `ui/touch.js`) · `#fx-layer` 25 (fade, letterbox, banners) · `#menu-layer` 30.
+Screen zones (landscape): minimap top-left · objective/timer top-centre · wanted/money/weapon top-right (touch pause button sits in the very corner; HUD keeps 60px clear there when `input.scheme === 'touch'`) · joystick bottom-left · action buttons bottom-right · speedometer + subtitles + prompts bottom-centre · notifications under the minimap.
 HUD pulls live values itself each frame (player health/armor/money/weapon/ammo, wanted level, vehicle speed, clock, radio).
 
 ### postfx — `fx/postfx.js`
