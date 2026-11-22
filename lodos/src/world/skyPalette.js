@@ -1,0 +1,231 @@
+// Art-directed colour script of the Aegean sky. Everything is keyed by the sun's elevation (not the clock), so
+// dusk and dawn stay in sync with the sun path, then graded by weather. All colours are linear, scene-referred
+// (pre tone mapping, tuned for ACES Filmic at the exposure this palette also outputs).
+//
+// API
+//   createPalette() → palette
+//   palette.update({ sunY, moonY, dawn, cover, dark, fog, flash })      (no allocations)
+//       sunY / moonY  sine of the true elevation      dawn   1 in the morning, 0 in the evening
+//       cover, dark   cloud coverage / storm darkness 0..1               fog  0..1    flash  lightning 0..1
+//   Outputs (THREE.Color unless noted):
+//       zenith, midSun, midAway, horSun, horAway      sky gradient stops (towards / away from the sun azimuth)
+//       glow, sunDisc, moonDisc, moonGlow             additive sun / moon terms
+//       cloudLit, cloudShade                          cloud lighting
+//       sunLight + sunIntensity, moonLight + moonIntensity, hemiSky, hemiGround + hemiIntensity   light rig
+//       waterDeep, waterShallow, foam, envGround      pre-lit surface colours for the ocean / reflection probe
+//       exposure, stars, overcast, elevation (deg), luma (mean sky luminance)                    numbers
+//   SUN_SWITCH_ELEV   elevation (deg) at which the directional light hands over between sun and moon (both are 0 there)
+import * as THREE from 'three';
+import { clamp, clamp01, smoothstep } from '../core/util.js';
+
+export const SUN_SWITCH_ELEV = -4;
+
+// sun elevation keys in degrees
+const KEYS = [-18, -9, -4, 0, 5, 12, 30, 65];
+
+/* eslint-disable no-multi-spaces */
+const ZENITH = [
+  0.0035, 0.008, 0.028,   0.010, 0.026, 0.095,   0.024, 0.058, 0.200,   0.040, 0.100, 0.310,
+  0.052, 0.140, 0.400,    0.060, 0.175, 0.480,   0.062, 0.200, 0.580,   0.066, 0.215, 0.640,
+];
+const MID_AWAY = [
+  0.006, 0.013, 0.040,    0.018, 0.040, 0.125,   0.065, 0.095, 0.245,   0.200, 0.195, 0.400,
+  0.250, 0.285, 0.500,    0.220, 0.340, 0.590,   0.200, 0.390, 0.720,   0.210, 0.420, 0.790,
+];
+const MID_SUN = [
+  0.006, 0.013, 0.040,    0.050, 0.060, 0.160,   0.360, 0.200, 0.320,   0.880, 0.400, 0.400,
+  0.800, 0.480, 0.420,    0.520, 0.480, 0.540,   0.300, 0.440, 0.720,   0.240, 0.440, 0.790,
+];
+const HOR_AWAY = [
+  0.013, 0.022, 0.055,    0.028, 0.048, 0.135,   0.110, 0.120, 0.270,   0.400, 0.300, 0.470,
+  0.540, 0.440, 0.560,    0.520, 0.540, 0.680,   0.520, 0.660, 0.840,   0.540, 0.690, 0.870,
+];
+const HOR_SUN = [
+  0.014, 0.023, 0.055,    0.200, 0.120, 0.180,   1.000, 0.340, 0.150,   1.900, 0.640, 0.200,
+  1.700, 0.820, 0.320,    1.150, 0.800, 0.480,   0.740, 0.770, 0.830,   0.620, 0.740, 0.880,
+];
+const GLOW = [
+  0.000, 0.000, 0.000,    0.250, 0.080, 0.060,   1.200, 0.350, 0.120,   2.200, 0.800, 0.250,
+  2.000, 1.000, 0.400,    1.400, 0.950, 0.550,   0.900, 0.800, 0.650,   0.700, 0.680, 0.620,
+];
+const DISC = [
+  0.0, 0.0, 0.0,          0.0, 0.0, 0.0,         6.0, 0.9, 0.15,        14.0, 3.2, 0.7,
+  26.0, 12.0, 3.5,        36.0, 26.0, 14.0,      40.0, 36.0, 28.0,      42.0, 40.0, 36.0,
+];
+const SUN_LIGHT = [
+  1.0, 0.35, 0.15,        1.0, 0.35, 0.15,       1.0, 0.36, 0.15,       1.0, 0.44, 0.19,
+  1.0, 0.60, 0.32,        1.0, 0.78, 0.54,       1.0, 0.92, 0.78,       1.0, 0.96, 0.88,
+];
+const HEMI_SKY = [
+  0.16, 0.24, 0.50,       0.20, 0.28, 0.56,      0.36, 0.38, 0.62,      0.62, 0.52, 0.66,
+  0.70, 0.62, 0.72,       0.66, 0.72, 0.88,      0.60, 0.76, 1.00,      0.58, 0.76, 1.00,
+];
+const HEMI_GROUND = [
+  0.04, 0.05, 0.08,       0.05, 0.06, 0.10,      0.12, 0.10, 0.12,      0.30, 0.22, 0.18,
+  0.40, 0.30, 0.22,       0.42, 0.36, 0.28,      0.42, 0.39, 0.33,      0.44, 0.41, 0.35,
+];
+const CLOUD_LIT = [
+  0.018, 0.026, 0.055,    0.070, 0.070, 0.140,   0.550, 0.260, 0.300,   1.500, 0.620, 0.420,
+  1.600, 0.950, 0.600,    1.350, 1.100, 0.850,   1.200, 1.150, 1.080,   1.180, 1.160, 1.120,
+];
+const CLOUD_SHADE = [
+  0.006, 0.009, 0.020,    0.016, 0.024, 0.060,   0.050, 0.060, 0.140,   0.140, 0.130, 0.240,
+  0.220, 0.220, 0.340,    0.300, 0.340, 0.460,   0.380, 0.450, 0.580,   0.420, 0.500, 0.620,
+];
+//                    -18    -9    -4     0     5    12    30    65
+const SUN_INT    = [0.00, 0.00, 0.00, 1.60, 2.50, 3.00, 3.30, 3.50];
+const HEMI_INT   = [0.55, 0.58, 0.62, 0.66, 0.68, 0.68, 0.66, 0.64];
+const EXPOSURE   = [1.50, 1.38, 1.22, 1.10, 1.05, 1.00, 0.98, 0.95];
+/* eslint-enable no-multi-spaces */
+
+const RAD2DEG = 180 / Math.PI;
+const LR = 0.2126, LG = 0.7152, LB = 0.0722;
+
+let _i = 0, _t = 0;
+function seek(elev) {
+  const n = KEYS.length;
+  if (elev <= KEYS[0]) { _i = 0; _t = 0; return; }
+  if (elev >= KEYS[n - 1]) { _i = n - 2; _t = 1; return; }
+  let i = 0;
+  while (i < n - 2 && elev >= KEYS[i + 1]) i++;
+  _i = i; _t = (elev - KEYS[i]) / (KEYS[i + 1] - KEYS[i]);
+}
+function rgb(table, out) {
+  const a = _i * 3, b = a + 3;
+  out.r = table[a] + (table[b] - table[a]) * _t;
+  out.g = table[a + 1] + (table[b + 1] - table[a + 1]) * _t;
+  out.b = table[a + 2] + (table[b + 2] - table[a + 2]) * _t;
+  return out;
+}
+function num(table) { return table[_i] + (table[_i + 1] - table[_i]) * _t; }
+const luma = (c) => c.r * LR + c.g * LG + c.b * LB;
+/** Pull a colour towards a tinted grey of the same luminance (scaled), by `amount`. */
+function toGrey(c, amount, tr, tg, tb, scale) {
+  const l = luma(c) * scale;
+  c.r += (l * tr - c.r) * amount;
+  c.g += (l * tg - c.g) * amount;
+  c.b += (l * tb - c.b) * amount;
+}
+function mixRGB(c, r, g, b, t) { c.r += (r - c.r) * t; c.g += (g - c.g) * t; c.b += (b - c.b) * t; }
+
+export function createPalette() {
+  const C = () => new THREE.Color();
+  const p = {
+    zenith: C(), midSun: C(), midAway: C(), horSun: C(), horAway: C(),
+    glow: C(), sunDisc: C(), moonDisc: C(), moonGlow: C(),
+    cloudLit: C(), cloudShade: C(),
+    sunLight: C(), sunIntensity: 0, moonLight: new THREE.Color(0.55, 0.70, 1.0), moonIntensity: 0,
+    hemiSky: C(), hemiGround: C(), hemiIntensity: 1,
+    waterDeep: C(), waterShallow: C(), foam: C(), envGround: C(),
+    exposure: 1, stars: 0, overcast: 0, elevation: 0, luma: 0.3,
+
+    update(s) {
+      const sunY = clamp(s.sunY, -1, 1);
+      const elev = Math.asin(sunY) * RAD2DEG;
+      const cover = clamp01(s.cover), dark = clamp01(s.dark), fog = clamp01(s.fog), flash = clamp01(s.flash || 0);
+      p.elevation = elev;
+      seek(elev);
+      rgb(ZENITH, p.zenith); rgb(MID_AWAY, p.midAway); rgb(MID_SUN, p.midSun);
+      rgb(HOR_AWAY, p.horAway); rgb(HOR_SUN, p.horSun);
+      rgb(GLOW, p.glow); rgb(DISC, p.sunDisc);
+      rgb(SUN_LIGHT, p.sunLight); rgb(HEMI_SKY, p.hemiSky); rgb(HEMI_GROUND, p.hemiGround);
+      rgb(CLOUD_LIT, p.cloudLit); rgb(CLOUD_SHADE, p.cloudShade);
+      let sunInt = num(SUN_INT) * smoothstep(SUN_SWITCH_ELEV, 3, elev);
+      let hemiInt = num(HEMI_INT);
+      let exposure = num(EXPOSURE);
+
+      // dawn is cooler and rosier than dusk (clean morning air)
+      const dawn = clamp01(s.dawn) * (1 - smoothstep(10, 32, elev));
+      if (dawn > 0) {
+        p.horSun.r *= 1 - 0.14 * dawn; p.horSun.g *= 1 + 0.06 * dawn; p.horSun.b *= 1 + 0.9 * dawn;
+        p.midSun.r *= 1 - 0.10 * dawn; p.midSun.b *= 1 + 0.25 * dawn;
+        p.glow.r *= 1 - 0.10 * dawn; p.glow.b *= 1 + 0.7 * dawn;
+        p.cloudLit.r *= 1 - 0.06 * dawn; p.cloudLit.b *= 1 + 0.35 * dawn;
+        p.sunLight.g *= 1 + 0.08 * dawn; p.sunLight.b *= 1 + 0.30 * dawn;
+        p.zenith.g *= 1 + 0.06 * dawn;
+      }
+
+      // moon: full strength only once the sun is well gone
+      const night = smoothstep(SUN_SWITCH_ELEV, -10, elev);
+      const moonUp = smoothstep(-0.03, 0.16, s.moonY);
+      const moonSky = moonUp * night;
+      p.zenith.r += 0.0015 * moonSky; p.zenith.g += 0.003 * moonSky; p.zenith.b += 0.008 * moonSky;
+      p.cloudLit.r += 0.030 * moonSky; p.cloudLit.g += 0.042 * moonSky; p.cloudLit.b += 0.075 * moonSky;
+      p.cloudShade.multiplyScalar(1 - 0.25 * night * (1 - moonUp));
+
+      // --- weather grade
+      const ov = smoothstep(0.5, 0.95, cover);
+      p.overcast = ov;
+      if (ov > 0 || dark > 0) {
+        const g = ov * 0.82, sc = 1 - 0.5 * dark * ov;
+        toGrey(p.zenith, g, 0.84, 0.92, 1.06, sc * 1.25);
+        toGrey(p.midAway, g, 0.88, 0.94, 1.03, sc);
+        toGrey(p.midSun, g * 0.9, 0.92, 0.95, 1.0, sc);
+        toGrey(p.horAway, g, 0.92, 0.96, 1.02, sc * 0.95);
+        toGrey(p.horSun, g * 0.85, 0.96, 0.96, 0.98, sc * 0.9);
+        p.glow.multiplyScalar(1 - ov * (0.72 + 0.2 * dark));
+        p.sunDisc.multiplyScalar(1 - ov * 0.9);
+        // underside of an overcast deck: no direct sun, soft transmitted grey
+        const shadeL = luma(p.cloudShade);
+        mixRGB(p.cloudLit, shadeL * 2.1, shadeL * 2.18, shadeL * 2.3, ov * 0.8);
+        p.cloudLit.multiplyScalar(1 - 0.5 * dark * ov);
+        toGrey(p.cloudShade, ov * 0.6, 0.93, 0.97, 1.06, 1 - 0.55 * dark * ov);
+        toGrey(p.hemiSky, ov * 0.7, 0.92, 0.97, 1.06, 1);
+        toGrey(p.hemiGround, ov * 0.6, 1, 1, 1, 1);
+        sunInt *= 1 - ov * (0.8 + 0.15 * dark);
+        hemiInt *= 1 + 0.22 * ov - 0.5 * dark * ov;
+        exposure *= 1 + 0.08 * dark * ov;
+      }
+      if (fog > 0) {
+        // inside a fog bank the whole sky dissolves into one luminous grey
+        const f = fog * 0.9;
+        const l = (luma(p.horAway) * 0.7 + luma(p.midAway) * 0.5) * 0.95 + 0.004;
+        mixRGB(p.zenith, l * 0.80, l * 0.86, l * 0.95, f);
+        mixRGB(p.midAway, l * 0.90, l * 0.94, l * 1.0, f);
+        mixRGB(p.midSun, l * 0.98, l * 0.98, l * 1.0, f * 0.92);
+        mixRGB(p.horAway, l * 0.98, l * 1.0, l * 1.03, f);
+        mixRGB(p.horSun, l * 1.08, l * 1.06, l * 1.04, f * 0.9);
+        p.glow.multiplyScalar(1 - 0.55 * fog);
+        p.sunDisc.multiplyScalar(1 - 0.93 * fog);
+        toGrey(p.cloudLit, f, 1, 1, 1, 0.8);
+        toGrey(p.cloudShade, f, 1, 1, 1, 1.3);
+        toGrey(p.hemiSky, fog * 0.7, 0.96, 0.98, 1.03, 1);
+        sunInt *= 1 - 0.72 * fog;
+        hemiInt *= 1 + 0.25 * fog;
+      }
+
+      // --- lights
+      p.sunIntensity = sunInt;
+      p.moonIntensity = 0.62 * moonSky * (1 - ov * 0.8) * (1 - 0.6 * fog);
+      if (flash > 0) {
+        mixRGB(p.hemiSky, 0.80, 0.86, 1.0, flash * 0.8);
+        mixRGB(p.hemiGround, 0.5, 0.52, 0.6, flash * 0.6);
+        hemiInt += flash * 2.4;
+      }
+      p.hemiIntensity = hemiInt;
+      p.exposure = exposure;
+      p.stars = smoothstep(-5, -13, elev) * (1 - fog) * (1 - ov * 0.9);
+
+      const moonDisc = moonUp * (0.25 + 0.75 * night) * (1 - ov * 0.92) * (1 - 0.9 * fog);
+      p.moonDisc.setRGB(2.3 * moonDisc, 2.4 * moonDisc, 2.6 * moonDisc);
+      const mg = moonSky * (1 - ov * 0.8) * (1 - 0.5 * fog);
+      p.moonGlow.setRGB(0.045 * mg, 0.065 * mg, 0.11 * mg);
+
+      // --- surfaces lit by this sky (ocean, reflection probe floor)
+      const lightY = Math.max(sunY, 0.1);
+      const ds = sunInt * lightY * 0.3, dm = p.moonIntensity * Math.max(s.moonY, 0.1) * 0.3, ha = hemiInt * 0.9;
+      const ir = p.sunLight.r * ds + p.moonLight.r * dm + p.hemiSky.r * ha;
+      const ig = p.sunLight.g * ds + p.moonLight.g * dm + p.hemiSky.g * ha;
+      const ib = p.sunLight.b * ds + p.moonLight.b * dm + p.hemiSky.b * ha;
+      p.waterDeep.setRGB(0.010 * ir, 0.105 * ig, 0.150 * ib);
+      p.waterShallow.setRGB(0.050 * ir, 0.400 * ig, 0.380 * ib);
+      p.foam.setRGB(0.62 * ir, 0.64 * ig, 0.66 * ib);
+      p.envGround.setRGB(0.20 * ir, 0.19 * ig, 0.17 * ib);
+
+      p.luma = luma(p.zenith) * 0.35 + luma(p.midAway) * 0.3 + luma(p.horAway) * 0.2 + luma(p.horSun) * 0.05
+        + luma(p.cloudLit) * 0.1 * cover + 0.002;
+      return p;
+    },
+  };
+  return p;
+}

@@ -1,0 +1,25 @@
+// Temporary capability probe for the headless audio stack.
+const out = {};
+const AC = window.AudioContext || window.webkitAudioContext;
+const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+out.hasAC = !!AC; out.hasOAC = !!OAC;
+const ctx = new AC();
+out.state0 = ctx.state; out.sr = ctx.sampleRate;
+await ctx.resume().catch((e) => { out.resumeErr = String(e); });
+out.state1 = ctx.state;
+out.listenerParams = !!ctx.listener.positionX;
+out.constantSource = typeof ctx.createConstantSource === 'function';
+out.stereoPanner = typeof ctx.createStereoPanner === 'function';
+const t0 = performance.now();
+const off = new OAC(2, 44100 * 4, 44100);
+const o = off.createOscillator(); o.frequency.value = 1000;
+const g = off.createGain(); g.gain.value = 0.01;
+const comp = off.createDynamicsCompressor();
+comp.threshold.value = -14; comp.knee.value = 12; comp.ratio.value = 6; comp.attack.value = 0.004; comp.release.value = 0.22;
+o.connect(g); g.connect(comp); comp.connect(off.destination); o.start();
+const buf = await off.startRendering();
+out.renderMs = +(performance.now() - t0).toFixed(1);
+const d = buf.getChannelData(0); let s = 0; for (let i = 88200; i < d.length; i++) s += d[i] * d[i];
+out.makeup = +(Math.sqrt(s / (d.length - 88200)) / (0.01 / Math.SQRT2)).toFixed(4);
+const t1 = ctx.currentTime; await new Promise((r) => setTimeout(r, 300)); out.clockAdvance = +(ctx.currentTime - t1).toFixed(3);
+window.__harnessResult = out; window.__harnessDone = true;
