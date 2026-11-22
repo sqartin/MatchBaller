@@ -16,6 +16,7 @@
 //   tune({ bloom, bloomThreshold, bloomKnee, bloomRadius, nightBloom, vignette, contrast, tint, grain, saturation })
 //                  look parameters (partial update). Bloom threshold is in EXPOSED scene units: anything a material
 //                  outputs above ~1.3 / exposure on its brightest channel glows (emissiveIntensity ≥ 2 does).
+//   snap()         jump the smoothed values to their targets (hard cuts: respawn, cutscene start)
 //   state          live smoothed values { damage, speed, saturation, exposure } (read only)
 //   info           { mode: 'composer' | 'direct', bloom, fxaa, msaa, width, height, bloomWidth, bloomHeight, bloomMips }
 //   governor       adaptive resolution governor (see fx/postfxGovernor.js)
@@ -80,18 +81,22 @@ export function createPostfx(game) {
   }
 
   // ---------------------------------------------------------------- build / teardown
-  function teardown() {
-    if (composer) {
-      if (finalPass) finalPass.dispose();
+  /** @param {boolean} [abandon] true after a context loss: the GL objects are already gone, deleting them would only spam warnings */
+  function teardown(abandon) {
+    if (composer && !abandon) {
+      // dispose materials and targets one by one: Pass.dispose() would also drop the fullscreen triangle that
+      // every pass in three/addons shares
+      finalMat.dispose();
       if (bloomPass) bloomPass.dispose();
-      if (renderPass) renderPass.dispose();
-      composer.dispose();
+      composer.renderTarget1.dispose();
+      composer.renderTarget2.dispose();
+      composer.copyPass.material.dispose();
     }
     composer = renderPass = bloomPass = finalPass = finalMat = null;
   }
 
-  function build() {
-    teardown();
+  function build(abandon) {
+    teardown(abandon);
     built = true;
     const r = game.renderer, q = game.quality || {};
     const hdr = r.extensions.has('EXT_color_buffer_float') || r.extensions.has('EXT_color_buffer_half_float');
@@ -143,7 +148,7 @@ export function createPostfx(game) {
     offs.push(ev.on('resize', () => { sizeDirty = true; governor.hold(0.5); }));
     offs.push(ev.on('quality:changed', () => { build(); governor.reset(); }));
     offs.push(ev.on('settings:changed', (e) => { if (e && e.key === 'adaptiveResolution') governor.setEnabled(!!e.value); }));
-    offs.push(ev.on('app:contextrestored', () => { build(); governor.reset(); }));
+    offs.push(ev.on('app:contextrestored', () => { build(true); governor.reset(); }));
     offs.push(ev.on('app:visibility', () => governor.hold(1)));
     try { calm = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { calm = false; }
   }
@@ -290,6 +295,11 @@ export function createPostfx(game) {
 
     /** Exposure multiplier on top of renderer.toneMappingExposure (owned by sky). */
     setExposure(v) { target.exposure = clamp(finite(v, 1), 0.05, 8); },
+
+    /** Jump every smoothed value to its target: use on hard cuts (respawn, cutscene start) to avoid a visible fade. */
+    snap() {
+      cur.damage = target.damage; cur.speed = target.speed; cur.saturation = target.saturation; cur.exposure = target.exposure;
+    },
 
     /** Partial update of the look parameters (see header). Unknown keys and non-numbers are ignored. */
     tune(params) {
