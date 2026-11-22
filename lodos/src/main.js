@@ -1,5 +1,5 @@
 // Entry point of the shipped game.
-import { boot } from './debug/boot.js';
+import { boot } from './debug/bootAll.js';
 
 async function start(hotData) {
   const game = await boot({ start: true });

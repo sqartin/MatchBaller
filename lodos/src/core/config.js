@@ -9,6 +9,8 @@ export const WORLD_SEED = 20261122;
 // Simulation
 export const FIXED_DT = 1 / 60;
 export const MAX_SUBSTEPS = 3;
+/** Arcade gravity (m/s²): heavier than real so cars and jumps feel planted. */
+export const GRAVITY = 14;
 
 // Physics collision filter groups (cannon-es collisionFilterGroup / collisionFilterMask)
 export const GROUPS = Object.freeze({

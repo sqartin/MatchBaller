@@ -71,8 +71,18 @@ Missing / not-yet-loaded systems are absorbing stubs (`sys.isStub === true`, eve
 It bundles, runs headless Chromium (software WebGL, slow: drive logic with `game.advance(sec)`), prints console + errors +
 `window.__harnessResult`, and saves screenshots to `.harness/<name>/*.png` — **open them with the Read tool and judge the visuals yourself**.
 Helpers in the page: `await __shot('label')`, `__harnessDone = true`, `await __touch([{id,x,y}], 'start'|'move'|'end')`, `await __key('KeyW','down'|'up')`, `await __mouse('move'|'down'|'up', x, y)`.
-Boot a subset: `const game = await boot({ only: ['physics','world','vehicles'], camera: {position:[..], lookAt:[..]} })` from `src/debug/boot.js`
-(`only` omitted = everything). Never run `node build.mjs` concurrently with others unless told to — the harness has its own output folder.
+Boot only what you need, importing the factories yourself (so other people's half-written modules are not bundled):
+
+```js
+import { bootWith } from '../../src/debug/boot.js';
+import { createPhysics } from '../../src/physics/physics.js';
+import { createWorld } from '../../src/world/world.js';
+const game = await bootWith({ physics: createPhysics, world: createWorld }, { camera: { position: [10, 6, -14], lookAt: [0, 1, 0] } });
+```
+Unlisted systems are stubs. With no `sky` a neutral daylight rig is added; with no `cameraRig` the camera stays where you put it.
+`world/world.js` is currently a flat test ground (y = 0, a few 10 m reference blocks) until the real city lands.
+`src/debug/bootAll.js` → `boot()` loads everything from `src/systems.js` (full game; do not use it while other modules are in flux).
+Do not run `node build.mjs`, `npm install` or `git commit` — the integrator does that.
 
 ## 3. Shared entity shape
 
@@ -128,9 +138,9 @@ ped_scream siren_chirp checkpoint countdown_beep countdown_go phone_ring wanted_
 Loop names: `siren horn skid rain fire alarm wind_rush`.
 Ambience (sea, city hum, wind, rain, gulls/night crickets) is internal: audio pulls `game.world.ambientAt(listenerPos)`, `game.sky.nightFactor`, `game.sky.rain`.
 
-### physics — `physics/physics.js`
+### physics — `physics/physics.js` (implemented — read the file)
 ```
-✱ CANNON, world (CANNON.World, gravity -9.82·~1.6 arcade tuned is allowed), groups (= config.GROUPS)
+✱ CANNON, world (CANNON.World, gravity = config.GRAVITY = 14 m/s², SAP broadphase, sleeping on), groups (= config.GROUPS), masks (default mask per group)
 ✱ materials: { ground, vehicle, character, prop }
 ✱ addGroundPlane(y=0) → body                      infinite static plane
 ✱ addStaticBox({ position:[x,y,z], halfExtents:[hx,hy,hz], yaw?=0, quaternion?, entity?, group?=STATIC, material? }) → body
@@ -141,6 +151,7 @@ Ambience (sea, city hum, wind, rain, gulls/night crickets) is internal: audio pu
 ✱ queryRadius(position, radius, mask?) → body[]   (reused array)
 ✱ onCollide(body, fn({ other, otherEntity, speed, point, normal }))   speed = relative impact speed (m/s) along the contact normal
 ✱ entityOf(body) → entity|null
+✱ setPose(body, x, y, z, quat?, keepVelocity?)     teleport helper (resets interpolation state, wakes the body)
 ✱ stepFixed(h), interpolate(alpha)                called by core. After interpolate, read body.interpolatedPosition / interpolatedQuaternion for visuals.
   setDebug(bool)
 ```

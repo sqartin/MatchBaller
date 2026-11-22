@@ -25,7 +25,9 @@ import { createPostfx } from './fx/postfx.js';
 import { createFlow } from './gameplay/flow.js';
 import { createDebug } from './debug/debug.js';
 
-export const SYSTEMS = [
+import { SYSTEM_NAMES } from './systemNames.js';
+
+const FACTORIES = [
   ['input', createInput],
   ['audio', createAudio],
   ['physics', createPhysics],
@@ -52,3 +54,6 @@ export const SYSTEMS = [
   ['flow', createFlow],
   ['debug', createDebug],
 ];
+
+// Keep the canonical order from systemNames.js
+export const SYSTEMS = SYSTEM_NAMES.map((n) => FACTORIES.find((f) => f[0] === n)).filter(Boolean);
