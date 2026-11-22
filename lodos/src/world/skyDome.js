@@ -1,0 +1,247 @@
+// Sky dome: gradient + sun / moon / stars + procedural clouds in ONE cheap shader on a camera-centred box.
+// The vertex shader ignores the camera translation, so the dome never needs to be moved and works unchanged
+// for the reflection-probe cube camera. Only directions (small numbers) are used: mediump safe, no derivatives.
+//
+// API
+//   SKY_GLSL                         shared GLSL: palette uniforms + `vec3 skyBase(vec3 dir)` (gradient + glow, no clouds).
+//                                    The ocean shader includes it so the sea meets the sky without a seam.
+//   createSkyUniforms(noiseTex)      → uniform objects shared (by reference) by the dome, the probe dome and the ocean
+//   createSkyDome(uniforms, { layers })   → { mesh, envMesh, setLayers(n), dispose() }
+//        mesh     main dome (renderOrder -1000, no depth test / write: drawn first, behind everything)
+//        envMesh  simplified variant for the sky-only reflection scene (no stars, tamed sun disc, ground below the horizon)
+import * as THREE from 'three';
+
+export const SKY_GLSL = /* glsl */`
+uniform vec3 uZenith;
+uniform vec3 uMidSun;
+uniform vec3 uMidAway;
+uniform vec3 uHorSun;
+uniform vec3 uHorAway;
+uniform vec3 uGlow;
+uniform vec3 uSunDir;
+uniform vec2 uSunAz;
+uniform vec3 uMoonDir;
+uniform vec3 uMoonGlow;
+
+// Sky radiance without clouds / discs. d must be normalised.
+vec3 skyBase(vec3 d) {
+  float h = max(d.y, 0.0);
+  vec2 dh = d.xz * inversesqrt(max(dot(d.xz, d.xz), 1e-5));
+  float az = dot(dh, uSunAz) * 0.5 + 0.5;
+  az = az * az * (0.35 + 0.65 * az);
+  float w1 = 1.0 - exp(-h * 6.5);
+  float w2 = 1.0 - exp(-h * h * 4.5);
+  vec3 col = mix(mix(uHorAway, uHorSun, az), mix(uMidAway, uMidSun, az), w1);
+  col = mix(col, uZenith, w2);
+  float sd = max(dot(d, uSunDir), 0.0);
+  float s2 = sd * sd; float s4 = s2 * s2; float s8 = s4 * s4; float s16 = s8 * s8; float s64 = s16 * s16 * s16 * s16;
+  col += uGlow * (s8 * 0.085 + s64 * 0.20);
+  float md = max(dot(d, uMoonDir), 0.0);
+  float m2 = md * md; float m4 = m2 * m2; float m8 = m4 * m4; float m32 = m8 * m8 * m8 * m8;
+  col += uMoonGlow * (m8 + m32 * 2.5 + m32 * m32 * m32 * m32 * 5.0);
+  return col;
+}
+`;
+
+const VERT = /* glsl */`
+varying vec3 vDir;
+void main() {
+  vDir = position;
+  gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0);
+}
+`;
+
+const FRAG = /* glsl */`
+${SKY_GLSL}
+uniform sampler2D uNoise;
+uniform vec4 uCloudA;      // x threshold, y softness, z opacity, w cirrus amount
+uniform vec4 uCloudOff;    // xy base layer scroll, zw detail layer scroll
+uniform vec3 uCloudLit;
+uniform vec3 uCloudShade;
+uniform vec3 uSunDisc;
+uniform vec3 uMoonDisc;
+uniform vec4 uFlash;       // xyz direction of the lightning, w intensity
+uniform vec2 uStars;       // x visibility, y star radius in cell units
+uniform vec3 uEnvGround;
+varying vec3 vDir;
+
+#ifndef ENV_PASS
+vec3 hash33(vec3 p) {
+  p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+  p += dot(p, p.yxz + 33.33);
+  return fract((p.xxy + p.yxx) * p.zyx);
+}
+vec3 starField(vec3 d) {
+  vec3 sp = d * 72.0;
+  vec3 cell = floor(sp);
+  vec3 rnd = hash33(cell);
+  vec3 c = cell + 0.5 + (rnd - 0.5) * 0.58;
+  float dist = length(sp - c);
+  float core = smoothstep(uStars.y, uStars.y * 0.25, dist);
+  float mag = rnd.x * rnd.x; mag *= mag; mag = mag * mag * 2.6 + 0.10;
+  vec3 tint = mix(vec3(1.0, 0.86, 0.72), vec3(0.74, 0.86, 1.0), rnd.y);
+  return tint * (core * mag);
+}
+#endif
+
+void main() {
+  vec3 d = normalize(vDir);
+  float h = d.y;
+  vec3 col = skyBase(d);
+
+  float sdot = dot(d, uSunDir);
+  float sd = max(sdot, 0.0);
+  float s2 = sd * sd; float s4 = s2 * s2; float s8 = s4 * s4; float s16 = s8 * s8; float s64 = s16 * s16 * s16 * s16;
+
+  // ---- clouds: noise planes projected on a flattened dome
+  float alpha = 0.0;
+  vec3 ccol = vec3(0.0);
+  float cfade = smoothstep(0.012, 0.17, h);
+  vec2 cp = d.xz / (max(h, 0.0) + 0.11);
+  if (cfade > 0.0 && uCloudA.z > 0.003) {
+    vec2 q = cp * 0.05 + uCloudOff.xy;
+    vec4 n1 = texture2D(uNoise, q);
+#ifdef ENV_PASS
+    float shape = n1.r * 0.62 + n1.b * 0.20 + n1.g * 0.18 + (n1.a - 0.5) * 0.30;
+    float billow = n1.b;
+#else
+    vec4 n2 = texture2D(uNoise, cp * 0.19 + uCloudOff.zw);
+    float shape = n1.r * 0.60 + n2.b * 0.22 + n2.g * 0.18 + (n1.a - 0.5) * 0.30;
+    float billow = n2.b;
+#endif
+    float dens = smoothstep(uCloudA.x, uCloudA.x + uCloudA.y, shape);
+    float thick = smoothstep(uCloudA.x + 0.03, uCloudA.x + 0.40, shape);
+    float lightK = 1.0 - thick * 0.92;
+#if CLOUD_LAYERS > 1
+    // relief lighting: compare against the density a little closer to the sun
+    float nl = texture2D(uNoise, q + uSunAz * 0.014).r;
+    float relief = clamp((n1.r - nl) * 7.0 + 0.5, 0.0, 1.0);
+    lightK = mix(lightK, relief, 0.55) * (0.72 + 0.28 * billow);
+#else
+    lightK *= 0.78 + 0.22 * billow;
+#endif
+    ccol = mix(uCloudShade, uCloudLit, lightK);
+    // silver lining / forward scattering through thin cloud near the sun
+    ccol += uGlow * ((1.0 - thick) * (s8 * 0.30 + s64 * 1.10));
+    // sheet lightning inside the deck
+    float fl = max(dot(d, uFlash.xyz), 0.0);
+    ccol += vec3(0.72, 0.80, 1.0) * (uFlash.w * (0.22 + 1.6 * fl * fl * fl) * (0.45 + 0.55 * billow));
+    // distant clouds sink into the haze
+    ccol = mix(col, ccol, 0.42 + 0.58 * smoothstep(0.0, 0.34, h));
+    alpha = dens * cfade * uCloudA.z;
+  }
+
+  // ---- sun, moon, stars (hidden by cloud)
+  float clear = (1.0 - alpha) * (1.0 - alpha);
+  float above = smoothstep(-0.006, 0.004, h);
+#ifdef ENV_PASS
+  // keep the probe free of fireflies: a wider, capped sun
+  float sa = sqrt(max(2.0 - 2.0 * sdot, 0.0));
+  col += min(uSunDisc, vec3(9.0)) * (smoothstep(0.075, 0.03, sa) * clear * above);
+#else
+  float sa = sqrt(max(2.0 - 2.0 * sdot, 0.0));
+  float disc = smoothstep(0.0215, 0.0185, sa);
+  col += uSunDisc * (disc * clear * above);
+  col += uGlow * (smoothstep(0.11, 0.0, sa) * 0.55 * clear);
+  float mdot = dot(d, uMoonDir);
+  float ma = sqrt(max(2.0 - 2.0 * mdot, 0.0));
+  if (ma < 0.04) {
+    float mdisc = smoothstep(0.0265, 0.0245, ma);
+    float maria = texture2D(uNoise, (d.xz - uMoonDir.xz) * 7.0 + 0.37).r;
+    float limb = 1.0 - 0.35 * (ma * ma) / (0.0265 * 0.0265);
+    col += uMoonDisc * (mdisc * limb * (0.62 + 0.38 * smoothstep(0.3, 0.7, maria)) * clear * above);
+  }
+  if (uStars.x > 0.004 && h > -0.02) {
+    col += starField(d) * (uStars.x * clear * smoothstep(-0.01, 0.12, h));
+  }
+#endif
+
+#if CLOUD_LAYERS > 1
+  // high cirrus veil: catches the last warm light at dusk
+  if (cfade > 0.0 && uCloudA.w > 0.003) {
+    vec2 qc = vec2(cp.x * 0.8 + cp.y * 0.6, cp.y * 0.8 - cp.x * 0.6) * vec2(0.011, 0.043) + uCloudOff.zw * 0.37;
+    float ci = texture2D(uNoise, qc).g * 0.62 + texture2D(uNoise, qc * 2.9 + 0.31).r * 0.38;
+    float cir = smoothstep(0.44, 0.78, ci) * uCloudA.w * cfade * (1.0 - alpha);
+    col = mix(col, uCloudLit * 0.9 + uGlow * (s8 * 0.25), cir * 0.5);
+  }
+#endif
+
+  col = mix(col, ccol, alpha);
+
+#ifdef ENV_PASS
+  col = mix(col, uEnvGround, smoothstep(0.02, -0.10, h));
+#endif
+
+  gl_FragColor = vec4(col, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+#ifndef ENV_PASS
+  // break up 8-bit banding in the smooth gradients
+  float dn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  gl_FragColor.rgb += (dn - 0.5) * (1.6 / 255.0);
+#endif
+}
+`;
+
+/** Uniform objects shared by reference between the dome, the probe dome and the ocean. */
+export function createSkyUniforms(noiseTex) {
+  const v3 = (x = 0, y = 0, z = 0) => ({ value: new THREE.Vector3(x, y, z) });
+  const col = () => ({ value: new THREE.Color(0, 0, 0) });
+  return {
+    uZenith: col(), uMidSun: col(), uMidAway: col(), uHorSun: col(), uHorAway: col(),
+    uGlow: col(), uSunDir: v3(0, 1, 0), uSunAz: { value: new THREE.Vector2(-1, 0) },
+    uMoonDir: v3(0, -1, 0), uMoonGlow: col(),
+    uNoise: { value: noiseTex },
+    uCloudA: { value: new THREE.Vector4(0.6, 0.12, 1, 0) },
+    uCloudOff: { value: new THREE.Vector4(0, 0, 0, 0) },
+    uCloudLit: col(), uCloudShade: col(),
+    uSunDisc: col(), uMoonDisc: col(),
+    uFlash: { value: new THREE.Vector4(0, 1, 0, 0) },
+    uStars: { value: new THREE.Vector2(0, 0.14) },
+    uEnvGround: col(),
+  };
+}
+
+export function createSkyDome(uniforms, opts = {}) {
+  let layers = Math.max(1, opts.layers | 0);
+  const geometry = new THREE.BoxGeometry(120, 120, 120);
+  const make = (env) => {
+    const defines = { CLOUD_LAYERS: env ? 1 : layers };
+    if (env) defines.ENV_PASS = 1;
+    const m = new THREE.ShaderMaterial({
+      name: env ? 'sky-dome-env' : 'sky-dome',
+      uniforms, vertexShader: VERT, fragmentShader: FRAG, defines,
+      side: THREE.BackSide, depthTest: false, depthWrite: false, fog: false,
+    });
+    return m;
+  };
+  const material = make(false);
+  const envMaterial = make(true);
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.name = 'sky-dome';
+  mesh.frustumCulled = false;
+  mesh.matrixAutoUpdate = false;
+  mesh.renderOrder = -1000;
+  mesh.castShadow = false; mesh.receiveShadow = false;
+  const envMesh = new THREE.Mesh(geometry, envMaterial);
+  envMesh.name = 'sky-dome-env';
+  envMesh.frustumCulled = false;
+  envMesh.matrixAutoUpdate = false;
+
+  return {
+    mesh, envMesh,
+    /** Cloud shader tier (game.quality.cloudLayers). Recompiles only when the tier really changes. */
+    setLayers(n) {
+      n = Math.max(1, n | 0);
+      if (n === layers) return;
+      layers = n;
+      material.defines.CLOUD_LAYERS = n;
+      material.needsUpdate = true;
+    },
+    dispose() {
+      geometry.dispose();
+      material.dispose();
+      envMaterial.dispose();
+    },
+  };
+}
