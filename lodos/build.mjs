@@ -8,6 +8,7 @@ import { mkdir, writeFile, readFile, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { artifactHTML, standaloneHTML } from './tools/shell.mjs';
+import { inlineFontCSS } from './tools/fonts.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const dev = process.argv.includes('--dev');
@@ -28,9 +29,10 @@ await build({
   define: { __DEV__: dev ? 'true' : 'false' },
 });
 const js = await readFile(path.join(dist, 'game.js'), 'utf8');
-await writeFile(path.join(dist, 'index.html'), standaloneHTML('<script src="game.js"></script>'));
+const fontCSS = await inlineFontCSS();
+await writeFile(path.join(dist, 'index.html'), standaloneHTML('<script src="game.js"></script>', { fontCSS }));
 await writeFile(path.join(dist, 'artifact.html'), artifactHTML('<script src="game.js"></script>'));
 const inline = js.replace(/<\/script/gi, '<\\/script').replace(/<!--/g, '<\\!--');
-await writeFile(path.join(dist, 'lodos.html'), standaloneHTML(`<script>${inline}</script>`));
+await writeFile(path.join(dist, 'lodos.html'), standaloneHTML(`<script>${inline}</script>`, { fontCSS }));
 const size = (await stat(path.join(dist, 'game.js'))).size;
 console.log(`[build] ${dev ? 'dev' : 'prod'} game.js ${(size / 1024).toFixed(0)} KB in ${Date.now() - t0} ms`);

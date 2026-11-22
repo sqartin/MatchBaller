@@ -64,6 +64,13 @@ export class Game {
       this._last = 0;
       this.events.emit('app:visibility', { hidden: document.hidden });
     });
+    // Host shell (Android app): activity pause / resume / hardware back button
+    window.addEventListener('lodos:host', (e) => {
+      const what = e && e.detail;
+      if (what === 'pause') this.events.emit('app:visibility', { hidden: true });
+      else if (what === 'resume') { this._last = 0; this.events.emit('app:visibility', { hidden: false }); }
+      else if (what === 'back') this.events.emit('app:back');
+    });
     this.resize();
   }
 

@@ -53,8 +53,8 @@ ${scriptTag}
 `;
 }
 
-/** Complete standalone document (GitHub Pages, local file, WebView). */
-export function standaloneHTML(scriptTag, { fonts = true } = {}) {
+/** Complete standalone document (GitHub Pages, local file, Android WebView). fontCSS = inlined @font-face rules (offline). */
+export function standaloneHTML(scriptTag, { fonts = true, fontCSS = '' } = {}) {
   return `<!doctype html>
 <html lang="tr">
 <head>
@@ -65,7 +65,7 @@ export function standaloneHTML(scriptTag, { fonts = true } = {}) {
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>${TITLE}</title>
-${fonts ? FONT_LINK : ''}
+${fontCSS ? `<style>${fontCSS}</style>` : (fonts ? FONT_LINK : '')}
 <style>${SHELL_CSS}</style>
 </head>
 <body>

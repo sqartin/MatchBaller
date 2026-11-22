@@ -11,6 +11,8 @@
     "test": "node tools/e2e.mjs"
   },
   "devDependencies": {
+    "@fontsource/barlow": "5.3.0",
+    "@fontsource/barlow-condensed": "5.3.0",
     "cannon-es": "0.20.0",
     "esbuild": "0.28.2",
     "three": "0.172.0"

@@ -64,6 +64,10 @@ Optional hooks, called in registration order:
 Frame order: `frameUpdate` → N× [`fixedUpdate` → `physics.stepFixed`] → `physics.interpolate(alpha)` → `update` → `lateUpdate` → render (`postfx.render` if present).
 When `game.paused` only `frameUpdate` + render run. In mode `'menu'` the world keeps simulating (living backdrop).
 
+App-level events emitted by core: `'app:visibility' { hidden }` (tab hidden / Android activity paused — pause the game and suspend audio),
+`'app:back'` (Android hardware back button — close the top-most menu, otherwise open the pause menu), `'app:contextlost'`, `'app:contextrestored'`,
+`'loading:progress' { progress, label }`, `'game:ready'`.
+
 Missing / not-yet-loaded systems are absorbing stubs (`sys.isStub === true`, every method is a no-op returning `undefined`).
 
 ### Harness (how you test your module)

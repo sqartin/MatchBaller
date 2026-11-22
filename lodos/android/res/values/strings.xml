@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Lodos Körfezi</string>
+    <string name="exit_hint">Çıkmak için tekrar geri tuşuna bas</string>
+</resources>
