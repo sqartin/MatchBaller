@@ -1,0 +1,18 @@
+// Vehicle catalogue: geometry dimensions + headline stats. FROZEN CONTRACT shared by
+// entities/vehicleModels.js (mesh), entities/vehiclePhysics.js (handling) and AI / missions.
+// All brand / model names are fictional. Units: meters, kg, km/h.
+// Local frame: +Z forward, +Y up, +X left. Origin = center of the wheelbase on the ground plane (y = 0 is the road).
+export const VEHICLE_DEFS = Object.freeze({
+  hatch:  { id: 'hatch',  name: 'Sardalya',   body: 'hatch',  livery: null,     length: 3.90, width: 1.72, height: 1.48, wheelBase: 2.50, track: 1.48, wheelRadius: 0.30, wheelWidth: 0.20, mass: 1100, topSpeed: 165, accel: 0.55, drive: 'fwd', grip: 0.95, seats: 4, trafficWeight: 5 },
+  sedan:  { id: 'sedan',  name: 'Meltem',     body: 'sedan',  livery: null,     length: 4.60, width: 1.82, height: 1.45, wheelBase: 2.75, track: 1.56, wheelRadius: 0.32, wheelWidth: 0.22, mass: 1400, topSpeed: 185, accel: 0.60, drive: 'fwd', grip: 1.00, seats: 4, trafficWeight: 6 },
+  taxi:   { id: 'taxi',   name: 'Meltem Taksi', body: 'sedan', livery: 'taxi',  length: 4.60, width: 1.82, height: 1.45, wheelBase: 2.75, track: 1.56, wheelRadius: 0.32, wheelWidth: 0.22, mass: 1450, topSpeed: 180, accel: 0.60, drive: 'fwd', grip: 1.00, seats: 4, trafficWeight: 3 },
+  police: { id: 'police', name: 'Emniyet Meltem', body: 'sedan', livery: 'police', length: 4.60, width: 1.82, height: 1.45, wheelBase: 2.75, track: 1.56, wheelRadius: 0.32, wheelWidth: 0.22, mass: 1550, topSpeed: 215, accel: 0.80, drive: 'rwd', grip: 1.10, seats: 4, trafficWeight: 0 },
+  sport:  { id: 'sport',  name: 'Poyraz GT',  body: 'coupe',  livery: null,     length: 4.40, width: 1.90, height: 1.25, wheelBase: 2.60, track: 1.62, wheelRadius: 0.33, wheelWidth: 0.26, mass: 1350, topSpeed: 260, accel: 0.90, drive: 'rwd', grip: 1.15, seats: 2, trafficWeight: 1.5 },
+  muscle: { id: 'muscle', name: 'Karayel',    body: 'muscle', livery: null,     length: 4.85, width: 1.92, height: 1.35, wheelBase: 2.85, track: 1.60, wheelRadius: 0.35, wheelWidth: 0.27, mass: 1650, topSpeed: 230, accel: 0.85, drive: 'rwd', grip: 1.00, seats: 2, trafficWeight: 1.5 },
+  super:  { id: 'super',  name: 'Fırtına',    body: 'super',  livery: null,     length: 4.50, width: 2.00, height: 1.15, wheelBase: 2.65, track: 1.68, wheelRadius: 0.34, wheelWidth: 0.30, mass: 1450, topSpeed: 310, accel: 1.00, drive: 'awd', grip: 1.25, seats: 2, trafficWeight: 0.4 },
+  suv:    { id: 'suv',    name: 'Bozkır',     body: 'suv',    livery: null,     length: 4.70, width: 1.95, height: 1.75, wheelBase: 2.80, track: 1.62, wheelRadius: 0.38, wheelWidth: 0.26, mass: 2000, topSpeed: 180, accel: 0.60, drive: 'awd', grip: 1.00, seats: 4, trafficWeight: 4 },
+  pickup: { id: 'pickup', name: 'Yörük',      body: 'pickup', livery: null,     length: 5.20, width: 1.95, height: 1.80, wheelBase: 3.20, track: 1.64, wheelRadius: 0.40, wheelWidth: 0.27, mass: 2100, topSpeed: 165, accel: 0.55, drive: 'rwd', grip: 0.95, seats: 2, trafficWeight: 3 },
+  van:    { id: 'van',    name: 'Hamal',      body: 'van',    livery: null,     length: 5.00, width: 1.95, height: 2.10, wheelBase: 3.00, track: 1.66, wheelRadius: 0.35, wheelWidth: 0.24, mass: 2200, topSpeed: 150, accel: 0.45, drive: 'fwd', grip: 0.90, seats: 2, trafficWeight: 3 },
+  truck:  { id: 'truck',  name: 'Kervan',     body: 'truck',  livery: null,     length: 6.80, width: 2.30, height: 3.00, wheelBase: 4.00, track: 1.90, wheelRadius: 0.45, wheelWidth: 0.30, mass: 5000, topSpeed: 120, accel: 0.35, drive: 'rwd', grip: 0.85, seats: 2, trafficWeight: 1.5 },
+});
+export const VEHICLE_IDS = Object.freeze(Object.keys(VEHICLE_DEFS));

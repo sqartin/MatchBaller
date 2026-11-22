@@ -1,0 +1,18 @@
+{
+  "name": "lodos",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "LODOS Körfezi — tarayıcıda çalışan, mobil uyumlu açık dünya aksiyon oyunu",
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "node build.mjs --dev",
+    "serve": "node tools/serve.mjs",
+    "test": "node tools/e2e.mjs"
+  },
+  "devDependencies": {
+    "cannon-es": "0.20.0",
+    "esbuild": "0.28.2",
+    "three": "0.172.0"
+  }
+}

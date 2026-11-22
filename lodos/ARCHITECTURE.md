@@ -1,0 +1,378 @@
+# LODOS Körfezi — architecture & module contract
+
+Original open-world action game for the browser (mobile first). Fictional Aegean port city **Lodos Körfezi**,
+original characters and story. Everything is procedural: **no external assets, no network requests at runtime**.
+
+- Stack: `three@0.172.0` (WebGLRenderer), `cannon-es@0.20.0`, bundled by esbuild into one `dist/game.js`.
+- Plain ES modules, plain JavaScript (no TypeScript, no JSX, no workers, no WASM, no `eval`).
+- UI language: **Turkish** (all player-facing text). Code, identifiers, comments: English.
+- `import * as THREE from 'three'`, addons via `three/addons/...`, physics via `import * as CANNON from 'cannon-es'`.
+
+## 1. Conventions (binding)
+
+| Topic | Rule |
+|---|---|
+| Units | meters, seconds, kilograms, radians. Speeds in m/s (helpers `kmh()`, `ms()` in `core/util.js`). |
+| Axes | Y up. City ground is the plane **y = 0**. |
+| Heading | `yaw` = rotation about Y. **yaw 0 faces +Z**; forward = `(sin yaw, 0, cos yaw)`. Vehicles and characters are modeled facing local **+Z**, local **+X is their left**. |
+| Input signs | `steer` / `moveX`: **+1 = right**. `moveY`: +1 = forward. |
+| Time | `game.time.dt` (scaled sim seconds), `game.time.realDt`, `game.time.elapsed`. Never use `Date.now()` for gameplay. |
+| Randomness | World generation uses `RNG` from `core/rng.js` seeded from `WORLD_SEED` (deterministic). Gameplay may use `game.rng`. |
+| Allocation | No `new Vector3()` etc. inside per-frame code. Keep module-level temporaries. |
+| Errors | Never let an exception escape a hook; guard optional systems with `?.`/`isStub`. `game.errors` must stay empty. |
+| Storage | Only through `game.save` (`get/set`), it is already try/catch-guarded. |
+| DOM | All UI lives inside `#ui-root` (pointer-events none by default; interactive children opt in with `pointer-events:auto`). Canvas is `#game-canvas`. CSS ships as JS strings injected with `injectCSS(id, css)` from `ui/theme.js`, using the tokens defined there. |
+| Budgets | Read every budget from `game.quality` (see `core/config.js`). Target on `medium`: ≤ 220 draw calls, ≤ 350k triangles, 30+ fps on a mid-range phone. Use `InstancedMesh`, merged static geometry, shared materials, texture atlases ≤ 1024². |
+| Lights | Scene lights are owned by `sky` (1 directional sun/moon + hemisphere). Other modules may use at most `game.quality.dynamicLights` extra point/spot lights in total, pooled; prefer emissive materials + additive sprites/ground light pools. |
+| Shadows | Only the sun casts. Mark important casters (`castShadow`) — buildings, vehicles, characters, large props. |
+| Ownership | Each file has one owner. Do not edit files you do not own. Need something from another module? Use its contract API; if it is missing, add a clearly marked `// TODO(contract)` note in your final report instead of editing the other file. |
+
+## 2. Core (already implemented — do not change)
+
+`core/game.js` → `Game`:
+
+```
+game.canvas, game.uiRoot, game.root          DOM
+game.renderer, game.scene, game.camera       three.js (camera: PerspectiveCamera fov 60, near .3, far 2500)
+game.events                                   Events: on(name, fn) → off fn, once, off, emit(name, payload)
+game.time                                     { elapsed, realElapsed, dt, realDt, frame, scale, alpha }
+game.mode                                     'boot' | 'menu' | 'play' | 'cutscene'      game.setMode(m)   → 'game:mode' {mode, prev}
+game.paused                                   game.setPaused(bool)                        → 'game:paused' {paused}
+game.settings                                 see DEFAULT_SETTINGS; game.setSetting(key, value) → 'settings:changed' {key, value}
+game.quality                                  resolved preset (config.QUALITY[..]); game.setQuality(name) → 'quality:changed' quality
+game.viewport                                 { width, height, aspect, pixelRatio }      → 'resize' viewport
+game.setRenderScale(0.5..1)                   adaptive resolution (owned by postfx perf governor)
+game.isMobile, game.isTouch
+game.save                                     Save: get(key, default), set(key, value), remove(key)
+game.rng                                      RNG (gameplay randomness)
+game.stats                                    { fps, frameMs, drawCalls, triangles }
+game.errors                                   [] of caught system errors
+game.advance(seconds, {render})               test helper: fixed 60 Hz stepping without real time
+```
+
+### System lifecycle
+A system is a plain object created by `createX(game)` (see `src/systems.js` for the ordered list; it is stored as `game.<name>`).
+Optional hooks, called in registration order:
+
+- `init()` — may be async. Build meshes, register listeners. Other systems registered **before** you are already initialised; all system objects already exist (their methods may be called lazily later).
+- `fixedUpdate(h)` — 60 Hz physics substep, *before* the physics world steps. Apply forces / set velocities here.
+- `update(dt)` — once per rendered frame after physics. AI, logic, visual sync.
+- `lateUpdate(dt)` — after all updates (camera, HUD reads).
+- `frameUpdate(realDt)` — every frame even while paused (input, UI, audio fades).
+
+Frame order: `frameUpdate` → N× [`fixedUpdate` → `physics.stepFixed`] → `physics.interpolate(alpha)` → `update` → `lateUpdate` → render (`postfx.render` if present).
+When `game.paused` only `frameUpdate` + render run. In mode `'menu'` the world keeps simulating (living backdrop).
+
+Missing / not-yet-loaded systems are absorbing stubs (`sys.isStub === true`, every method is a no-op returning `undefined`).
+
+### Harness (how you test your module)
+`tests/harness/<name>.js` is an entry you write; run it with
+`node tools/harness.mjs tests/harness/<name>.js --seconds 6 [--mobile] [--portrait] [--quality low|medium|high|ultra]`.
+It bundles, runs headless Chromium (software WebGL, slow: drive logic with `game.advance(sec)`), prints console + errors +
+`window.__harnessResult`, and saves screenshots to `.harness/<name>/*.png` — **open them with the Read tool and judge the visuals yourself**.
+Helpers in the page: `await __shot('label')`, `__harnessDone = true`, `await __touch([{id,x,y}], 'start'|'move'|'end')`, `await __key('KeyW','down'|'up')`, `await __mouse('move'|'down'|'up', x, y)`.
+Boot a subset: `const game = await boot({ only: ['physics','world','vehicles'], camera: {position:[..], lookAt:[..]} })` from `src/debug/boot.js`
+(`only` omitted = everything). Never run `node build.mjs` concurrently with others unless told to — the harness has its own output folder.
+
+## 3. Shared entity shape
+
+Everything that can be targeted, damaged or tracked exposes:
+
+```
+kind: 'player' | 'ped' | 'npc' | 'cop' | 'vehicle' | 'prop'
+team: 'player' | 'civilian' | 'police' | 'gang' | 'ally'      (config.TEAMS)
+position: THREE.Vector3 (live reference)      velocity: THREE.Vector3 (live)
+health, maxHealth, alive (bool)               takeDamage(amount, info) → actual damage dealt
+```
+`info = { source?: entity, type: 'bullet'|'melee'|'vehicle'|'explosion'|'fall'|'fire'|'water', point?: Vector3, direction?: Vector3, weapon?: string }`.
+Physics bodies point back at their owner: `body.userData = { entity }` (`game.physics.entityOf(body)`).
+
+## 4. System contracts
+
+Signatures marked ✱ are relied upon by other modules — implement them exactly. You may add more.
+
+### input — `core/input.js` (+ `ui/touch.js` touch controls)
+```
+✱ moveX, moveY            -1..1 analog (on foot: strafe/forward relative to camera)
+✱ lookX, lookY            camera look delta for THIS frame in radians (sensitivity + invertY already applied; + = look right / look up)
+✱ throttle 0..1, brake 0..1, steer -1..1 (+ = right), handbrake bool          (vehicle context)
+✱ down(action), pressed(action), released(action)      pressed/released are true for exactly one frame
+✱ context                 'foot' | 'vehicle' | 'menu' | 'cutscene';  setContext(ctx) → 'input:context' {context}
+✱ scheme                  'keyboard' | 'touch' | 'gamepad' (last device used) → 'input:scheme' {scheme}
+✱ setEnabled(bool)        gameplay actions off (cutscene/menu); 'pause' and 'skip' always work
+✱ vibrate(msOrPattern)    haptics if available and settings.vibration
+✱ setPrompt(action, text|null)   contextual action label (touch button caption + highlight; HUD shows key hint)
+  pointerLocked, requestPointerLock()
+```
+Actions: `interact` (enter/exit vehicle, talk — F/E), `jump` (Space), `sprint` (Shift), `fire` (LMB), `aim` (RMB), `reload` (R),
+`nextWeapon` (Q / wheel), `prevWeapon`, `horn` (H), `headlights` (L), `radioNext` (.), `radioPrev` (,), `camera` (C),
+`lookBack` (B), `pause` (Esc / P), `map` (M), `skip` (Enter), `handbrake` (Space in vehicle).
+Keyboard driving: W throttle, S brake, A/D steer. Gamepad supported (standard mapping).
+
+### audio — `audio/audio.js` (+ helper files in `audio/`)
+```
+✱ unlock()                               call from a user gesture; safe to call repeatedly;  unlocked: bool
+✱ play(name, opts?) → handle|null        one-shot. opts { position?: Vector3-like, volume?=1, pitch?=1, delay?=0 }
+✱ loop(name, opts?) → { setVolume(v), setPitch(p), setPosition(v3), stop(fadeSec=0.1) }
+✱ createEngine(vehicleDef) → { update({ rpm: 0..1, throttle: 0..1, speed: m/s, gear?: int, slip?: 0..1, onGround?: bool }, position: Vector3, isPlayer: bool), dispose() }
+✱ setListener(position, forward, up)     called every frame by cameraRig
+✱ radio: { stations: [{id, name}], current: id|null, set(id|null), next(), prev(), setActive(bool) }   → 'radio:changed' {id, name}
+✱ music(cue|null)                        adaptive score outside the radio: 'menu' | 'tension' | 'chase' | 'calm' | 'finale' | null
+✱ duck(amount 0..1, seconds)             lower music under dialogue
+✱ setPaused(bool)
+```
+One-shot names (all must exist): `ui_click ui_hover ui_back ui_confirm pickup money objective mission_passed mission_failed wasted busted
+gun_pistol gun_smg gun_shotgun gun_rifle gun_empty reload punch bullet_impact bullet_flesh ricochet explosion
+crash_small crash_medium crash_big glass metal_scrape door_open door_close engine_start horn_tap footstep jump land
+ped_scream siren_chirp checkpoint countdown_beep countdown_go phone_ring wanted_up wanted_clear splash thunder prop_hit`.
+Loop names: `siren horn skid rain fire alarm wind_rush`.
+Ambience (sea, city hum, wind, rain, gulls/night crickets) is internal: audio pulls `game.world.ambientAt(listenerPos)`, `game.sky.nightFactor`, `game.sky.rain`.
+
+### physics — `physics/physics.js`
+```
+✱ CANNON, world (CANNON.World, gravity -9.82·~1.6 arcade tuned is allowed), groups (= config.GROUPS)
+✱ materials: { ground, vehicle, character, prop }
+✱ addGroundPlane(y=0) → body                      infinite static plane
+✱ addStaticBox({ position:[x,y,z], halfExtents:[hx,hy,hz], yaw?=0, quaternion?, entity?, group?=STATIC, material? }) → body
+✱ addStaticCylinder({ position, radius, height, entity? }) → body
+✱ addBody(body, { entity? }) / removeBody(body)   sets body.userData.entity
+✱ raycast(from, to, { mask?=ALL, ignoreBody?, ignoreBodies? }) → hit|null
+      hit = { point: Vector3, normal: Vector3, distance, body, entity }   (object is reused — copy what you keep)
+✱ queryRadius(position, radius, mask?) → body[]   (reused array)
+✱ onCollide(body, fn({ other, otherEntity, speed, point, normal }))   speed = relative impact speed (m/s) along the contact normal
+✱ entityOf(body) → entity|null
+✱ stepFixed(h), interpolate(alpha)                called by core. After interpolate, read body.interpolatedPosition / interpolatedQuaternion for visuals.
+  setDebug(bool)
+```
+The world (not physics) decides what the ground is. Static geometry is boxes/cylinders/planes only.
+
+### world — `world/world.js` (+ `layout.js` data, `nav.js` navigation, `cityMesh.js`, `props.js`)
+```
+✱ size { minX, maxX, minZ, maxZ }
+✱ layout                         deterministic data (see world/layout.js header for the exact schema)
+✱ nav                            see world/nav.js header (road graph, lanes, A*, sidewalks, spawn helpers)
+✱ poi(name) → { name, label, type, x, z, yaw, district }      pois: array of all
+✱ heightAt(x, z) → ground y      (0 in the city, slopes down on the beach)
+✱ isWater(x, z), waterDepthAt(x, z)       sea level is y = -0.5; deep water (> 1.2 m) is lethal for vehicles
+✱ surfaceAt(x, z) → 'asphalt' | 'sidewalk' | 'grass' | 'sand' | 'dirt' | 'water'
+✱ isRoad(x, z) → bool
+✱ districtAt(x, z) → { id, name }
+✱ ambientAt(pos) → { sea: 0..1, city: 0..1, park: 0..1 }
+✱ getMinimapData() → { bounds, roads: [{ ax, az, bx, bz, width, kind }], blocks: [{ x, z, w, d, district }], water: [polygon [[x,z]..]], landmarks: [...] }
+✱ findSpawn(near: Vector3, { kind: 'car'|'foot', min, max }) → { x, z, yaw } | null
+```
+
+### sky — `world/sky.js` (sky dome, sun/moon/stars, clouds, lighting, weather, ocean, environment map)
+```
+✱ timeOfDay 0..24 (float hours), setTime(h), timeScale (game minutes per real second, default 1), setTimePaused(bool)
+✱ sunDirection: Vector3 (unit, towards the light source — sun by day, moon by night)
+✱ nightFactor 0..1 (0 = full day, 1 = deep night)       isNight: bool
+✱ weather: 'clear' | 'cloudy' | 'rain' | 'storm' | 'fog';  setWeather(type, transitionSec=12)
+✱ rain 0..1, wetness 0..1 (roads), wind: Vector3 (m/s)
+✱ sun: DirectionalLight, hemi: HemisphereLight
+✱ setShadowFocus(position)       shadow frustum follows this point (called by cameraRig)
+  → events 'time:hour' {hour}, 'weather:changed' {weather}
+```
+
+### fx — `fx/particles.js` (+ `fx/skid.js`, `fx/decals.js`)
+```
+✱ emit(type, { position, velocity?, normal?, count?, scale?, color? })
+      types: smoke exhaust tire_smoke dust sparks muzzle hit_puff debris glass fire explosion water_splash leaves
+✱ emitter(type, { position, rate, scale? }) → { position: Vector3 (move it), rate, active, stop() }
+✱ tracer(from, to, color?)
+✱ skid(key, position, width, intensity 0..1) / endSkid(key)       ground skid ribbons, one ribbon per key
+✱ decal(type 'bullet'|'scorch'|'oil', position, normal, size)
+✱ flash(position, color, intensity, seconds)                      pooled light flash (muzzle, explosion)
+```
+### markers — `gameplay/markers.js`
+```
+✱ add({ position | target (entity), type: 'ring' | 'beacon' | 'arrow' | 'checkpoint', color?, radius?=3, next?: Vector3 }) → marker { position, visible, setColor(c), remove() }
+✱ clear(tag?)
+```
+Purely visual 3D objective markers (glowing ground ring, tall light beacon, bobbing arrow above an entity, race checkpoint arch).
+
+### vehicles — `entities/vehicles.js` (+ `vehiclePhysics.js`, `vehicleHandling.js`, `vehicleModels.js`, frozen `vehicleDefs.js`)
+```
+✱ list: Vehicle[]
+✱ spawn(typeId, { position: [x,y,z] | Vector3, yaw?=0, color?: hex, mode?='physics', plate?: string }) → Vehicle
+✱ despawn(vehicle)
+✱ nearest(position, maxDist, filter?) → Vehicle|null
+Vehicle:
+✱ kind 'vehicle', id, type (def id), def, team, group (THREE.Group), body (CANNON.Body)
+✱ position (Vector3 live), yaw, velocity (Vector3 live), speed (signed m/s along forward), forward: Vector3
+✱ controls { throttle: -1..1 (negative = reverse), brake: 0..1, steer: -1..1 (+ right), handbrake: bool }
+✱ driver: entity|null, occupants: entity[]
+✱ health, maxHealth (1000), alive, takeDamage(amount, info), repair(), explode()
+✱ onFire: bool, wheelsOnGround: 0..4, slip: 0..1, rpm: 0..1, gear: int
+✱ mode: 'physics' | 'kinematic' | 'parked';  setMode(m)
+      kinematic = cheap rail mode for traffic: setKinematic(x, z, yaw, speed) each frame; still collides with the player
+✱ teleport(x, y, z, yaw)        resets velocities
+✱ doorPosition(side 'left'|'right', out) → Vector3 world position a character stands at to enter
+✱ seatPosition(index, out) → Vector3 world;  seatCount
+✱ lights { headlights: bool|'auto', brake (auto), reverse (auto), siren: bool, indicators? }, horn(bool)
+✱ setColor(hex), locked: bool, engineOn: bool, isPlayerVehicle: bool (set by player)
+  → events 'vehicle:collision' { vehicle, other, otherEntity, speed, point, normal }, 'vehicle:damaged' { vehicle, amount, info }, 'vehicle:destroyed' { vehicle, info }
+```
+`vehicleModels.js`: `buildVehicleModel(def, { color, plate }) → { group, wheels: Object3D[4] (FL, FR, RL, RR; spin about local X, steer about Y on a parent pivot), setLights({ head, brake, reverse, siren, time }), setColor(hex), setDamage(0..1), dispose() }`.
+
+### characters — `entities/characters.js` (+ `characterModel.js`, `characterAnim.js`)
+```
+✱ list: Character[]
+✱ create({ preset?: string, seed?: int, position?, yaw?, physics?=true, kind?='ped', team?='civilian', name?, health?=100 }) → Character
+✱ remove(character)
+   presets: 'player' (Deniz), 'riza', 'selin', 'baron', 'komiser', 'cop', 'gang_a', 'gang_b', 'civilian' (random look from seed), 'worker', 'tourist'
+Character:
+✱ kind, team, name, group (origin at feet), position (live), yaw, velocity (live), onGround, radius (0.35), height (1.78)
+✱ move(dirX, dirZ, speed)       world-space direction + desired speed in m/s (0 = stop). WALK 1.6, RUN 5.2, SPRINT 7.2 exported constants
+✱ face(yaw|null)                 lock facing (strafe/aim); null = face movement direction
+✱ jump()
+✱ state: 'idle' | 'walk' | 'run' | 'jump' | 'fall' | 'aim' | 'drive' | 'ragdoll' | 'dead' | 'pose'
+✱ setPose(name|null)             scripted poses: 'talk' | 'cower' | 'hands_up' | 'sit' | 'lean' | 'phone' | 'point' | 'cheer'
+✱ setAim(on, pitch?=0), recoil(), punch()
+✱ rightHand: Object3D (weapon attach), muzzle(out) → world Vector3, head(out), chest(out)
+✱ health, maxHealth, armor, alive, takeDamage(amount, info)     → 'character:damaged' { character, amount, info }, 'character:died' { character, info }
+✱ ragdoll(impulse: Vector3, seconds?=2.5)    knocked down then gets up if alive
+✱ enterVehicle(vehicle, seat=0)  attaches seated (hidden legs ok); exitVehicle(side='left')
+✱ vehicle: Vehicle|null
+✱ teleport(x, y, z, yaw), setPhysics(bool) (far LOD: no body), setVisible(bool)
+✱ body: CANNON.Body|null (group CHARACTER, userData.entity = character)
+```
+Characters are updated by the `characters` system itself (fixedUpdate + update).
+
+### combat — `gameplay/combat.js`, pickups — `gameplay/pickups.js`
+```
+✱ WEAPONS: { fist, pistol, smg, shotgun, rifle }   each { id, name (TR), damage, rpm, range, spread, mag, auto, pellets?, melee? }
+✱ createInventory(owner) → { current: id, ammo(id) → { mag, reserve }, give(id, ammo), select(id), next(), prev(), has(id), reload(), list() }
+✱ fire(owner: Character, origin: Vector3, direction: Vector3, { inventory }) → bool      handles cadence, ammo, spread, raycast, damage, fx, audio
+✱ melee(owner)
+✱ explode(position, { radius?=7, damage?=250, source? })
+✱ autoAim(owner, { range?=45, cone?=0.5 rad, teams?: string[] }) → entity|null
+  → events 'combat:shot' { owner, position, weapon }, 'combat:hit' { owner, target, damage, point }, 'combat:kill' { owner, victim, weapon }
+pickups:
+✱ spawn(type 'money'|'health'|'armor'|'weapon'|'ammo'|'package', position, { amount?, weapon?, respawn?: sec, tag?, onCollect? }) → pickup { remove() }
+✱ clear(tag?)      → event 'pickup:collected' { pickup, type, amount }
+```
+
+### player — `entities/player.js`
+```
+✱ kind 'player', team 'player', character: Character, vehicle: Vehicle|null, inVehicle: bool
+✱ position (Vector3 live; follows the vehicle while driving), yaw, velocity, health, armor, alive
+✱ money, addMoney(delta)                       → 'player:money' { money, delta }
+✱ inventory (combat inventory)
+✱ spawn({ x, y?, z, yaw }), teleport(x, y, z, yaw)
+✱ enterVehicle(vehicle, { instant? }), exitVehicle({ instant? })      → 'player:enterVehicle' { vehicle }, 'player:exitVehicle' { vehicle }
+✱ setControl(bool)   (false during cutscenes), frozen
+✱ heal(n), addArmor(n), takeDamage(amount, info)
+✱ kill(info)        → 'player:wasted' {};  arrest() → 'player:busted' {}       (flow handles the respawn sequence)
+```
+
+### cameraRig — `core/camera.js`
+```
+✱ follow(target, mode 'character' | 'vehicle')       target = { position, yaw, velocity? }
+✱ yaw, pitch            orbit angles driven by input.lookX/lookY
+✱ aimRay(outOrigin, outDir)        ray through the screen centre (shooting)
+✱ forwardXZ: Vector3     camera forward flattened (movement reference)
+✱ cinematic({ position, lookAt, fov?, blend?=0 }) / endCinematic(blend=0.6)       scripted shots
+✱ orbit(center, { radius, height, speed })           menu / cutscene orbit; orbit(null) stops
+✱ shake(intensity 0..1, seconds)
+✱ cycleView()            near / far / hood (vehicle);  lookBack: bool
+```
+Also calls `audio.setListener` and `sky.setShadowFocus` every frame. Camera boom ray-casts against STATIC to avoid clipping.
+
+### aiDrivers — `ai/aiDrivers.js`, traffic — `ai/traffic.js`
+```
+aiDrivers:
+✱ attach(vehicle, opts?) → Driver;  detach(vehicle)
+Driver:
+✱ cruise({ speed? })                          follow lanes, obey junction priority, random turns
+✱ goto(point, { speed?, obey?=true, arriveRadius?=6, onArrive? })      routes over world.nav
+✱ follow(targetEntity, { distance?=12, speed? })
+✱ chase(targetEntity, { aggression?=0.6, speed? })                       pursuit / ramming (police, enemies)
+✱ flee(fromEntity, { speed? })
+✱ race(checkpoints: Vector3[], { skill?=0.7, loop?=false, onCheckpoint?, onFinish? })
+✱ stop()         state: string, arrived: bool
+traffic:
+✱ enabled, density 0..1, setDensity(d), setEnabled(bool), clearArea(position, radius)
+✱ list: Vehicle[] currently owned by traffic (moving + parked)
+✱ release(vehicle)     traffic stops managing it (the player or a mission took it)
+```
+### peds — `ai/peds.js`, npcs — `ai/npcs.js`
+```
+peds:
+✱ enabled, density, setDensity(d), setEnabled(bool), clearArea(position, radius), panic(position, radius, seconds?)
+✱ list: Character[]
+npcs (scripted / combat actors):
+✱ spawn({ preset, name?, team, position, yaw?, weapon?: id, health?, accuracy?=0.5, behavior?='idle', tag? }) → Npc
+✱ clear(tag?), list
+Npc:
+✱ character, alive, team
+✱ setBehavior('idle' | 'guard' | 'patrol' | 'attack' | 'follow' | 'flee' | 'cower', params?)
+✱ attack(target), follow(target, distance?), goTo(point, { run?, onArrive? }), patrol(points)
+✱ enterVehicle(vehicle, seat?), exitVehicle()
+✱ onDeath: fn|null, remove()
+```
+### wanted — `gameplay/wanted.js`, police — `ai/police.js`
+```
+wanted:
+✱ level 0..5, setLevel(n), add(points, reason), clear()
+✱ state: 'none' | 'pursuit' | 'search'      (search = out of sight, cooling down)
+✱ lock(bool)  maxLevel (cap, default 5)  suppressed (bool: crimes ignored)
+  → 'wanted:changed' { level, prev }, 'wanted:state' { state }
+police:
+✱ enabled, setEnabled(bool), units: []      spawns pursuit cars / foot officers / roadblocks according to wanted.level, performs arrests
+```
+Crime sources (wanted listens): 'combat:shot' near witnesses, 'combat:kill', vehicle hits on peds, car theft, hitting police.
+
+### missions — `story/missions.js` (+ `story/cutscene.js`, `story/data/*.js`)
+```
+✱ list: [{ id, title, giver, brief, reward, unlocked, done }]
+✱ current: { id, title } | null,  active: bool
+✱ start(id), abort(), retry()
+✱ progress: { done: string[] }  persisted in save under 'story'
+  → 'mission:started' { id, title }, 'mission:passed' { id, title, reward }, 'mission:failed' { id, reason }, 'mission:objective' { text }
+```
+### activities — `gameplay/activities.js`
+Shops and side content: respray garage (clears wanted, repairs), weapon shop, hospital/police respawn points, taxi fares, street races, hidden packages.
+
+### ui — `ui/ui.js` (+ `hud.js`, `menus.js`, `dialogue.js`, `minimap.js`)
+```
+✱ hud.setVisible(bool), hud.setObjective(text|null), hud.setTimer(label, seconds|null), hud.setCounter(label, value|null)
+✱ hud.showArea(name)            district / street name flash;   hud.showVehicle(name)
+✱ subtitle(who|null, text, seconds?) → Promise     resolves when the line ends or is skipped
+✱ notify(text, { icon?, seconds?=4 })
+✱ banner({ kind: 'passed'|'failed'|'wasted'|'busted'|'title'|'info', title, subtitle?, reward?, seconds?=4 }) → Promise
+✱ fade(alpha 0..1, seconds) → Promise;   letterbox(bool)
+✱ prompt(action|null, text?)    contextual hint ("F  Araca bin")
+✱ blips.add({ target: entity | {x,z} | Vector3, type: 'objective'|'enemy'|'friend'|'vehicle'|'mission'|'shop'|'police'|'pickup'|'safehouse', color?, label?, route?: bool, tag? }) → blip { remove(), setTarget(t) }
+✱ blips.clear(tag?)
+✱ menus.showMain(), menus.showPause(), menus.showSettings(), menus.showMap(), menus.showFailed({ reason, onRetry, onQuit }), menus.hide(), menus.isOpen
+✱ loading(progress 0..1, label?) / loading(null)
+```
+HUD pulls live values itself each frame (player health/armor/money/weapon/ammo, wanted level, vehicle speed, clock, radio).
+
+### postfx — `fx/postfx.js`
+```
+✱ render(realDt)                 full frame (composer or direct), honours game.quality + adaptive resolution
+✱ setDamage(0..1)   red vignette pulse      setSpeed(0..1)   speed blur/fov streaks
+✱ setSaturation(0..1.2)  (wasted = 0.1)      setExposure(v)
+```
+### flow — `gameplay/flow.js`
+```
+✱ startup(hotData?)              main menu on boot (living-city backdrop)
+✱ newGame(), continueGame(), saveGame(), hasSave: bool
+✱ respawn(kind 'wasted'|'busted')
+```
+
+## 5. Story bible (short)
+
+**Lodos Körfezi** — a fictional Aegean port city: glass-tower *Merkez* (downtown), red-roofed *Eski Çarşı* (old bazaar, clock tower),
+container port *Liman*, beach strip *Kordon* (palms, hotels, lighthouse *Fener*), hillside villas *Yamaçlar*, industrial *Sanayi*.
+*Lodos* is the south-west storm wind; the city says "Lodos esince herkesin maskesi düşer".
+
+- **Deniz Karaca** (player) — former rally mechanic, back in town after 5 years to save the family garage.
+- **Rıza Usta** — old garage owner, Deniz's mentor (warm, dry humour).
+- **Selin Aksoy** — fixer / tech brain, runs a boat repair shop as a front.
+- **Haldun "Baron" Vural** — owns half the port; the antagonist.
+- **Komiser Aydan Tekin** — a commissioner who is not entirely clean, not entirely dirty.
+
+Tone: sun-bleached crime drama with dry humour. No real brands, places, songs or people.
