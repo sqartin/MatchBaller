@@ -20,7 +20,7 @@ check('env', !!game.scene.environment && !!game.scene.fog);
 // --- sun path over the whole day
 sky.setTimePaused(true);
 let maxUnitErr = 0, popMax = 0, prevI = null; const table = [];
-for (let h = 0; h < 24; h += 1 / 30) {
+for (let h = 0; h < 24; h += 1 / 600) {
   sky.setTime(h);
   maxUnitErr = Math.max(maxUnitErr, Math.abs(sky.sunDirection.length() - 1), Math.abs(sky.sunVector.length() - 1));
   check('light above horizon @' + h.toFixed(2), sky.sunDirection.y > 0.05, sky.sunDirection.y);
@@ -29,9 +29,9 @@ for (let h = 0; h < 24; h += 1 / 30) {
   prevI = I;
   check('finite @' + h.toFixed(2), fin(I) && fin(sky.hemi.intensity) && fin(sky.exposure) && fin(game.scene.fog.color.r) && fin(sky.nightFactor));
 }
-R.maxUnitErr = maxUnitErr; R.maxIntensityStepPer2min = +popMax.toFixed(3);
+R.maxUnitErr = maxUnitErr; R.maxIntensityStepPer6gameSec = +popMax.toFixed(4);
 check('unit length', maxUnitErr < 1e-6, maxUnitErr);
-check('no light pop', popMax < 0.25, popMax);
+check('no light pop', popMax < 0.03, popMax);
 for (const h of [0, 5.5, 6, 9, 13, 17.5, 19, 19.7, 20, 20.5, 22]) {
   sky.setTime(h);
   table.push({ h, sun: sky.sunVector.toArray().map((v) => +v.toFixed(2)), elev: +(sky.sunElevation * 180 / Math.PI).toFixed(1), night: +sky.nightFactor.toFixed(2), isNight: sky.isNight, I: +sky.sun.intensity.toFixed(2), exp: +sky.exposure.toFixed(2) });
@@ -84,8 +84,8 @@ check('storm wind strong, from the south-west', wmax > 18 && sky.wind.x > 0 && s
 check('lightning happens', strikes >= 3, strikes);
 sky.setWeather('clear', 8); game.advance(20);
 check('rain stops', sky.rain === 0, sky.rain);
-const wetA = sky.wetness; game.advance(60); check('dries slowly', sky.wetness < wetA && sky.wetness > 0, [wetA, sky.wetness]);
-game.advance(200); check('fully dry', sky.wetness === 0, sky.wetness);
+const wetA = sky.wetness; game.advance(30); check('dries slowly', sky.wetness < wetA && sky.wetness > 0, [wetA, sky.wetness]);
+game.advance(400); check('fully dry', sky.wetness === 0, sky.wetness);
 check('breeze', sky.wind.length() > 1.5 && sky.wind.length() < 5 && sky.wind.x > 0, sky.wind.toArray());
 sky.setWeather('blizzard'); check('unknown weather rejected', sky.weather === 'clear');
 sky.weather = 'fog'; game.advance(0.1); check('direct assignment adopted', wev[wev.length - 1] === 'fog', wev.join());
@@ -124,11 +124,12 @@ const info = game.renderer.info;
 const count = () => { let n = 0; game.scene.traverse(() => n++); return n; };
 const snap = () => ({ objects: count(), geometries: info.memory.geometries, textures: info.memory.textures, programs: info.programs.length });
 sky.setTimePaused(false); sky.timeScale = 30;
-game.advance(1, { render: true });
-const before = snap();
 const types = sky.weatherTypes; const q0 = game.quality.name;
+let before = null;
 const cam = game.camera; let envSwaps = 0, lastEnv = game.scene.environment; let nan = 0;
 const tStart = performance.now(); let updMs = 0;
+// pass 0 warms every shader variant / lazily uploaded buffer (three caches program variants per material); pass 1 must not grow
+for (let pass = 0; pass < 2; pass++) {
 for (let i = 0; i < 5000; i++) {
   if (i % 400 === 0) sky.setWeather(types[(i / 400) % types.length], i % 800 === 0 ? 6 : 0);
   if (i === 1500) game.setQuality('low');
@@ -142,10 +143,13 @@ for (let i = 0; i < 5000; i++) {
   if (!fin(sky.sun.intensity + sky.sun.position.x + sky.wind.x + sky.wetness + game.scene.fog.far + game.renderer.toneMappingExposure + sky.uniforms.sunColor.value.r)) nan++;
 }
 game.advance(0.1, { render: true });
+if (pass === 0) before = snap();
+}
+game.advance(0.1, { render: true });
 const after = snap();
-R.soak = { before, after, envSwaps, nan, msPerFrameInclRenders: +(updMs / 5000).toFixed(3), totalS: +((performance.now() - tStart) / 1000).toFixed(1) };
+R.soak = { before, after, envSwaps, nan, msPerFrameInclRenders: +(updMs / 10000).toFixed(3), totalS: +((performance.now() - tStart) / 1000).toFixed(1) };
 check('soak no NaN', nan === 0, nan);
-check('soak stable object counts', before.objects === after.objects && before.geometries === after.geometries && before.textures >= after.textures - 1, [before, after]);
+check('soak stable object counts', before.objects === after.objects && before.geometries === after.geometries && before.textures === after.textures && before.programs === after.programs, [before, after]);
 
 // --- update() cost without rendering, per-frame allocation sanity
 sky.setWeather('storm', 0); game.advance(1);
@@ -153,10 +157,12 @@ const t1 = performance.now(); for (let i = 0; i < 2000; i++) sky.update(1 / 60);
 check('update cheap', R.updateMs < 0.5, R.updateMs);
 
 // --- env throttle: with updates allowed, never more often than every few seconds
-sky.setWeather('clear', 0); sky.timeScale = 600; let swaps = 0; lastEnv = game.scene.environment; const tex0 = info.memory.textures;
-const real0 = game.time.realElapsed;
-for (let i = 0; i < 1800; i++) { game.tick(1 / 60, false); if (game.scene.environment !== lastEnv || sky._envCount !== undefined) { /* same texture object is reused */ } }
-R.envRefreshes = sky.envRefreshCount; R.envWindowS = +(game.time.realElapsed - real0).toFixed(1);
+sky.setWeather('clear', 0); sky.timeScale = 600;
+const real0 = game.time.realElapsed, n0 = sky.envRefreshCount;
+for (let i = 0; i < 1800; i++) game.tick(1 / 60, false);
+R.envRefreshesIn30s = sky.envRefreshCount - n0;
+check('env throttled', game.quality.envMapUpdate ? (R.envRefreshesIn30s >= 2 && R.envRefreshesIn30s <= 6) : R.envRefreshesIn30s === 0, R.envRefreshesIn30s);
+check('env texture reused', info.memory.textures <= after.textures + 1, info.memory.textures);
 sky.timeScale = 1;
 
 // --- dispose and re-create

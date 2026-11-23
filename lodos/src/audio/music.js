@@ -11,7 +11,7 @@
 //   STATIONS   [{ id, name, genre }]          radio (fictional stations)
 //   CUES       ['menu', 'tension', 'chase', 'calm', 'finale']
 //   STYLES     id → style data
-//   createKit(rig, styleId, dest, { seed?, startSection?, radio? }) → Kit { schedule(until), start(t), fade(t, level, tau), dispose(), info() }
+//   createKit(rig, styleId, dest, { seed?, startSection?, radio? }) → Kit { schedule(until, now?), start(t, fadeIn?), fade(t, level, seconds), dispose(), info() }
 import { Patch, mulberry, hashString, driveCurve } from './synth.js';
 
 const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
@@ -465,12 +465,16 @@ export class Kit {
     g.setValueAtTime(0, t); g.setTargetAtTime(1, t, Math.max(0.01, fadeIn / 3));
   }
   fade(t, level, seconds) { this.fadeGain.gain.setTargetAtTime(level, t, Math.max(0.01, seconds / 3)); }
-  /** Schedule every step that begins before `until` (context time). */
-  schedule(until) {
+  /**
+   * Schedule every step that begins before `until` (context time). Steps that are already in the past by more than
+   * a few ms (`now` given and the caller stalled) are skipped silently — the arrangement still advances — so a
+   * hiccup never produces a burst of late notes.
+   */
+  schedule(until, now) {
     if (!this.started) return;
     let guard = 0;
     while (this.nextTime < until && guard++ < 512) {
-      this._tick(this.nextTime);
+      if (now !== undefined && this.nextTime < now - 0.03) { if ((this.step & 15) === 0) this._planBar(now); } else this._tick(this.nextTime);
       this.nextTime += this.stepDur;
       this.step++;
     }
@@ -618,9 +622,8 @@ export class Kit {
     }
     if (on.a && this.arp && (c = this.pa.charCodeAt(s)) !== 46) {
       const A = st.arp, idx = c - 48;
-      const m = A.scaleMode ? this._note(this.chordDeg + idx, A.base - (st.root % 12) + (st.root % 12)) - A.base + A.base + 0 : 0;
       const midi = A.scaleMode ? this._arpScale(idx) : this.chord[idx % this.chordN] + 12 * Math.floor(idx / this.chordN) + (A.base - (st.pad || st.keys).base);
-      this.arp.note(tt, mtof(midi + m * 0), ((s & 3) === 0 ? 1 : 0.72) * (0.85 + 0.15 * r()));
+      this.arp.note(tt, mtof(midi), ((s & 3) === 0 ? 1 : 0.72) * (0.85 + 0.15 * r()));
     }
     if (this.lead) this._lead(s, tt, d);
   }

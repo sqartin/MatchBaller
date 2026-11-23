@@ -19,6 +19,7 @@
 //   sky.ocean, sky.dome              render objects (ocean.mesh, dome.mesh) for debugging / cutscenes
 //   sky.seaLevel                     -0.5
 //   sky.refreshEnvironment()         force a reflection-probe update right now
+//   sky.envRefreshCount              number of probe refreshes so far (diagnostics)
 //   sky.rebakeShore()                re-read the world's water queries (call if the world changes after init)
 //   sky.dispose()
 //   uniforms.sunColor                = light colour × intensity (same convention as three's own light uniform)
@@ -324,6 +325,7 @@ export function createSky(game) {
     envSun.copy(sunVector);
     envCover = weather.p.cover; envDark = weather.p.dark; envFog = weather.p.fog;
     envTime = game.time.realElapsed;
+    sky.envRefreshCount++;
   }
   function envStale() {
     if (!envHas) return true;
@@ -386,6 +388,7 @@ export function createSky(game) {
     exposure: 1,
     seaLevel: SEA_LEVEL,
     ocean: null, dome: null,
+    envRefreshCount: 0,
 
     init() {
       cloudTex = createCloudNoise(game.quality.name === 'low' ? 128 : 256);
