@@ -3,12 +3,13 @@ import * as THREE from 'three';
 import { bootWith } from '../../src/debug/boot.js';
 import { createPhysics } from '../../src/physics/physics.js';
 import { createWorld } from '../../src/world/world.js';
+import { createInput } from '../../src/core/input.js';
 import { createUI } from '../../src/ui/ui.js';
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export async function bootUI() {
-  const game = await bootWith({ physics: createPhysics, world: createWorld, ui: createUI }, { camera: { position: [16, 7, -22], lookAt: [0, 3, 0] }, start: false, mode: 'play' });
+  const game = await bootWith({ physics: createPhysics, world: createWorld, input: createInput, ui: createUI }, { camera: { position: [16, 7, -22], lookAt: [0, 3, 0] }, start: false, mode: 'play' });
   // dummy content so the HUD sits over something bright and busy
   const mat = new THREE.MeshStandardMaterial({ color: 0xf2e6cf, roughness: 0.8 });
   for (let i = 0; i < 7; i++) {

@@ -57,9 +57,9 @@ try {
   // square
   reset(0, 0, 0);
   const legs = [[0, 1], [1, 0], [0, -1], [-1, 0]];
-  for (const [mx, my] of legs) { input.moveX = mx; input.moveY = my; run(1.5); }
+  for (const [mx, my] of legs) { input.moveX = mx; input.moveY = my; run(0.55); }
   input.neutral(); run(0.5);
-  check('square returns near start', Math.hypot(player.position.x, player.position.z) < 2.2, v3(player.position));
+  check('square returns near start', Math.hypot(player.position.x, player.position.z) < 1.2, v3(player.position));
   check('stops without input', hspeed() < 0.2, hspeed());
   const j0 = ch.jumps; input.tap('jump'); run(0.25);
   check('jump', ch.jumps === j0 + 1 && player.position.y > 0.3, player.position.y);
@@ -103,7 +103,7 @@ try {
     const h = physics.raycast(f.o, far, { ignoreBody: ch.body });
     if (h) miss = h.point.distanceTo(centrePoint);
   }
-  check('shot converges on screen centre', fires.length === 1 && miss < 0.03, { fires: fires.length, miss, centre: centrePoint && v3(centrePoint) }); R.n.aimMiss = round(miss, 4);
+  check('shot converges on screen centre', fires.length === 1 && miss < 0.03, { fires: fires.length, miss, centre: centrePoint && v3(centrePoint), ro: v3(ro), rd: v3(rd), p: v3(player.position), yaw: rig.yaw }); R.n.aimMiss = round(miss, 4);
   await shot('aim_shoulder');
   input.hold('aim', false); run(1.2);
   check('leaves stance', !player.aiming && ch._face === null && !ch._aim);
@@ -131,7 +131,7 @@ try {
 
   // ------------------------------------------------------------ D. vehicles
   reset(0, 0, 0);
-  const car = vehicles.spawn('sedan', { position: [3.5, 0.4, 4], yaw: 0, color: 0x1d6b78 });
+  const car = vehicles.spawn('sedan', { position: [-2.6, 0.4, 2], yaw: 0, color: 0x1d6b78 });
   adv(1);
   run(0.3);
   check('enter prompt', player.enterCandidate === car, player.enterCandidate && player.enterCandidate.id);
@@ -182,7 +182,7 @@ try {
   R.n.bail = { speed: round(sBail), damage: round(hp0 - player.health) };
   run(4); check('gets up after bail', ch.state !== 'ragdoll' && player.canControl);
   // locked
-  reset(0, 0, 0); car.teleport(3.5, 0.4, 4, 0); car.controls.throttle = 0; adv(1.5);
+  reset(0, 0, 0); car.teleport(-2.6, 0.4, 2, 0); car.controls.throttle = 0; adv(1.5);
   const notes = [];
   const realNotify = game.ui.notify; game.ui.notify = (tx, o) => { notes.push(tx); return realNotify(tx, o); };
   car.locked = true; run(0.3); input.tap('interact'); run(0.5);

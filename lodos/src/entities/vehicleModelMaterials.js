@@ -1,0 +1,160 @@
+// Materials for the procedural vehicles (entities/vehicleModels.js).
+//   createDetailMaterial()      per-vehicle MeshStandardMaterial for the merged "detail" mesh (trim, lamps, liveries,
+//                               plates, LOD1 body). All instances share ONE shader program; per-vehicle state lives in
+//                               material.userData.u = { uLights, uPaint, uPlate, uWear } (uniform objects).
+//                               Vertex attribute aux = (metalness, roughness, light id, paint mask).
+//   LIGHT                       light-id table for the uLights uniform array
+//   wheelMaterial()             shared detail-shader material for every wheel (no lamps, no wear)
+//   acquirePaint(hex, wear) / releasePaint(mat)   ref-counted clearcoat paint cache (per colour × wear step)
+//   glassMaterial(state)        0 clean, 1 cracked / dusty, 2 burnt
+//   blobMaterial(), beamMaterial(), unitPlane()   contact shadow and fake headlight pool
+//   WEAR_STEPS                  number of paint wear steps (0 = factory fresh … WEAR_STEPS = wreck)
+import * as THREE from 'three';
+import { getAtlasTexture } from './vehicleModelAtlas.js';
+
+export const LIGHT = { none: 0, head: 1, tail: 2, brake: 3, reverse: 4, indL: 5, indR: 6, sirenR: 7, sirenB: 8, sign: 9, drl: 10, count: 12 };
+export const WEAR_STEPS = 5;
+
+function patchDetail(shader) {
+  const u = this.userData.u;
+  shader.uniforms.uLights = u.uLights; shader.uniforms.uPaint = u.uPaint; shader.uniforms.uPlate = u.uPlate; shader.uniforms.uWear = u.uWear;
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', '#include <common>\nattribute vec4 aux;\nvarying vec4 vAux;\nuniform vec2 uPlate;')
+    .replace('#include <uv_vertex>', '#include <uv_vertex>\nvAux = aux;\n#ifdef USE_MAP\nif (uv.x > 1.5) vMapUv = uv - vec2(2.0, 0.0) + uPlate;\n#endif');
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', `#include <common>\nvarying vec4 vAux;\nuniform float uLights[${LIGHT.count}];\nuniform vec3 uPaint;\nuniform float uWear;`)
+    .replace('#include <color_fragment>', `#include <color_fragment>
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * uPaint, step(0.5, vAux.w));
+      vec3 vmGrime = vec3(0.045, 0.04, 0.035);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vmGrime, uWear * 0.72);`)
+    .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(vAux.y, 1.0, uWear * 0.85);')
+    .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = vAux.x * (1.0 - uWear * 0.8);')
+    .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      int vmLight = int(vAux.z + 0.5);
+      if (vmLight > 0) totalEmissiveRadiance += diffuseColor.rgb * uLights[vmLight];`);
+}
+const detailKey = () => 'lodos-vehicle-detail';
+
+/** @returns {THREE.MeshStandardMaterial} with userData.u (uniform objects) */
+export function createDetailMaterial() {
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, map: getAtlasTexture(), roughness: 1, metalness: 1 });
+  m.userData.u = {
+    uLights: { value: new Float32Array(LIGHT.count) }, uPaint: { value: new THREE.Color(1, 1, 1) },
+    uPlate: { value: new THREE.Vector2() }, uWear: { value: 0 },
+  };
+  m.onBeforeCompile = patchDetail;
+  m.customProgramCacheKey = detailKey;
+  return m;
+}
+
+let wheelMat = null;
+export function wheelMaterial() {
+  if (!wheelMat) { wheelMat = createDetailMaterial(); wheelMat.name = 'vehicle-wheel'; }
+  return wheelMat;
+}
+
+// ------------------------------------------------------------------------------------------------ paint
+const paints = new Map();
+const _c = new THREE.Color(), _char = new THREE.Color(0x0e0d0b);
+/** Clearcoat paint for a colour at a wear step (0..WEAR_STEPS). Shared: release it with releasePaint(). */
+export function acquirePaint(hex, wear = 0) {
+  const key = hex * 8 + wear;
+  let e = paints.get(key);
+  if (!e) {
+    const w = wear / WEAR_STEPS, wreck = wear >= WEAR_STEPS;
+    _c.setHex(hex);
+    // light solid colours carry less flake, dark ones read as deep metallic
+    const lum = 0.2126 * _c.r + 0.7152 * _c.g + 0.0722 * _c.b;
+    const metal = THREE.MathUtils.lerp(0.62, 0.22, Math.min(1, lum * 1.6));
+    if (wreck) _c.copy(_char); else _c.lerp(_char, w * 0.55);
+    const mat = new THREE.MeshPhysicalMaterial({
+      color: _c.clone(), vertexColors: true,
+      metalness: wreck ? 0.1 : metal * (1 - w * 0.6), roughness: wreck ? 0.95 : 0.36 + w * 0.5,
+      clearcoat: wreck ? 0 : 1 - w * 0.9, clearcoatRoughness: 0.05 + w * 0.5, envMapIntensity: 1.15,
+    });
+    mat.name = 'vehicle-paint';
+    e = { mat, refs: 0, key };
+    paints.set(key, e);
+    mat.userData.entry = e;
+  }
+  e.refs++;
+  return e.mat;
+}
+export function releasePaint(mat) {
+  const e = mat && mat.userData.entry;
+  if (!e) return;
+  if (--e.refs <= 0) { paints.delete(e.key); mat.dispose(); }
+}
+
+// ------------------------------------------------------------------------------------------------ glass / blob / beam
+const glass = [];
+export function glassMaterial(state = 0) {
+  if (!glass.length) {
+    glass.push(
+      new THREE.MeshPhysicalMaterial({ color: 0x0b1117, metalness: 0.75, roughness: 0.05, transparent: true, opacity: 0.86, envMapIntensity: 1.5, clearcoat: 1, clearcoatRoughness: 0.03 }),
+      new THREE.MeshStandardMaterial({ color: 0x59636b, metalness: 0.3, roughness: 0.5, transparent: true, opacity: 0.93 }),
+      new THREE.MeshStandardMaterial({ color: 0x0a0908, metalness: 0, roughness: 0.9 }),
+    );
+    for (const g of glass) g.name = 'vehicle-glass';
+  }
+  return glass[state];
+}
+
+function radialTexture(size, draw) {
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  draw(c.getContext('2d'), size);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+let blobMat = null, beamMat = null, plane = null;
+/** Soft contact shadow (alpha blob), shared. */
+export function blobMaterial() {
+  if (!blobMat) {
+    const tex = radialTexture(64, (g, s) => {
+      // rounded-rectangle falloff: product of two smooth 1D profiles
+      const img = g.createImageData(s, s);
+      for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
+        const u = Math.abs((x + 0.5) / s * 2 - 1), v = Math.abs((y + 0.5) / s * 2 - 1);
+        const f = (t) => { const k = Math.min(1, Math.max(0, (1 - t) / 0.42)); return k * k * (3 - 2 * k); };
+        const o = (y * s + x) * 4;
+        img.data[o] = img.data[o + 1] = img.data[o + 2] = 0; img.data[o + 3] = Math.round(255 * f(u) * f(v));
+      }
+      g.putImageData(img, 0, 0);
+    });
+    blobMat = new THREE.MeshBasicMaterial({ map: tex, color: 0x000000, transparent: true, opacity: 0.62, depthWrite: false, fog: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    blobMat.name = 'vehicle-blob';
+  }
+  return blobMat;
+}
+/** Additive headlight pool on the road, shared. */
+export function beamMaterial() {
+  if (!beamMat) {
+    const tex = radialTexture(64, (g, s) => {
+      const img = g.createImageData(s, s);
+      for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
+        // v = 0 at the car (top row), throw fades with distance; two overlapping lobes across
+        const u = (x + 0.5) / s * 2 - 1, v = (y + 0.5) / s;
+        const spread = 0.34 + v * 0.5;
+        const lobe = (c) => Math.exp(-((u - c) * (u - c)) / (spread * spread * 0.32));
+        const along = Math.pow(Math.min(1, v / 0.1), 1.5) * Math.pow(1 - v, 1.7);
+        const a = Math.min(1, (lobe(-0.2) + lobe(0.2)) * 0.62 * along * 2.4) * Math.min(1, (1 - Math.abs(u)) * 5);
+        const o = (y * s + x) * 4;
+        img.data[o] = 255; img.data[o + 1] = 240; img.data[o + 2] = 208; img.data[o + 3] = Math.round(255 * a);
+      }
+      g.putImageData(img, 0, 0);
+    });
+    beamMat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+    beamMat.name = 'vehicle-beam';
+  }
+  return beamMat;
+}
+/** Unit quad in the XZ plane facing +Y, uv v = 0 at +Z … wait: v = 1 at −Z edge, shared. */
+export function unitPlane() {
+  if (!plane) {
+    plane = new THREE.PlaneGeometry(1, 1);
+    plane.rotateX(-Math.PI / 2);
+  }
+  return plane;
+}

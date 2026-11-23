@@ -89,8 +89,8 @@ const KEY_HINTS = {
 export function keyHint(game, action, scheme) {
   if (scheme === 'touch' || !action) return '';
   const input = game.input;
-  if (input && !input.isStub && typeof input.hintFor === 'function') {
-    try { const v = input.hintFor(action, scheme); if (typeof v === 'string' && v) return v; } catch (e) { /* fall back to the table */ }
+  if (input && !input.isStub && typeof input.keyLabel === 'function' && input.scheme === scheme) {
+    try { const v = input.keyLabel(action); if (typeof v === 'string' && v) return v; } catch (e) { /* fall back to the table */ }
   }
   const t = KEY_HINTS[scheme] || KEY_HINTS.keyboard;
   return t[action] || '';
