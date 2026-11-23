@@ -39,6 +39,7 @@ export function createFlow(game) {
   let dirty = false;         // slow motion / desaturation applied by flow and not restored yet
   let autosaveT = 0;
   let pendingSave = false;
+  let stuckT = 0;
   let offs = [];
   const fleet = [];
 
@@ -46,6 +47,11 @@ export function createFlow(game) {
   function safe(fn, what) {
     try { return fn(); } catch (err) { if (typeof game._report === 'function') game._report('flow', what || 'step', err); return undefined; }
   }
+
+  // a stubbed ui hands out no-op functions for hud / menus, so their methods must not be reached through it
+  const NONE = { setVisible() {}, setObjective() {}, showMain() {}, hide() {} };
+  const hud = () => (real(game.ui) && game.ui.hud ? game.ui.hud : NONE);
+  const menus = () => (real(game.ui) && game.ui.menus ? game.ui.menus : NONE);
 
   function restoreNormal() {
     dirty = false;
@@ -125,7 +131,7 @@ export function createFlow(game) {
     safe(() => { if (real(game.missions) && game.missions.active === true) game.missions.abort(); }, 'missions');
     safe(() => game.wanted.clear(), 'wanted');
     safe(() => { if (typeof game.combat.reset === 'function') game.combat.reset(); }, 'combat');
-    safe(() => game.ui.hud.setObjective(null), 'hud');
+    safe(() => hud().setObjective(null), 'hud');
     safe(() => game.ui.letterbox(false), 'letterbox');
     safe(() => game.player.setControl(true), 'control');
     safe(() => game.input.setEnabled(true), 'input');
@@ -134,8 +140,8 @@ export function createFlow(game) {
   function enterPlay(at) {
     game.setPaused(false);
     game.setMode('play');
-    safe(() => game.ui.menus.hide(), 'menus');
-    safe(() => game.ui.hud.setVisible(true), 'hud');
+    safe(() => menus().hide(), 'menus');
+    safe(() => hud().setVisible(true), 'hud');
     safe(() => game.audio.music('calm'), 'music');
     spawnFleet(at);
     safe(() => game.cameraRig.snap(true), 'camera');
@@ -174,10 +180,10 @@ export function createFlow(game) {
     state = 'menu';
     game.setPaused(false);
     game.setMode('menu');
-    safe(() => game.sky.setTime(saved ? fin(saved.time, MENU_TIME) : MENU_TIME), 'time');
-    safe(() => game.ui.hud.setVisible(false), 'hud');
+    safe(() => game.sky.setTime(MENU_TIME), 'time');
+    safe(() => hud().setVisible(false), 'hud');
     safe(() => game.audio.music('menu'), 'music');
-    safe(() => game.ui.menus.showMain(), 'menus');
+    safe(() => menus().showMain(), 'menus');
     safe(() => game.ui.fade(0, 0.8), 'fade');
   }
 
@@ -190,10 +196,11 @@ export function createFlow(game) {
     state = 'menu';
     game.setPaused(false);
     game.setMode('menu');
-    safe(() => game.ui.hud.setVisible(false), 'hud');
+    safe(() => hud().setVisible(false), 'hud');
     safe(() => game.audio.music('menu'), 'music');
     safe(() => game.ui.fade(1, 0), 'fade');
-    safe(() => game.ui.menus.showMain(), 'menus');
+    safe(() => { game.sky.setTime(MENU_TIME); game.sky.setWeather('clear', 0); }, 'sky');      // the backdrop is always golden hour
+    safe(() => menus().showMain(), 'menus');
     safe(() => game.ui.fade(0, 0.7), 'fade');
     game.events.emit('flow:menu', {});
   }
@@ -201,7 +208,7 @@ export function createFlow(game) {
   function newGame() {
     const at = { x: 0, z: 0, yaw: 0 };
     return run([
-      { at: 0, fn: () => { safe(() => game.ui.menus.hide(), 'menus'); safe(() => game.ui.fade(1, 0.5), 'fade'); safe(() => game.audio.music(null), 'music'); } },
+      { at: 0, fn: () => { safe(() => menus().hide(), 'menus'); safe(() => game.ui.fade(1, 0.5), 'fade'); safe(() => game.audio.music(null), 'music'); } },
       { at: 0.55, fn: () => {
         safe(() => { game.save.remove(SAVE_SLOT); game.save.remove(STORY_SLOT); }, 'save');
         resetWorldState();
@@ -234,7 +241,7 @@ export function createFlow(game) {
     const saved = readSave();
     if (!saved) return newGame();
     return run([
-      { at: 0, fn: () => { safe(() => game.ui.menus.hide(), 'menus'); safe(() => game.ui.fade(1, 0.5), 'fade'); safe(() => game.audio.music(null), 'music'); } },
+      { at: 0, fn: () => { safe(() => menus().hide(), 'menus'); safe(() => game.ui.fade(1, 0.5), 'fade'); safe(() => game.audio.music(null), 'music'); } },
       { at: 0.55, fn: () => {
         resetWorldState();
         const p = game.player, d = saved.player;
@@ -274,7 +281,7 @@ export function createFlow(game) {
         dirty = true;
         game.time.scale = SLOWMO;
         safe(() => game.postfx.setSaturation(busted ? 0.55 : 0.1), 'saturation');
-        safe(() => game.ui.menus.hide(), 'menus');
+        safe(() => menus().hide(), 'menus');
         safe(() => game.ui.banner({ kind, seconds: 3.2 }), 'banner');
         if (!real(game.ui)) safe(() => game.audio.play(kind), 'audio');
         safe(() => game.audio.music(null), 'music');
@@ -335,6 +342,14 @@ export function createFlow(game) {
     }
     if (dirty) restoreNormal();
     if (game.mode !== 'play' || game.paused) return;
+    const p = game.player;
+    if (real(p) && (p.wasted === true || p.busted === true)) {
+      // a respawn that could not bring the player back (a system threw): try again rather than strand a corpse
+      stuckT += fin(realDt);
+      if (stuckT > 3) { stuckT = 0; respawn(p.busted === true ? 'busted' : 'wasted'); }
+      return;
+    }
+    stuckT = 0;
     if (pendingSave) { if (calm()) saveGame(); return; }
     autosaveT += fin(realDt);
     if (autosaveT >= AUTOSAVE_SEC) { if (calm()) saveGame(); else autosaveT = AUTOSAVE_SEC - 5; }
