@@ -34,10 +34,10 @@ import { createGovernor } from './postfxGovernor.js';
 
 /** Chain detail per preset: nothing here is defined by config.QUALITY. */
 const TIERS = {
-  low: { bloomSize: 160, bloomMips: 3, speedTaps: 3 },
-  medium: { bloomSize: 224, bloomMips: 3, speedTaps: 4 },
-  high: { bloomSize: 320, bloomMips: 4, speedTaps: 6 },
-  ultra: { bloomSize: 432, bloomMips: 5, speedTaps: 8 },
+  low: { bloomSize: 160, bloomMips: 3, speedTaps: 4 },
+  medium: { bloomSize: 224, bloomMips: 4, speedTaps: 5 },
+  high: { bloomSize: 320, bloomMips: 5, speedTaps: 7 },
+  ultra: { bloomSize: 432, bloomMips: 5, speedTaps: 9 },
 };
 const LOOK_LIMITS = {
   bloom: [0, 3], bloomThreshold: [0.2, 8], bloomKnee: [0.01, 4], bloomRadius: [0, 1], nightBloom: [0, 2],
@@ -57,7 +57,7 @@ const _size = new THREE.Vector2();
 
 export function createPostfx(game) {
   const look = {
-    bloom: 0.85, bloomThreshold: 1.3, bloomKnee: 0.4, bloomRadius: 0.45, nightBloom: 0.5,
+    bloom: 0.85, bloomThreshold: 1.3, bloomKnee: 0.4, bloomRadius: 0.2, nightBloom: 0.5,
     vignette: 0.24, contrast: 0.1, tint: 1, grain: 0.009, saturation: 1.05,
   };
   const target = { damage: 0, speed: 0, saturation: 1, exposure: 1 };

@@ -4,7 +4,7 @@ import * as THREE from 'three';
 export function createWorld(game) {
   const world = {
     name: 'world', isStub: true,
-    size: { minX: -1000, maxX: 1000, minZ: -1000, maxZ: 1000 },
+    size: { minX: -300, maxX: 300, minZ: -300, maxZ: 300 },
     init() {
       const c = document.createElement('canvas'); c.width = c.height = 256;
       const g = c.getContext('2d');
@@ -13,16 +13,22 @@ export function createWorld(game) {
       g.strokeStyle = '#484c52'; g.lineWidth = 1;
       for (let i = 64; i < 256; i += 64) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i, 256); g.moveTo(0, i); g.lineTo(256, i); g.stroke(); }
       const tex = new THREE.CanvasTexture(c);
-      tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(200, 200); tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.colorSpace = THREE.SRGBColorSpace;
       tex.anisotropy = 4;
-      const ground = new THREE.Mesh(new THREE.PlaneGeometry(2000, 2000), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9 }));
+      // a 600 m square platform surrounded by the sea (invisible walls keep vehicles on it)
+      const S = 600;
+      tex.repeat.set(S / 10, S / 10);
+      const ground = new THREE.Mesh(new THREE.PlaneGeometry(S, S), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9 }));
       ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; ground.name = 'stub-ground';
       game.scene.add(ground);
-      game.physics.addGroundPlane(0);
+      game.physics.addStaticBox({ position: [0, -5, 0], halfExtents: [S / 2 + 2, 5, S / 2 + 2] }); // box ground (cannon plane ray casts are unreliable)
+      for (const [x, z, hx, hz] of [[S / 2 + 1, 0, 1, S / 2], [-S / 2 - 1, 0, 1, S / 2], [0, S / 2 + 1, S / 2, 1], [0, -S / 2 - 1, S / 2, 1]]) {
+        game.physics.addStaticBox({ position: [x, 2, z], halfExtents: [hx, 4, hz] });
+      }
       // a few reference blocks (10 m cubes) so motion and scale are readable
       const mat = new THREE.MeshStandardMaterial({ color: 0x8d99a6, roughness: 0.8 });
       const geo = new THREE.BoxGeometry(10, 10, 10);
-      const spots = [[30, 30], [-30, 30], [30, -30], [-30, -30], [0, 80], [80, 0], [-80, 0], [0, -80]];
+      const spots = [[30, 30], [-30, 30], [30, -30], [-30, -30], [120, 140], [-140, 90], [-110, -150], [150, -120]];
       for (const [x, z] of spots) {
         const m = new THREE.Mesh(geo, mat); m.position.set(x, 5, z); m.castShadow = m.receiveShadow = true; game.scene.add(m);
         game.physics.addStaticBox({ position: [x, 5, z], halfExtents: [5, 5, 5] });

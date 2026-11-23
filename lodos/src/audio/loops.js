@@ -148,12 +148,12 @@ export const LOOPS = {
   wind_rush: {
     gain: 0.32, ref: 10, roll: 1, max: 120, cap: 2, reverb: 0, doppler: false,
     build(p, out, rand) {
+      const gust = p.gain(0.85, out);
+      const flut = p.osc('sine', 0.71 + rand() * 0.4); flut.connect(p.gain(0.12, gust.gain));
       const pink = p.noise('pink'), white = p.noise('white');
-      const b1 = p.filter('bandpass', 420, 0.55, p.gain(2.6, out)); pink.connect(b1);
-      const b2 = p.filter('bandpass', 2400, 0.8, p.gain(0.1, out)); white.connect(b2);
+      const b1 = p.filter('bandpass', 420, 0.55, p.gain(2.6, gust)); pink.connect(b1);
+      const b2 = p.filter('bandpass', 2400, 0.8, p.gain(0.1, gust)); white.connect(b2);
       const lfo = p.osc('sine', 0.23 + rand() * 0.2); lfo.connect(p.gain(90, b1.frequency));
-      const flut = p.osc('sine', 0.71 + rand() * 0.4); const fg = p.gain(0.85, out); // gusting
-      flut.connect(p.gain(0.12, fg.gain)); b1.disconnect(); b1.connect(p.gain(2.6, fg));
       return {
         pitch(v, t, tau) { const c = Math.min(3, Math.max(0.4, v)); b1.frequency.setTargetAtTime(420 * c, t, tau); b2.frequency.setTargetAtTime(2400 * c, t, tau); },
       };

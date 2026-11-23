@@ -5,6 +5,7 @@ export const FONT_LINK = '<link rel="stylesheet" href="https://fonts.googleapis.
 // Layout: one fixed full-bleed stage (canvas) with a DOM overlay; every edge control adds safe-area insets itself.
 export const SHELL_CSS = `
 :root { color-scheme: dark; --boot-ink: #06111b; --boot-text: #eaf6f7; --boot-sea: #1fd6c7; --boot-sun: #ffb23e; --boot-muted: #8eb0ba; }
+[hidden] { display: none !important; }
 html, body { height: 100%; }
 body {
   margin: 0; background: var(--boot-ink); color: var(--boot-text); overflow: hidden;

@@ -41,6 +41,11 @@ float hash12(vec2 p) {
   return fract((p3.x + p3.y) * p3.z);
 }
 
+// interleaved gradient noise: neighbouring pixels get evenly spread values, so a few jittered taps read as a smooth blur
+float ign(vec2 p) {
+  return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
 // Exposed scene colour, safe against NaN / Inf / negative values written by any material.
 vec3 scene(vec2 uv) {
   vec3 c = textureLod(tDiffuse, uv, 0.0).rgb;
@@ -116,14 +121,15 @@ void main() {
 
 #if SPEED_TAPS > 0
   if (uSpeed > 0.004) {
-    // the centre stays sharp, the periphery streaks toward it; red is taken from the far taps and blue from the
-    // near ones, which gives the fringe for free
-    float reach = uSpeed * 0.2 * smoothstep(0.015, 0.8, r2);
-    vec3 wsum = vec3(0.4, 1.0, 1.6);
+    // the centre stays sharp, the periphery streaks toward it; red leans on the far taps and blue on the near
+    // ones, which gives the fringe for free
+    float reach = uSpeed * 0.16 * smoothstep(0.015, 0.8, r2);
+    float jitter = ign(gl_FragCoord.xy + uSeed);
+    vec3 wsum = vec3(0.78, 1.0, 1.22);
     vec3 acc = col * wsum;
     for (int i = 1; i <= SPEED_TAPS; i++) {
-      float t = (float(i) - noise) / float(SPEED_TAPS);
-      vec3 w = vec3(0.4 + 1.2 * t, 1.0, 1.6 - 1.2 * t);
+      float t = (float(i) - jitter) / float(SPEED_TAPS);
+      vec3 w = vec3(0.78 + 0.44 * t, 1.0, 1.22 - 0.44 * t);
       acc += scene(vUv + toCentre * (reach * t)) * w;
       wsum += w;
     }
@@ -147,10 +153,10 @@ void main() {
   // lens vignette, a touch stronger at speed (tunnel vision)
   col *= 1.0 - (uVignette + 0.22 * uSpeed) * r2 * (0.55 + 0.45 * r2);
 
-  // damage: the periphery turns into a red-lit monochrome of the scene
+  // damage: the periphery sinks into a blood-red monochrome of the scene
   float dmg = uDamage * smoothstep(0.08, 0.95, r2 + (noise - 0.5) * 0.04);
   l = dot(col, LUMA);
-  col = mix(col, vec3(0.50 + 0.9 * l, 0.02 + 0.10 * l, 0.02 + 0.07 * l) * (0.55 + 0.45 * uDamage), dmg);
+  col = mix(col, vec3(0.15 + 0.8 * l, 0.06 * l, 0.045 * l) * (1.0 - 0.3 * r2), dmg * 0.93);
 
   col = linearToSRGB(clamp(col, 0.0, 1.0));
   col = mix(col, col * col * (3.0 - 2.0 * col), uContrast);

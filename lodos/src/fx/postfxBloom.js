@@ -46,12 +46,15 @@ void main() {
   gl_FragColor = vec4(sum * 0.25, 1.0);
 }`;
 
-/** Separable Gaussian with bilinear tap pairs; weights and offsets are baked into the source. */
+/** Separable Gaussian with bilinear tap pairs (R fetches for 2R-1 taps); weights and offsets are baked into the source. */
 function blurFragment(radius) {
-  const sigma = radius * 0.46;
+  // 3-sigma Gaussian, windowed to reach exactly zero at the kernel edge: a truncated tail shows up as a square
+  // halo around very bright sources
+  const sigma = radius / 3;
+  const cut = Math.exp(-0.5 * radius * radius / (sigma * sigma));
   const g = [];
   let total = 0;
-  for (let i = 0; i < radius; i++) { g[i] = Math.exp(-0.5 * i * i / (sigma * sigma)); total += i === 0 ? g[i] : 2 * g[i]; }
+  for (let i = 0; i < radius; i++) { g[i] = Math.exp(-0.5 * i * i / (sigma * sigma)) - cut; total += i === 0 ? g[i] : 2 * g[i]; }
   let body = `  vec3 sum = texture2D(tInput, vUv).rgb * ${(g[0] / total).toFixed(6)};\n`;
   for (let i = 1; i < radius; i += 2) {
     const a = g[i], b = i + 1 < radius ? g[i + 1] : 0;
@@ -96,7 +99,7 @@ export class BloomPass extends Pass {
     this.mips = Math.min(5, Math.max(2, mips | 0));
     this.threshold = 1.3;     // exposed scene-referred value where bloom is fully on (the soft knee starts below it)
     this.knee = 0.4;
-    this.radius = 0.45;
+    this.radius = 0.2;
     this.exposure = 1;
     this.maxLuma = 24;
     this.width = 0;

@@ -17,6 +17,16 @@ export const MASKS = Object.freeze({
 export function createPhysics(game) {
   const world = new CANNON.World({ gravity: new CANNON.Vec3(0, -GRAVITY, 0) });
   world.broadphase = new CANNON.SAPBroadphase(world);
+  // SAPBroadphase.aabbQuery in cannon-es 0.20 misses bodies (ray casts would skip them); use an exact scan instead.
+  world.broadphase.aabbQuery = function (w, aabb, result = []) {
+    const bodies = w.bodies;
+    for (let i = 0; i < bodies.length; i++) {
+      const b = bodies[i];
+      if (b.aabbNeedsUpdate) b.updateAABB();
+      if (b.aabb.overlaps(aabb)) result.push(b);
+    }
+    return result;
+  };
   world.allowSleep = true;
   world.solver.iterations = 8;
   world.solver.tolerance = 0.002;

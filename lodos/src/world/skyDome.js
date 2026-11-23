@@ -13,6 +13,7 @@ import * as THREE from 'three';
 
 export const SKY_GLSL = /* glsl */`
 uniform vec3 uZenith;
+uniform vec3 uUpper;
 uniform vec3 uMidSun;
 uniform vec3 uMidAway;
 uniform vec3 uHorSun;
@@ -24,15 +25,16 @@ uniform vec3 uMoonDir;
 uniform vec3 uMoonGlow;
 
 // Sky radiance without clouds / discs. d must be normalised.
+// Four vertical stops (horizon, mid ~8 deg, upper ~25 deg, zenith); the two lowest also vary with the sun's azimuth.
 vec3 skyBase(vec3 d) {
   float h = max(d.y, 0.0);
   vec2 dh = d.xz * inversesqrt(max(dot(d.xz, d.xz), 1e-5));
   float az = dot(dh, uSunAz) * 0.5 + 0.5;
   az = az * az * (0.35 + 0.65 * az);
-  float w1 = 1.0 - exp(-h * 6.5);
-  float w2 = 1.0 - exp(-h * h * 4.5);
-  vec3 col = mix(mix(uHorAway, uHorSun, az), mix(uMidAway, uMidSun, az), w1);
-  col = mix(col, uZenith, w2);
+  float h2 = h * h;
+  vec3 col = mix(mix(uHorAway, uHorSun, az), mix(uMidAway, uMidSun, az), 1.0 - exp(-h * 9.0));
+  col = mix(col, uUpper, 1.0 - exp(-h2 * 14.0));
+  col = mix(col, uZenith, 1.0 - exp(-h2 * h * 5.0));
   float sd = max(dot(d, uSunDir), 0.0);
   float s2 = sd * sd; float s4 = s2 * s2; float s8 = s4 * s4; float s16 = s8 * s8; float s64 = s16 * s16 * s16 * s16;
   col += uGlow * (s8 * 0.085 + s64 * 0.20);
@@ -61,7 +63,7 @@ uniform vec3 uCloudShade;
 uniform vec3 uSunDisc;
 uniform vec3 uMoonDisc;
 uniform vec4 uFlash;       // xyz direction of the lightning, w intensity
-uniform vec2 uStars;       // x visibility, y star radius in cell units
+uniform vec3 uStars;       // x visibility, y star radius in cell units, z sun disc radius (chord)
 uniform vec3 uEnvGround;
 varying vec3 vDir;
 
@@ -77,10 +79,13 @@ vec3 starField(vec3 d) {
   vec3 rnd = hash33(cell);
   vec3 c = cell + 0.5 + (rnd - 0.5) * 0.58;
   float dist = length(sp - c);
-  float core = smoothstep(uStars.y, uStars.y * 0.25, dist);
-  float mag = rnd.x * rnd.x; mag *= mag; mag = mag * mag * 2.6 + 0.10;
-  vec3 tint = mix(vec3(1.0, 0.86, 0.72), vec3(0.74, 0.86, 1.0), rnd.y);
-  return tint * (core * mag);
+  // magnitude: most stars are faint specks, a few are bright
+  float m = rnd.x * rnd.x; m *= m;
+  float mag = 0.07 + m * 0.5 + m * m * m * 3.0;
+  float r = uStars.y * (0.62 + 0.38 * m);
+  float core = smoothstep(r, r * 0.2, dist);
+  vec3 tint = mix(vec3(1.0, 0.84, 0.70), vec3(0.72, 0.84, 1.0), rnd.y);
+  return tint * (core * mag * step(0.35, rnd.z));
 }
 #endif
 
@@ -140,9 +145,10 @@ void main() {
   col += min(uSunDisc, vec3(9.0)) * (smoothstep(0.075, 0.03, sa) * clear * above);
 #else
   float sa = sqrt(max(2.0 - 2.0 * sdot, 0.0));
-  float disc = smoothstep(0.0215, 0.0185, sa);
+  float disc = smoothstep(uStars.z, uStars.z * 0.86, sa);
   col += uSunDisc * (disc * clear * above);
-  col += uGlow * (smoothstep(0.11, 0.0, sa) * 0.55 * clear);
+  float halo = smoothstep(uStars.z * 5.5, 0.0, sa);
+  col += uGlow * (halo * halo * 0.9 * clear);
   float mdot = dot(d, uMoonDir);
   float ma = sqrt(max(2.0 - 2.0 * mdot, 0.0));
   if (ma < 0.04) {
@@ -188,7 +194,7 @@ export function createSkyUniforms(noiseTex) {
   const v3 = (x = 0, y = 0, z = 0) => ({ value: new THREE.Vector3(x, y, z) });
   const col = () => ({ value: new THREE.Color(0, 0, 0) });
   return {
-    uZenith: col(), uMidSun: col(), uMidAway: col(), uHorSun: col(), uHorAway: col(),
+    uZenith: col(), uUpper: col(), uMidSun: col(), uMidAway: col(), uHorSun: col(), uHorAway: col(),
     uGlow: col(), uSunDir: v3(0, 1, 0), uSunAz: { value: new THREE.Vector2(-1, 0) },
     uMoonDir: v3(0, -1, 0), uMoonGlow: col(),
     uNoise: { value: noiseTex },
@@ -197,7 +203,7 @@ export function createSkyUniforms(noiseTex) {
     uCloudLit: col(), uCloudShade: col(),
     uSunDisc: col(), uMoonDisc: col(),
     uFlash: { value: new THREE.Vector4(0, 1, 0, 0) },
-    uStars: { value: new THREE.Vector2(0, 0.14) },
+    uStars: { value: new THREE.Vector3(0, 0.14, 0.0215) },
     uEnvGround: col(),
   };
 }

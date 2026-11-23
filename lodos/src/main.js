@@ -1,11 +1,16 @@
 // Entry point of the shipped game.
 import { boot } from './debug/bootAll.js';
+import { createSandbox } from './debug/sandbox.js';
 
 async function start(hotData) {
   const game = await boot({ start: true });
-  // flow owns menus / new game / continue. Fallback keeps the build usable while flow is a stub.
+  // flow owns menus / new game / continue. Until it exists, early builds drop straight into a drive sandbox.
   if (game.flow && !game.flow.isStub && typeof game.flow.startup === 'function') game.flow.startup(hotData);
-  else game.setMode('play');
+  else {
+    const sandbox = createSandbox(game);
+    game.addSystem('sandbox', sandbox);
+    if (!sandbox.start()) game.setMode('play');
+  }
 }
 
 const hot = window.claude && window.claude.hot;

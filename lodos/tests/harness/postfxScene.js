@@ -44,7 +44,7 @@ export function buildPostfxScene(game) {
   probes.whiteWall = new THREE.Vector3(-9, 4.6, 0);
 
   // --- back: dark wall carrying the calibrated strips
-  const dark = new THREE.MeshStandardMaterial({ color: 0x14171c, roughness: 0.85 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x3a4048, roughness: 0.85 });
   box(15, 9, 1, dark, -1, 4.5, 15.5);
   STRIP_INTENSITIES.forEach((k, i) => {
     const x = -6 + (i % 3) * 4.4, y = 2.4 + Math.floor(i / 3) * 3.6;
@@ -56,7 +56,7 @@ export function buildPostfxScene(game) {
 
   // --- right: alley of dark boxes with neon tubes
   box(6, 11, 12, dark, 11, 5.5, 2);
-  box(6, 7, 9, new THREE.MeshStandardMaterial({ color: 0x23262d, roughness: 0.8 }), 11, 3.5, 13.5);
+  box(6, 7, 9, new THREE.MeshStandardMaterial({ color: 0x5a5148, roughness: 0.8 }), 11, 3.5, 13.5);
   box(1.2, 1.2, 1.2, new THREE.MeshStandardMaterial({ color: 0x3b2f24, roughness: 0.9 }), 6.9, 0.6, 3);
   box(1.4, 0.9, 1.1, new THREE.MeshStandardMaterial({ color: 0x1d2a33, roughness: 0.9 }), 7.2, 0.45, 6.4);
   const neon = [[0xff2bd6, 5.2], [0x18e8ff, 4.4], [0xffb23e, 3.6], [0x2a4bff, 2.8], [0xff2a2a, 2.0]];
@@ -95,7 +95,7 @@ export function buildPostfxScene(game) {
   const flat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
   for (let i = 0; i < 60; i++) {
     const a = Math.sin(i * 12.9898) * 43758.5453, b = Math.sin(i * 78.233) * 12345.678;
-    p.set(-6 + (a - Math.floor(a)) * 10, 0.03, 16.5 + (b - Math.floor(b)) * 30 - 46); m4.compose(p, flat, s); glitter.setMatrixAt(i, m4);
+    p.set(-6 + (a - Math.floor(a)) * 10, 0.12, 16.5 + (b - Math.floor(b)) * 30 - 46); m4.compose(p, flat, s); glitter.setMatrixAt(i, m4);
   }
   group.add(glitter);
 

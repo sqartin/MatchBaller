@@ -1,3 +1,520 @@
-// STUB — replaced by the real implementation. See ARCHITECTURE.md ("sky").
-import { makeStub } from '../core/stub.js';
-export function createSky(game) { return makeStub('sky'); }
+// sky — the whole atmosphere of Lodos Körfezi: time of day, sun / moon path, sky dome (stars, clouds), light rig
+// (one directional sun/moon + hemisphere), shadows, fog, tone-mapping exposure, weather (rain, wetness, wind,
+// lightning), the ocean surface and the sky reflection probe (scene.environment).
+// Helpers: skyPalette.js (colour script), skyDome.js (dome shader), skyNoise.js (noise textures),
+//          weather.js (weather state), weatherRain.js (rain streaks), ocean.js (sea surface).
+//
+// Contract (ARCHITECTURE.md "sky"): timeOfDay, setTime, timeScale, setTimePaused, sunDirection, nightFactor, isNight,
+//   weather, setWeather, rain, wetness, wind, sun, hemi, uniforms, setShadowFocus, events 'time:hour', 'weather:changed'.
+//
+// Beyond the contract
+//   sky.sunVector / sky.moonVector   true unit directions to the sun / moon (sunDirection is the LIGHT direction:
+//                                    whichever body is lighting the scene, never lower than ~8° so shadows stay sane)
+//   sky.sunElevation                 radians, negative below the horizon
+//   sky.exposure                     base exposure written to renderer.toneMappingExposure every update
+//   sky.lightning 0..1               current flash strength;   event 'sky:lightning' { distance, delay }
+//   sky.timePaused                   bool (read only, use setTimePaused)
+//   sky.weatherTypes                 ['clear', 'cloudy', 'rain', 'storm', 'fog']
+//   sky.fog                          the THREE.Fog instance assigned to scene.fog
+//   sky.ocean, sky.dome              render objects (ocean.mesh, dome.mesh) for debugging / cutscenes
+//   sky.seaLevel                     -0.5
+//   sky.refreshEnvironment()         force a reflection-probe update right now
+//   sky.rebakeShore()                re-read the world's water queries (call if the world changes after init)
+//   sky.dispose()
+//   uniforms.sunColor                = light colour × intensity (same convention as three's own light uniform)
+//   uniforms.ambient (Color)         hemisphere sky colour × intensity
+//   uniforms.lightning (float)       flash 0..1
+import * as THREE from 'three';
+import { clamp, clamp01, lerp, smoothstep, DEG } from '../core/util.js';
+import { createCloudNoise, createWaveNoise } from './skyNoise.js';
+import { createPalette, SUN_SWITCH_ELEV } from './skyPalette.js';
+import { createSkyUniforms, createSkyDome } from './skyDome.js';
+import { createOcean } from './ocean.js';
+import { createWeather, WEATHER_TYPES } from './weather.js';
+import { createRain } from './weatherRain.js';
+
+const SUNRISE = 5.8;                 // hours: the sun crosses the horizon due east
+const SUNSET = 19.7;                 // ... and due west, over the sea
+const SUN_TILT = 25 * DEG;           // culmination leans south (+Z)
+const MOON_TILT = 38 * DEG;
+const MOON_LEAD = 0.25;              // rad: the moon is already up when the sun sets
+const NIGHT_START_Y = Math.sin(2 * DEG);
+const NIGHT_FULL_Y = Math.sin(-12 * DEG);
+const LIGHT_MIN_Y = 0.14;            // lowest light elevation used for shading (keeps shadows finite)
+const SEA_LEVEL = -0.5;
+const ENV_MIN_INTERVAL = 6;          // seconds (real time) between reflection-probe refreshes
+const ENV_ANGLE_COS = Math.cos(3.5 * DEG);
+const START_TIME = 17.5;
+
+/** Sun orbit angle: 0 at sunrise (east), PI at sunset (west), PI..2PI below the horizon. */
+function sunAngle(h) {
+  if (h >= SUNRISE && h <= SUNSET) return ((h - SUNRISE) / (SUNSET - SUNRISE)) * Math.PI;
+  const night = 24 - (SUNSET - SUNRISE);
+  const since = h > SUNSET ? h - SUNSET : h + 24 - SUNSET;
+  return Math.PI + (since / night) * Math.PI;
+}
+function orbit(angle, tilt, out) {
+  const s = Math.sin(angle);
+  return out.set(Math.cos(angle), s * Math.cos(tilt), s * Math.sin(tilt));
+}
+const wrap01 = (v) => v - Math.floor(v);
+
+export function createSky(game) {
+  const scene = game.scene;
+  const palette = createPalette();
+
+  // ---- objects that other modules may bind to right after creation
+  const sunDirection = new THREE.Vector3(-0.6, 0.5, 0.3).normalize();
+  const sunVector = new THREE.Vector3();
+  const moonVector = new THREE.Vector3();
+  const wind = new THREE.Vector3(2.9, 0, 0.8);
+  const sun = new THREE.DirectionalLight(0xffffff, 3);
+  sun.name = 'sky-sun';
+  const hemi = new THREE.HemisphereLight(0xffffff, 0x444444, 0.6);
+  hemi.name = 'sky-hemi';
+  const fog = new THREE.Fog(0x8fb4d4, 60, 480);
+  const uniforms = {
+    time: { value: 0 },
+    night: { value: 0 },
+    wetness: { value: 0 },
+    rain: { value: 0 },
+    wind: { value: wind },
+    sunDir: { value: sunDirection },
+    sunColor: { value: new THREE.Color(1, 1, 1) },
+    fogColor: { value: fog.color },
+    ambient: { value: new THREE.Color(0.5, 0.6, 0.8) },
+    lightning: { value: 0 },
+  };
+  const weather = createWeather(game, { wind });
+
+  // ---- lazily built render resources (init)
+  let cloudTex = null, waveTex = null, skyU = null, dome = null, ocean = null, rain = null;
+  let envScene = null, cubeRT = null, cubeCam = null, pmrem = null, pmremRT = null;
+  let envPhase = 0, envTime = -1e9, envLuma = 0.3, envHas = false, envForce = true;
+  const envSun = new THREE.Vector3();
+  let envCover = -1, envDark = -1, envFog = -1;
+  let built = false;
+  const offs = [];
+
+  // ---- scratch
+  const _x = new THREE.Vector3(), _y = new THREE.Vector3(), _fwd = new THREE.Vector3(1, 0, 0);
+  const _focus = new THREE.Vector3(), _snapped = new THREE.Vector3();
+  const _rainColor = new THREE.Color();
+  const UP = new THREE.Vector3(0, 1, 0);
+  let focusFrame = -10;
+  let shadowSize = 70, shadowTexel = 0.1, lightDist = 270;
+  let lastHour = Math.floor(START_TIME);
+  let lastValidTime = START_TIME;
+  let pixelAngle = 0.002;
+  const cloudOff = [0.13, 0.57, 0.71, 0.29];
+  const palIn = { sunY: 0, moonY: 0, dawn: 0, cover: 0, dark: 0, fog: 0, flash: 0 };
+
+  // ------------------------------------------------------------------ astronomy + colour script
+  function evalHorizon(dx, dz, out) {
+    // mirrors skyBase() in skyDome.js for a horizontal direction
+    const az0 = (dx * skyAzX + dz * skyAzZ) * 0.5 + 0.5;
+    const az = az0 * az0 * (0.35 + 0.65 * az0);
+    const a = palette.horAway, b = palette.horSun, g = palette.glow, m = palette.moonGlow;
+    const sd = Math.max(dx * sunVector.x + dz * sunVector.z, 0);
+    const s8 = Math.pow(sd, 8), s64 = Math.pow(sd, 64);
+    const gs = s8 * 0.085 + s64 * 0.20;
+    const md = Math.max(dx * moonVector.x + dz * moonVector.z, 0);
+    const m8 = Math.pow(md, 8), m32 = Math.pow(md, 32);
+    const ms = m8 + m32 * 2.5 + Math.pow(md, 128) * 5;
+    out.r = a.r + (b.r - a.r) * az + g.r * gs + m.r * ms;
+    out.g = a.g + (b.g - a.g) * az + g.g * gs + m.g * ms;
+    out.b = a.b + (b.b - a.b) * az + g.b * gs + m.b * ms;
+    return out;
+  }
+  let skyAzX = -1, skyAzZ = 0;
+
+  /** Recompute everything that depends on time / weather (no time advance). Safe before init. */
+  function recompute() {
+    const h = sky.timeOfDay;
+    const a = sunAngle(h);
+    orbit(a, SUN_TILT, sunVector);
+    orbit(a - Math.PI + MOON_LEAD, MOON_TILT, moonVector);
+    sky.sunElevation = Math.asin(clamp(sunVector.y, -1, 1));
+    const night = smoothstep(NIGHT_START_Y, NIGHT_FULL_Y, sunVector.y);
+    sky.nightFactor = night;
+    sky.isNight = night > 0.5;
+
+    const wp = weather.p;
+    palIn.sunY = sunVector.y; palIn.moonY = moonVector.y; palIn.dawn = h < 12.75 ? 1 : 0;
+    palIn.cover = wp.cover; palIn.dark = wp.dark; palIn.fog = wp.fog; palIn.flash = weather.flash;
+    palette.update(palIn);
+    const hl = Math.hypot(sunVector.x, sunVector.z);
+    if (hl > 1e-3) { skyAzX = sunVector.x / hl; skyAzZ = sunVector.z / hl; }
+
+    // --- directional light: sun by day, moon by night; both are exactly 0 at the hand-over
+    const useSun = palette.elevation > SUN_SWITCH_ELEV;
+    const src = useSun ? sunVector : moonVector;
+    const ly = Math.max(src.y, LIGHT_MIN_Y);
+    const sh = Math.hypot(src.x, src.z);
+    const k = sh > 1e-4 ? Math.sqrt(1 - ly * ly) / sh : 0;
+    sunDirection.set(src.x * k, ly, src.z * k);
+    if (k === 0) sunDirection.set(0, 1, 0);
+    const flash = weather.flash;
+    const lc = useSun ? palette.sunLight : palette.moonLight;
+    sun.color.setRGB(lerp(lc.r, 0.78, flash * 0.7), lerp(lc.g, 0.85, flash * 0.7), lerp(lc.b, 1.0, flash * 0.7));
+    sun.intensity = (useSun ? palette.sunIntensity : palette.moonIntensity) + flash * 1.3;
+    hemi.color.copy(palette.hemiSky);
+    hemi.groundColor.copy(palette.hemiGround);
+    hemi.intensity = palette.hemiIntensity;
+    placeLight();
+
+    // --- fog: horizon colour in the viewing direction (cheap directional in-scattering)
+    const cam = game.camera;
+    const e = cam.matrixWorld.elements;
+    const fx = -e[8], fz = -e[10];
+    const fl = Math.hypot(fx, fz);
+    if (fl > 0.05) _fwd.set(fx / fl, 0, fz / fl);
+    evalHorizon(_fwd.x, _fwd.z, fog.color);
+    const dd = Math.max(60, game.quality.drawDistance || 480);
+    const far = wp.haze > 1e-6 ? Math.min(dd, 1 / wp.haze) : dd;
+    const clear = 1 - clamp01(wp.fog);
+    fog.far = far;
+    fog.near = far * (0.01 + 0.13 * clear * clear);
+
+    // --- exposure
+    sky.exposure = palette.exposure;
+    game.renderer.toneMappingExposure = palette.exposure;
+
+    // --- public state + shared uniforms
+    sky.rain = wp.rain;
+    sky.wetness = weather.wetness;
+    sky.lightning = flash;
+    uniforms.time.value = game.time.elapsed;
+    uniforms.night.value = night;
+    uniforms.wetness.value = weather.wetness;
+    uniforms.rain.value = wp.rain;
+    uniforms.sunColor.value.copy(sun.color).multiplyScalar(sun.intensity);
+    uniforms.ambient.value.copy(hemi.color).multiplyScalar(hemi.intensity);
+    uniforms.lightning.value = flash;
+
+    if (!built) return;
+    // --- dome / ocean / probe uniforms
+    skyU.uZenith.value.copy(palette.zenith);
+    skyU.uUpper.value.copy(palette.upper);
+    skyU.uMidSun.value.copy(palette.midSun);
+    skyU.uMidAway.value.copy(palette.midAway);
+    skyU.uHorSun.value.copy(palette.horSun);
+    skyU.uHorAway.value.copy(palette.horAway);
+    skyU.uGlow.value.copy(palette.glow);
+    skyU.uSunDir.value.copy(sunVector);
+    skyU.uSunAz.value.set(skyAzX, skyAzZ);
+    skyU.uMoonDir.value.copy(moonVector);
+    skyU.uMoonGlow.value.copy(palette.moonGlow);
+    skyU.uCloudLit.value.copy(palette.cloudLit);
+    skyU.uCloudShade.value.copy(palette.cloudShade);
+    skyU.uSunDisc.value.copy(palette.sunDisc);
+    skyU.uMoonDisc.value.copy(palette.moonDisc);
+    skyU.uEnvGround.value.copy(palette.envGround);
+    const ov = palette.overcast;
+    skyU.uCloudA.value.set(0.68 - 0.44 * wp.cover, lerp(0.10, 0.22, ov), (0.92 + 0.08 * ov) * (1 - 0.8 * wp.fog), wp.cirrus);
+    skyU.uFlash.value.set(weather.flashDir.x, weather.flashDir.y, weather.flashDir.z, flash);
+    skyU.uStars.value.x = palette.stars;
+    skyU.uStars.value.z = 0.0215 * (1 + 0.45 * (1 - smoothstep(0, 0.45, sunVector.y)));   // the low sun looks bigger
+
+    const ou = ocean.uniforms;
+    ou.uWaterDeep.value.copy(palette.waterDeep);
+    ou.uWaterShallow.value.copy(palette.waterShallow);
+    ou.uFoamColor.value.copy(palette.foam);
+    ou.uFogRange.value.set(fog.near, fog.far);
+    ou.uOcean.value.set(lerp(0.55, 1.45, wp.sea), lerp(0.60, 0.27, wp.sea), wp.rain, 0);
+    const el = palette.elevation;
+    if (el > -3) {
+      // sun glitter, gone by the time the disc is under the horizon
+      const gk = 0.075 * smoothstep(-2, 1.5, el);
+      ou.uLightDir.value.copy(sunVector);
+      if (ou.uLightDir.value.y < 0.02) { ou.uLightDir.value.y = 0.02; ou.uLightDir.value.normalize(); }
+      ou.uGlitter.value.copy(palette.sunDisc).multiplyScalar(gk);
+    } else {
+      const gk = 0.55 * smoothstep(-4, -9, el);
+      ou.uLightDir.value.copy(moonVector);
+      if (ou.uLightDir.value.y < 0.02) { ou.uLightDir.value.y = 0.02; ou.uLightDir.value.normalize(); }
+      ou.uGlitter.value.copy(palette.moonDisc).multiplyScalar(gk);
+    }
+    const cl = palette.cloudLit, cs = palette.cloudShade;
+    ou.uCloudRefl.value.set(cl.r * 0.4 + cs.r * 0.6, cl.g * 0.4 + cs.g * 0.6, cl.b * 0.4 + cs.b * 0.6,
+      (ov * 0.85 + (1 - ov) * wp.cover * 0.25) * (1 - 0.8 * wp.fog));
+
+    // reflections follow the sky brightness between probe refreshes (and on presets that never refresh)
+    if (envHas) scene.environmentIntensity = clamp(palette.luma / envLuma, 0.05, 4);
+  }
+
+  // ------------------------------------------------------------------ shadows
+  function configureShadows() {
+    const q = game.quality;
+    const on = !!q.shadows && q.shadowMapSize > 0 && q.shadowDistance > 0;
+    const sh = sun.shadow;
+    if (sh.map) { sh.map.dispose(); sh.map = null; }
+    sun.castShadow = on;
+    if (!on) return;
+    shadowSize = q.shadowDistance;
+    const size = q.shadowMapSize;
+    shadowTexel = (2 * shadowSize) / size;
+    lightDist = shadowSize + 200;                  // room for towers between the light and the focus
+    const c = sh.camera;
+    c.left = -shadowSize; c.right = shadowSize; c.top = shadowSize; c.bottom = -shadowSize;
+    c.near = 1; c.far = lightDist + shadowSize + 40;
+    c.updateProjectionMatrix();
+    sh.mapSize.set(size, size);
+    // back faces are rendered into the map, so only a hair of bias is needed (no peter-panning under cars)
+    sh.bias = -(shadowTexel * 0.35) / (c.far - c.near);
+    sh.normalBias = shadowTexel * 0.55;
+    sh.needsUpdate = true;
+  }
+
+  /** Put the light on the focus point, snapped to shadow-map texels in light space (no shimmer while moving). */
+  function placeLight() {
+    if (game.time.frame - focusFrame > 2) {
+      // nobody is steering the shadow focus: follow the camera
+      const cam = game.camera;
+      _focus.set(cam.position.x + _fwd.x * Math.min(shadowSize * 0.4, 24), 0, cam.position.z + _fwd.z * Math.min(shadowSize * 0.4, 24));
+    }
+    _snapped.copy(_focus);
+    if (sun.castShadow) {
+      _x.crossVectors(UP, sunDirection);
+      const xl = _x.length();
+      if (xl > 1e-4) {
+        _x.multiplyScalar(1 / xl);
+        _y.crossVectors(sunDirection, _x);
+        const fx = Math.round(_focus.dot(_x) / shadowTexel) * shadowTexel;
+        const fy = Math.round(_focus.dot(_y) / shadowTexel) * shadowTexel;
+        const fz = _focus.dot(sunDirection);
+        _snapped.set(
+          _x.x * fx + _y.x * fy + sunDirection.x * fz,
+          _x.y * fx + _y.y * fy + sunDirection.y * fz,
+          _x.z * fx + _y.z * fy + sunDirection.z * fz,
+        );
+      }
+    }
+    sun.target.position.copy(_snapped);
+    sun.position.copy(_snapped).addScaledVector(sunDirection, lightDist);
+    sun.target.updateMatrixWorld();
+    sun.updateMatrixWorld();
+  }
+
+  // ------------------------------------------------------------------ reflection probe
+  function buildEnvTargets() {
+    const size = Math.max(16, game.quality.envMapSize | 0 || 64);
+    if (cubeRT && cubeRT.width === size) return;
+    if (cubeRT) cubeRT.dispose();
+    if (pmremRT) { pmremRT.dispose(); pmremRT = null; }
+    cubeRT = new THREE.WebGLCubeRenderTarget(size, {
+      type: THREE.HalfFloatType, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+    });
+    cubeRT.texture.name = 'sky-env-cube';
+    cubeCam = new THREE.CubeCamera(1, 400, cubeRT);
+    envPhase = 0;
+    envForce = true;
+  }
+
+  function envCapture() {
+    cubeCam.update(game.renderer, envScene);
+  }
+  function envFilter() {
+    pmremRT = pmrem.fromCubemap(cubeRT.texture, pmremRT);
+    pmremRT.texture.name = 'sky-env-pmrem';
+    scene.environment = pmremRT.texture;
+    scene.environmentIntensity = 1;
+    envLuma = Math.max(1e-4, palette.luma);
+    envHas = true;
+    envSun.copy(sunVector);
+    envCover = weather.p.cover; envDark = weather.p.dark; envFog = weather.p.fog;
+    envTime = game.time.realElapsed;
+  }
+  function envStale() {
+    if (!envHas) return true;
+    if (weather.flash > 0.02) return false;                      // never bake a lightning flash into the probe
+    if (envSun.dot(sunVector) < ENV_ANGLE_COS) return true;
+    const p = weather.p;
+    if (Math.abs(p.cover - envCover) > 0.07 || Math.abs(p.dark - envDark) > 0.07 || Math.abs(p.fog - envFog) > 0.08) return true;
+    const ratio = palette.luma / envLuma;
+    return ratio > 1.3 || ratio < 0.77;
+  }
+  /** Two-frame refresh (cube faces, then PMREM) so neither step shows up as a hitch. */
+  function updateEnv() {
+    if (!built || game.contextLost) return;
+    if (envPhase === 1) { envFilter(); envPhase = 0; return; }
+    const allowed = envForce || (game.quality.envMapUpdate && game.time.realElapsed - envTime >= ENV_MIN_INTERVAL && envStale());
+    if (!allowed) return;
+    envForce = false;
+    envCapture();
+    envPhase = 1;
+  }
+
+  // ------------------------------------------------------------------ quality / viewport
+  function applyQuality() {
+    const q = game.quality;
+    dome.setLayers(q.cloudLayers || 1);
+    ocean.setDetail(q.oceanDetail || 0);
+    rain.setCount(q.rainDrops || 300);
+    configureShadows();
+    buildEnvTargets();
+    onResize();
+  }
+  function onResize() {
+    const v = game.viewport;
+    const px = Math.max(120, v.height * v.pixelRatio);
+    pixelAngle = (game.camera.fov * DEG) / px;
+    if (built) skyU.uStars.value.y = clamp(1.35 * pixelAngle * 72, 0.07, 0.2);
+  }
+
+  function emitHour() {
+    const hour = Math.floor(sky.timeOfDay) % 24;
+    if (hour !== lastHour) { lastHour = hour; game.events.emit('time:hour', { hour }); }
+  }
+  function sanitizeTime() {
+    let t = sky.timeOfDay;
+    if (!Number.isFinite(t)) t = lastValidTime;
+    t %= 24; if (t < 0) t += 24;
+    sky.timeOfDay = t; lastValidTime = t;
+  }
+
+  const sky = {
+    name: 'sky',
+    timeOfDay: START_TIME,
+    timeScale: 1,
+    timePaused: false,
+    sunDirection, sunVector, moonVector, sunElevation: 0,
+    nightFactor: 0, isNight: false,
+    weather: 'clear', weatherTypes: WEATHER_TYPES,
+    rain: 0, wetness: 0, wind, lightning: 0,
+    sun, hemi, fog, uniforms,
+    exposure: 1,
+    seaLevel: SEA_LEVEL,
+    ocean: null, dome: null,
+
+    init() {
+      cloudTex = createCloudNoise(game.quality.name === 'low' ? 128 : 256);
+      waveTex = createWaveNoise(128);
+      const maxAniso = game.renderer.capabilities.getMaxAnisotropy();
+      waveTex.anisotropy = Math.min(4, maxAniso);
+      skyU = createSkyUniforms(cloudTex);
+      dome = createSkyDome(skyU, { layers: game.quality.cloudLayers || 1 });
+      ocean = createOcean({ skyUniforms: skyU, waveTex, level: SEA_LEVEL, detail: game.quality.oceanDetail || 0 });
+      rain = createRain({ count: game.quality.rainDrops || 300 });
+      ocean.bakeShore(game.world);
+      sky.ocean = ocean; sky.dome = dome;
+
+      scene.add(dome.mesh, ocean.mesh, rain.mesh, sun, sun.target, hemi);
+      scene.fog = fog;
+      scene.background = fog.color;
+
+      envScene = new THREE.Scene();
+      envScene.add(dome.envMesh);
+      pmrem = new THREE.PMREMGenerator(game.renderer);
+      built = true;
+      applyQuality();
+
+      offs.push(
+        game.events.on('quality:changed', () => { applyQuality(); recompute(); }),
+        game.events.on('resize', onResize),
+        game.events.on('app:contextrestored', () => { envForce = true; envPhase = 0; }),
+      );
+
+      recompute();
+      // first probe right away so the very first frame has reflections
+      envCapture(); envFilter(); envPhase = 0; envForce = false;
+      recompute();
+    },
+
+    /** Set the clock (float hours, wraps). Everything derived is valid immediately. */
+    setTime(h) {
+      if (!Number.isFinite(+h)) return;
+      sky.timeOfDay = +h;
+      sanitizeTime();
+      emitHour();
+      recompute();
+    },
+    setTimePaused(paused) { sky.timePaused = !!paused; },
+
+    /** Change the weather with a smooth transition (seconds of game time). */
+    setWeather(type, transitionSec = 12) {
+      if (!weather.set(type, transitionSec)) return;
+      sky.weather = type;
+      game.events.emit('weather:changed', { weather: type });
+      if (transitionSec <= 0) recompute();
+    },
+
+    /** Centre of the shadow frustum (cameraRig calls this every frame). */
+    setShadowFocus(position) {
+      if (!position || !Number.isFinite(position.x + position.y + position.z)) return;
+      _focus.copy(position);
+      focusFrame = game.time.frame;
+      placeLight();
+    },
+
+    refreshEnvironment() {
+      if (!built || game.contextLost) return;
+      envCapture(); envFilter(); envPhase = 0; envForce = false;
+    },
+    rebakeShore() { return built ? ocean.bakeShore(game.world) : false; },
+
+    update(dt) {
+      if (!(dt >= 0)) dt = 0;
+      // somebody assigned sky.weather directly: treat it like setWeather()
+      if (sky.weather !== weather.type) {
+        if (weather.set(sky.weather, 12)) game.events.emit('weather:changed', { weather: weather.type });
+        else sky.weather = weather.type;
+      }
+      sanitizeTime();
+      if (!sky.timePaused && Number.isFinite(sky.timeScale)) {
+        sky.timeOfDay += (dt * sky.timeScale) / 60;
+        sanitizeTime();
+      }
+      emitHour();
+
+      weather.update(dt, (1 - sky.nightFactor) * (1 - palette.overcast));
+      recompute();
+      if (!built) return;
+
+      // clouds drift downwind; the detail layer runs ahead a little so the shapes keep evolving
+      const cs = 0.0006 * dt;
+      cloudOff[0] = wrap01(cloudOff[0] - wind.x * cs);
+      cloudOff[1] = wrap01(cloudOff[1] - wind.z * cs);
+      cloudOff[2] = wrap01(cloudOff[2] - wind.x * cs * 4.6);
+      cloudOff[3] = wrap01(cloudOff[3] - wind.z * cs * 4.6);
+      skyU.uCloudOff.value.set(cloudOff[0], cloudOff[1], cloudOff[2], cloudOff[3]);
+
+      ocean.advance(dt, wind, 1);
+
+      const wp = weather.p;
+      const fc = fog.color, flash = weather.flash;
+      _rainColor.setRGB(
+        fc.r * 0.55 + hemi.color.r * hemi.intensity * 0.30 + 0.02 + flash * 0.5,
+        fc.g * 0.55 + hemi.color.g * hemi.intensity * 0.30 + 0.025 + flash * 0.55,
+        fc.b * 0.55 + hemi.color.b * hemi.intensity * 0.30 + 0.03 + flash * 0.6,
+      );
+      rain.update(dt, wp.rain, wind, game.camera, pixelAngle, _rainColor);
+
+      updateEnv();
+    },
+
+    dispose() {
+      for (const off of offs) off();
+      offs.length = 0;
+      scene.remove(sun, sun.target, hemi);
+      if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
+      if (scene.fog === fog) scene.fog = null;
+      if (scene.background === fog.color) scene.background = null;
+      if (!built) return;
+      built = false;
+      scene.remove(dome.mesh, ocean.mesh, rain.mesh);
+      if (pmremRT && scene.environment === pmremRT.texture) { scene.environment = null; scene.environmentIntensity = 1; }
+      dome.dispose(); ocean.dispose(); rain.dispose();
+      cloudTex.dispose(); waveTex.dispose();
+      if (cubeRT) cubeRT.dispose();
+      if (pmremRT) pmremRT.dispose();
+      pmrem.dispose();
+      cubeRT = pmremRT = pmrem = cubeCam = envScene = null;
+      envHas = false;
+      sky.ocean = null; sky.dome = null;
+    },
+  };
+
+  recompute();
+  return sky;
+}

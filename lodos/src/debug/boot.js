@@ -36,7 +36,11 @@ export async function bootWith(factories, opts = {}) {
     game.scene.background = new THREE.Color(0x8fc3e8);
     game.scene.fog = new THREE.Fog(0x8fc3e8, 150, 900);
   }
-  if (game.ui.isStub) { const b = document.getElementById('boot-screen'); if (b) b.hidden = true; }
+  if (game.ui.isStub) {
+    // no UI system yet: fade the boot screen out ourselves
+    const b = document.getElementById('boot-screen');
+    if (b) { b.classList.add('done'); setTimeout(() => { b.hidden = true; }, 700); }
+  }
   if (opts.camera) {
     game.camera.position.fromArray(opts.camera.position);
     game.camera.lookAt(new THREE.Vector3().fromArray(opts.camera.lookAt));
