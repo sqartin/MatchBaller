@@ -69,6 +69,7 @@ export function createVehicleControl(game, player, state) {
   }
 
   function removeOccupant(v, who) {
+    if (typeof v.removeOccupant === 'function') { v.removeOccupant(who); return; }
     if (v.driver === who) trySet(v, 'driver', null);
     const o = v.occupants;
     if (Array.isArray(o)) { const i = o.indexOf(who); if (i >= 0) o.splice(i, 1); }
@@ -103,9 +104,12 @@ export function createVehicleControl(game, player, state) {
     lastVehicle = v;
     trySet(v, 'isPlayerVehicle', true);
     state.vehicle = v;
-    if (ch) {
-      if (v.driver !== ch) trySet(v, 'driver', ch);
-      if (Array.isArray(v.occupants) && v.occupants.indexOf(ch) < 0) v.occupants.push(ch);
+    if (ch && v.driver !== ch) {
+      if (typeof v.setDriver === 'function') v.setDriver(ch);
+      else {
+        trySet(v, 'driver', ch);
+        if (Array.isArray(v.occupants) && v.occupants.indexOf(ch) < 0) v.occupants.push(ch);
+      }
     }
     game.traffic.release(v);
     game.aiDrivers.detach(v);
@@ -213,14 +217,17 @@ export function createVehicleControl(game, player, state) {
     if (!v) return false;
     const spd = Math.abs(num(v.speed));
     const side = exitSide(v);
-    const c = v.controls;
-    if (c) { c.throttle = 0; c.brake = bail ? 0 : 1; if (!bail) c.steer = 0; c.handbrake = !bail; }
+    const c = v.controls, steer = c ? num(c.steer) : 0;
     if (hornOn && typeof v.horn === 'function') v.horn(false);
     hornOn = false;
     door(v, side, _door);
     if (ch) {
       ch.exitVehicle(side);
       removeOccupant(v, ch);
+    }
+    // after the seat is cleared (that resets the pedals): parked cars hold, an abandoned one coasts on its last steering
+    if (c) { c.throttle = 0; c.brake = bail ? 0 : 1; c.steer = bail ? steer : 0; c.handbrake = !bail; }
+    if (ch) {
       if (bail && ch.alive !== false) {
         if (ch.state !== 'ragdoll' && typeof ch.ragdoll === 'function') {
           const vel = v.velocity, s = side === 'left' ? 1 : -1, yaw = num(v.yaw);
@@ -298,8 +305,7 @@ export function createVehicleControl(game, player, state) {
       const horn = !!inp.down('horn');
       if (horn !== hornOn) { hornOn = horn; if (typeof v.horn === 'function') v.horn(horn); }
       if (inp.pressed('headlights') && v.lights) {
-        const sky = game.sky;
-        const lit = v.lights.headlights === 'auto' ? (typeof sky.isNight === 'boolean' ? sky.isNight : false) : !!v.lights.headlights;
+        const lit = v.lights.headlights === 'auto' ? num(game.sky.nightFactor) > 0.4 : !!v.lights.headlights;
         v.lights.headlights = !lit;
       }
       const r = game.audio.radio;

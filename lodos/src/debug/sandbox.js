@@ -20,10 +20,10 @@ const CSS = `
 #sb-r { left: calc(var(--safe-l) + 3vmin + clamp(72px, 19vmin, 132px) + 2.5vmin); bottom: calc(var(--safe-b) + 5vmin); }
 #sb-gas { right: calc(var(--safe-r) + 3vmin); bottom: calc(var(--safe-b) + 5vmin); background: rgba(255, 178, 62, .22); border-color: var(--sun); }
 #sb-brk { right: calc(var(--safe-r) + 3vmin + clamp(72px, 19vmin, 132px) + 2.5vmin); bottom: calc(var(--safe-b) + 5vmin); }
-#sb-top { position: absolute; top: calc(var(--safe-t) + 1.6vmin); right: calc(var(--safe-r) + 2vmin); display: flex; gap: 1.2vmin; pointer-events: auto; }
+#sb-top { position: absolute; top: calc(var(--safe-t) + 1.6vmin); left: 50%; transform: translateX(-50%); display: flex; gap: 1.2vmin; pointer-events: auto; }
 #sb-top button { font: inherit; font-weight: 600; font-size: clamp(11px, 2vmin, 15px); letter-spacing: .08em; color: var(--text); background: var(--panel);
   border: 1px solid var(--line); border-radius: 999px; padding: .7em 1.1em; touch-action: manipulation; }
-#sb-tag { position: absolute; top: calc(var(--safe-t) + 1.8vmin); left: calc(var(--safe-l) + 2vmin); font-size: clamp(11px, 2vmin, 15px); letter-spacing: .14em; color: var(--sun); }
+#sb-tag { position: absolute; bottom: calc(var(--safe-b) + 1vmin); left: 50%; transform: translateX(-50%); text-align: center; display: none; font-size: clamp(11px, 2vmin, 15px); letter-spacing: .14em; color: var(--sun); }
 #sb-tag small { display: block; color: var(--muted); letter-spacing: .04em; font-family: var(--font-body); margin-top: .3em; }
 #sb-spd { position: absolute; left: 50%; bottom: calc(var(--safe-b) + 4vmin); transform: translateX(-50%); text-align: center; font-variant-numeric: tabular-nums;
   font-style: italic; font-weight: 700; font-size: clamp(30px, 8vmin, 64px); line-height: .9; text-shadow: 0 2px 12px rgba(0,0,0,.6); }
