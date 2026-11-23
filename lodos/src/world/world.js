@@ -1,49 +1,75 @@
-// STUB test world — a flat reference ground so other modules can be developed in isolation.
-// Replaced by the real city (see ARCHITECTURE.md "world").
-import * as THREE from 'three';
+// The city: data facade (worldData.js) + four visual/collider builders. See ARCHITECTURE.md ("world").
+//   terrain   ground, roads, sidewalks, beach, quays, bridge, boundary + their colliders
+//   buildings facades, roofs, night windows, colliders
+//   props     street furniture, vegetation, traffic lights, knockable props
+//   landmarks lighthouse, clock tower, cranes, ferris wheel, boats, containers ...
+import { createWorldData } from './worldData.js';
+import { createTerrain } from './terrain.js';
+import { createBuildings } from './buildings.js';
+import { createProps } from './props.js';
+import { createLandmarks } from './landmarks.js';
+
 export function createWorld(game) {
+  const data = createWorldData();
+  const { layout, nav } = data;
+  const parts = [];
+  const _amb = { sea: 0, city: 0.5, park: 0 };
+  const _spawn = { x: 0, z: 0, yaw: 0 };
   const world = {
-    name: 'world', isStub: true,
-    size: { minX: -300, maxX: 300, minZ: -300, maxZ: 300 },
-    init() {
-      const c = document.createElement('canvas'); c.width = c.height = 256;
-      const g = c.getContext('2d');
-      g.fillStyle = '#3a3d42'; g.fillRect(0, 0, 256, 256);
-      g.strokeStyle = '#55595f'; g.lineWidth = 2; g.strokeRect(0, 0, 256, 256);
-      g.strokeStyle = '#484c52'; g.lineWidth = 1;
-      for (let i = 64; i < 256; i += 64) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i, 256); g.moveTo(0, i); g.lineTo(256, i); g.stroke(); }
-      const tex = new THREE.CanvasTexture(c);
-      tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.colorSpace = THREE.SRGBColorSpace;
-      tex.anisotropy = 4;
-      // a 600 m square platform surrounded by the sea (invisible walls keep vehicles on it)
-      const S = 600;
-      tex.repeat.set(S / 10, S / 10);
-      const ground = new THREE.Mesh(new THREE.PlaneGeometry(S, S), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9 }));
-      ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; ground.name = 'stub-ground';
-      game.scene.add(ground);
-      game.physics.addStaticBox({ position: [0, -5, 0], halfExtents: [S / 2 + 2, 5, S / 2 + 2] }); // box ground (cannon plane ray casts are unreliable)
-      for (const [x, z, hx, hz] of [[S / 2 + 1, 0, 1, S / 2], [-S / 2 - 1, 0, 1, S / 2], [0, S / 2 + 1, S / 2, 1], [0, -S / 2 - 1, S / 2, 1]]) {
-        game.physics.addStaticBox({ position: [x, 2, z], halfExtents: [hx, 4, hz] });
+    name: 'world',
+    data, layout, nav,
+    size: data.size,
+    pois: layout.pois,
+    seaLevel: -0.5,
+    async init() {
+      for (const [name, make] of [['terrain', createTerrain], ['buildings', createBuildings], ['props', createProps], ['landmarks', createLandmarks]]) {
+        try {
+          const part = make(game, data);
+          world[name] = part;
+          if (part && part.init) await part.init();
+          if (part) parts.push(part);
+        } catch (err) { game._report('world.' + name, 'init', err); }
+        await new Promise((r) => setTimeout(r, 0));
       }
-      // a few reference blocks (10 m cubes) so motion and scale are readable
-      const mat = new THREE.MeshStandardMaterial({ color: 0x8d99a6, roughness: 0.8 });
-      const geo = new THREE.BoxGeometry(10, 10, 10);
-      const spots = [[30, 30], [-30, 30], [30, -30], [-30, -30], [120, 140], [-140, 90], [-110, -150], [150, -120]];
-      for (const [x, z] of spots) {
-        const m = new THREE.Mesh(geo, mat); m.position.set(x, 5, z); m.castShadow = m.receiveShadow = true; game.scene.add(m);
-        game.physics.addStaticBox({ position: [x, 5, z], halfExtents: [5, 5, 5] });
+      if (game.sky && !game.sky.isStub && game.sky.rebakeShore) game.sky.rebakeShore();
+    },
+    update(dt) {
+      for (let i = 0; i < parts.length; i++) {
+        const p = parts[i];
+        if (p.update) { try { p.update(dt); } catch (err) { game._report('world.part' + i, 'update', err); } }
       }
     },
-    heightAt() { return 0; },
-    isWater() { return false; },
-    waterDepthAt() { return 0; },
-    isRoad() { return true; },
-    surfaceAt() { return 'asphalt'; },
-    districtAt() { return { id: 'test', name: 'Test Alanı' }; },
-    ambientAt() { return { sea: 0, city: 0.5, park: 0 }; },
-    poi() { return { name: 'origin', label: 'Merkez', x: 0, z: 0, yaw: 0 }; },
-    pois: [],
-    getMinimapData() { return { bounds: world.size, roads: [], blocks: [], water: [] }; },
+    heightAt: data.heightAt, isWater: data.isWater, waterDepthAt: data.waterDepthAt,
+    surfaceAt: data.surfaceAt, isRoad: data.isRoad, districtAt: data.districtAt,
+    poi(name) { return layout.poi(name) || null; },
+    getMinimapData: data.getMinimapData,
+    /** { sea, city, park } 0..1 around a position (reused object). */
+    ambientAt(pos) {
+      const x = pos.x, z = pos.z;
+      let sea = 0;
+      for (let i = 0; i < 4; i++) {
+        const d = 30 + i * 45;
+        if (layout.isWater(x - d, z) || layout.isWater(x, z + d) || layout.isWater(x, z - d) || layout.isWater(x + d, z)) { sea = 1 - i * 0.25; break; }
+      }
+      const s = layout.surfaceAt(x, z);
+      _amb.sea = sea;
+      _amb.park = s === 'grass' ? 0.8 : 0.1;
+      _amb.city = Math.max(0.15, 0.8 - sea * 0.4 - _amb.park * 0.4);
+      return _amb;
+    },
+    /** A free spot near `near`: on a lane (kind 'car') or a sidewalk (kind 'foot'). Reused result. */
+    findSpawn(near, opts = {}) {
+      const kind = opts.kind || 'foot', min = opts.min || 0, max = opts.max || 80;
+      const p = kind === 'car' ? nav.randomLanePoint(near, min, max, game.rng) : nav.randomSidewalkPoint(near, min, max, game.rng);
+      if (!p) {
+        const r = nav.nearestRoad(near.x, near.z, 2000);
+        if (!r) return null;
+        _spawn.x = r.x; _spawn.z = r.z; _spawn.yaw = r.yaw; return _spawn;
+      }
+      _spawn.x = p.x; _spawn.z = p.z; _spawn.yaw = p.yaw || 0;
+      return _spawn;
+    },
+    dispose() { for (const p of parts) if (p.dispose) p.dispose(); parts.length = 0; },
   };
   return world;
 }
