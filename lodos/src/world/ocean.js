@@ -127,7 +127,8 @@ void main() {
 #if OCEAN_DETAIL > 0
   // ---- foam flecks on the crests (more with wind)
   float foamN = w2.a * w3.a + (height - 0.5) * 0.22;
-  float foam = smoothstep(uOcean.y, uOcean.y + 0.13, foamN) * (1.0 - smoothstep(120.0, 420.0, dist));
+  float foam = smoothstep(uOcean.y, uOcean.y + 0.26, foamN);
+  foam *= foam * (0.55 + 0.45 * w3.z) * (1.0 - smoothstep(120.0, 420.0, dist));
 #else
   float foam = 0.0;
 #endif
@@ -136,7 +137,7 @@ void main() {
   float wash = 0.5 + 0.5 * sin(depthM * 5.2 - uWash + w2.z * 5.0);
   foam = max(foam, band * mix(0.35, 1.0, wash) * smoothstep(0.08, 0.5, w3.a + w2.a * 0.5));
 #endif
-  col = mix(col, uFoamColor, foam * 0.85);
+  col = mix(col, uFoamColor, foam * 0.72);
 
   // ---- aerial perspective: land exactly on the dome's horizon colour
   float fogF = smoothstep(uFogRange.x, uFogRange.y, vDepth);

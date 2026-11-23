@@ -121,7 +121,10 @@ export function createRain({ count }) {
       mesh.visible = true;
       mesh.geometry.instanceCount = Math.max(1, Math.round(max * Math.min(1, intensity * 1.15)));
 
-      vel.set(wind.x, -FALL_SPEED * (0.9 + 0.25 * intensity), wind.z);
+      // drops only pick up part of the wind speed: a gale slants the rain, it does not turn it horizontal
+      const ws = Math.hypot(wind.x, wind.z);
+      const wk = ws > 1e-3 ? Math.min(ws, 3 + ws * 0.35) / ws : 0;
+      vel.set(wind.x * wk, -FALL_SPEED * (0.9 + 0.25 * intensity), wind.z * wk);
       fall.x = wrap(fall.x + vel.x * dt, BOX_X);
       fall.y = wrap(fall.y + vel.y * dt, BOX_Y);
       fall.z = wrap(fall.z + vel.z * dt, BOX_Z);
@@ -142,9 +145,9 @@ export function createRain({ count }) {
       const vy = vel.y - clamp(camVel.y, -10, 10) * 0.7;
       const vz = vel.z - clamp(camVel.z, -28, 28) * 0.7;
       const sp = Math.hypot(vx, vy, vz) || 1;
-      const len = clamp(sp * 0.06, 0.55, 1.9);
+      const len = clamp(sp * 0.055, 0.5, 1.5);
       uniforms.uStreak.value.set((vx / sp) * len, (vy / sp) * len, (vz / sp) * len);
-      uniforms.uParams.value.set(0.013, 0.30 + 0.25 * intensity, pixelAngle);
+      uniforms.uParams.value.set(0.013, 0.34 + 0.26 * intensity, pixelAngle);
       uniforms.uColor.value.copy(color);
     },
 

@@ -81,11 +81,12 @@ const HEMI_GROUND = [
 ];
 //                    -18    -9    -4     0     5    12    30    65
 const SUN_INT    = [0.00, 0.00, 0.00, 1.60, 2.50, 3.00, 3.30, 3.50];
-const HEMI_INT   = [0.55, 0.58, 0.62, 0.66, 0.68, 0.68, 0.66, 0.64];
+const HEMI_INT   = [0.82, 0.76, 0.68, 0.66, 0.68, 0.68, 0.66, 0.64];
 const EXPOSURE   = [1.50, 1.38, 1.22, 1.10, 1.05, 1.00, 0.98, 0.95];
 /* eslint-enable no-multi-spaces */
 
 const RAD2DEG = 180 / Math.PI;
+const GLOW_TARGETS = ['zenith', 'upper', 'midAway', 'midSun', 'horAway', 'horSun', 'cloudLit', 'cloudShade'];
 const LR = 0.2126, LG = 0.7152, LB = 0.0722;
 
 let _i = 0, _t = 0;
@@ -164,7 +165,7 @@ export function createPalette() {
       const ov = smoothstep(0.5, 0.95, cover);
       p.overcast = ov;
       if (ov > 0) {
-        const g = ov * 0.85, sc = 1 - 0.5 * dark * ov;
+        const g = ov * (0.85 + 0.1 * dark), sc = 1 - 0.7 * dark * ov;
         toGrey(p.zenith, g, 0.84, 0.92, 1.06, sc * 1.3);
         toGrey(p.upper, g, 0.86, 0.93, 1.05, sc * 1.1);
         toGrey(p.midAway, g, 0.88, 0.94, 1.03, sc * 0.85);
@@ -176,12 +177,12 @@ export function createPalette() {
         // underside of an overcast deck: no direct sun, soft transmitted grey
         const shadeL = luma(p.cloudShade);
         mixRGB(p.cloudLit, shadeL * 2.1, shadeL * 2.18, shadeL * 2.3, ov * 0.82);
-        p.cloudLit.multiplyScalar(1 - 0.5 * dark * ov);
-        toGrey(p.cloudShade, ov * 0.65, 0.93, 0.97, 1.06, 1 - 0.55 * dark * ov);
+        p.cloudLit.multiplyScalar(1 - 0.76 * dark * ov);
+        toGrey(p.cloudShade, ov * 0.65, 0.93, 0.97, 1.06, 1 - 0.78 * dark * ov);
         toGrey(p.hemiSky, ov * 0.7, 0.92, 0.97, 1.06, 1);
         toGrey(p.hemiGround, ov * 0.6, 1, 1, 1, 1);
         sunInt *= 1 - ov * (0.8 + 0.15 * dark);
-        hemiInt *= 1 + 0.22 * ov - 0.5 * dark * ov;
+        hemiInt *= 1 + 0.22 * ov - 0.58 * dark * ov;
         exposure *= 1 + 0.08 * dark * ov;
       }
       if (fog > 0) {
@@ -203,13 +204,21 @@ export function createPalette() {
         hemiInt *= 1 + 0.25 * fog;
       }
 
+      // a city under a low cloud deck is never pitch black: sodium glow bounced off the overcast
+      const cg = night * Math.max(ov, fog * 0.8) * 0.012;
+      if (cg > 0) {
+        for (let i = 0; i < GLOW_TARGETS.length; i++) { const c = p[GLOW_TARGETS[i]]; c.r += cg * 1.06; c.g += cg * 0.98; c.b += cg * 0.96; }
+        hemiInt *= 1 + 0.25 * night * ov;
+      }
+
       // --- lights
       p.sunIntensity = sunInt;
-      p.moonIntensity = 0.62 * moonSky * (1 - ov * 0.8) * (1 - 0.6 * fog);
+      const hemiBase = hemiInt;
+      p.moonIntensity = 0.80 * moonSky * (1 - ov * 0.8) * (1 - 0.6 * fog);
       if (flash > 0) {
         mixRGB(p.hemiSky, 0.80, 0.86, 1.0, flash * 0.8);
         mixRGB(p.hemiGround, 0.5, 0.52, 0.6, flash * 0.6);
-        hemiInt += flash * 2.4;
+        hemiInt += flash * 1.7;
       }
       p.hemiIntensity = hemiInt;
       p.exposure = exposure;
@@ -222,7 +231,7 @@ export function createPalette() {
 
       // --- surfaces lit by this sky (ocean, reflection probe floor)
       const lightY = Math.max(sunY, 0.1);
-      const ds = sunInt * lightY * 0.3, dm = p.moonIntensity * Math.max(s.moonY, 0.1) * 0.3, ha = hemiInt * 0.9;
+      const ds = sunInt * lightY * 0.3, dm = p.moonIntensity * Math.max(s.moonY, 0.1) * 0.3, ha = (hemiBase + flash * 0.35) * 0.9 * (1 - 0.45 * night) * (1 - 0.35 * ov * dark);
       const ir = p.sunLight.r * ds + p.moonLight.r * dm + p.hemiSky.r * ha;
       const ig = p.sunLight.g * ds + p.moonLight.g * dm + p.hemiSky.g * ha;
       const ib = p.sunLight.b * ds + p.moonLight.b * dm + p.hemiSky.b * ha;

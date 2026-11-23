@@ -211,7 +211,7 @@ export function createSky(game) {
     skyU.uMoonDisc.value.copy(palette.moonDisc);
     skyU.uEnvGround.value.copy(palette.envGround);
     const ov = palette.overcast;
-    skyU.uCloudA.value.set(0.68 - 0.44 * wp.cover, lerp(0.10, 0.22, ov), (0.92 + 0.08 * ov) * (1 - 0.8 * wp.fog), wp.cirrus);
+    skyU.uCloudA.value.set(0.68 - 0.44 * wp.cover - 0.10 * wp.dark, lerp(0.10, 0.22, ov), (0.92 + 0.08 * ov) * (1 - 0.8 * wp.fog), wp.cirrus);
     skyU.uFlash.value.set(weather.flashDir.x, weather.flashDir.y, weather.flashDir.z, flash);
     skyU.uStars.value.x = palette.stars;
     skyU.uStars.value.z = 0.0215 * (1 + 0.45 * (1 - smoothstep(0, 0.45, sunVector.y)));   // the low sun looks bigger
@@ -221,7 +221,7 @@ export function createSky(game) {
     ou.uWaterShallow.value.copy(palette.waterShallow);
     ou.uFoamColor.value.copy(palette.foam);
     ou.uFogRange.value.set(fog.near, fog.far);
-    ou.uOcean.value.set(lerp(0.55, 1.45, wp.sea), lerp(0.60, 0.27, wp.sea), wp.rain, 0);
+    ou.uOcean.value.set(lerp(0.55, 1.45, wp.sea), lerp(0.66, 0.34, wp.sea), wp.rain, 0);
     const el = palette.elevation;
     if (el > -3) {
       // sun glitter, gone by the time the disc is under the horizon

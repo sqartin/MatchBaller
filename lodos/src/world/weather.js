@@ -23,7 +23,7 @@ const PRESETS = Object.freeze({
   clear:  { cover: 0.30, dark: 0.00, rain: 0.0, fog: 0.00, haze: 0,       windSpeed: 3.0,  windX: 0.96, windZ: 0.28,  gust: 0.15, cirrus: 0.75, lightning: 0, sea: 0.22 },
   cloudy: { cover: 0.72, dark: 0.30, rain: 0.0, fog: 0.00, haze: 1 / 900, windSpeed: 5.0,  windX: 0.92, windZ: 0.39,  gust: 0.25, cirrus: 0.35, lightning: 0, sea: 0.38 },
   rain:   { cover: 0.96, dark: 0.58, rain: 0.7, fog: 0.15, haze: 1 / 420, windSpeed: 8.0,  windX: 0.80, windZ: -0.60, gust: 0.40, cirrus: 0.0,  lightning: 0, sea: 0.60 },
-  storm:  { cover: 1.00, dark: 0.90, rain: 1.0, fog: 0.22, haze: 1 / 300, windSpeed: 17.0, windX: 0.71, windZ: -0.71, gust: 0.85, cirrus: 0.0,  lightning: 1, sea: 1.00 },
+  storm:  { cover: 1.00, dark: 1.00, rain: 1.0, fog: 0.22, haze: 1 / 300, windSpeed: 17.0, windX: 0.71, windZ: -0.71, gust: 0.85, cirrus: 0.0,  lightning: 1, sea: 1.00 },
   fog:    { cover: 0.55, dark: 0.15, rain: 0.0, fog: 1.00, haze: 1 / 115, windSpeed: 1.2,  windX: 0.90, windZ: 0.44,  gust: 0.05, cirrus: 0.0,  lightning: 0, sea: 0.12 },
 });
 const KEYS = Object.keys(PRESETS.clear);
