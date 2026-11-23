@@ -98,6 +98,7 @@ export function authorAreas() {
   // Merkez
   add('plaza_merkez', 'plaza', 'Cumhuriyet Meydanı', 'sidewalk', 'rect', rect(-142, 10, 96, 72));
   add('park_korfez', 'park', 'Körfez Parkı', 'grass', 'rect', rect(100, 105, 100, 70));
+  add('park_imbat', 'park', 'İmbat Parkı', 'grass', 'rect', rect(202, 255, 60, 150));
   add('lot_merkez', 'parking', 'Merkez Otoparkı', 'asphalt', 'rect', rect(205, -182, 56, 70));
   add('roundabout', 'park', ROUNDABOUT.name, 'grass', 'circle', { x: ROUNDABOUT.x, z: ROUNDABOUT.z, radius: ROUNDABOUT.radius - 5 });
   add('stadium', 'stadium', 'Körfez Stadyumu', 'sidewalk', 'rect', rect(35, 480, 142, 112));
@@ -157,6 +158,8 @@ const AUTHORED = [
   AUTHORED.push(['beach_club', 'hotel', 'flat', r.x, r.z, r.w, r.d, r.yaw + Math.PI, 9, 2]);
 }
 
+const YARD_CHANCE = { sanayi: 0.5, yamaclar: 0.35, liman: 0.2 };
+
 function zoneOf(x, z) {
   const id = districtAt(x, z).id;
   return id === 'merkez' && z >= 150 ? 'merkez_south' : id;
@@ -170,23 +173,23 @@ function recipe(zone, rng, x, z, edge) {
       const dist = Math.hypot(x + 100, z + 110), f = Math.exp(-(dist / 270) * (dist / 270));
       if (rng.chance(0.2 + 0.55 * f)) {
         const h = Math.min(140, 40 + 100 * f * R(0.45, 1.05) + R(0, 12));
-        return { style: 'tower', roof: 'flat', w: R(26, 36), d: R(24, 32), setback: R(4, 7), gap: R(7, 12), height: h, floors: Math.round(h / 3.7), clear: 3 };
+        return { style: 'tower', roof: 'flat', w: R(28, 38), d: R(24, 32), setback: R(4, 7), gap: R(10, 16), height: h, floors: Math.round(h / 3.7), clear: 3 };
       }
       const floors = rng.int(4, 10);
-      return { style: 'office', roof: 'flat', w: R(26, 42), d: R(20, 30), setback: R(2.5, 5), gap: R(4, 9), height: floors * 3.6, floors, clear: 3 };
+      return { style: 'office', roof: 'flat', w: R(28, 44), d: R(20, 30), setback: R(2.5, 5), gap: R(7, 13), height: floors * 3.6, floors, clear: 3 };
     }
     case 'merkez_south': {
       const floors = rng.int(5, 9);
-      return { style: 'apartment', roof: rng.chance(0.7) ? 'flat' : 'hip', w: R(18, 28), d: R(14, 18), setback: R(3, 5), gap: R(5, 9), height: floors * 3.1, floors, clear: 3 };
+      return { style: 'apartment', roof: rng.chance(0.7) ? 'flat' : 'hip', w: R(20, 30), d: R(14, 18), setback: R(3, 5), gap: R(8, 14), height: floors * 3.1, floors, clear: 3 };
     }
     case 'eski_carsi': {
       const floors = rng.int(2, 4), main = edge.kind !== 'alley' && edge.sidewalk > 2;
-      return { style: rng.chance(main ? 0.6 : 0.18) ? 'shop' : 'oldtown', roof: rng.chance(0.6) ? 'gable' : 'hip', w: R(12, 20), d: R(10, 13.5), setback: R(0.4, 1), gap: rng.chance(0.82) ? 0 : R(3, 5), height: floors * 3.2, floors, clear: 0 };
+      return { style: rng.chance(main ? 0.6 : 0.18) ? 'shop' : 'oldtown', roof: rng.chance(0.6) ? 'gable' : 'hip', w: R(15, 24), d: R(10, 13.5), setback: R(0.8, 1.4), gap: rng.chance(0.7) ? 0 : R(6, 14), height: floors * 3.2, floors, clear: 0 };
     }
     case 'kordon': {
       const k = rng.next();
-      if (k < 0.55) { const floors = rng.int(5, 10); return { style: 'hotel', roof: 'flat', w: R(28, 44), d: R(18, 24), setback: R(4, 7), gap: R(8, 14), height: floors * 3.3, floors, clear: 4 }; }
-      if (k < 0.8) { const floors = rng.int(4, 6); return { style: 'apartment', roof: 'hip', w: R(18, 26), d: R(14, 18), setback: R(3, 5), gap: R(6, 10), height: floors * 3.1, floors, clear: 3 }; }
+      if (k < 0.62) { const floors = rng.int(5, 10); return { style: 'hotel', roof: 'flat', w: R(28, 44), d: R(18, 24), setback: R(4, 7), gap: R(8, 14), height: floors * 3.3, floors, clear: 4 }; }
+      if (k < 0.88) { const floors = rng.int(4, 6); return { style: 'apartment', roof: 'hip', w: R(18, 26), d: R(14, 18), setback: R(3, 5), gap: R(6, 10), height: floors * 3.1, floors, clear: 3 }; }
       const floors = rng.int(1, 2);
       return { style: 'shop', roof: 'hip', w: R(12, 18), d: R(10, 14), setback: R(2, 4), gap: R(5, 9), height: floors * 3.6, floors, clear: 3 };
     }
@@ -194,14 +197,14 @@ function recipe(zone, rng, x, z, edge) {
       return { style: 'warehouse', roof: 'gable', w: R(40, 60), d: R(24, 34), setback: R(5, 8), gap: R(8, 14), height: R(9, 13), floors: 1, clear: 4 };
     case 'sanayi': {
       const k = rng.next();
-      if (k < 0.58) return { style: 'workshop', roof: rng.chance(0.5) ? 'flat' : 'gable', w: R(18, 30), d: R(14, 22), setback: R(3, 6), gap: R(4, 9), height: R(5, 8), floors: 1, clear: 2 };
-      if (k < 0.9) return { style: 'warehouse', roof: 'gable', w: R(30, 46), d: R(20, 28), setback: R(4, 7), gap: R(6, 12), height: R(8, 12), floors: 1, clear: 3 };
+      if (k < 0.58) return { style: 'workshop', roof: rng.chance(0.5) ? 'flat' : 'gable', w: R(22, 36), d: R(16, 24), setback: R(3, 6), gap: R(13, 24), height: R(5, 8), floors: 1, clear: 2 };
+      if (k < 0.9) return { style: 'warehouse', roof: 'gable', w: R(36, 54), d: R(22, 30), setback: R(4, 7), gap: R(14, 26), height: R(8, 12), floors: 1, clear: 3 };
       const floors = rng.int(3, 4);
-      return { style: 'office', roof: 'flat', w: R(20, 28), d: R(14, 18), setback: R(3, 5), gap: R(5, 9), height: floors * 3.4, floors, clear: 3 };
+      return { style: 'office', roof: 'flat', w: R(20, 28), d: R(14, 18), setback: R(3, 5), gap: R(9, 16), height: floors * 3.4, floors, clear: 3 };
     }
     default: { // yamaclar
       const floors = rng.int(2, 3);
-      return { style: 'villa', roof: rng.chance(0.65) ? 'hip' : 'gable', w: R(12, 18), d: R(10, 14), setback: R(6, 10), gap: R(9, 16), height: floors * 3.2, floors, clear: 5 };
+      return { style: 'villa', roof: rng.chance(0.65) ? 'hip' : 'gable', w: R(12, 18), d: R(10, 14), setback: R(6, 10), gap: R(26, 42), height: floors * 3.2, floors, clear: 5 };
     }
   }
 }
@@ -292,7 +295,10 @@ export function generateBuildings(ctx) {
         const cx = e.ax + e.dirX * (s + q.w * 0.5) + rx * off, cz = e.az + e.dirZ * (s + q.w * 0.5) + rz * off;
         if (s + q.w > e.length - 3 || zoneOf(cx, cz) !== zone) { s += 6; continue; }
         const b = make(cx, cz, q.w, q.d, Math.atan2(-rx, -rz), q.height, q.floors, q.style, q.roof, null);
-        if (free(b, q.clear)) { commit(b, q.clear); s += q.w + q.gap; } else s += 5;
+        if (!free(b, q.clear)) { s += 5; continue; }
+        commit(b, q.clear);
+        s += q.w + q.gap;
+        if (rng.chance(YARD_CHANCE[zone] || 0)) s += rng.range(24, 48);       // open yards / gardens between plots
       }
     }
   }

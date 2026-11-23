@@ -1,10 +1,13 @@
 import { bootFx, V } from './fx_common.js';
 const h = await bootFx();
 const { game } = h, fx = game.fx;
-h.cam([0, 4, -14], [0, 3, 0]);
-h.refBoxes(-6, 0);
-fx.emit('explosion', { position: V(0, 0.3, 0) });
-const log = [];
-for (let i = 0; i < 8; i++) { game.advance(0.1); log.push([game.time.elapsed.toFixed(2), fx.stats.alpha, fx.stats.additive]); if (i < 6) await h.shot('b' + i); }
-window.__harnessResult = { log, auto: game.renderer.info.autoReset };
+h.cam([0, 1.6, -5], [0, 0.8, 0]);
+fx.emit('sparks', { position: V(-1.5, 0.3, 0), scale: 1 });
+fx.emit('water_splash', { position: V(1.5, 0, 0) });
+fx.tracer(V(-3, 1, 1), V(3, 1.5, 1));
+game.advance(1 / 60); await h.shot('d0');
+game.advance(0.1); await h.shot('d1');
+const b = game.scene.getObjectByName('fx-particles-additive');
+const arr = b.geometry.attributes.aPos.data.array;
+window.__harnessResult = { n: b.geometry.instanceCount, first: Array.from(arr.slice(0, 32)).map((v) => +v.toFixed(3)), stats: fx.stats };
 window.__harnessDone = true;

@@ -233,7 +233,7 @@ export function generateLayout(seed = WORLD_SEED) {
       const u = offshore(x, z);
       if (u > -promenadeEdge && quayFactor(z) < 0.5) return u > -BEACH_WIDTH ? 'sand' : 'sidewalk';
     }
-    return areaSurfaceAt(areas, x, z) || DEFAULT_SURFACE[districtAt(x, z).id];
+    return areaSurfaceAt(areas, x, z) || (z > 700 ? 'grass' : DEFAULT_SURFACE[districtAt(x, z).id]);     // the southern fringe is hillside
   };
 
   // ---- coast + boundary

@@ -5,7 +5,7 @@ const { game } = h, fx = game.fx;
 const BURST = ['dust', 'sparks', 'muzzle', 'hit_puff', 'debris', 'glass', 'water_splash', 'leaves'];
 const CONT = ['smoke', 'exhaust', 'tire_smoke', 'fire'];
 const spot = (i, row) => V(row ? 9 - i * 6 : -10.5 + i * 3, row ? 0.3 : 0.4, row ? 10 : -40);
-h.refBoxes(-13.5, -40); h.refBoxes(-14, 10); h.refBoxes(66, 0);
+h.refBoxes(-15.5, -40); h.refBoxes(-14, 10); h.refBoxes(66, 0);
 const emitters = CONT.map((t, i) => fx.emitter(t, { position: spot(i, 1), rate: t === 'fire' ? 30 : t === 'exhaust' ? 40 : 22 }));
 function burst() {
   BURST.forEach((t, i) => {

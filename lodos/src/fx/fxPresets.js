@@ -92,9 +92,9 @@ const RAW = {
   fire: [
     { frame: FLAME, add: true, n: 8, life: [0.45, 0.95], speed: [0, 0.45], cone: 1.2, up: [1.2, 2.7], inherit: 0.4, jit: 0.24, jitY: 0.25,
       size: [0.6, 1.0], grow: [0.45, 0.7], grav: -0.1, drag: 0.6, drift: 0.35, rot: 0.35, spin: 0.6,
-      cA: [2.5, 0.95, 0.14], cB: [1.5, 0.16, 0.01], vary: 0.3, alpha: 0.8, fadeIn: 0.18, fadePow: 0.9 },
+      cA: [2.6, 0.6, 0.05], cB: [1.4, 0.1, 0.004], vary: 0.3, alpha: 0.8, fadeIn: 0.18, fadePow: 0.9 },
     { frame: FLARE, add: true, n: 1.4, life: [0.25, 0.45], up: [0.1, 0.4], inherit: 0.4, jit: 0.12, jitY: 0.2, lift: 0.12,
-      size: [0.8, 1.2], grow: [1.1, 1.3], cA: [1.5, 0.52, 0.07], cB: [0.8, 0.12, 0.01], alpha: 0.6, fadeIn: 0.4, fadePow: 1 },
+      size: [0.8, 1.2], grow: [1.1, 1.3], cA: [1.3, 0.3, 0.025], cB: [0.7, 0.07, 0.004], alpha: 0.6, fadeIn: 0.4, fadePow: 1 },
     { frame: SMOKE, n: 3, life: [1.7, 2.8], delay: [0.25, 0.5], speed: [0.1, 0.5], cone: 0.8, up: [1.5, 2.4], inherit: 0.3, jit: 0.2, lift: 0.75,
       size: [0.45, 0.7], grow: [3, 4.2], grav: -0.03, drag: 0.7, drift: 0.5, spin: 0.6,
       cA: [0.03, 0.028, 0.027], cB: [0.16, 0.16, 0.17], vary: 0.2, alpha: 0.5, fadeIn: 0.2, fadePow: 1.3 },
@@ -110,10 +110,10 @@ const RAW = {
       cA: [2.4, 1.9, 1.3], cB: [0.8, 0.5, 0.3], alpha: 0.7, fadePow: 1.2 },
     // fireball: additive billows that cool from yellow-white to deep red
     { frame: SMOKE, add: true, n: 14, life: [0.4, 0.8], speed: [2.5, 8], cone: 1.45, up: [0.5, 3], jit: 0.5, lift: 0.5,
-      size: [1.3, 2.1], grow: [1.9, 2.5], drag: 3.4, grav: -0.1, spin: 1.5, cA: [4.6, 1.9, 0.38], cB: [1.3, 0.16, 0.01],
+      size: [1.3, 2.1], grow: [1.9, 2.5], drag: 3.4, grav: -0.1, spin: 1.5, cA: [5, 1.4, 0.14], cB: [1.2, 0.09, 0.004],
       vary: 0.3, alpha: 0.9, fadeIn: 0.04, fadePow: 1.15 },
     { frame: FLAME, add: true, n: 7, life: [0.35, 0.7], speed: [3, 8], cone: 1.2, up: [2, 5], jit: 0.5, lift: 0.5,
-      size: [1.1, 1.7], grow: [0.5, 0.8], drag: 2.4, rot: 0.6, cA: [4.2, 1.6, 0.28], cB: [1.6, 0.2, 0.01], fadePow: 1 },
+      size: [1.1, 1.7], grow: [0.5, 0.8], drag: 2.4, rot: 0.6, cA: [4.5, 1.1, 0.09], cB: [1.5, 0.12, 0.005], fadePow: 1 },
     // fast streaking sparks
     { frame: SPARK, add: true, mode: 1, n: 26, life: [0.5, 1.25], speed: [9, 25], cone: 1.35, lift: 0.4,
       size: [0.06, 0.11], grow: [0.4, 0.5], grav: 1, drag: 0.9, cA: [8, 4.4, 1.4], cB: [2.6, 0.45, 0.04], vary: 0.4,

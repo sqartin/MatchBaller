@@ -530,7 +530,7 @@ export function createFx(game) {
     material = new THREE.ShaderMaterial({
       uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uAtlas: { value: null } }]),
       vertexShader: VERT, fragmentShader: FRAG,
-      transparent: true, depthWrite: false, fog: true,
+      transparent: true, depthWrite: false, fog: true, side: THREE.DoubleSide,    // streaks / ground rings wind either way
       blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
       blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
       blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
