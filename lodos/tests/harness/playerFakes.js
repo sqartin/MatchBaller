@@ -88,15 +88,15 @@ export function fakeCharacters(game) {
         },
         enterVehicle(v, seat = 0) {
           ch.vehicle = v; ch.seat = seat; ch.state = 'drive'; P().removeBody(body);
-          if (seat === 0) v.driver = ch;
-          if (!v.occupants.includes(ch)) v.occupants.push(ch);
+          if (typeof v.addOccupant === 'function') v.addOccupant(ch, seat);
+          else { if (seat === 0) v.driver = ch; if (!v.occupants.includes(ch)) v.occupants.push(ch); }
         },
         exitVehicle(side = 'left') {
           const v = ch.vehicle; if (!v) return;
           v.doorPosition(side, _t);
           ch.vehicle = null; ch.state = 'idle'; group.rotation.set(0, ch.yaw, 0);
-          if (v.driver === ch) v.driver = null;
-          const i = v.occupants.indexOf(ch); if (i >= 0) v.occupants.splice(i, 1);
+          if (typeof v.removeOccupant === 'function') v.removeOccupant(ch);
+          else { if (v.driver === ch) v.driver = null; const i = v.occupants.indexOf(ch); if (i >= 0) v.occupants.splice(i, 1); }
           P().addBody(body, { entity: ch });
           ch.teleport(_t.x, _t.y, _t.z, v.yaw);
           body.velocity.set(v.velocity.x, 0, v.velocity.z);
