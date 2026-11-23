@@ -79,12 +79,9 @@ export function createPhysics(game) {
     },
     entityOf(body) { return (body && body.userData && body.userData.entity) || null; },
 
+    /** "Infinite" ground at height y. Implemented as a huge static box: cannon-es plane ray casts miss on half the world. */
     addGroundPlane(y = 0) {
-      const body = new CANNON.Body({ mass: 0, type: CANNON.Body.STATIC, material: materials.ground, shape: new CANNON.Plane() });
-      body.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
-      body.position.set(0, y, 0);
-      body.collisionFilterGroup = G.STATIC; body.collisionFilterMask = MASKS.STATIC;
-      return physics.addBody(body);
+      return physics.addStaticBox({ position: [0, y - 50, 0], halfExtents: [20000, 50, 20000] });
     },
 
     /** @param {{position:number[], halfExtents:number[], yaw?:number, quaternion?:{x,y,z,w}, entity?:any, group?:number, mask?:number, material?:any}} o */
