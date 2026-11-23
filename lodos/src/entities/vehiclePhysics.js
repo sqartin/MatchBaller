@@ -11,7 +11,8 @@
 //   drivetrain  torque curve, automatic gearbox with shift time, torque-converter launch, rev limiter, engine
 //               braking, reverse, limited-slip torque split, wheel-spin state for visuals / audio.
 //   assists     speed-sensitive steering lock, rate-limited input, counter-steer help, yaw damping at very high
-//               speed, spin guard, mild air control, automatic self-righting, NaN / out-of-world recovery.
+//               speed, spin guard, handbrake-turn help, air levelling + mild air control, automatic self-righting,
+//               continuous-collision guard against walls at very high speed, NaN / out-of-world recovery.
 //
 // API (used by vehicles.js)
 //   new VehicleSim(physics, rays, def, handling, entity)
@@ -46,6 +47,7 @@ const AUTO_HOLD_SPEED = 0.6;
 const REVERSE_SPEED = 1.4;      // below this the gearbox swaps direction, above it the opposite pedal brakes
 const MAX_ANGULAR = 9;          // rad/s safety clamp
 const MAX_SPEED = 135;          // m/s safety clamp
+const CCD_STEP = 0.5;           // travel per step (m) above which the continuous collision guard probes ahead
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const num = (v) => (typeof v === 'number' && v === v ? v : 0);
@@ -99,6 +101,8 @@ export class VehicleSim {
     this._vlat = new Float64Array(4);
     this._cands = [];
     this._safe = new Float64Array(4);  // x, y (road level), z, yaw
+    this._ccdV = new Float64Array(5);  // unit velocity, true speed, applied scale
+    this._ccd = false;
     this._hasSafe = false;
     this._resetState();
   }
@@ -119,7 +123,7 @@ export class VehicleSim {
     this.wheelsOnGround = 0; this.slip = 0; this.steerAngle = 0; this.shifted = false; this.lateralG = 0;
     this.righting = false;
     this._steerIn = 0; this._thr = 0; this._shift = 0; this._dwell = 0;
-    this._gatherIn = 0; this._surfI = 0; this._upside = 0; this._rightT = 0; this._safeT = 0;
+    this._gatherIn = 0; this._surfI = 0; this._upside = 0; this._rightT = 0; this._safeT = 0; this._ccd = false;
   }
 
   /** Switch between dynamic simulation and kinematic rail mode. */
@@ -196,6 +200,15 @@ export class VehicleSim {
       if (v2 > MAX_SPEED * MAX_SPEED) { const k = MAX_SPEED / Math.sqrt(v2); v.x *= k; v.y *= k; v.z *= k; }
     }
 
+    // a wall would be passed in one step at this speed: this step only went as far as shallow contact (see below),
+    // now the true velocity is back so the solver sees the real impact
+    if (this._ccd) {
+      this._ccd = false;
+      const c = this._ccdV;
+      const now = v.x * c[0] + v.y * c[1] + v.z * c[2];
+      if (now > 0.5 * c[3] * c[4] && now < 1.5 * c[3] * c[4]) { v.x = c[0] * c[3]; v.y = c[1] * c[3]; v.z = c[2] * c[3]; }
+    }
+
     // ---------------------------------------------------------------- body frame
     const qx = q.x, qy = q.y, qz = q.z, qw = q.w;
     const lx = 1 - 2 * (qy * qy + qz * qz), ly = 2 * (qx * qy + qw * qz), lz = 2 * (qx * qz - qw * qy);   // left
@@ -264,6 +277,23 @@ export class VehicleSim {
       rays.gather(this._cands, p.x, p.y, p.z, b.boundingRadius + 1.5 + speed * h * GATHER_EVERY * 2, rayLen, b);
     }
     const cands = this._cands;
+    if (speed * h > CCD_STEP) {
+      // continuous collision guard: probe along the velocity from the centre of mass to the hull's leading face
+      const dx = vx / speed, dy = vy / speed, dz = vz / speed;
+      const hs = H.shapes[0].half;
+      const reach = Math.abs(dx * lx + dy * ly + dz * lz) * hs[0] + Math.abs(dx * ux + dy * uy + dz * uz) * hs[1] + Math.abs(dx * fx + dy * fy + dz * fz) * hs[2];
+      const d = rays.cast(cands, p.x, p.y, p.z, dx, dy, dz, reach + speed * h);
+      if (d >= 0 && rays.hitBody.type === STATIC && rays.hitNX * dx + rays.hitNY * dy + rays.hitNZ * dz < -0.5) {
+        const travel = d - reach + 0.04;
+        if (travel > 0 && travel < speed * h) {
+          const k = Math.max(0.02, travel / (speed * h));
+          const c = this._ccdV;
+          c[0] = dx; c[1] = dy; c[2] = dz; c[3] = speed; c[4] = k;
+          v.x *= k; v.y *= k; v.z *= k;
+          this._ccd = true;
+        }
+      }
+    }
     const N = this._n, RR = this._r, CV = this._cv;
     const load = this.load, comp = this.comp, grounded = this.grounded;
     const dnx = -ux, dny = -uy, dnz = -uz;
@@ -379,7 +409,7 @@ export class VehicleSim {
     if (this._dwell > 0) this._dwell -= h;
     if (this.gear > 0 && this._shift <= 0 && this._dwell <= 0 && drivenGrounded > 0) {
       const up = upshiftAt(thr);
-      if (this.gear < D.gears.length && (xRoad > up || (xWheel >= 0.985 && xRoad > up * 0.62))) {
+      if (this.gear < D.gears.length && xRoad > up) {
         this.gear++; this._shift = D.shiftTime; this._dwell = 0.55; this.shifted = true;
       } else if (this.gear > 1 && xRoad < downshiftAt(thr) && roadV / D.gears[this.gear - 2] < 0.9) {
         this.gear--; this._shift = D.shiftTime * 0.6; this._dwell = 0.45;
@@ -387,13 +417,16 @@ export class VehicleSim {
     }
     let driveForce = 0, engineBrake = 0;
     if (env.engineOn) {
+      // torque follows the road speed (wheel spin only raises the revs you hear), exactly like the calibration model
       const stall = D.idle + (D.stall - D.idle) * thr;
-      const xe = xWheel > stall ? xWheel : stall;
-      if (this._shift <= 0 && xWheel < 1) {
+      const xr = xRoad > 0 ? xRoad : 0;
+      const xe = xr > stall ? xr : stall;
+      if (this._shift <= 0 && xr < 1) {
         driveForce = dir * D.power * (env.power < 1 ? env.power : 1) * torqueAt(xe, D.curve) * thr / vg;
       }
-      engineBrake = (1 - thr) * D.engineBrake * D.power / vg * (xWheel > 1 ? 1 : xWheel);
-      const xt = xe < D.idle ? D.idle : xe > 1 ? 1 : xe;
+      engineBrake = (1 - thr) * D.engineBrake * D.power / vg * (xr > 1 ? 1 : xr);
+      const xs = xWheel > xe ? xWheel : xe;
+      const xt = xs < D.idle ? D.idle : xs > 1 ? 1 : xs;
       this.rpm += clamp(xt - this.rpm, -3.2 * h, 4.2 * h);
     } else {
       this.rpm += (0 - this.rpm) * Math.min(1, 4 * h);
@@ -483,7 +516,7 @@ export class VehicleSim {
       // wheel spin state (visual + rpm): excess drive spins the wheel up, the handbrake locks it
       const along = dir * vl;
       let target = 0;
-      if (over > 0) target = Math.min(over < 3 ? over * D.spinGain : 3 * D.spinGain, Math.max(0, vg - along));
+      if (over > 0) target = Math.min(over < 3 ? over * D.spinGain : 3 * D.spinGain, Math.max(0, vg * 0.97 - along));
       slide[i] += clamp(target - slide[i], -30 * h, 24 * h);
       const om = locked ? 0 : (vl + dir * slide[i]) / R;
       this.omega[i] += (om - this.omega[i]) * (locked ? 0.5 : 0.8);
@@ -513,15 +546,20 @@ export class VehicleSim {
         // spin guard: resist yaw that keeps increasing an already large slide angle
         const betaR = Math.atan2(vL - yawRate * H.aR, vF);
         const ab = betaR < 0 ? -betaR : betaR;
-        if (ab > 0.55 && yawRate * betaR < 0) k += A.spinGuard * (ab > 1.1 ? 1 : (ab - 0.55) / 0.55);
+        const over = (ab - A.guardAt) / 0.4;
+        if (over > 0 && yawRate * betaR < 0) k += A.spinGuard * (over > 1 ? 1 : over);
       }
-      const t = -I.y * yawRate * k;
+      let t = -I.y * yawRate * k;
+      // handbrake turn: a little help to swing long, heavy vehicles round (steer + = right = negative yaw)
+      if (hb && vF > 5 && (grounded[2] | grounded[3])) t -= I.y * this._steerIn * A.hbTurn * (vF < 12 ? (vF - 5) / 7 : 1);
       Tx += ux * t; Ty += uy * t; Tz += uz * t;
     } else if (onGround === 0) {
       // air: a little pitch / yaw authority, roll levelling and damping so landings stay sane
       const air = A.air;
       const pitchRate = wx * lx + wy * ly + wz * lz, rollRate = wx * fx + wy * fy + wz * fz;
-      const tp = I.x * ((brk - thr) * 1.6 * air - pitchRate * 0.9);
+      // the nose follows the flight path (so the car lands on its wheels); throttle / brake trim it a little
+      const path = speed > 6 ? clamp(vy / speed, -0.3, 0.3) * 0.5 : 0;
+      const tp = I.x * ((fy - path) * 7 + (brk - thr) * 1.2 * air - pitchRate * 2.2);
       const tyw = I.y * (-this._steerIn * 1.3 * air - yawRate * 0.7);
       const tr = I.z * (-ly * 3.0 * (uy > 0 ? 1 : 0.2) - rollRate * 1.2);
       Tx += lx * tp + ux * tyw + fx * tr; Ty += ly * tp + uy * tyw + fy * tr; Tz += lz * tp + uz * tyw + fz * tr;

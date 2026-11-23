@@ -99,11 +99,11 @@ export function createAmbience(rig, dest, host) {
       const sea = clamp01(env.sea), city = clamp01(env.city), park = clamp01(env.park);
       const cabin = 1 - 0.45 * clamp01(env.inCar);
       const w = clamp01(env.wind / 16);
-      levels[0] = Math.pow(sea, 1.2) * 0.85 * cabin;
-      levels[1] = city * (0.55 + 0.45 * day) * 0.8 * cabin;
-      levels[2] = (0.05 + 0.95 * Math.pow(w, 1.4)) * (1 - 0.4 * city) * 0.75 * cabin;
-      levels[3] = Math.pow(rain, 0.8) * 0.8 * cabin;
-      levels[4] = park * clamp01((env.night - 0.45) * 3) * dry * 0.045 * cabin;
+      levels[0] = Math.pow(sea, 1.2) * 0.11 * cabin;
+      levels[1] = city * (0.55 + 0.45 * day) * 0.05 * cabin;
+      levels[2] = (0.05 + 0.95 * Math.pow(w, 1.4)) * (1 - 0.4 * city) * 0.18 * cabin;
+      levels[3] = Math.pow(rain, 0.8) * 0.19 * cabin;
+      levels[4] = park * clamp01((env.night - 0.45) * 3) * dry * 0.07 * cabin;
       glide(seaG.gain, c, 0, levels[0], t, tau, 0.02);
       glide(cityG.gain, c, 1, levels[1], t, tau, 0.02);
       glide(windG.gain, c, 2, levels[2], t, tau, 0.02);

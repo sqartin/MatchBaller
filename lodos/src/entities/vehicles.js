@@ -38,7 +38,8 @@ const FIRE_BELOW = 0.15;
 const BURN_SECONDS = 8;
 const CHAIN_FUSE = 0.35;        // delay before a vehicle caught in an explosion detonates
 const HIT_MIN_SPEED = 3.5;      // impacts below this do no damage (m/s)
-const HIT_DAMAGE = 9;           // health per m/s above HIT_MIN_SPEED
+const HIT_DAMAGE = 7;           // health per m/s above HIT_MIN_SPEED
+const HIT_WINDOW = 0.3;         // contacts within this time count as one impact (the hardest one)
 const WRECK_COLOR = 0x17150f;
 const LIVERY_COLOR = { taxi: 0xf2b705, police: 0xf4f5f7 };
 const PLATE_LETTERS = 'ABCDEFGHJKLMNPRSTUVYZ';
@@ -111,7 +112,7 @@ class Vehicle {
     this._lod = -1;
     this._near = true;
     this._shiftFx = false;
-    this._fxT = 0; this._exhT = 0; this._hitT = -1; this._wreckT = 0;
+    this._fxT = 0; this._exhT = 0; this._hitT = -1; this._wreckT = 0; this._dmgT = -1; this._dmgLast = 0;
     this._fuseInfo = null;
     this._engineSnd = null; this._engineTried = false;
     this._sirenSnd = null; this._hornSnd = null; this._skidSnd = null; this._fireSnd = null;
@@ -470,7 +471,11 @@ class Vehicle {
       else if (other && other.type === STATIC && ev.normal.y < -0.7) k = 0.45;      // belly / wheel-well landing
       const hit = this._hitInfo;
       hit.source = otherEntity && otherEntity.kind === 'vehicle' ? (otherEntity.driver || otherEntity) : (otherEntity || null);
-      this.takeDamage((speed - HIT_MIN_SPEED) * HIT_DAMAGE * k, hit);
+      // a crash produces a burst of contacts: only the excess over the hardest one so far counts
+      let dmg = (speed - HIT_MIN_SPEED) * HIT_DAMAGE * k;
+      if (now - this._dmgT < HIT_WINDOW) { const more = dmg - this._dmgLast; if (more > 0) this._dmgLast = dmg; dmg = more; }
+      else { this._dmgT = now; this._dmgLast = dmg; }
+      if (dmg > 0) this.takeDamage(dmg, hit);
     }
   }
 

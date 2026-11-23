@@ -58,7 +58,7 @@ const S = (name, bars, on, extra) => ({ name, bars, on, ...extra });
 export const STYLES = {
   // ============================================================ RADIO
   lodos: {
-    bpm: 100, swing: 0, root: 45, scale: 'minor', chordSize: 3, gain: 0.9, fillChance: 0.6, pump: 0.42,
+    bpm: 100, swing: 0, root: 45, scale: 'minor', chordSize: 3, gain: 1.0, fillChance: 0.6, pump: 0.42,
     progs: [[0, 5, 2, 6], [5, 6, 0, 0], [0, 3, 5, 6], [5, 2, 6, 0]],
     drums: { ...D808, kickDecay: 0.16, snareGate: 0.15, snareF: 1900, snareTone: 175, hatDecay: 0.02 },
     mix: { kick: 0.95, snare: 0.5, hat: 0.13, perc: 0.4, bass: 0.5, pad: 0.24, keys: 0, arp: 0.2, lead: 0.2, delay: 0.3 },
@@ -78,7 +78,7 @@ export const STYLES = {
     sections: [S('intro', 4, 'pa'), S('build', 4, 'pahb'), S('main', 8, 'kshbpa'), S('lead', 8, 'kshbpal'), S('break', 4, 'pal'), S('lead2', 8, 'kshbpl'), S('drive', 8, 'kshba')],
   },
   kordon: {
-    bpm: 78, swing: 0.3, root: 48, scale: 'major', chordSize: 4, gain: 0.95, fillChance: 0.3, pump: 0.2, lofi: 4300, crackle: 0.05, wow: 7,
+    bpm: 78, swing: 0.3, root: 48, scale: 'major', chordSize: 4, gain: 0.7, fillChance: 0.3, pump: 0.2, lofi: 4300, crackle: 0.05, wow: 7,
     progs: [[1, 4, 0, 5], [3, 2, 1, 0], [5, 1, 4, 0], [3, 4, 2, 5]],
     drums: { ...D808, kickF0: 120, kickF1: 50, kickDecay: 0.15, kickClick: 0.1, kickDrive: 1.4, snareF: 1500, snareTone: 210, snareDecay: 0.05, hatF: 6000, hatDecay: 0.022, hatOpen: 0.08 },
     mix: { kick: 0.9, snare: 0.34, hat: 0.1, perc: 0.3, bass: 0.55, pad: 0, keys: 0.34, arp: 0.2, lead: 0.24, delay: 0.25 },
@@ -169,7 +169,7 @@ export const STYLES = {
     sections: [S('hush', 4, 'pb'), S('pulse', 8, 'pbkh'), S('creep', 8, 'pbkhdel')],
   },
   chase: {
-    bpm: 146, swing: 0, root: 50, scale: 'hicaz', chordSize: 3, gain: 0.9, fillChance: 0.7, pump: 0.3,
+    bpm: 146, swing: 0, root: 50, scale: 'hicaz', chordSize: 3, gain: 0.72, fillChance: 0.7, pump: 0.3,
     progs: [[0, 0, 1, 0], [0, 6, 1, 0], [0, 0, 6, 1]],
     drums: { ...D808, kickF0: 160, kickF1: 50, kickDecay: 0.11, kickClick: 0.4, kickDrive: 2.6, snareF: 2600, snareTone: 200, snareDecay: 0.08, hatDecay: 0.012 },
     mix: { kick: 1, snare: 0.5, hat: 0.1, perc: 0.36, bass: 0.5, pad: 0.14, keys: 0.2, arp: 0, lead: 0.2, delay: 0.2 },

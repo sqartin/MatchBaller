@@ -1,0 +1,10 @@
+import { bootRig, buildStations, run, setControls, hold, reset, r2, pose } from './vehphys_lib.js';
+const rig = await bootRig(); buildStations(rig);
+const { game } = rig;
+const v = game.vehicles.spawn('sedan', { position: [0, 0, 0] });
+reset(game, v, 1800, -10);
+run(game, 40, () => { hold(v, 25); return v.body.position.z > 91; });
+const log = [];
+run(game, 5, (t) => { hold(v, 25); const q = pose(v); if (Math.round(t * 60) % 6 === 0) log.push(`t${r2(t, 1)} z${r2(v.body.position.z, 1)} y${r2(v.position.y)} v${r2(v.speed, 1)} vy${r2(v.body.velocity.y, 1)} p${r2(q.pitch, 1)} r${r2(q.roll, 1)} yaw${r2(q.yaw * 57.3, 0)} w${v.wheelsOnGround} c${Array.from(v.sim.comp).map((c) => r2(c, 2)).join('/')} hp${v.health | 0}`); });
+window.__harnessResult = { log };
+window.__harnessDone = true;

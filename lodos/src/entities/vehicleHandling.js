@@ -40,21 +40,25 @@ const BASE = {
   up: 0.12, droop: 0.13,    // suspension travel from rest (m)
   comF: 0.16,               // CoM height = R + (height - R) * comF
   fw: 0.58,                 // static front weight share
-  arb: 0.6, arbF: 0.6,      // anti-roll bar stiffness (x mean spring rate) and its front share
+  arb: 0.3, arbF: 0.6,      // anti-roll bar stiffness (x mean spring rate) and its front share
   rearGrip: 1.03,           // rear lateral grip multiplier (limit balance)
   peak: 8.5,                // slip angle of peak lateral force (deg)
   slide: 0.86,              // grip left when fully sliding
   ls: 0.14,                 // tyre load sensitivity
   tc: 1.7,                  // max normalised drive slip (traction control), >= TYRE_B
+  longRatio: 1.1,           // longitudinal / lateral tyre grip
   abs: 1.4, hb: 7,          // brake slip cap (ABS) and handbrake lock slip
   bias: 0.66,               // front brake share
+  decel: 9.6,               // brake system limit (m/s²): 100-0 km/h in about 40 m
   lock: 35,                 // steering lock (deg)
   steerIn: 3.6, steerOut: 5.5,
   allow: 0.75,              // extra lock on top of the grip-limited angle (x peak slip)
   counter: 0.55,            // counter-steer assist gain
   yawI: 1.0, rollI: 1.3, pitchI: 1.1,
-  rollC: 0.3, pitchC: 0.2,  // share of the CoM height at which tyre forces act (anti-roll / anti-dive)
+  rollC: 0.14, pitchC: 0.2,  // share of the CoM height at which tyre forces act (anti-roll / anti-dive)
   yawDamp: 0.35, spinGuard: 2.2, hiStab: 1.2,
+  guardAt: 0.32,            // slide angle (rad) where the spin guard starts to work
+  hbTurn: 0.4,              // handbrake-turn yaw help (rad/s² at full steer)
   down: 0.06,               // downforce at 70 m/s as a share of the weight
   air: 1,                   // air control authority
   offroad: 0,               // 0..1: how well it copes with loose ground
@@ -68,14 +72,14 @@ const TYPES = {
   hatch: { t100: 11, v1: 48, fF: 1.62, fR: 1.78, zeta: 0.62, fw: 0.61, lock: 37, yawI: 0.86, steerIn: 4.2, allow: 0.85, arbF: 0.58, rearGrip: 1.0, peak: 8, counter: 0.5, curve: { peak: 0.6, low: 0.7, high: 0.72 } },
   sedan: { t100: 9.5, v1: 54, fF: 1.45, fR: 1.58, zeta: 0.66, yawI: 1.08, arbF: 0.63, rearGrip: 1.05, yawDamp: 0.45 },
   taxi: { t100: 9.5, v1: 54, fF: 1.4, fR: 1.52, zeta: 0.64, yawI: 1.1, arbF: 0.63, rearGrip: 1.05, yawDamp: 0.45, up: 0.125 },
-  police: { t100: 6.5, gears: 6, v1: 62, fF: 1.68, fR: 1.76, zeta: 0.68, up: 0.11, comF: 0.14, fw: 0.54, arbF: 0.57, rearGrip: 1.02, tc: 2.0, slide: 0.85, peak: 8, shift: 0.18, bias: 0.64, counter: 0.6, down: 0.09, curve: { peak: 0.52, low: 0.76, high: 0.74 } },
-  sport: { t100: 5.0, gears: 6, v1: 72, fF: 1.95, fR: 2.02, zeta: 0.7, up: 0.09, droop: 0.1, comF: 0.1, fw: 0.47, arb: 0.75, arbF: 0.56, rearGrip: 1.0, peak: 7, slide: 0.84, tc: 2.2, shift: 0.12, bias: 0.62, lock: 34, steerIn: 4.6, steerOut: 6.5, allow: 0.9, counter: 0.6, yawI: 0.84, rollC: 0.38, yawDamp: 0.25, down: 0.16, curve: { peak: 0.68, low: 0.62, high: 0.8 } },
-  muscle: { t100: 5.5, gears: 5, v1: 80, fF: 1.5, fR: 1.5, zeta: 0.6, up: 0.11, comF: 0.13, fw: 0.54, arb: 0.55, arbF: 0.46, rearGrip: 0.95, peak: 9.5, slide: 0.8, tc: 2.9, shift: 0.2, bias: 0.66, counter: 0.7, yawI: 1.02, yawDamp: 0.25, spinGuard: 2.8, down: 0.04, curve: { peak: 0.42, low: 0.86, high: 0.66 } },
-  super: { t100: 3.6, gears: 6, v1: 92, fF: 2.25, fR: 2.3, zeta: 0.72, up: 0.075, droop: 0.085, comF: 0.06, fw: 0.43, arb: 0.9, arbF: 0.56, rearGrip: 1.06, peak: 6.5, slide: 0.9, tc: 1.6, shift: 0.08, bias: 0.6, lock: 32, steerIn: 4.6, steerOut: 6.5, allow: 0.8, counter: 0.5, yawI: 0.9, rollC: 0.42, pitchC: 0.3, yawDamp: 0.4, hiStab: 1.8, down: 0.42, frontShare: 0.34, curve: { peak: 0.64, low: 0.66, high: 0.84 }, yb: 0.27 },
-  suv: { t100: 9, v1: 50, fF: 1.32, fR: 1.42, zeta: 0.6, up: 0.17, droop: 0.16, comF: 0.21, fw: 0.55, arb: 0.5, arbF: 0.62, rearGrip: 1.04, peak: 9.5, lock: 34, steerIn: 3.2, yawI: 1.08, rollI: 1.2, rollC: 0.22, offroad: 0.8, frontShare: 0.45, yb: 0.36, curve: { peak: 0.48, low: 0.8, high: 0.7 } },
-  pickup: { t100: 10.5, v1: 45, fF: 1.36, fR: 1.66, zeta: 0.58, up: 0.17, droop: 0.16, comF: 0.2, fw: 0.57, arb: 0.45, arbF: 0.56, rearGrip: 0.98, peak: 9.5, slide: 0.83, tc: 2.1, lock: 36, steerIn: 3.2, yawI: 1.1, rollI: 1.2, rollC: 0.22, offroad: 0.7, yb: 0.38, curve: { peak: 0.44, low: 0.84, high: 0.66 } },
-  van: { t100: 13, v1: 42, fF: 1.3, fR: 1.5, zeta: 0.62, up: 0.15, droop: 0.14, comF: 0.24, fw: 0.56, arb: 0.6, arbF: 0.64, rearGrip: 1.05, peak: 10, tc: 1.5, shift: 0.3, lock: 37, steerIn: 2.8, steerOut: 4.5, yawI: 1.15, rollI: 1.15, rollC: 0.3, yawDamp: 0.5, yb: 0.34, curve: { peak: 0.42, low: 0.84, high: 0.64 } },
-  truck: { t100: 19, gears: 6, v1: 27, fF: 1.25, fR: 1.5, zeta: 0.66, up: 0.16, droop: 0.15, comF: 0.21, fw: 0.5, arb: 0.7, arbF: 0.62, rearGrip: 1.06, peak: 10.5, tc: 1.5, shift: 0.42, bias: 0.58, lock: 39, steerIn: 2.4, steerOut: 4, yawI: 1.15, rollI: 1.15, rollC: 0.34, pitchC: 0.3, yawDamp: 0.6, yb: 0.48, ebrake: 0.2, curve: { peak: 0.36, low: 0.9, high: 0.6 } },
+  police: { guardAt: 0.42, t100: 6.5, gears: 6, v1: 62, fF: 1.68, fR: 1.76, zeta: 0.68, up: 0.11, comF: 0.14, fw: 0.54, arbF: 0.57, rearGrip: 1.02, tc: 2.0, slide: 0.85, peak: 8, shift: 0.18, bias: 0.64, counter: 0.6, down: 0.09, curve: { peak: 0.52, low: 0.76, high: 0.74 } },
+  sport: { guardAt: 0.46, longRatio: 1.22, t100: 5.0, gears: 6, v1: 72, fF: 1.95, fR: 2.02, zeta: 0.7, up: 0.09, droop: 0.1, comF: 0.1, fw: 0.47, arb: 0.38, arbF: 0.56, rearGrip: 1.0, peak: 7, slide: 0.84, tc: 2.2, shift: 0.12, bias: 0.62, lock: 34, steerIn: 4.6, steerOut: 6.5, allow: 0.9, counter: 0.6, yawI: 0.84, rollC: 0.17, yawDamp: 0.25, down: 0.16, curve: { peak: 0.68, low: 0.62, high: 0.8 } },
+  muscle: { guardAt: 0.55, t100: 5.5, gears: 5, v1: 80, fF: 1.5, fR: 1.5, zeta: 0.6, up: 0.11, comF: 0.15, fw: 0.51, longRatio: 1.25, arb: 0.28, arbF: 0.46, rearGrip: 0.95, peak: 9.5, slide: 0.8, tc: 2.1, shift: 0.2, bias: 0.66, counter: 0.7, yawI: 1.02, yawDamp: 0.25, spinGuard: 2.8, down: 0.04, curve: { peak: 0.42, low: 0.86, high: 0.66 } },
+  super: { guardAt: 0.36, t100: 3.6, gears: 6, v1: 92, fF: 2.25, fR: 2.3, zeta: 0.72, up: 0.075, droop: 0.085, comF: 0.06, fw: 0.43, arb: 0.45, arbF: 0.56, rearGrip: 1.06, peak: 6.5, slide: 0.9, tc: 1.6, shift: 0.08, bias: 0.6, lock: 32, steerIn: 4.6, steerOut: 6.5, allow: 0.8, counter: 0.5, yawI: 0.9, rollC: 0.19, pitchC: 0.3, yawDamp: 0.4, hiStab: 1.8, down: 0.42, frontShare: 0.34, curve: { peak: 0.64, low: 0.66, high: 0.84 }, yb: 0.27 },
+  suv: { hbTurn: 0.5, t100: 9, v1: 50, fF: 1.32, fR: 1.42, zeta: 0.6, up: 0.17, droop: 0.16, comF: 0.21, fw: 0.55, arb: 0.25, arbF: 0.62, rearGrip: 1.04, peak: 9.5, lock: 34, steerIn: 3.2, yawI: 1.08, rollI: 1.2, rollC: 0.1, offroad: 0.8, frontShare: 0.45, yb: 0.36, curve: { peak: 0.48, low: 0.8, high: 0.7 } },
+  pickup: { guardAt: 0.4, hbTurn: 0.6, t100: 10.5, v1: 45, fF: 1.36, fR: 1.66, zeta: 0.58, up: 0.17, droop: 0.16, comF: 0.2, fw: 0.57, arb: 0.23, arbF: 0.56, rearGrip: 0.98, peak: 9.5, slide: 0.83, tc: 2.1, lock: 36, steerIn: 3.2, yawI: 1.1, rollI: 1.2, rollC: 0.1, offroad: 0.7, yb: 0.38, curve: { peak: 0.44, low: 0.84, high: 0.66 } },
+  van: { ls: 0.1, hbTurn: 0.8, t100: 13, v1: 42, fF: 1.3, fR: 1.5, zeta: 0.62, up: 0.15, droop: 0.14, comF: 0.24, fw: 0.56, arb: 0.3, arbF: 0.64, rearGrip: 1.05, peak: 10, tc: 1.5, shift: 0.3, lock: 37, steerIn: 2.8, steerOut: 4.5, yawI: 1.15, rollI: 1.15, rollC: 0.14, yawDamp: 0.5, yb: 0.34, curve: { peak: 0.42, low: 0.84, high: 0.64 } },
+  truck: { ls: 0.08, hbTurn: 1.0, t100: 19, gears: 6, v1: 27, fF: 1.25, fR: 1.5, zeta: 0.66, up: 0.16, droop: 0.15, comF: 0.21, fw: 0.5, arb: 0.35, arbF: 0.62, rearGrip: 1.06, peak: 10.5, tc: 1.5, shift: 0.42, bias: 0.58, lock: 39, steerIn: 2.4, steerOut: 4, yawI: 1.15, rollI: 1.15, rollC: 0.15, pitchC: 0.3, yawDamp: 0.6, yb: 0.48, ebrake: 0.2, curve: { peak: 0.36, low: 0.9, high: 0.6 } },
 };
 
 /** Sensible character for a def that is not in the table (derived from its headline stats). */
@@ -91,13 +95,20 @@ function fallbackCharacter(def) {
   };
 }
 
-/** Collision hull (model space, y = 0 is the road) per body style: [halfX, y0, y1, halfZ, z] boxes. */
+/**
+ * Collision hull (model space, y = 0 is the road) per body style: [halfX, y0, y1, halfZ, z] boxes.
+ * Box 0 is the full-length body; its underside is raised above the bumper line so ramps and kerbs meet the
+ * wheels first (approach / departure angle), the floor pan between the axles hangs lower.
+ */
 function hullShapes(def, yb) {
   const L = def.length, W = def.width, H = def.height;
   const hx = W / 2 - 0.03, hz = L / 2 - 0.05;
   const top = H - 0.04;
+  const bumper = yb + 0.17;
+  const pan = [hx - 0.04, yb, bumper, def.wheelBase / 2 + def.wheelRadius * 0.9, 0];
   const cab = (belt, halfZ, z, wx = 0.41) => [
-    [hx, yb, yb + (top - yb) * belt, hz, 0],
+    [hx, bumper, yb + (top - yb) * belt, hz, 0],
+    pan,
     [W * wx, yb + (top - yb) * belt, top, L * halfZ, L * z],
   ];
   switch (def.body) {
@@ -109,7 +120,8 @@ function hullShapes(def, yb) {
     case 'pickup': return cab(0.5, 0.16, 0.07, 0.43);
     case 'van': return cab(0.45, 0.44, -0.03, 0.46);
     case 'truck': return [
-      [hx, yb, yb + (top - yb) * 0.34, hz, 0],
+      [hx, bumper, yb + (top - yb) * 0.34, hz, 0],
+      pan,
       [W * 0.46, yb + (top - yb) * 0.34, top * 0.86, L * 0.15, L * 0.33],
       [hx, yb + (top - yb) * 0.34, top, L * 0.31, -L * 0.15],
     ];
@@ -161,10 +173,10 @@ function buildHandling(def) {
   };
 
   // --- tyres -----------------------------------------------------------------------------------------
-  const latG = 0.9 + ((def.grip || 1) - 1) * 0.55;          // steady-state lateral g (9.81) target
-  const muLat = latG * 9.81 / g * 1.07;
+  const latG = 0.9 + ((def.grip || 1) - 1) * 0.5;           // steady-state lateral g (9.81) target
+  const muLat = latG * 9.81 / g * 1.05;
   const tyre = {
-    muLat, longRatio: 1.1, rearGrip: c.rearGrip,
+    muLat, longRatio: c.longRatio, rearGrip: c.rearGrip,
     sigmaY: Math.tan(c.peak * DEG) / TYRE_B,
     slide: c.slide, loadSens: c.ls,
     tc: Math.max(TYRE_B, c.tc), abs: Math.max(TYRE_B, c.abs), hb: c.hb,
@@ -204,7 +216,7 @@ function buildHandling(def) {
   };
 
   // --- brakes / aero / steering / assists ---------------------------------------------------------------
-  const brake = { force: 1.35 * muLat * tyre.longRatio * m * g, bias: c.bias };
+  const brake = { force: m * Math.min(1.35 * muLat * tyre.longRatio * g, c.decel), bias: c.bias };
   const aero = { drag, down: c.down * m * g / (70 * 70) };
   const steer = {
     lock: c.lock * DEG, rateIn: c.steerIn, rateOut: c.steerOut, angRate: 4.5,
@@ -213,8 +225,8 @@ function buildHandling(def) {
     counter: c.counter, counterDead: 3.5 * DEG, counterMax: 26 * DEG,
   };
   const assist = {
-    yawDamp: c.yawDamp, spinGuard: c.spinGuard, hiStab: c.hiStab,
-    rollC: c.rollC, pitchC: c.pitchC, air: c.air,
+    yawDamp: c.yawDamp, spinGuard: c.spinGuard, guardAt: c.guardAt, hiStab: c.hiStab,
+    rollC: c.rollC, pitchC: c.pitchC, air: c.air, hbTurn: c.hbTurn,
   };
 
   // --- chassis hull & seats ---------------------------------------------------------------------------
@@ -231,7 +243,7 @@ function buildHandling(def) {
   return {
     id: def.id, mass: m, inertia, comY, comZ, aF, aR, wheelBase: L, track, radius: R,
     shapes, wheels, susp, tyre, drive, brake, aero, steer, assist,
-    offroad: c.offroad, t100: c.t100, hullBottom: yb,
+    offroad: c.offroad, t100: c.t100, hullBottom: yb, powerToWeight: power / m,
     ...seatLayout(def, yb),
   };
 }

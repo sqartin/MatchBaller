@@ -23,7 +23,8 @@
 //   cue                     current score cue (string|null)
 //   ready                   Promise resolved when the one-shot bank has finished rendering
 //   names / loopNames       the contract name lists;  has(name) → bool
-//   stats()                 { state, nodes, shots, loopVoices, loopHandles, engines, engineVoices, kits, bank, bankBytes }
+//   stats()                 { state, nodes, shots, loopVoices, loopHandles, engines, engineVoices, kits, fading, bank, bankCount, bankTotal, bankBytes }
+//   meter()                 { peak, rms } of the last ~46 ms of the master output (debug HUD, tests)
 //   dispose()
 //   events: 'audio:unlocked' {} (first time the context runs)
 // The system installs its own gesture listeners (pointerdown / touchend / keydown), so unlock() from other modules
@@ -72,7 +73,7 @@ function createSlot(rig, bus, spatial) {
     rig.nodeCount += 5;
   } else { g.connect(bus); rig.nodeCount += 2; }
   const slot = {
-    gen: 0, busy: false, src: null, patch: null, prio: 0, start: 0, end: 0, base: 1, fade: 1,
+    gen: 0, busy: false, src: null, patch: null, prio: 0, start: 0, end: 0,
     release() {
       if (slot.src) { try { slot.src.disconnect(); } catch (err) { /* gone */ } slot.src = null; }
       if (slot.patch) { slot.patch.dispose(); slot.patch = null; }
@@ -88,9 +89,9 @@ function createSlot(rig, bus, spatial) {
       if (slot.src) { try { slot.src.stop(t + fade + 0.01); } catch (err) { /* not started */ } }
       slot.end = t + fade + 0.01;
     },
-    setVolume(v) { slot.base = v; g.gain.setTargetAtTime(v * slot.fade, ctx.currentTime, 0.02); },
+    setVolume(v) { g.gain.setTargetAtTime(v, ctx.currentTime, 0.02); },
     setPosition(x, y, z) { if (panner && wet.gain.value > 0 && x === x && y === y && z === z) setPannerPosition(panner, x, y, z); },
-    /** Route for the next shot. `pos` = null → non-spatial. */
+    /** Level and routing for the next shot. */
     configure(def, volume, when, stolen, x, y, z, isSpatial, sendLevel) {
       const t = ctx.currentTime, gain = g.gain;
       gain.cancelScheduledValues(t);
@@ -133,7 +134,8 @@ export function createAudio(game) {
   const listener = { x: 0, y: 0, z: 0, fx: 0, fy: 0, fz: 1, ux: 0, uy: 1, uz: 0 };
   const lcache = new Float32Array(9).fill(1e9);
   let ctx = null, rig = null, running = false, everRan = false, hidden = false, paused = false, disposed = false;
-  let makeup = 0, pumpTimer = 0;
+  let makeup = 0, pumpTimer = 0, analyser = null, meterData = null;
+  const meterOut = { peak: 0, rms: 0 };
   let budget = BUDGET[game.quality && game.quality.name] || BUDGET.medium;
   const offs = [];
   const rand = Math.random;
@@ -301,7 +303,7 @@ export function createAudio(game) {
       if (when < t + 0.016) when = t + 0.016;
     }
     lastAt[key] = when;
-    slot.gen++; slot.busy = true; slot.prio = def.prio; slot.start = when; slot.base = volume; slot.fade = 1;
+    slot.gen++; slot.busy = true; slot.prio = def.prio; slot.start = when;
     slot.configure(def, volume, when, stolen, x, y, z, spatial, sendLevel);
 
     const ready = bankReady[key];
@@ -540,6 +542,17 @@ export function createAudio(game) {
         engines: engines.handles.length, engineVoices: engines.voiceCount, kits, fading: graveyard.length,
         bank: bankState, bankCount, bankTotal, bankBytes,
       };
+    },
+
+    meter() {
+      meterOut.peak = 0; meterOut.rms = 0;
+      if (!running) return meterOut;
+      if (!analyser) { analyser = ctx.createAnalyser(); analyser.fftSize = 2048; meterData = new Float32Array(2048); rig.output.connect(analyser); rig.nodeCount++; }
+      analyser.getFloatTimeDomainData(meterData);
+      let peak = 0, sum = 0;
+      for (let i = 0; i < meterData.length; i++) { const v = meterData[i], a = v < 0 ? -v : v; if (a > peak) peak = a; sum += v * v; }
+      meterOut.peak = peak; meterOut.rms = Math.sqrt(sum / meterData.length);
+      return meterOut;
     },
 
     init() {

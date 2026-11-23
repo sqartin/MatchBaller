@@ -121,7 +121,7 @@ def('mission_failed', { dur: 2.2, level: 0.44, reverb: 0.2, bus: 'ui', ch: 2, pr
   p.tone(t + 0.6, { f: 82, f1: 44, sweep: 0.25, a: 0.004, d: 0.3, g: 0.9, to: out });
   p.hit(t + 0.6, { kind: 'brown', filter: 'lowpass', f: 300, a: 0.01, d: 0.25, g: 0.5, to: out });
 });
-def('wasted', { dur: 3.2, level: 0.56, reverb: 0.3, bus: 'ui', ch: 2, prio: 3, gap: 1, pv: 0, gv: 0 }, (p, t, out) => {
+def('wasted', { dur: 3.2, level: 0.44, reverb: 0.3, bus: 'ui', ch: 2, prio: 3, gap: 1, pv: 0, gv: 0 }, (p, t, out) => {
   // impact, then a detuned low cluster that sinks while its filter closes
   p.tone(t, { f: 74, f1: 30, sweep: 0.5, a: 0.003, d: 0.5, g: 1, to: out });
   p.hit(t, { kind: 'pink', filter: 'lowpass', f: 1800, f1: 160, sweep: 0.5, a: 0.002, d: 0.22, g: 0.8, to: out });
@@ -240,7 +240,7 @@ def('punch', { dur: 0.3, level: 0.5, reverb: 0.06, gap: 0.08, ref: 6, max: 40, p
   p.hit(t, { kind: 'pink', filter: 'lowpass', f: 1500, a: 0.0008, d: 0.022, g: 2.2, to: out });
   p.hit(t, { f: 2600 + r() * 600, q: 1, a: 0.0005, d: 0.008, g: 0.3, to: out });
 });
-def('bullet_impact', { dur: 0.3, level: 0.34, reverb: 0.16, prio: 0, gap: 0.03, ref: 7, max: 90, pv: 0.1, variants: 3 }, (p, t, out, r) => {
+def('bullet_impact', { dur: 0.3, level: 0.42, reverb: 0.16, prio: 0, gap: 0.03, ref: 7, max: 90, pv: 0.1, variants: 3 }, (p, t, out, r) => {
   p.hit(t, { f: 2200 + r() * 1500, f1: 700, sweep: 0.05, q: 0.8, a: 0.0004, d: 0.02, g: 0.9, to: out });
   p.tone(t, { type: 'triangle', f: 480 + r() * 320, f1: 180, sweep: 0.03, a: 0.0005, d: 0.014, g: 0.7, to: out });
   p.hit(t, { kind: 'pink', filter: 'lowpass', f: 900, a: 0.004, d: 0.05, g: 0.9, to: out });
@@ -319,7 +319,7 @@ const CRASH = { prio: 2, gap: 0.09, ref: 10, max: 160, pv: 0.08, variants: 2 };
 def('crash_small', { ...CRASH, dur: 0.5, level: 0.5, reverb: 0.14, prio: 1 }, (p, t, out, r) => crash(p, t, out, 0.3, r));
 def('crash_medium', { ...CRASH, dur: 0.9, level: 0.72, reverb: 0.2 }, (p, t, out, r) => crash(p, t, out, 0.62, r));
 def('crash_big', { ...CRASH, dur: 1.5, level: 0.92, reverb: 0.28 }, (p, t, out, r) => crash(p, t, out, 1, r));
-def('glass', { dur: 1.0, level: 0.5, reverb: 0.16, gap: 0.08, ref: 8, max: 90, pv: 0.08, variants: 2 }, (p, t, out, r) => {
+def('glass', { dur: 1.0, level: 0.6, reverb: 0.16, gap: 0.08, ref: 8, max: 90, pv: 0.08, variants: 2 }, (p, t, out, r) => {
   p.hit(t, { filter: 'highpass', f: 3800, a: 0.0005, d: 0.022, g: 0.9, to: out });
   p.hit(t, { f: 2400, q: 1, a: 0.0005, d: 0.035, g: 0.6, to: out });
   for (let i = 0; i < 24; i++) {
@@ -391,7 +391,7 @@ def('door_close', { dur: 0.4, level: 0.46, reverb: 0.08, gap: 0.1, ref: 7, max: 
   p.hit(t + 0.012, { f: 3000, q: 4, a: 0.0005, d: 0.004, g: 0.35, to: out });
   p.hit(t + 0.07, { f: 1900, q: 3, a: 0.0005, d: 0.006, g: 0.1, to: out });
 });
-def('engine_start', { dur: 1.4, level: 0.5, reverb: 0.08, gap: 0.5, ref: 8, max: 80, pv: 0.05 }, (p, t, out) => {
+def('engine_start', { dur: 1.4, level: 0.26, reverb: 0.08, gap: 0.5, ref: 8, max: 80, pv: 0.05 }, (p, t, out) => {
   // starter motor cranking, then the engine catches and settles
   const crank = p.gain(0.5, p.filter('lowpass', 950, 0.8, out));
   const lfo = p.osc('sine', 11.5, null, t); const depth = p.gain(0.45, crank.gain); lfo.connect(depth); lfo.stop(t + 0.62);
@@ -417,7 +417,7 @@ export function hornTones(p, t, out, len, k = 1) {
   p.tone(t, { type: 'square', f: 207.5 * k, a: 0.012, hold: len, d: 0.022, g: 0.12, to: sh });
 }
 def('horn_tap', { dur: 0.34, level: 0.42, reverb: 0.2, gap: 0.12, ref: 10, max: 140, pv: 0.03, gv: 0.04 }, (p, t, out) => hornTones(p, t, out, 0.17));
-def('siren_chirp', { dur: 0.45, level: 0.42, reverb: 0.3, gap: 0.2, ref: 12, max: 200, pv: 0.02, gv: 0.04 }, (p, t, out) => {
+def('siren_chirp', { dur: 0.45, level: 0.22, reverb: 0.3, gap: 0.2, ref: 12, max: 200, pv: 0.02, gv: 0.04 }, (p, t, out) => {
   const hp = p.filter('highpass', 600, 0.7, out);
   const bp = p.filter('bandpass', 1650, 1.1, hp);
   const sh = p.shaper(driveCurve(3), bp);
@@ -465,7 +465,7 @@ def('land', { dur: 0.36, level: 0.3, reverb: 0.05, prio: 0, gap: 0.15, ref: 5, m
   p.hit(t, { f: 2000, q: 1, a: 0.001, d: 0.02, g: 0.25, to: out });
   p.hit(t + 0.02, { kind: 'pink', f: 900, q: 0.8, a: 0.02, d: 0.05, g: 0.6, to: out });
 });
-def('ped_scream', { dur: 0.55, level: 0.36, reverb: 0.22, gap: 0.25, ref: 8, max: 90, pv: 0.07, variants: 4 }, (p, t, out, r, v) => {
+def('ped_scream', { dur: 0.55, level: 0.3, reverb: 0.22, gap: 0.25, ref: 8, max: 90, pv: 0.07, variants: 4 }, (p, t, out, r, v) => {
   // brief startled yelp: glottal saw with a rise-fall contour through three moving formants ("a" → "e")
   const high = v % 2 === 0;
   const f0 = high ? 400 + r() * 110 : 220 + r() * 60, k = high ? 1.15 : 1;

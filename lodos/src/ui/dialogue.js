@@ -1,0 +1,93 @@
+// Subtitles: queued dialogue lines above the bottom controls. subtitle(who, text, seconds?) → Promise that resolves
+// when the line ends or is skipped (input action 'skip', Enter, or a tap on the line). Honours settings.subtitles:
+// with subtitles off nothing is drawn but lines keep their timing and still resolve.
+// Beyond the contract: update(realDt), skip() → bool, clear() (resolves everything pending), active (getter), dispose().
+import { h, str, num } from './uiDom.js';
+
+const MIN_SEC = 1.6, MAX_SEC = 9;
+/** Reading time from length: ~15 characters per second plus a beat. */
+const autoSeconds = (text) => Math.max(MIN_SEC, Math.min(MAX_SEC, 1.1 + text.length / 15));
+
+export function createDialogue(game, stackEl) {
+  const wrap = h('div', 'lh-subs');
+  const box = h('div', 'lh-sub');
+  const whoEl = h('b'), textEl = h('span');
+  box.append(whoEl, textEl);
+  wrap.appendChild(box);
+  stackEl.insertBefore(wrap, stackEl.firstChild);
+
+  const queue = []; // { who, text, seconds, resolve }
+  let cur = null, t = 0, gap = 0, lastSkip = -1;
+
+  function show(line) {
+    cur = line; t = line.seconds;
+    const on = game.settings.subtitles !== false;
+    if (on) {
+      whoEl.textContent = line.who;
+      whoEl.style.display = line.who ? '' : 'none';
+      textEl.textContent = line.text;
+      box.classList.remove('on');
+      void box.offsetWidth;
+      box.classList.add('on');
+    } else box.classList.remove('on');
+  }
+
+  function finish() {
+    const line = cur;
+    cur = null;
+    if (!queue.length) box.classList.remove('on');
+    gap = 0.12;
+    if (line) line.resolve();
+  }
+
+  function subtitle(who, text, seconds) {
+    const line = {
+      who: str(who, ''), text: str(text, ''), seconds: 0, resolve: null,
+    };
+    line.seconds = num(seconds, 0) > 0 ? seconds : autoSeconds(line.text);
+    const p = new Promise((res) => { line.resolve = res; });
+    if (!line.text) { line.resolve(); return p; }
+    queue.push(line);
+    if (!cur && gap <= 0) show(queue.shift());
+    return p;
+  }
+
+  /** Skip the current line. Debounced so one key press never eats two lines. */
+  function skip() {
+    if (!cur) return false;
+    const now = game.time.realElapsed;
+    if (now - lastSkip < 0.2 && lastSkip >= 0) return false;
+    if (cur.seconds - t < 0.15) return false; // the line has barely appeared
+    lastSkip = now;
+    finish();
+    return true;
+  }
+
+  function clear() {
+    const pending = queue.splice(0);
+    const line = cur;
+    cur = null; box.classList.remove('on');
+    if (line) line.resolve();
+    for (const l of pending) l.resolve();
+  }
+
+  function update(realDt) {
+    if (game.paused) return;
+    if (cur) {
+      t -= realDt;
+      if (t <= 0) finish();
+    } else if (queue.length) {
+      gap -= realDt;
+      if (gap <= 0) show(queue.shift());
+    } else if (gap > 0) gap -= realDt;
+  }
+
+  const onTap = (e) => { e.preventDefault(); skip(); };
+  box.addEventListener('pointerdown', onTap);
+
+  return {
+    subtitle, skip, clear, update,
+    get active() { return !!cur || queue.length > 0; },
+    dispose() { box.removeEventListener('pointerdown', onTap); clear(); wrap.remove(); },
+  };
+}

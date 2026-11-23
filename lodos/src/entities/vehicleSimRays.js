@@ -1,6 +1,6 @@
 // Allocation-free wheel ray caster for the vehicle simulation.
 // Semantics match physics.raycast (closest front-face hit against STATIC | PROP | VEHICLE, own body ignored) but the
-// broadphase query is done once per vehicle for all four wheels (and cached for a few steps), and planes / boxes —
+// candidate scan is done once per vehicle for all four wheels (and cached for a few steps), and planes / boxes —
 // which is what the whole city is made of — are intersected analytically. Other shapes fall back to CANNON.Ray.
 //
 // API
@@ -21,8 +21,7 @@ export class WheelRaycaster {
     this.mask = G.STATIC | G.PROP | G.VEHICLE;
     this.hitNX = 0; this.hitNY = 1; this.hitNZ = 0;
     this.hitBody = null;
-    this._aabb = new CANNON.AABB();
-    this._tmp = [];
+    this._fresh = new WeakSet();
     this._ray = new CANNON.Ray();
     this._ray.mode = CANNON.Ray.CLOSEST;
     this._ray.skipBackfaces = true;
@@ -34,20 +33,21 @@ export class WheelRaycaster {
 
   /** Candidate bodies whose AABB touches the query volume (sphere of `radius` around c, extended `down` metres below). */
   gather(out, cx, cy, cz, radius, down, self) {
-    const a = this._aabb;
-    a.lowerBound.set(cx - radius, cy - radius - down, cz - radius);
-    a.upperBound.set(cx + radius, cy + radius, cz + radius);
-    const tmp = this._tmp;
-    tmp.length = 0;
-    this.world.broadphase.aabbQuery(this.world, a, tmp);
+    const minX = cx - radius, maxX = cx + radius, minY = cy - radius - down, maxY = cy + radius, minZ = cz - radius, maxZ = cz + radius;
+    const bodies = this.world.bodies, mask = this.mask, fresh = this._fresh;
     out.length = 0;
-    const mask = this.mask;
-    for (let i = 0; i < tmp.length; i++) {
-      const b = tmp[i];
+    for (let i = 0; i < bodies.length; i++) {
+      const b = bodies[i];
       if (b === self || !(b.collisionFilterGroup & mask) || !b.collisionResponse) continue;
+      if (b.type === STATIC) {
+        // cannon-es computes a body's AABB in its constructor (at the origin) and never refreshes it for static
+        // bodies that are positioned afterwards — make sure it is right once, statics do not move
+        if (!fresh.has(b)) { fresh.add(b); b.updateAABB(); }
+      } else if (b.aabbNeedsUpdate) b.updateAABB();
+      const lo = b.aabb.lowerBound, up = b.aabb.upperBound;
+      if (maxX < lo.x || minX > up.x || maxY < lo.y || minY > up.y || maxZ < lo.z || minZ > up.z) continue;
       out.push(b);
     }
-    tmp.length = 0;
     return out;
   }
 

@@ -3,12 +3,12 @@
 // Everything here works on ANY BaseAudioContext, so the same code drives the live AudioContext and
 // OfflineAudioContext renders (one-shot bank pre-rendering, automated tests).
 //
-//   createRig(ctx, opts)      mixer graph: buses { sfx, music, ambient, engine, ui } → master compressor → soft clipper
+//   createRig(ctx, opts)      mixer graph: buses { sfx, music, ambient, engine, ui } → master → rumble filter → compressor → output gain → soft clipper
 //                             plus the outdoor reverb send (rig.reverbIn) and volume / pause / duck helpers
 //   Patch                     tracked bundle of nodes (one voice / instrument / bed); dispose() stops + disconnects all
 //                             patch.tone() / patch.hit() / patch.ring() / patch.bell() are the one-shot building blocks
 //   noiseBuffer(ctx, kind)    cached loopable noise: 'white' | 'pink' | 'brown' | 'crackle' | 'patter'
-//   controlBuffer(key, fn)    cached low-rate control-signal buffers (siren / alarm contours)
+//   controlBuffer(ctx, key, seconds, fill)  cached low-rate control-signal buffers (siren / alarm contours)
 //   driveCurve / softClipCurve, makeImpulse, measureMakeup, renderOffline, mulberry, hashString
 
 const W = typeof window !== 'undefined' ? window : {};
@@ -16,9 +16,11 @@ export const AudioContextClass = W.AudioContext || W.webkitAudioContext || null;
 export const OfflineContextClass = W.OfflineAudioContext || W.webkitOfflineAudioContext || null;
 
 /** Master dynamics settings (shared by the live rig, offline rigs and the make-up calibration). */
-export const COMP = Object.freeze({ threshold: -14, knee: 12, ratio: 6, attack: 0.004, release: 0.22 });
+export const COMP = Object.freeze({ threshold: -12, knee: 10, ratio: 5, attack: 0.004, release: 0.22 });
+/** Gain after the compressor: quiet material (music, ambience) is lifted for phone speakers, peaks meet the soft clipper. */
+export const OUTPUT_GAIN = 2.6;
 /** Make-up gain Chromium / WebKit / Gecko apply for COMP (measured); refined at runtime by measureMakeup(). */
-export const COMP_MAKEUP_DEFAULT = 1.6365;
+export const COMP_MAKEUP_DEFAULT = 1.5171;
 
 // ------------------------------------------------------------------------------------------ random
 /** Small deterministic PRNG → () => [0,1). */
@@ -257,7 +259,7 @@ function applyCompSettings(comp) {
 
 // ------------------------------------------------------------------------------------------ rig
 /** Bus trims: the house mix. Gunshots stay on top, music sits under dialogue. */
-export const BUS_TRIM = Object.freeze({ sfx: 0.8, ui: 0.62, engine: 0.6, ambient: 0.55, music: 0.42 });
+export const BUS_TRIM = Object.freeze({ sfx: 0.8, ui: 0.8, engine: 0.18, ambient: 0.55, music: 0.34 });
 const perceptual = (v) => { v = Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0; return v * v; };
 
 /**
@@ -277,16 +279,18 @@ export function createRig(ctx, opts = {}) {
   }
   const makeup = opts.makeup || COMP_MAKEUP_DEFAULT;
   const clip = ctx.createWaveShaper(); clip.curve = softClipCurve(); clip.connect(ctx.destination);
-  const post = ctx.createGain(); post.gain.value = (1 / makeup) / CLIP_RANGE; post.connect(clip);
+  const post = ctx.createGain(); post.gain.value = (OUTPUT_GAIN / makeup) / CLIP_RANGE; post.connect(clip);
   const comp = ctx.createDynamicsCompressor(); applyCompSettings(comp); comp.connect(post);
-  const master = ctx.createGain(); master.connect(comp);
+  // subsonic / DC blocker: asymmetric shapers leave DC and phone speakers cannot use anything down there
+  const rumble = ctx.createBiquadFilter(); rumble.type = 'highpass'; rumble.frequency.value = 24; rumble.Q.value = 0.707; rumble.connect(comp);
+  const master = ctx.createGain(); master.connect(rumble);
   const world = ctx.createGain(); world.connect(master);           // muted while the game is paused
   const musicLP = ctx.createBiquadFilter(); musicLP.type = 'lowpass'; musicLP.frequency.value = 20000; musicLP.Q.value = 0.5; musicLP.connect(master);
   const duck = ctx.createGain(); duck.connect(musicLP);
   const mk = (to) => { const g = ctx.createGain(); g.connect(to); return g; };
   rig.buses = { sfx: mk(world), engine: mk(world), ambient: mk(world), ui: mk(master), music: mk(duck) };
-  rig.master = master; rig.world = world; rig.duckGain = duck; rig.musicLP = musicLP; rig.comp = comp; rig.post = post;
-  rig.nodeCount = 11;
+  rig.master = master; rig.world = world; rig.duckGain = duck; rig.musicLP = musicLP; rig.comp = comp; rig.post = post; rig.output = clip;
+  rig.nodeCount = 12;
   const seconds = opts.reverbSeconds === undefined ? 1.7 : opts.reverbSeconds;
   if (seconds > 0) {
     const conv = ctx.createConvolver(); conv.normalize = false; conv.buffer = makeImpulse(ctx, seconds);
@@ -296,7 +300,7 @@ export function createRig(ctx, opts = {}) {
     rig.reverbIn = send; rig.convolver = conv;
     rig.nodeCount += 3;
   }
-  rig.setMakeup = (m) => { if (Number.isFinite(m) && m > 0) post.gain.value = (1 / m) / CLIP_RANGE; };
+  rig.setMakeup = (m) => { if (Number.isFinite(m) && m > 0) post.gain.value = (OUTPUT_GAIN / m) / CLIP_RANGE; };
   rig.setVolumes = (v, tau = 0.05) => {
     const t = ctx.currentTime, b = rig.buses;
     if (v) { rig.volumes.master = v.master; rig.volumes.music = v.music; rig.volumes.sfx = v.sfx; }
@@ -487,7 +491,7 @@ export class Patch {
   dispose(when = 0) {
     if (this.disposed) return;
     this.disposed = true;
-    const src = this.sources, nodes = this.nodes;
+    const src = this.sources;
     for (let i = 0; i < src.length; i++) { try { src[i].stop(when); } catch (err) { /* already stopped */ } }
     if (when > 0) return;          // caller disconnects later through disconnect()
     this.disconnect();

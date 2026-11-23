@@ -39,7 +39,7 @@ function alarmContour(d, sr) {
 export const LOOPS = {
   // ------------------------------------------------------------------ police siren (wail ↔ yelp)
   siren: {
-    gain: 0.3, ref: 14, roll: 1, max: 260, cap: 3, reverb: 0.35, doppler: true,
+    gain: 0.11, ref: 14, roll: 1, max: 260, cap: 3, reverb: 0.35, doppler: true,
     build(p, out, rand) {
       const ctx = p.ctx;
       const hp = p.filter('highpass', 520, 0.7, out);
@@ -58,7 +58,7 @@ export const LOOPS = {
   },
   // ------------------------------------------------------------------ dual-tone horn (held)
   horn: {
-    gain: 0.34, ref: 10, roll: 1.1, max: 160, cap: 3, reverb: 0.18, doppler: true,
+    gain: 0.13, ref: 10, roll: 1.1, max: 160, cap: 3, reverb: 0.18, doppler: true,
     build(p, out, rand) {
       const hp = p.filter('highpass', 260, 0.7, out);
       const pk = p.filter('peaking', 1900, 1.4, hp, 8);
@@ -113,7 +113,7 @@ export const LOOPS = {
   },
   // ------------------------------------------------------------------ burning wreck
   fire: {
-    gain: 0.34, ref: 7, roll: 1.3, max: 90, cap: 3, reverb: 0.05, doppler: false,
+    gain: 0.18, ref: 7, roll: 1.3, max: 90, cap: 3, reverb: 0.05, doppler: false,
     build(p, out, rand) {
       const roar = p.gain(0.6, out);
       const l1 = p.osc('sine', 1.3 + rand() * 0.8), l2 = p.osc('sine', 3.1 + rand() * 1.5);
@@ -131,7 +131,7 @@ export const LOOPS = {
   },
   // ------------------------------------------------------------------ car alarm
   alarm: {
-    gain: 0.2, ref: 9, roll: 1.2, max: 120, cap: 2, reverb: 0.25, doppler: true,
+    gain: 0.09, ref: 9, roll: 1.2, max: 120, cap: 2, reverb: 0.25, doppler: true,
     build(p, out, rand) {
       const ctx = p.ctx;
       const bp = p.filter('bandpass', 1500, 1, out);
@@ -146,7 +146,7 @@ export const LOOPS = {
   },
   // ------------------------------------------------------------------ air rushing past (speed, falling)
   wind_rush: {
-    gain: 0.32, ref: 10, roll: 1, max: 120, cap: 2, reverb: 0, doppler: false,
+    gain: 0.24, ref: 10, roll: 1, max: 120, cap: 2, reverb: 0, doppler: false,
     build(p, out, rand) {
       const gust = p.gain(0.85, out);
       const flut = p.osc('sine', 0.71 + rand() * 0.4); flut.connect(p.gain(0.12, gust.gain));
