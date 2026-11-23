@@ -94,7 +94,7 @@ export function authorAreas() {
   add('yard_a', 'container_yard', 'Konteyner Sahası A', 'asphalt', 'rect', rect(-580, -650, 136, 78));
   add('yard_b', 'container_yard', 'Konteyner Sahası B', 'asphalt', 'rect', rect(-580, -540, 136, 96));
   add('yard_c', 'container_yard', 'Konteyner Sahası C', 'asphalt', 'rect', rect(-415, -650, 140, 78));
-  add('lot_port', 'parking', 'Tır Parkı', 'asphalt', 'rect', rect(-415, -540, 130, 90));
+  add('lot_port', 'truck_park', 'Tır Parkı', 'asphalt', 'rect', rect(-415, -540, 130, 90));
   // Merkez
   add('plaza_merkez', 'plaza', 'Cumhuriyet Meydanı', 'sidewalk', 'rect', rect(-142, 10, 96, 72));
   add('park_korfez', 'park', 'Körfez Parkı', 'grass', 'rect', rect(100, 105, 100, 70));
@@ -112,7 +112,7 @@ export function authorAreas() {
   // Sanayi
   add('scrapyard', 'scrapyard', 'Hurdalık', 'dirt', 'rect', rect(150, -685, 200, 130));
   add('tank_farm', 'tank_farm', 'Akaryakıt Tankları', 'dirt', 'rect', rect(720, -690, 220, 120));
-  add('lot_sanayi', 'parking', 'Sanayi Otoparkı', 'asphalt', 'rect', rect(480, -535, 100, 80));
+  add('lot_sanayi', 'parking', 'Sanayi Otoparkı', 'asphalt', 'rect', rect(480, -535, 64, 60));
   // Yamaçlar
   add('park_zeytinlik', 'park', 'Zeytinlik Parkı', 'grass', 'rect', rect(655, 445, 64, 64));
   add('estate', 'garden', 'Baron Malikânesi', 'grass', 'rect', rect(872, 428, 92, 110));
@@ -287,10 +287,10 @@ export function generateBuildings(ctx) {
       let s = 5, tries = 0;
       while (s < e.length - 9 && tries++ < 200) {
         const px = e.ax + e.dirX * s + rx * (half + 16), pz = e.az + e.dirZ * s + rz * (half + 16);
-        const q = recipe(zoneOf(px, pz), rng, px, pz, e);
+        const zone = zoneOf(px, pz), q = recipe(zone, rng, px, pz, e);
         const off = half + q.setback + q.d * 0.5;
         const cx = e.ax + e.dirX * (s + q.w * 0.5) + rx * off, cz = e.az + e.dirZ * (s + q.w * 0.5) + rz * off;
-        if (s + q.w > e.length - 3) { s += 6; continue; }
+        if (s + q.w > e.length - 3 || zoneOf(cx, cz) !== zone) { s += 6; continue; }
         const b = make(cx, cz, q.w, q.d, Math.atan2(-rx, -rz), q.height, q.floors, q.style, q.roof, null);
         if (free(b, q.clear)) { commit(b, q.clear); s += q.w + q.gap; } else s += 5;
       }

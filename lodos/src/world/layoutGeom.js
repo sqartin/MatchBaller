@@ -119,7 +119,8 @@ export function segIntersect(ax, az, bx, bz, cx, cz, dx, dz, tol) {
 
 /**
  * Uniform grid over line segments (road edges, walk edges). Built once, queried allocation-free.
- * items: array of objects with ax, az, bx, bz; `pad` widens every segment's footprint (e.g. corridor half width).
+ * items: array of objects with ax, az, bx, bz; `pad` (number or item → number) widens every segment's footprint
+ * (e.g. corridor half width).
  * Layout: cells[cellStart[c] .. cellStart[c + 1]) hold item indices.
  */
 export function buildSegmentGrid(items, cell, pad = 0) {
@@ -129,7 +130,9 @@ export function buildSegmentGrid(items, cell, pad = 0) {
     minZ = Math.min(minZ, s.az, s.bz); maxZ = Math.max(maxZ, s.az, s.bz);
   }
   if (!items.length) { minX = minZ = 0; maxX = maxZ = 1; }
-  minX -= pad + 1; minZ -= pad + 1; maxX += pad + 1; maxZ += pad + 1;
+  let maxPad = 0;
+  if (typeof pad === 'function') { for (const s of items) maxPad = Math.max(maxPad, pad(s)); } else maxPad = pad;
+  minX -= maxPad + 1; minZ -= maxPad + 1; maxX += maxPad + 1; maxZ += maxPad + 1;
   const nx = Math.max(1, Math.ceil((maxX - minX) / cell)), nz = Math.max(1, Math.ceil((maxZ - minZ) / cell));
   const counts = new Int32Array(nx * nz + 1);
   const visit = (fn) => {

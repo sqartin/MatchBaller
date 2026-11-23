@@ -63,6 +63,11 @@ export function createVehicleControl(game, player, state) {
     game.input.setPrompt('interact', text);
   }
 
+  function holster(on) {
+    const inv = state.inventory;
+    if (inv && typeof inv.setHolstered === 'function') inv.setHolstered(on);
+  }
+
   function radio(on) {
     const r = game.audio.radio;
     if (r && typeof r.setActive === 'function') r.setActive(on);
@@ -122,6 +127,7 @@ export function createVehicleControl(game, player, state) {
     game.input.setContext('vehicle');
     game.cameraRig.follow(v, 'vehicle');
     radio(true);
+    holster(true);
     const hud = game.ui.hud;
     if (hud && typeof hud.showVehicle === 'function' && v.def && v.def.name) hud.showVehicle(v.def.name);
     evEnter.vehicle = v;
@@ -141,10 +147,11 @@ export function createVehicleControl(game, player, state) {
       game.events.emit('player:carjack', evJack);
       evJack.victim = null;
     }
-    if (ch) ch.enterVehicle(v, 0);
+    if (ch && ch.enterVehicle(v, 0) === false) { abort(); return false; }      // seat taken after all, or the character cannot sit
     door(v, seq.side, _door);
     game.audio.play('door_close', closeSound);
     mount(v);
+    return true;
   }
 
   function begin(v) {
@@ -246,6 +253,7 @@ export function createVehicleControl(game, player, state) {
     reverse = false; holdT = 0; scanT = 0.4;      // do not re-offer the same car in the same breath
     setHint(null);
     radio(false);
+    holster(false);
     game.cameraRig.lookBack = false;
     game.input.setContext('foot');
     if (ch) game.cameraRig.follow(ch, 'character');
@@ -325,8 +333,7 @@ export function createVehicleControl(game, player, state) {
       const ch = state.character;
       if ((opts && opts.instant) || !ch) {
         seq.side = 'left';
-        seat(v, v.driver && v.driver !== ch ? v.driver : null);
-        return true;
+        return seat(v, v.driver && v.driver !== ch ? v.driver : null);
       }
       if (v.locked) { game.ui.notify(TXT_LOCKED); return false; }
       return begin(v);

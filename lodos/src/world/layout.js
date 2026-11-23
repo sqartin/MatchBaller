@@ -1,0 +1,316 @@
+// LODOS KÖRFEZİ — city layout data. generateLayout(seed = WORLD_SEED) → layout: pure, deterministic, JSON-able data plus a
+// few pure query functions. No three.js, no DOM. Renderer, traffic, pedestrians, minimap, police and missions all read
+// this object (navigation helpers live in world/nav.js: createNav(layout)).
+//
+// CONVENTIONS
+//   Metres. North = −Z, East = +X, South = +Z, West = −X. Ground y = 0, sea level y = −0.5 (SEA_LEVEL), sea bed −4.
+//   yaw = rotation about Y, yaw 0 faces +Z, forward = (sin yaw, cos yaw); yaw of a direction (dx, dz) = atan2(dx, dz).
+//   Oriented rects (buildings, rect areas, decks): centre (x, z), w along local X = (cos yaw, −sin yaw), d along local
+//   Z = (sin yaw, cos yaw). A building's FRONT (door side) is its local +Z face.
+//   Right-hand traffic: for travel direction d the right side is (−d.z, d.x).
+//   Ids are array indices: layout.nodes[id].id === id (same for edges, buildings, walk.nodes, walk.edges, parkingSpots, blocks).
+//
+// GEOGRAPHY (≈ 1700 × 1540 m of land)
+//   The bay is in the WEST; the waterline is x = coastX(z) (layoutCoast.js). Beach + promenade + "Kordon Bulvarı" follow it.
+//   Liman (port, NW, straight quay x = −720) · Merkez (downtown grid, towers) · Eski Çarşı (old town, SW, Saat Meydanı) ·
+//   Kordon (shore strip, piers, marina in the far SW, Fener Adası island) · Sanayi (industry, N and NE) · Yamaçlar (hill
+//   villas, SE). "Çevre Yolu" expressway: southern tunnel (250, 756) → 1 km straight north along x = 250 → sweeping curve
+//   west → port gate. North / east / south edges are hills (layout.boundary).
+//
+// LAYOUT FIELDS
+//   seed, name
+//   bounds { minX, maxX, minZ, maxZ }      playable extent incl. the bay; invisible walls go on this rectangle
+//   districts [{ id, name }]               ids: merkez, eski_carsi, kordon, liman, sanayi, yamaclar
+//   nodes [{ id, x, z, kind: 'junction'|'bend'|'end'|'roundabout', signal: bool, edges: [edge ids], radius, end }]
+//       radius = half width of the widest road here (+2 at junctions): the junction box for AI and paving.
+//       'roundabout' = node on the ring of Lodos Meydanı. end: null | 'tunnel' | 'barrier' | 'culdesac' | 'pier' (kind 'end' only).
+//   edges [{ id, a, b, ax, az, bx, bz, length, dirX, dirZ, yaw, kind, name, width, lanes, laneWidth, oneWay, median, sidewalk,
+//            parking, speedLimit, district, rank, ring }]
+//       Straight segment from node a to node b; (dirX, dirZ) unit a→b. kind: 'expressway'|'avenue'|'boulevard'|'street'|'alley'|
+//       'bridge'|'service'. width = kerb to kerb (m). lanes = lanes PER DIRECTION (one-way: total, travel a→b only).
+//       median (m, 0 = none), sidewalk (m each side, 0 = none), parking: 'none'|'left'|'right'|'both' relative to a→b (a 2.2 m
+//       strip at the kerb, inside width). speedLimit m/s. district = id at the mid point. rank 1..5 (alley..expressway).
+//       ring = true on the one-way roundabout carriageway.
+//       Lane centre lines (see nav.laneCenter): two-way: lane i (0 = next to the centre line / median) lies
+//       median/2 + (i + 0.5)·laneWidth to the right of the travel direction; one-way: (i + 0.5 − lanes/2)·laneWidth, 0 = leftmost.
+//       Road corridor (never touched by buildings) = width/2 + sidewalk on both sides.
+//   buildings [{ id, x, z, w, d, yaw, height, floors, style, roof, district, seed, poi }]   (500–800)
+//       style: 'tower'|'office'|'apartment'|'oldtown'|'hotel'|'villa'|'warehouse'|'workshop'|'shop'|'civic';
+//       roof: 'flat'|'gable'|'hip' (ridge along local X); height = eaves height (m); seed = per-building int for variation;
+//       poi = POI name this building houses, or null.
+//   blocks [{ id, nodes: [node ids], points: [[x, z]], x, z, area, district }]   city blocks along road centre lines
+//   areas [{ id, type, name, surface, shape, reserved, ... }]   type: 'beach'|'promenade'|'island'|'quay'|'container_yard'|
+//       'parking'|'truck_park'|'plaza'|'park'|'stadium'|'scrapyard'|'tank_farm'|'garden'. shape 'rect' { x, z, w, d, yaw } | 'circle'
+//       { x, z, radius } | 'poly' { points: [[x, z]], x, z }. surface = what surfaceAt returns there. Roads override areas.
+//   decks [{ id, type: 'bridge'|'pier'|'jetty', name, x, z, w, d, yaw }]   flat platforms at y = 0 above the water
+//   landmarks [{ id, type, name, x, z, yaw, size, radius, w?, d? }]   type: 'lighthouse'|'clock_tower'|'ferris_wheel'|'crane'|
+//       'radio_tower'|'oil_tank'|'stadium'|'fountain'|'gate'|'billboard'; size = height (m), radius = footprint clearance (m).
+//   coast { seaLevel, seaBed, coastline: [[x, z]] (mainland waterline, north → south), island: [[x, z]], water: [polygon] }
+//   boundary { walls: [[x, z]] (closed), hills: [[x, z]] (polyline N → E → S for the mountain backdrop),
+//              portals: [{ node, type: 'tunnel'|'barrier', name, x, z, yaw (pointing out of the city) }] }
+//   pois [{ name, label (Turkish), type, x, z, yaw, district, edge, building }]   edge = road edge id the POI sits on (−1 for
+//       hidden packages), building = id or −1. Driving POIs sit at the kerb (or in the lane for race grids / expressway
+//       markers / the ferry pier) with yaw along the traffic. Names: ferry_pier (game start), garage, safehouse, hospital,
+//       police_station, gun_shop, respray, marina_workshop, baron_villa, port_gate, warehouse_13, container_yard, lighthouse,
+//       clock_square, scrapyard, stadium_or_terminal, beach_club, viewpoint, expressway_start, expressway_end,
+//       package_1..12 (type 'package'), race_1..6 (type 'race').
+//   parkingSpots [{ id, x, z, yaw, kind: 'kerb'|'lot', edge (id | −1), area (id | null) }]   5.6 × 2.2 m kerb slots, 2.7 × 5.2 m bays
+//   signals [{ node, cycle, offset, green: [g0, g1], yellow, allRed, groups: { edgeId: 0|1 } }]   two-phase plans, seconds;
+//       timeline of (time + offset) mod cycle: group 0 green g0 · yellow · all red · group 1 green g1 · yellow · all red.
+//       Evaluate with nav.signalState(nodeId, edgeId, time) (or signalStateOf(signal, edgeId, time) from this file).
+//   walk { nodes: [{ id, x, z, kind: 'corner'|'promenade'|'pier'|'plaza'|'park', road (road node id | −1), edges: [walk edge ids] }],
+//          edges: [{ id, a, b, ax, az, bx, bz, length, kind: 'sidewalk'|'crossing'|'promenade'|'path', road (road edge id | −1), width }] }
+//       One connected pedestrian graph: sidewalk centre lines, zebra crossings over junction arms, promenade, piers, squares.
+//   stats { nodes, edges, buildings, parkingSpots, signals, walkNodes, walkEdges, roadLength, generationMs }, warnings [string]
+//       (self-validation; empty when the layout is sound)
+//   FUNCTIONS (pure, allocation-free unless noted)
+//   heightAt(x, z)       ground / deck height: 0 inland, beach slopes to −3 at 45 m offshore, sea bed −4, decks 0
+//   isWater(x, z), waterDepthAt(x, z)      water = sea surface above the ground and no deck; depth in m (0 on land)
+//   surfaceAt(x, z) → 'asphalt'|'sidewalk'|'grass'|'sand'|'dirt'|'water'
+//   isRoad(x, z) → bool                    inside a carriageway (kerb to kerb)
+//   districtAt(x, z) → { id, name }        shared frozen objects
+//   poi(name) → POI | null;   getMinimapData() → { bounds, roads, blocks, water, landmarks, islands, areas } (cached)
+//
+// Extra exports: getMinimapData(layout), signalStateOf(signal, edgeId, time), corridorHalf(edge), DISTRICTS, SEA_LEVEL.
+import { WORLD_SEED } from '../core/config.js';
+import { RNG } from '../core/rng.js';
+import { buildSegmentGrid, distSqToSeg, round2, hashString } from './layoutGeom.js';
+import {
+  createCoastQueries, coastX, offshore, quayFactor, onIsland, SEA_LEVEL, SEA_BED, BEACH_WIDTH, KORDON_OFFSET,
+} from './layoutCoast.js';
+import { buildRoadGraph, ROAD_KINDS, ROUNDABOUT } from './layoutRoads.js';
+import { DISTRICTS, BOUNDS, districtAt, authorDecks, authorAreas, authorLandmarks, generateBuildings, resolvePois, areaSurfaceAt } from './layoutCity.js';
+import { buildWalkGraph, buildParking, buildSignals, traceBlocks } from './layoutWalk.js';
+
+export { DISTRICTS, SEA_LEVEL };
+
+/** Half width of the corridor a road keeps free of buildings: carriageway + sidewalk. */
+export const corridorHalf = (edge) => edge.width * 0.5 + edge.sidewalk;
+
+const REQUIRED_POIS = ['ferry_pier', 'garage', 'safehouse', 'hospital', 'police_station', 'gun_shop', 'respray', 'marina_workshop', 'baron_villa',
+  'port_gate', 'warehouse_13', 'container_yard', 'lighthouse', 'clock_square', 'scrapyard', 'stadium_or_terminal', 'beach_club', 'viewpoint',
+  'expressway_start', 'expressway_end'];
+
+/** Replaces the single centre node of Lodos Meydanı by a one-way ring (traffic keeps the island on its left). */
+function expandRoundabout(graph) {
+  const { nodes, edges } = graph;
+  const c = nodes.findIndex((n) => n.edges.length && Math.hypot(n.x - ROUNDABOUT.x, n.z - ROUNDABOUT.z) < 3);
+  if (c < 0) { graph.warnings.push('roundabout centre not found'); return; }
+  const R = ROUNDABOUT.radius, lanes = 2, laneWidth = 3.6;
+  const props = { name: ROUNDABOUT.name, kind: 'avenue', lanes, laneWidth, median: 0, oneWay: true, parking: 'none', sidewalk: 3, speedLimit: 8.3, width: lanes * laneWidth, rank: ROAD_KINDS.avenue.rank };
+  const ringNode = (ang) => { nodes.push({ x: ROUNDABOUT.x + R * Math.cos(ang), z: ROUNDABOUT.z + R * Math.sin(ang), edges: [], end: null, ring: true }); return nodes.length - 1; };
+  const arms = nodes[c].edges.map((ei) => {
+    const e = edges[ei], o = nodes[e.a === c ? e.b : e.a];
+    return { ei, ang: Math.atan2(o.z - ROUNDABOUT.z, o.x - ROUNDABOUT.x) };
+  }).sort((p, q) => p.ang - q.ang);
+  nodes[c].edges = [];
+  const ring = [];
+  arms.forEach((arm, i) => {
+    const n = ringNode(arm.ang), e = edges[arm.ei];
+    if (e.a === c) e.a = n; else e.b = n;
+    nodes[n].edges.push(arm.ei); ring.push(n);
+    let gap = arms[(i + 1) % arms.length].ang - arm.ang; if (gap <= 0) gap += Math.PI * 2;
+    const segs = Math.ceil(gap / (50 * Math.PI / 180) - 1e-9);
+    for (let k = 1; k < segs; k++) ring.push(ringNode(arm.ang + (gap * k) / segs));
+  });
+  for (let j = 0; j < ring.length; j++) {
+    const a = ring[(j + 1) % ring.length], b = ring[j];            // decreasing angle = island on the left
+    nodes[a].edges.push(edges.length); nodes[b].edges.push(edges.length);
+    edges.push({ a, b, road: { name: props.name }, props, alive: true, ring: true });
+  }
+}
+
+/** Working graph → final nodes / edges (compact ids, rounded coordinates). */
+function finalizeRoads(graph) {
+  const idOf = new Int32Array(graph.nodes.length).fill(-1);
+  const nodes = [], edges = [];
+  graph.nodes.forEach((n, i) => {
+    if (!n.edges.length) return;
+    idOf[i] = nodes.length;
+    nodes.push({ id: nodes.length, x: round2(n.x), z: round2(n.z), kind: n.ring ? 'roundabout' : 'junction', signal: false, edges: [], radius: 0, end: n.end || null });
+  });
+  for (const g of graph.edges) {
+    if (!g.alive) continue;
+    const a = nodes[idOf[g.a]], b = nodes[idOf[g.b]], p = g.props;
+    const length = Math.hypot(b.x - a.x, b.z - a.z), dirX = (b.x - a.x) / length, dirZ = (b.z - a.z) / length;
+    const e = {
+      id: edges.length, a: a.id, b: b.id, ax: a.x, az: a.z, bx: b.x, bz: b.z, length, dirX, dirZ, yaw: Math.atan2(dirX, dirZ),
+      kind: p.kind, name: p.name, width: p.width, lanes: p.lanes, laneWidth: p.laneWidth, oneWay: p.oneWay, median: p.median, sidewalk: p.sidewalk,
+      parking: p.parking, speedLimit: p.speedLimit, district: districtAt((a.x + b.x) * 0.5, (a.z + b.z) * 0.5).id, rank: p.rank, ring: !!g.ring,
+    };
+    a.edges.push(e.id); b.edges.push(e.id); edges.push(e);
+  }
+  for (const n of nodes) {
+    let half = 0; for (const id of n.edges) half = Math.max(half, edges[id].width * 0.5);
+    if (n.kind !== 'roundabout') n.kind = n.edges.length === 1 ? 'end' : n.edges.length === 2 ? 'bend' : 'junction';
+    n.radius = round2(half + (n.edges.length >= 3 ? 2 : 0));
+    if (n.kind !== 'end') n.end = null; else if (!n.end) n.end = 'culdesac';
+  }
+  return { nodes, edges };
+}
+
+/** true when every node can drive to every other node (one-way streets respected). */
+function stronglyConnected(nodes, edges) {
+  for (const reverse of [false, true]) {
+    const seen = new Uint8Array(nodes.length); const stack = [0]; seen[0] = 1; let count = 0;
+    while (stack.length) {
+      const n = stack.pop(); count++;
+      for (const id of nodes[n].edges) {
+        const e = edges[id], o = e.a === n ? e.b : e.a;
+        if (e.oneWay && (e.a === n) === reverse) continue;
+        if (!seen[o]) { seen[o] = 1; stack.push(o); }
+      }
+    }
+    if (count !== nodes.length) return false;
+  }
+  return true;
+}
+
+/** Signal colour of the arm `edgeId` of a signal plan at `time` (seconds). */
+export function signalStateOf(signal, edgeId, time) {
+  const group = signal.groups[edgeId];
+  if (group === undefined) return 'green';
+  let t = (time + signal.offset) % signal.cycle; if (t < 0) t += signal.cycle;
+  if (group === 1) t -= signal.green[0] + signal.yellow + signal.allRed;
+  if (t < 0) return 'red';
+  const g = signal.green[group];
+  return t < g ? 'green' : t < g + signal.yellow ? 'yellow' : 'red';
+}
+
+/** Minimap / overview data of a layout (see ARCHITECTURE.md "world"). Cached on the layout. */
+export function getMinimapData(layout) {
+  return layout.getMinimapData();
+}
+
+export function generateLayout(seed = WORLD_SEED) {
+  const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
+  const rng = new RNG(seed);
+  const warnings = [];
+
+  // ---- roads
+  const graph = buildRoadGraph(rng.fork(1));
+  expandRoundabout(graph);
+  warnings.push(...graph.warnings);
+  const { nodes, edges } = finalizeRoads(graph);
+  if (!stronglyConnected(nodes, edges)) warnings.push('road graph is not strongly connected');
+
+  // ---- terrain queries
+  const decks = authorDecks();
+  const coastQ = createCoastQueries(decks);
+  const edgeGrid = buildSegmentGrid(edges, 40, (e) => e.width * 0.5 + e.sidewalk + 7);
+  const roadClass = (x, z) => {            // 2 = carriageway, 1 = sidewalk, 0 = neither
+    if (!(x >= edgeGrid.minX && x < edgeGrid.maxX && z >= edgeGrid.minZ && z < edgeGrid.maxZ)) return 0;
+    const c = Math.floor((z - edgeGrid.minZ) / edgeGrid.cell) * edgeGrid.nx + Math.floor((x - edgeGrid.minX) / edgeGrid.cell);
+    let walk = 0;
+    for (let k = edgeGrid.cellStart[c]; k < edgeGrid.cellStart[c + 1]; k++) {
+      const e = edges[edgeGrid.cells[k]], d2 = distSqToSeg(x, z, e.ax, e.az, e.bx, e.bz), h = e.width * 0.5;
+      if (d2 <= h * h) return 2;
+      if (e.sidewalk > 0 && d2 <= (h + e.sidewalk) * (h + e.sidewalk)) walk = 1;
+    }
+    return walk;
+  };
+  const isRoad = (x, z) => roadClass(x, z) === 2 && !coastQ.isWater(x, z);
+
+  // ---- city content
+  const areas = authorAreas();
+  const landmarks = authorLandmarks(decks);
+  const buildings = generateBuildings({ rng: rng.fork(2), nodes, edges, edgeGrid, areas, landmarks, decks, warnings });
+  const pois = resolvePois({ edges, buildings, decks, queries: coastQ, warnings });
+  const parkingSpots = buildParking({ edges, nodes, areas, rng: rng.fork(3) });
+  const signals = buildSignals({ nodes, edges });
+  const walkGraph = buildWalkGraph({ nodes, edges, areas, decks });
+  const blocks = traceBlocks({ nodes, edges, districtAt });
+
+  const promenadeEdge = KORDON_OFFSET - 12.6;
+  const DEFAULT_SURFACE = { merkez: 'sidewalk', eski_carsi: 'sidewalk', liman: 'asphalt', sanayi: 'dirt', yamaclar: 'grass', kordon: 'grass' };
+  const surfaceAt = (x, z) => {
+    if (coastQ.isWater(x, z)) return 'water';
+    const rc = roadClass(x, z);
+    if (rc === 2) return 'asphalt';
+    if (rc === 1 || coastQ.onDeck(x, z)) return 'sidewalk';
+    if (x < -480) {                        // shore strip: sand, then the paved promenade; the island is grass
+      if (onIsland(x, z)) return 'grass';
+      const u = offshore(x, z);
+      if (u > -promenadeEdge && quayFactor(z) < 0.5) return u > -BEACH_WIDTH ? 'sand' : 'sidewalk';
+    }
+    return areaSurfaceAt(areas, x, z) || DEFAULT_SURFACE[districtAt(x, z).id];
+  };
+
+  // ---- coast + boundary
+  const coastline = [];
+  for (let z = BOUNDS.minZ; z <= BOUNDS.maxZ; z += 10) coastline.push([round2(coastX(z)), z]);
+  const island = areas.find((a) => a.id === 'island').points;
+  const coast = {
+    seaLevel: SEA_LEVEL, seaBed: SEA_BED, coastline, island,
+    water: [[[BOUNDS.minX, BOUNDS.minZ], ...coastline, [BOUNDS.minX, BOUNDS.maxZ]]],
+  };
+  const portals = nodes.filter((n) => n.end === 'tunnel' || n.end === 'barrier').map((n) => {
+    const e = edges[n.edges[0]], out = e.a === n.id ? -1 : 1;
+    return { node: n.id, type: n.end, name: e.name, x: n.x, z: n.z, yaw: Math.round(Math.atan2(e.dirX * out, e.dirZ * out) * 10000) / 10000 };
+  });
+  const boundary = {
+    walls: [[BOUNDS.minX, BOUNDS.minZ], [BOUNDS.maxX, BOUNDS.minZ], [BOUNDS.maxX, BOUNDS.maxZ], [BOUNDS.minX, BOUNDS.maxZ]],
+    hills: [[round2(coastX(BOUNDS.minZ)), BOUNDS.minZ], [BOUNDS.maxX, BOUNDS.minZ], [BOUNDS.maxX, BOUNDS.maxZ], [round2(coastX(BOUNDS.maxZ)), BOUNDS.maxZ]],
+    portals,
+  };
+
+  // ---- final rounding of derived edge values (after generation used the exact ones)
+  let roadLength = 0;
+  for (const e of edges) {
+    roadLength += e.length;
+    e.length = round2(e.length); e.dirX = Math.round(e.dirX * 1e6) / 1e6; e.dirZ = Math.round(e.dirZ * 1e6) / 1e6; e.yaw = Math.round(e.yaw * 1e5) / 1e5;
+  }
+
+  // ---- self-validation
+  const poiByName = new Map(pois.map((p) => [p.name, p]));
+  for (const name of REQUIRED_POIS) if (!poiByName.has(name)) warnings.push(`missing POI "${name}"`);
+  for (let i = 1; i <= 12; i++) if (!poiByName.has(`package_${i}`)) warnings.push(`missing POI "package_${i}"`);
+  for (let i = 1; i <= 6; i++) if (!poiByName.has(`race_${i}`)) warnings.push(`missing POI "race_${i}"`);
+  for (const p of pois) if (p.edge >= 0 && !isRoad(p.x, p.z)) warnings.push(`POI "${p.name}" is not on a road`);
+  if (buildings.length < 500 || buildings.length > 800) warnings.push(`building count ${buildings.length} outside 500–800`);
+  if (parkingSpots.length < 150) warnings.push(`only ${parkingSpots.length} parking spots`);
+  if (walkGraph.dropped > 0) warnings.push(`${walkGraph.dropped} sidewalk nodes were not connected`);
+  for (const e of edges) {
+    if (e.kind === 'bridge' || e.name === 'İskele Yolu') continue;
+    if (coastQ.isWater((e.ax + e.bx) * 0.5, (e.az + e.bz) * 0.5)) warnings.push(`road "${e.name}" runs into the water`);
+  }
+
+  let minimap = null;
+  const layout = {
+    seed, name: 'Lodos Körfezi',
+    bounds: { ...BOUNDS },
+    districts: Object.values(DISTRICTS),
+    nodes, edges, buildings, blocks, areas, decks, landmarks, coast, boundary, pois, parkingSpots, signals,
+    walk: { nodes: walkGraph.nodes, edges: walkGraph.edges },
+    stats: null, warnings,
+    heightAt: coastQ.heightAt, isWater: coastQ.isWater, waterDepthAt: coastQ.waterDepthAt,
+    surfaceAt, isRoad, districtAt,
+    poi: (name) => poiByName.get(name) || null,
+    getMinimapData() {
+      if (!minimap) {
+        minimap = {
+          bounds: { ...BOUNDS },
+          roads: edges.map((e) => ({ ax: e.ax, az: e.az, bx: e.bx, bz: e.bz, width: e.width, kind: e.kind })),
+          blocks: buildings.map((b) => ({ x: b.x, z: b.z, w: b.w, d: b.d, yaw: b.yaw, district: b.district })),
+          water: coast.water,
+          landmarks: landmarks.map((l) => ({ type: l.type, name: l.name, x: l.x, z: l.z, yaw: l.yaw, size: l.size })),
+          islands: [island],
+          areas: areas.map((a) => ({ type: a.type, shape: a.shape, x: a.x, z: a.z, w: a.w, d: a.d, yaw: a.yaw, radius: a.radius, points: a.points })),
+        };
+      }
+      return minimap;
+    },
+  };
+  layout.stats = {
+    nodes: nodes.length, edges: edges.length, buildings: buildings.length, blocks: blocks.length, parkingSpots: parkingSpots.length,
+    signals: signals.length, walkNodes: walkGraph.nodes.length, walkEdges: walkGraph.edges.length, roadLength: Math.round(roadLength),
+    generationMs: 0,
+  };
+  layout.stats.generationMs = typeof performance !== 'undefined' ? Math.round((performance.now() - t0) * 10) / 10 : 0;
+  return layout;
+}
+
+/** Stable fingerprint of the data part of a layout (functions and timing excluded). */
+export function layoutHash(layout) {
+  return hashString(JSON.stringify(layout, (k, v) => (k === 'generationMs' ? 0 : v)));
+}

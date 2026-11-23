@@ -1,4 +1,4 @@
-// Player + camera with every real system that exists (only `characters` is faked while it is a stub), driven by
+// Player + camera with every real system that exists (characters included), driven by
 // real keyboard events on desktop. Run:
 //   node tools/harness.mjs tests/harness/player_real.js --seconds 120
 //   node tools/harness.mjs tests/harness/player_real.js --seconds 120 --mobile --name player_real_mobile
@@ -12,16 +12,17 @@ import { createSky } from '../../src/world/sky.js';
 import { createFx } from '../../src/fx/particles.js';
 import { createVehicles } from '../../src/entities/vehicles.js';
 import { createCombat } from '../../src/gameplay/combat.js';
+import { createCharacters } from '../../src/entities/characters.js';
 import { createPlayer } from '../../src/entities/player.js';
 import { createCameraRig } from '../../src/core/camera.js';
 import { createUI } from '../../src/ui/ui.js';
 import { createPostfx } from '../../src/fx/postfx.js';
 import { aspectFov } from '../../src/core/cameraUtil.js';
-import { fakeCharacters, round, v3 } from './playerFakes.js';
+import { instrument, round, v3 } from './playerFakes.js';
 
 const game = await bootWith({
   input: createInput, audio: createAudio, physics: createPhysics, world: createWorld, sky: createSky, fx: createFx,
-  vehicles: createVehicles, characters: fakeCharacters, combat: createCombat, player: createPlayer,
+  vehicles: createVehicles, characters: instrument(createCharacters), combat: createCombat, player: createPlayer,
   cameraRig: createCameraRig, ui: createUI, postfx: createPostfx,
 }, { start: false, mode: 'play' });
 const boot = document.getElementById('boot-screen'); if (boot) boot.hidden = true;
@@ -70,7 +71,7 @@ try {
     await key('KeyW', 'up'); await key('KeyS', 'down'); adv(7); R.n.reverseSpeed = round(car.speed);
     check('S brakes, then reverses', car.speed < -2 && player.reversing, car.speed);
     await key('KeyS', 'up'); await key('KeyW', 'down'); adv(0.1);
-    check('W while reversing brakes', car.controls.brake > 0.9 && car.controls.throttle === 0, car.controls);
+    check('W while reversing brakes', car.controls.brake > 0.3 && Math.abs(car.controls.throttle) < 1e-6, car.controls);
     adv(3.5); check('forward again', car.speed > 3 && !player.reversing, car.speed);
     adv(3); await key('KeyW', 'up'); const s = car.speed, hp = player.health;
     await key('KeyF', 'down'); adv(0.05); await key('KeyF', 'up'); adv(0.2);

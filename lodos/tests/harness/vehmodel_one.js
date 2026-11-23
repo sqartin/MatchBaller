@@ -1,6 +1,6 @@
 // Quick single-vehicle turntable: node tools/harness.mjs tests/harness/vehmodel_one.js  (type via location hash or TYPE below)
 import { showroom, VEHICLE_DEFS, IDS } from './vehmodel_common.js';
-const TYPES = (window.__TYPES || 'sedan,sport').split(',');
+const TYPES = (new URLSearchParams(location.search).get('t') || window.__TYPES || 'suv,truck').split(',');
 const s = await showroom();
 const res = {};
 let x = 0;

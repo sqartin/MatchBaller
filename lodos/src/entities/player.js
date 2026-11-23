@@ -145,7 +145,8 @@ export function createPlayer(game) {
     if (wasted) return;
     wasted = true;
     drive.cancel(); foot.rest();
-    if (!state.vehicle && state.character) state.character.move(0, 0, 0);
+    if (state.vehicle) drive.exit({ instant: true, silent: true });      // the body leaves the wreck; the camera stays with it
+    if (state.character) state.character.move(0, 0, 0);
     game.events.emit('player:wasted', evNone);
     if ((!game.flow || game.flow.isStub)) respawnT = SELF_RESPAWN;
   }

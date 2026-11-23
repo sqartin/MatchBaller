@@ -37,7 +37,7 @@ const R_LOW = 0.35, Y_LOW = -0.21, R_UP = 0.32, Y_UP = 0.46;
 const PROBE = 0.6;               // ray length below the feet
 const SNAP = 0.42;               // stay grounded over drops up to this (kerbs, slopes)
 const SLOPE_NY = 0.74;           // min ground normal.y (~42°)
-const SPRING = 22, SPRING_VMAX = 6;
+const SPRING = 22, SPRING_VMAX = 4.5;
 const ACCEL = 26, DECEL = 34, AIR_ACCEL = 5;
 const JUMP_V = Math.sqrt(2 * GRAVITY * 1.05);
 const TURN_LAMBDA = 16, TURN_MAX = 12;
@@ -102,7 +102,7 @@ class Character {
     this._look = null;
     this._jumpT = 0; this._peakY = 0;
     this._pvx = 0; this._pvy = 0; this._pvz = 0;          // velocity of the platform under the feet
-    this._ragT = 0; this._ragDur = 0; this._getT = 0; this._deadT = 0; this._lie = 0;
+    this._ragT = 0; this._ragDur = 0; this._getT = 0; this._deadT = 0; this._lie = 0; this._ragGy = NaN;
     this._q0 = new THREE.Quaternion(); this._p0 = new THREE.Vector3();
     this._settle = false;
     this._hitCd = 0; this._pend = 0; this._pendBody = null; this._pendEntity = null;
@@ -235,7 +235,7 @@ class Character {
       b.angularDamping = 0.3; b.linearDamping = 0.03;
       b.updateMassProperties();
       this._phase = RAG;
-      this._lie = 0;
+      this._lie = 0; this._ragGy = NaN;
     }
     this._ragT = 0;
     this._ragDur = clamp(num(seconds, 2.5), 0.4, 20);
@@ -573,6 +573,7 @@ class Character {
     _v1.set(p.x, p.y, p.z); _v2.set(p.x, p.y - 1.3, p.z);
     const hit = sys.physics.raycast(_v1, _v2, sys.groundRay);
     const near = hit && hit.distance < 0.62;
+    this._ragGy = hit ? hit.point.y : NaN;
     if (near) {
       // the character material is friction-free: scrub the slide and the roll while lying on something
       const k = Math.exp(-3.2 * h), ka = Math.exp(-4.5 * h);
@@ -696,12 +697,14 @@ class Character {
     const ip = b.interpolatedPosition, iq = b.interpolatedQuaternion, g = this.group;
     g.quaternion.set(iq.x, iq.y, iq.z, iq.w);
     _v1.set(0, 1, 0).applyQuaternion(g.quaternion);
-    // lying: sink the model so the torso rests on the ground instead of on the collision spheres
-    const lie = (1 - Math.abs(_v1.y)) * 0.2;
-    this._lie += (lie - this._lie) * (1 - Math.exp(-8 * dt));
-    g.position.set(ip.x - _v1.x * H0, ip.y - _v1.y * H0 - this._lie, ip.z - _v1.z * H0);
-    const gy = Math.min(ip.y - 0.3, Math.max(ip.y - H0, g.position.y));
-    this.position.set(ip.x, gy, ip.z);
+    // The collision spheres hover / roll, the visible body must not: shift the model so its lowest end (feet or
+    // head) rests on the ground and a lying torso touches it instead of floating on the sphere radius.
+    const feetY = ip.y - _v1.y * H0, headY = ip.y + _v1.y * (this.height - H0), gy = this._ragGy;
+    let shift = 0;
+    if (gy === gy) shift = clamp(gy + 0.12 * (1 - Math.abs(_v1.y)) - Math.min(feetY, headY), ip.y - gy < 0.75 ? -0.26 : 0, 0.7);
+    this._lie += (shift - this._lie) * (1 - Math.exp(-14 * dt));
+    g.position.set(ip.x - _v1.x * H0, feetY + this._lie, ip.z - _v1.z * H0);
+    this.position.set(ip.x, gy === gy && ip.y - gy < 1.3 ? gy : ip.y - H0, ip.z);
     const w = b.angularVelocity;
     this.anim.in.tumble = clamp(Math.hypot(w.x, w.y, w.z) / 6 + Math.abs(b.velocity.y) * 0.05, 0, 1);
   }

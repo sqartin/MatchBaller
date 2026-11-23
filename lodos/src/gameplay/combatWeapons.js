@@ -40,7 +40,7 @@ export const WEAPONS = Object.freeze({
   }),
   shotgun: def({
     id: 'shotgun', name: 'Pompalı', model: 'Poyraz 12',
-    damage: 13, pellets: 8, rpm: 70, range: 28, spread: 0.062, mag: 6, reserveMax: 48, reloadTime: 2.4,
+    damage: 15, pellets: 8, rpm: 70, range: 28, spread: 0.062, mag: 6, reserveMax: 48, reloadTime: 2.4,
     auto: false, recoil: 1, noise: 65, heat: 0.3, falloffStart: 0.3, falloffMin: 0.25, tracer: 0xffd08a,
   }),
   rifle: def({

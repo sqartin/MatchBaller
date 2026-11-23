@@ -156,7 +156,7 @@ export function buildParking({ edges, nodes, areas, rng }) {
       const s0 = nodes[e.a].radius + 9, s1 = e.length - nodes[e.b].radius - 9;
       let run = 0;
       for (let s = s0; s + 5.6 <= s1; s += 6.2) {
-        if (run <= 0) { run = rng.chance(0.3) ? rng.int(2, 5) : -rng.int(2, 5); }
+        if (run <= 0) { run = rng.chance(0.2) ? rng.int(2, 5) : -rng.int(2, 5); }
         if (run > 0) { add(e.ax + e.dirX * (s + 2.8) - e.dirZ * side * off, e.az + e.dirZ * (s + 2.8) + e.dirX * side * off, Math.atan2(e.dirX * side, e.dirZ * side), 'kerb', e.id, null); run--; if (run === 0) run = -1; }
         else { run++; }
       }

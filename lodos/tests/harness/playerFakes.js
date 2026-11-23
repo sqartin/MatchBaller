@@ -331,3 +331,22 @@ export function fakeWorld(waterX = 200) {
 
 export const round = (v, n = 2) => (typeof v === 'number' ? +v.toFixed(n) : v);
 export const v3 = (v) => [round(v.x), round(v.y), round(v.z)];
+
+/** Wrap a characters factory so tests can count jump / punch / ragdoll calls on real characters too. */
+export function instrument(factory) {
+  return (game) => {
+    const sys = factory(game), create = sys.create.bind(sys);
+    sys.create = (o) => {
+      const c = create(o);
+      if (c && typeof c.jumps !== 'number') {
+        c.jumps = 0; c.punches = 0; c.ragdolls = 0;
+        const jump = c.jump.bind(c), punch = c.punch.bind(c), ragdoll = c.ragdoll.bind(c);
+        c.jump = () => { const r = jump(); if (r !== false) c.jumps++; return r; };
+        c.punch = () => { c.punches++; return punch(); };
+        c.ragdoll = (i, t) => { c.ragdolls++; return ragdoll(i, t); };
+      }
+      return c;
+    };
+    return sys;
+  };
+}

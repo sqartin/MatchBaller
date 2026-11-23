@@ -415,11 +415,13 @@ export function buildDetails(sh, sinks, lod) {
     it.seatZ.forEach((z, row) => {
       setMat(b, seatC);
       const bench = row > 0;
+      // squash the seat so the headrest always stays under the roof lining
+      const k = Math.min(1, (sh.topY(z - 0.25, it.seatX) - fy - 0.09) / 1.03);
       for (const sx of bench ? [0] : [1, -1]) {
         const cx = sx * it.seatX, sw = bench ? it.seatX * 2 + 0.44 : 0.46;
-        b.taperBox(cx, fy + 0.2, z + 0.06, sw, 0.14, 0.46, 0.96, 0.96);
-        b.taperBox(cx, fy + 0.55, z - 0.2, sw, 0.6, 0.13, bench ? 0.98 : 0.86, 0.75, 0, -0.07);
-        if (bench) { for (const hx of [1, -1]) b.box(hx * it.seatX, fy + 0.93, z - 0.275, 0.22, 0.15, 0.08, 8); } else b.box(cx, fy + 0.94, z - 0.275, 0.22, 0.17, 0.08, 8);
+        b.taperBox(cx, fy + 0.2 * k, z + 0.06, sw, 0.14 * k, 0.46, 0.96, 0.96);
+        b.taperBox(cx, fy + 0.55 * k, z - 0.2, sw, 0.6 * k, 0.13, bench ? 0.98 : 0.86, 0.75, 0, -0.07);
+        if (bench) { for (const hx of [1, -1]) b.box(hx * it.seatX, fy + 0.93 * k, z - 0.275, 0.22, 0.15 * k, 0.08, 8); } else b.box(cx, fy + 0.94 * k, z - 0.275, 0.22, 0.17 * k, 0.08, 8);
       }
     });
     // steering wheel (left-hand drive: driver sits on +X) + column

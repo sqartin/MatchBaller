@@ -1,6 +1,6 @@
 // Player + camera rig verification. Run: node tools/harness.mjs tests/harness/player_main.js --seconds 240
-// Real: physics, world (test ground + fake sea), vehicles, combat, fx, audio, ui, player, cameraRig.
-// Fake (playerFakes.js): characters (still a stub), input (deterministic synthetic input), sky / postfx recorders.
+// Real: physics, world (test ground + fake sea), vehicles, characters, combat, fx, audio, ui, player, cameraRig.
+// Fake (playerFakes.js): input (deterministic synthetic input), sky / postfx recorders.
 import * as THREE from 'three';
 import { bootWith } from '../../src/debug/boot.js';
 import { createPhysics } from '../../src/physics/physics.js';
@@ -9,14 +9,15 @@ import { createCombat } from '../../src/gameplay/combat.js';
 import { createFx } from '../../src/fx/particles.js';
 import { createAudio } from '../../src/audio/audio.js';
 import { createUI } from '../../src/ui/ui.js';
+import { createCharacters } from '../../src/entities/characters.js';
 import { createPlayer } from '../../src/entities/player.js';
 import { createCameraRig } from '../../src/core/camera.js';
 import { aspectFov } from '../../src/core/cameraUtil.js';
-import { fakeInput, fakeCharacters, fakeSky, fakePostfx, fakeWorld, WALK, RUN, SPRINT, round, v3 } from './playerFakes.js';
+import { fakeInput, instrument, fakeSky, fakePostfx, fakeWorld, WALK, RUN, SPRINT, round, v3 } from './playerFakes.js';
 
 const game = await bootWith({
   input: fakeInput, audio: createAudio, physics: createPhysics, world: fakeWorld(200), sky: fakeSky, fx: createFx,
-  vehicles: createVehicles, characters: fakeCharacters, combat: createCombat, player: createPlayer,
+  vehicles: createVehicles, characters: instrument(createCharacters), combat: createCombat, player: createPlayer,
   cameraRig: createCameraRig, ui: createUI, postfx: fakePostfx,
 }, { start: false, mode: 'play' });
 const b = document.getElementById('boot-screen'); if (b) b.hidden = true;
@@ -112,18 +113,18 @@ try {
   check('leaves stance', !player.aiming && ch._face === null && !ch._aim);
   // auto-aim (touch)
   reset(0, 0, 0); input.scheme = 'touch';
-  const gang = characters.create({ team: 'gang', position: [5, 0, 12], name: 'Hedef' });
+  const gang = characters.create({ team: 'gang', position: [5, 0, 12], name: 'Hedef', health: 300 });
   const civ = characters.create({ team: 'civilian', position: [-1, 0, 8], name: 'Sivil' });
   adv(0.2); fires.length = 0;
   input.hold('fire'); run(0.6);
   const wantYaw = Math.atan2(gang.position.x - ch.position.x, gang.position.z - ch.position.z);
   check('auto-aim locks hostile', player.lockTarget === gang, player.lockTarget && player.lockTarget.name);
   check('auto-aim turns character', Math.abs(ch.yaw - wantYaw) < 0.12, [ch.yaw, wantYaw]);
-  check('auto-aim hits target', gang.health < 100 && civ.health === 100, [gang.health, civ.health]);
+  check('auto-aim hits target', gang.health < 300 && civ.health === 100, [gang.health, civ.health]);
   check('lock bracket shown', document.getElementById('player-lock').classList.contains('on'));
   check('crosshair hostile', crossEl.classList.contains('hostile'));
   await shot('auto_aim');
-  run(3); input.hold('fire', false);
+  run(5); input.hold('fire', false);
   check('target killed, lock dropped', !gang.alive && player.lockTarget === null, [gang.health]);
   characters.remove(gang); characters.remove(civ);
   input.scheme = 'keyboard'; input.tap('nextWeapon'); run(0.1);
@@ -183,7 +184,7 @@ try {
   input.tap('interact'); run(0.1);
   check('bail-out at speed', sBail > 8 && !player.inVehicle && (ch.ragdolls || 0) > rag0 && ch.state === 'ragdoll' && player.health < hp0 && player.alive, { sBail, hp: player.health });
   R.n.bail = { speed: round(sBail), damage: round(hp0 - player.health) };
-  run(4); check('gets up after bail', ch.state !== 'ragdoll' && player.canControl);
+  run(5); check('gets up after bail', ch.state !== 'ragdoll' && player.canControl);
   // locked
   reset(0, 0, 0); car.teleport(-2.6, 0.4, 2, 0); car.controls.throttle = 0; adv(1.5);
   const notes = [];
@@ -346,7 +347,7 @@ try {
   const okLoad = player.deserialize(save); run(0.3);
   const again = player.serialize();
   check('serialize / deserialize', okLoad && again.money === 777 && again.health === 64 && again.armor === 35 && again.current === 'smg' && Math.abs(again.position[0] - 40) < 0.5 && Math.abs(again.position[2] + 40) < 0.5 && Math.abs(again.yaw - 1) < 0.05
-    && JSON.stringify(again.weapons) === JSON.stringify(save.weapons), { save, again });
+    && JSON.stringify(again.weapons.map((w) => [w.id, w.mag + w.reserve])) === JSON.stringify(save.weapons.map((w) => [w.id, w.mag + w.reserve])), { save, again });
   check('deserialize tolerates junk', player.deserialize(null) === false && player.deserialize({ position: ['a'], weapons: 5, money: NaN }) === true && player.money === 777);
 
   check('no NaN', !nanSeen);

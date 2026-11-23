@@ -71,6 +71,7 @@ export function createPhysics(game) {
 
     addBody(body, opts) {
       tag(body, opts && opts.entity);
+      body.aabbNeedsUpdate = true; // cannon computes the AABB in the constructor, before the body is positioned
       world.addBody(body);
       return body;
     },
