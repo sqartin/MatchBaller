@@ -54,6 +54,7 @@ export function createPlayer(game) {
 
   let foot = null, drive = null;
   let money = 0, control = true, frozen = false, wasted = false, busted = false;
+  let seenHealth = 100, seenArmor = 0;
   let respawnT = -1, hurtSeen = false, envT = 0, safeT = 0, hasSafe = false, rescueT = -1, lowPulse = 0;
 
   // ------------------------------------------------------------------ character
@@ -123,8 +124,13 @@ export function createPlayer(game) {
   const canControl = () => control && !frozen && !wasted && !busted && rescueT < 0 && game.mode === 'play' && player.alive;
 
   // ------------------------------------------------------------------ damage / death
+  /** Remember health + armor so a hit that the armor soaked completely still gets its feedback. */
+  function mark() { seenHealth = player.health; seenArmor = player.armor; }
+
   function onHurt(amount, info) {
     hurtSeen = true;
+    amount = Math.max(num(amount), (seenHealth - player.health) + (seenArmor - player.armor));
+    mark();
     if (!(amount > 0)) return;
     const k = clamp01(amount / 40);
     game.postfx.setDamage(0.35 + 0.65 * k);
@@ -238,6 +244,7 @@ export function createPlayer(game) {
         ev.on('vehicle:destroyed', (e) => { if (e && e.vehicle && e.vehicle === state.vehicle) player.kill(e.info && e.info.source ? e.info : WRECK_INFO); }),
       );
       sync();
+      mark();
       if (state.character) {
         game.input.setContext('foot');
         game.cameraRig.follow(state.character, 'character', { behind: true });
@@ -265,6 +272,7 @@ export function createPlayer(game) {
         const r = player.health / (player.maxHealth || 100);
         if (r < 0.3) { lowPulse += dt * 5.5; game.postfx.setDamage((0.3 - r) / 0.3 * (0.22 + 0.12 * Math.sin(lowPulse))); }
       }
+      mark();
     },
 
     addMoney(delta) {
@@ -293,6 +301,7 @@ export function createPlayer(game) {
       } else { bare.health = 100; if (died) bare.armor = 0; position.set(x, num(o && o.y, groundAt(x, z)), z); }
       foot.rest();
       sync();
+      mark();
       game.cameraRig.snap(true);
       game.events.emit('player:spawned', evPos);
     },
@@ -321,6 +330,7 @@ export function createPlayer(game) {
       const ch = state.character;
       if (ch) { try { ch.health = Math.min(num(ch.maxHealth, 100), num(ch.health) + n); } catch (err) { /* read-only */ } }
       else bare.health = Math.min(100, bare.health + n);
+      mark();
     },
 
     addArmor(n) {
@@ -329,6 +339,7 @@ export function createPlayer(game) {
       const ch = state.character;
       if (ch) { try { ch.armor = clamp(num(ch.armor) + n, 0, 100); } catch (err) { /* read-only */ } }
       else bare.armor = clamp(bare.armor + n, 0, 100);
+      mark();
     },
 
     takeDamage(amount, info) {
@@ -391,6 +402,8 @@ export function createPlayer(game) {
       const health = clamp(num(data.health, 100), 1, player.maxHealth), armor = clamp(num(data.armor), 0, 100);
       if (ch) { try { ch.health = health; ch.armor = armor; } catch (err) { /* read-only */ } }
       else { bare.health = health; bare.armor = armor; }
+      mark();
+      if (typeof state.inventory.clear === 'function') state.inventory.clear();      // the save replaces the loadout
       giveWeapons(data.weapons, data.current);
       return true;
     },

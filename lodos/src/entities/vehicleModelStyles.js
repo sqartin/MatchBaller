@@ -111,7 +111,8 @@ function sedan(def) {
     s.front[0].frame = 'black';
     s.extras.pushbar = true;
     const d0 = cowl + 0.16, d1 = ra + 0.42;
-    s.tone = (zc, group) => ((group === 0 || group === 1) && zc < d0 && zc > d1 ? 1 : 0);
+    s.tone = (zc) => zc < d0 && zc > d1;
+    s.tone2 = 0x10245a;
     s.stations.push(d0, d1);
   }
   return s;

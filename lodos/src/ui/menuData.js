@@ -30,13 +30,13 @@ export const CONTROLS = [
   { group: 'Yaya', rows: [
     ['Yürü / koş', 'Sol joystick', 'W A S D', 'Sol\u00a0çubuk'],
     ['Etrafa bak', 'Ekranı sürükle', 'Fare', 'Sağ\u00a0çubuk'],
-    ['Depar at', 'Koş düğmesi', 'Shift', 'L3'],
+    ['Depar at', 'Koş düğmesi', 'Shift', 'LB'],
     ['Zıpla', 'Zıpla düğmesi', 'Boşluk', 'A'],
     ['Araca bin / konuş', 'Eylem düğmesi', 'F', 'Y'],
     ['Nişan al', 'Nişan düğmesi', 'Sağ\u00a0tık', 'LT'],
     ['Ateş et / yumruk', 'Ateş düğmesi', 'Sol\u00a0tık', 'RT'],
     ['Şarjör değiştir', 'Şarjör düğmesi', 'R', 'X'],
-    ['Silah değiştir', 'Silah simgesi', 'Q / tekerlek', 'LB / RB'],
+    ['Silah değiştir', 'Silah simgesi', 'Q / tekerlek', 'D-pad\u00a0sol / D-pad\u00a0sağ'],
   ] },
   { group: 'Araç', rows: [
     ['Gaz', 'Gaz pedalı', 'W', 'RT'],
@@ -45,13 +45,13 @@ export const CONTROLS = [
     ['El freni', 'El freni düğmesi', 'Boşluk', 'A'],
     ['Araçtan in', 'Eylem düğmesi', 'F', 'Y'],
     ['Korna', 'Korna düğmesi', 'H', 'L3'],
-    ['Farlar', 'Far düğmesi', 'L', 'D-pad\u00a0yukarı'],
+    ['Farlar', 'Far düğmesi', 'L', 'D-pad\u00a0aşağı'],
     ['Radyo', 'Radyo düğmesi', ', .', 'D-pad\u00a0sol / D-pad\u00a0sağ'],
-    ['Kamera / geriye bak', 'Kamera düğmesi', 'C / B', 'R3'],
+    ['Kamera / geriye bak', 'Kamera düğmesi', 'C / B', 'D-pad\u00a0yukarı / R3'],
   ] },
   { group: 'Genel', rows: [
     ['Duraklat', 'Köşedeki düğme', 'Esc / P', 'Start'],
-    ['Harita', 'Radara dokun', 'M', 'Select'],
+    ['Harita', 'Duraklat menüsünden', 'M', 'Select'],
     ['Sahneyi geç', 'Altyazıya dokun', 'Enter', 'A'],
   ] },
 ];

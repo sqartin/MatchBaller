@@ -80,8 +80,8 @@ const KEY_HINTS = {
     horn: 'H', headlights: 'L', radioNext: '.', radioPrev: ',', camera: 'C', lookBack: 'B', pause: 'Esc', map: 'M', skip: 'Enter', handbrake: 'Boşluk',
   },
   gamepad: {
-    interact: 'Y', jump: 'A', sprint: 'L3', fire: 'RT', aim: 'LT', reload: 'X', nextWeapon: 'RB', prevWeapon: 'LB',
-    horn: 'L3', headlights: 'D↑', radioNext: 'D→', radioPrev: 'D←', camera: 'R3', lookBack: 'R3', pause: 'Start', map: 'Select', skip: 'A', handbrake: 'A',
+    interact: 'Y', jump: 'A', sprint: 'LB', fire: 'RT', aim: 'LT', reload: 'X', nextWeapon: 'D→', prevWeapon: 'D←',
+    horn: 'L3', headlights: 'D↓', radioNext: 'D→', radioPrev: 'D←', camera: 'D↑', lookBack: 'R3', pause: 'Start', map: 'Select', skip: 'A', handbrake: 'A',
   },
 };
 

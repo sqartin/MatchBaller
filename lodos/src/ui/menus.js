@@ -122,7 +122,7 @@ export function createMenus(game, layer, deps) {
   function focusFirst(prefer) {
     const items = navItems();
     if (!items.length) return;
-    const pick = (prefer && items.includes(prefer) && prefer) || items.find((e) => e.hasAttribute('data-autofocus')) || items[0];
+    const pick = (prefer && items.includes(prefer) && prefer) || items.find((e) => e.hasAttribute('data-autofocus')) || items.find((e) => !e.classList.contains('lm-back')) || items[0];
     focusEl(pick);
   }
   function move(dir) {

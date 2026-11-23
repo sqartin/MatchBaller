@@ -1,0 +1,241 @@
+// Derived street furniture data of Lodos Körfezi: the pedestrian (sidewalk) graph, parking spots, traffic-signal
+// plans and city blocks. Used only by world/layout.js (its header documents the resulting schema).
+import { round2 } from './layoutGeom.js';
+import { inlandX, BEACH_WIDTH, KORDON_OFFSET } from './layoutCoast.js';
+import { PARKING_WIDTH } from './layoutRoads.js';
+
+const TAU = Math.PI * 2;
+
+/** Rays leaving a node, sorted by atan2(dz, dx): [{ edge, ux, uz, ang }]. */
+function raysOf(node, edges) {
+  const rays = node.edges.map((id) => {
+    const e = edges[id], out = e.a === node.id ? 1 : -1;
+    return { edge: e, ux: e.dirX * out, uz: e.dirZ * out, ang: Math.atan2(e.dirZ * out, e.dirX * out) };
+  });
+  return rays.sort((p, q) => p.ang - q.ang || p.edge.id - q.edge.id);
+}
+
+/**
+ * Pedestrian graph. One walk node per street corner (the wedge between two neighbouring roads of a junction),
+ * sidewalk edges along both sides of every road that has a sidewalk, crossings over each arm of a junction,
+ * the seaside promenade, pier decks and paths into squares / parks.
+ */
+export function buildWalkGraph({ nodes, edges, areas, decks }) {
+  const wn = [], we = [];
+  const addNode = (x, z, kind, road) => { wn.push({ id: wn.length, x: round2(x), z: round2(z), kind, road, edges: [] }); return wn.length - 1; };
+  const addEdge = (a, b, kind, road, width) => {
+    const A = wn[a], B = wn[b];
+    if (a === b || A.edges.some((id) => (we[id].a === a ? we[id].b : we[id].a) === b)) return;
+    const e = { id: we.length, a, b, ax: A.x, az: A.z, bx: B.x, bz: B.z, length: round2(Math.hypot(B.x - A.x, B.z - A.z)), kind, road, width };
+    we.push(e); A.edges.push(e.id); B.edges.push(e.id);
+  };
+  const walkOffset = (e) => e.width * 0.5 + (e.sidewalk > 0 ? e.sidewalk * 0.5 : 0.8);
+
+  // corners[nodeId][i] = walk node in the wedge between sorted ray i and ray i + 1 (or -1)
+  const corners = [], rayIndex = [];
+  for (const n of nodes) {
+    const rays = raysOf(n, edges), list = [], index = new Map();
+    rays.forEach((r, i) => index.set(r.edge.id, i));
+    if (rays.length === 1) {
+      const r = rays[0], o = walkOffset(r.edge);
+      if (r.edge.sidewalk > 0) { list.push(addNode(n.x - r.uz * o, n.z + r.ux * o, 'corner', n.id), addNode(n.x + r.uz * o, n.z - r.ux * o, 'corner', n.id)); }
+      else list.push(-1, -1);
+    } else {
+      for (let i = 0; i < rays.length; i++) {
+        const u = rays[i], v = rays[(i + 1) % rays.length];
+        if (!(u.edge.sidewalk > 0 || v.edge.sidewalk > 0)) { list.push(-1); continue; }
+        const o1 = walkOffset(u.edge), o2 = walkOffset(v.edge);
+        let phi = v.ang - u.ang; if (phi <= 0) phi += TAU;
+        const sin = Math.sin(phi);
+        let px, pz;
+        if (phi < Math.PI && sin > 0.3) {
+          const s = (o2 + o1 * Math.cos(phi)) / sin;
+          px = n.x - u.uz * o1 + u.ux * s; pz = n.z + u.ux * o1 + u.uz * s;
+        } else {
+          // straight-through or reflex wedge: mitre along the bisector of the two side normals
+          let bx = -u.uz + v.uz, bz = u.ux - v.ux;
+          const l = Math.hypot(bx, bz);
+          if (l < 1e-6) { bx = -u.uz; bz = u.ux; } else { bx /= l; bz /= l; }
+          const cos = Math.max(0.55, bx * -u.uz + bz * u.ux);
+          const m = Math.max(o1, o2) / cos;
+          px = n.x + bx * m; pz = n.z + bz * m;
+        }
+        list.push(addNode(px, pz, 'corner', n.id));
+      }
+    }
+    corners.push(list); rayIndex.push(index);
+  }
+  // sidewalks along the roads
+  for (const e of edges) {
+    if (!(e.sidewalk > 0)) continue;
+    const ia = rayIndex[e.a].get(e.id), ib = rayIndex[e.b].get(e.id);
+    const ca = corners[e.a], cb = corners[e.b], na = ca.length, nb = cb.length;
+    // right side of a→b: wedge after the ray at a, wedge before the ray at b
+    const rightA = ca[ia], leftA = ca[(ia + na - 1) % na], leftB = cb[ib], rightB = cb[(ib + nb - 1) % nb];
+    if (rightA >= 0 && rightB >= 0) addEdge(rightA, rightB, 'sidewalk', e.id, e.sidewalk);
+    if (leftA >= 0 && leftB >= 0) addEdge(leftA, leftB, 'sidewalk', e.id, e.sidewalk);
+  }
+  // crossings over every arm of a junction; the kerb around dead ends
+  for (const n of nodes) {
+    const rays = raysOf(n, edges), list = corners[n.id];
+    if (rays.length === 1) { if (list[0] >= 0 && n.end !== 'tunnel') addEdge(list[0], list[1], 'path', -1, 2); continue; }
+    if (rays.length < 3) continue;
+    for (let i = 0; i < rays.length; i++) {
+      const a = list[(i + rays.length - 1) % rays.length], b = list[i];
+      if (a >= 0 && b >= 0) addEdge(a, b, 'crossing', rays[i].edge.id, 3);
+    }
+  }
+  // helpers for the free-standing parts
+  const nearest = (x, z, maxDist, kind) => {
+    let best = -1, bd = maxDist * maxDist;
+    for (const w of wn) { if (kind && w.kind !== kind) continue; const d = (w.x - x) * (w.x - x) + (w.z - z) * (w.z - z); if (d < bd) { bd = d; best = w.id; } }
+    return best;
+  };
+  // promenade along the shore, tied to the boulevard's seaward sidewalk
+  const mid = (BEACH_WIDTH + KORDON_OFFSET - 12.6) * 0.5;
+  let prev = -1; const prom = [];
+  for (let z = -330; z <= 630; z += 40) {
+    const id = addNode(inlandX(z, mid), z, 'promenade', -1);
+    if (prev >= 0) addEdge(prev, id, 'promenade', -1, 8);
+    prev = id; prom.push(id);
+  }
+  for (const id of prom) { const c = nearest(wn[id].x, wn[id].z, 26, 'corner'); if (c >= 0) addEdge(id, c, 'path', -1, 4); }
+  // pier decks: a node at each end of the deck axis, joined to the nearest existing node
+  const pierEnd = (deck, s) => [deck.x + Math.sin(deck.yaw) * deck.d * s, deck.z + Math.cos(deck.yaw) * deck.d * s];
+  for (const id of ['fun_pier', 'ferry_head']) {
+    const deck = decks.find((d) => d.id === id);
+    const far = pierEnd(deck, 0.42), nearP = pierEnd(deck, -0.42);
+    const f = addNode(far[0], far[1], 'pier', -1);
+    if (id === 'fun_pier') {
+      const land = addNode(nearP[0], nearP[1], 'pier', -1), head = decks.find((d) => d.id === 'fun_head');
+      addEdge(land, f, 'path', -1, 8);
+      addEdge(f, addNode(head.x + Math.cos(head.yaw) * 20, head.z - Math.sin(head.yaw) * 20, 'pier', -1), 'path', -1, 8);
+      let best = prom[0]; for (const p of prom) if (Math.hypot(wn[p].x - wn[land].x, wn[p].z - wn[land].z) < Math.hypot(wn[best].x - wn[land].x, wn[best].z - wn[land].z)) best = p;
+      addEdge(land, best, 'path', -1, 6);
+    } else {
+      const c = nearest(far[0], far[1], 60, 'corner'); if (c >= 0) addEdge(f, c, 'path', -1, 6);
+    }
+  }
+  // squares and parks: a centre node with paths to the surrounding corners
+  for (const a of areas) {
+    if (!(a.type === 'plaza' || a.type === 'park') || a.id === 'roundabout') continue;
+    const c = addNode(a.x + (a.type === 'plaza' && a.shape === 'rect' ? 9 : 0), a.z, a.type, -1);
+    const r = a.shape === 'rect' ? Math.hypot(a.w, a.d) * 0.5 + 16 : a.radius + 26;
+    const near = wn.filter((w) => w.kind === 'corner' && Math.hypot(w.x - a.x, w.z - a.z) < r)
+      .sort((p, q) => Math.hypot(p.x - a.x, p.z - a.z) - Math.hypot(q.x - a.x, q.z - a.z) || p.id - q.id).slice(0, 4);
+    for (const w of near) addEdge(c, w.id, 'path', -1, 4);
+  }
+  // keep the main component only
+  const comp = new Int32Array(wn.length).fill(-1); const sizes = [];
+  for (let s = 0; s < wn.length; s++) {
+    if (comp[s] >= 0) continue;
+    let count = 0; const stack = [s]; comp[s] = sizes.length;
+    while (stack.length) { const k = stack.pop(); count++; for (const id of wn[k].edges) { const o = we[id].a === k ? we[id].b : we[id].a; if (comp[o] < 0) { comp[o] = sizes.length; stack.push(o); } } }
+    sizes.push(count);
+  }
+  const main = sizes.indexOf(Math.max(...sizes));
+  const remap = new Int32Array(wn.length).fill(-1); const outN = [], outE = [];
+  for (const w of wn) if (comp[w.id] === main) { remap[w.id] = outN.length; outN.push({ ...w, id: outN.length, edges: [] }); }
+  for (const e of we) {
+    if (remap[e.a] < 0) continue;
+    const ne = { ...e, id: outE.length, a: remap[e.a], b: remap[e.b] };
+    outN[ne.a].edges.push(ne.id); outN[ne.b].edges.push(ne.id); outE.push(ne);
+  }
+  return { nodes: outN, edges: outE, dropped: wn.length - outN.length };
+}
+
+/** Kerb-side spots on roads with a parking strip (in short runs) and marked bays in the parking lots. */
+export function buildParking({ edges, nodes, areas, rng }) {
+  const spots = [];
+  const add = (x, z, yaw, kind, edge, area) => spots.push({ id: spots.length, x: round2(x), z: round2(z), yaw: Math.round(yaw * 10000) / 10000, kind, edge, area });
+  for (const e of edges) {
+    if (e.parking === 'none') continue;
+    const off = e.width * 0.5 - PARKING_WIDTH * 0.5;
+    for (const side of [1, -1]) {
+      if (!(e.parking === 'both' || (e.parking === 'right') === (side === 1))) continue;
+      const s0 = nodes[e.a].radius + 9, s1 = e.length - nodes[e.b].radius - 9;
+      let run = 0;
+      for (let s = s0; s + 5.6 <= s1; s += 6.2) {
+        if (run <= 0) { run = rng.chance(0.3) ? rng.int(2, 5) : -rng.int(2, 5); }
+        if (run > 0) { add(e.ax + e.dirX * (s + 2.8) - e.dirZ * side * off, e.az + e.dirZ * (s + 2.8) + e.dirX * side * off, Math.atan2(e.dirX * side, e.dirZ * side), 'kerb', e.id, null); run--; if (run === 0) run = -1; }
+        else { run++; }
+      }
+    }
+  }
+  for (const a of areas) {
+    if (a.type !== 'parking') continue;
+    const c = Math.cos(a.yaw), s = Math.sin(a.yaw);
+    const cols = Math.floor((a.w - 8) / 2.7), x0 = -(cols - 1) * 1.35;
+    // double rows of bays separated by 6.4 m aisles, laid out across the depth
+    let row = 0;
+    for (let lz = -a.d * 0.5 + 3.6; lz + 2.6 <= a.d * 0.5 - 1; row++) {
+      for (let i = 0; i < cols; i++) {
+        const lx = x0 + i * 2.7;
+        add(a.x + lx * c + lz * s, a.z - lx * s + lz * c, a.yaw + (row % 2 ? Math.PI : 0), 'lot', -1, a.id);
+      }
+      lz += row % 2 ? 5.4 : 5.2 + 6.4;
+    }
+  }
+  return spots;
+}
+
+/**
+ * Two-phase signal plans. Group 0 = the arms aligned with the junction's main road, group 1 = the cross arms.
+ * Timeline within a cycle (seconds, after adding `offset`): g0 green · yellow · all red · g1 green · yellow · all red.
+ */
+export function buildSignals({ nodes, edges }) {
+  const signals = [];
+  for (const n of nodes) {
+    if (n.kind !== 'junction' || n.edges.length < 3) { n.signal = false; continue; }
+    const list = n.edges.map((id) => edges[id]);
+    const major = list.filter((e) => e.rank >= 4).length;
+    const driveable = list.filter((e) => e.kind !== 'alley' && e.kind !== 'service').length;
+    n.signal = major >= 2 && driveable >= 3 && new Set(list.map((e) => e.name)).size >= 2;
+    if (!n.signal) continue;
+    const main = list.slice().sort((p, q) => q.rank - p.rank || q.width - p.width || p.id - q.id)[0];
+    const groups = {};
+    for (const e of list) groups[e.id] = Math.abs(e.dirX * main.dirX + e.dirZ * main.dirZ) > 0.7 ? 0 : 1;
+    const big = main.kind === 'expressway' || list.length > 3 && major >= 4;
+    const green = big ? [20, 14] : [16, 10], yellow = 3, allRed = 1.5;
+    signals.push({ node: n.id, cycle: green[0] + green[1] + 2 * (yellow + allRed), offset: round2(((n.x * 0.031 + n.z * 0.017) % 1 + 1) % 1 * 30), green, yellow, allRed, groups });
+  }
+  return signals;
+}
+
+/** City blocks = inner faces of the planar road graph (polygons along road centre lines, spurs removed). */
+export function traceBlocks({ nodes, edges, districtAt }) {
+  const rays = nodes.map((n) => raysOf(n, edges));
+  const pos = nodes.map((n, i) => { const m = new Map(); rays[i].forEach((r, k) => m.set(r.edge.id, k)); return m; });
+  const seen = new Uint8Array(edges.length * 2);
+  const blocks = [];
+  for (let h = 0; h < edges.length * 2; h++) {
+    if (seen[h]) continue;
+    const loop = []; let cur = h, guard = 0;
+    while (!seen[cur] && guard++ < 4000) {
+      seen[cur] = 1;
+      const e = edges[cur >> 1], from = cur & 1 ? e.b : e.a, to = cur & 1 ? e.a : e.b;
+      loop.push(from);
+      const list = rays[to], k = pos[to].get(e.id), next = list[(k + list.length - 1) % list.length].edge;
+      cur = next.id * 2 + (next.a === to ? 0 : 1);
+    }
+    // strip out-and-back spurs (dead-end roads inside the block)
+    for (let changed = true; changed && loop.length > 2;) {
+      changed = false;
+      for (let i = 0; i < loop.length; i++) {
+        const p = loop[(i + loop.length - 1) % loop.length], q = loop[(i + 1) % loop.length];
+        if (p === q) { const j = (i + 1) % loop.length; if (j > i) loop.splice(i, 2); else { loop.splice(i, 1); loop.splice(0, 1); } changed = true; break; }
+      }
+    }
+    if (loop.length < 3) continue;
+    let area = 0, cx = 0, cz = 0;
+    for (let i = 0; i < loop.length; i++) {
+      const p = nodes[loop[i]], q = nodes[loop[(i + 1) % loop.length]], w = p.x * q.z - q.x * p.z;
+      area += w; cx += (p.x + q.x) * w; cz += (p.z + q.z) * w;
+    }
+    area *= 0.5;
+    if (area < 300) continue;         // the outer face has the opposite winding
+    cx /= 6 * area; cz /= 6 * area;
+    blocks.push({ id: blocks.length, nodes: loop, points: loop.map((id) => [nodes[id].x, nodes[id].z]), x: round2(cx), z: round2(cz), area: Math.round(area), district: districtAt(cx, cz).id });
+  }
+  return blocks;
+}

@@ -1,4 +1,4 @@
-// PLACEHOLDER vehicle model (simple box car) — the real procedural models replace this file.
+// Procedural vehicle models — every car, van and truck in the game is generated here from the frozen VEHICLE_DEFS.
 // INTERFACE (frozen — entities/vehicles.js relies on it):
 //
 //   buildVehicleModel(def, { color?: hex, plate?: string }) → VehicleModel
@@ -18,48 +18,258 @@
 //     dispose()
 //   }
 //   PAINT_COLORS: hex[]         tasteful palette used for random traffic colours
+//
+// API beyond the contract:
+//   PAINT_BY_BODY               { bodyStyle: hex[] } preferred colours per body style (nicer traffic)
+//   PAINT_NAMES                 { hex: Turkish colour name } for UI (garage / wanted descriptions)
+//   prewarmVehicleModels(defs?) build + cache the shared geometry of the given defs (default: all) → build time in ms
+//   vehicleModelStats(def)      { lod0: triangles, lod1: triangles } of the cached geometry
+//   randomPlate(seed?)          fictional plate string (re-exported from vehicleModelAtlas.js)
+//   VehicleModel.type           def.id;  VehicleModel.lod  current level
+//
+// Structure: geometry is generated once per vehicle type and shared (vehicleModelBody.js lofts the shell from the
+// style data in vehicleModelStyles.js, vehicleModelDetail.js drapes lamps / trim / liveries, vehicleModelWheel.js makes
+// the wheels). LOD0 = paint + glass + detail + 4 wheels + contact blob (+ headlight pool at night) ≤ 9 draw calls;
+// LOD1 = one merged mesh + blob. Per vehicle only the detail material (lamp uniforms, plate slot) is unique; paint is
+// ref-counted per colour. dispose() never touches the shared caches.
 import * as THREE from 'three';
+import { VEHICLE_DEFS } from './vehicleDefs.js';
+import { GeoBuilder } from './vehicleModelGeo.js';
+import { createShape, buildShell } from './vehicleModelBody.js';
+import { getStyle } from './vehicleModelStyles.js';
+import { buildDetails } from './vehicleModelDetail.js';
+import { buildWheel, buildWheelSimple } from './vehicleModelWheel.js';
+import { allocPlate, freePlate, plateOffset, randomPlate } from './vehicleModelAtlas.js';
+import {
+  LIGHT, WEAR_STEPS, createDetailMaterial, wheelMaterial, acquirePaint, releasePaint, glassMaterial, blobMaterial, beamMaterial, unitPlane,
+} from './vehicleModelMaterials.js';
 
-export const PAINT_COLORS = [0xc8ccd0, 0x1d2a3a, 0x8c1c1c, 0x2f5d8a, 0xe6e2d8, 0x30343a, 0x3d6b4a, 0xb88a2a];
+export { randomPlate };
 
-const wheelGeo = new THREE.CylinderGeometry(1, 1, 1, 14).rotateZ(Math.PI / 2);
-const wheelMat = new THREE.MeshStandardMaterial({ color: 0x15171a, roughness: 0.85 });
-const glassMat = new THREE.MeshStandardMaterial({ color: 0x0c1218, roughness: 0.15, metalness: 0.6 });
+const C = {
+  white: 0xf1f1ee, pearl: 0xe6e2d8, silver: 0xc3c7cb, steel: 0x8b9198, graphite: 0x3a3e44, black: 0x0c0d0f,
+  navy: 0x14284a, azure: 0x2a5f93, teal: 0x0f6f78, burgundy: 0x6e1420, red: 0xa8201c, sand: 0xc2a878,
+  forest: 0x254a38, orange: 0xe2601c, yellow: 0xe9b40c, olive: 0x5a5d3c,
+};
+export const PAINT_COLORS = [C.white, C.pearl, C.silver, C.steel, C.graphite, C.black, C.navy, C.azure, C.teal, C.burgundy, C.sand, C.forest];
+export const PAINT_BY_BODY = {
+  hatch: [C.white, C.silver, C.azure, C.teal, C.red, C.sand, C.graphite, C.yellow],
+  sedan: [C.silver, C.pearl, C.graphite, C.black, C.navy, C.steel, C.burgundy, C.white],
+  coupe: [C.red, C.orange, C.teal, C.white, C.black, C.azure, C.yellow],
+  muscle: [C.orange, C.black, C.burgundy, C.navy, C.forest, C.yellow, C.steel],
+  super: [C.orange, C.yellow, C.teal, C.red, C.white, C.black],
+  suv: [C.black, C.pearl, C.graphite, C.forest, C.sand, C.navy, C.steel],
+  pickup: [C.white, C.sand, C.forest, C.red, C.steel, C.olive, C.navy],
+  van: [C.white, C.pearl, C.silver, C.azure, C.sand],
+  truck: [C.white, C.azure, C.red, C.teal, C.graphite],
+};
+export const PAINT_NAMES = {
+  [C.white]: 'Beyaz', [C.pearl]: 'Sedef', [C.silver]: 'Gümüş', [C.steel]: 'Çelik Grisi', [C.graphite]: 'Grafit', [C.black]: 'Siyah',
+  [C.navy]: 'Lacivert', [C.azure]: 'Körfez Mavisi', [C.teal]: 'Ege Turkuazı', [C.burgundy]: 'Bordo', [C.red]: 'Kırmızı', [C.sand]: 'Kum Beji',
+  [C.forest]: 'Orman Yeşili', [C.orange]: 'Günbatımı Turuncusu', [C.yellow]: 'Sarı', [C.olive]: 'Zeytin',
+};
+
+// ------------------------------------------------------------------------------------------------ shared type cache
+const types = new Map();
+const DET_LAYOUT = { uv: true, aux: { name: 'aux', size: 4 } };
+
+function buildType(def) {
+  const st = getStyle(def);
+  const sh = createShape(def, st);
+  // LOD0
+  const paint = new GeoBuilder(), glass = new GeoBuilder(), det = new GeoBuilder(DET_LAYOUT);
+  buildShell(sh, { paint, glass, det }, 0);
+  const info = buildDetails(sh, { paint, glass, det }, 0);
+  const wheel = new GeoBuilder(DET_LAYOUT);
+  buildWheel(wheel, def, st.wheel);
+  // LOD1: one merged vertex-coloured mesh
+  const far = new GeoBuilder(DET_LAYOUT);
+  buildShell(sh, { det: far }, 1);
+  buildDetails(sh, { det: far }, 1);
+  for (const sx of [1, -1]) for (const sz of [1, -1]) buildWheelSimple(far, def, st.wheel, sx * def.track / 2, def.wheelRadius, sz * def.wheelBase / 2, sx);
+  const t = {
+    id: def.id, st,
+    paintGeo: paint.build(), glassGeo: glass.build(), detGeo: det.build(), wheelGeo: wheel.build(), farGeo: far.build(),
+    anchors: info.anchors, castDetail: !!(st.box || st.bed),
+    tris0: paint.triangles + glass.triangles + det.triangles + wheel.triangles * 4, tris1: far.triangles,
+  };
+  types.set(def.id, t);
+  return t;
+}
+const getType = (def) => types.get(def.id) || buildType(def);
+
+/** Build and cache the shared geometry for the given defs (default: every vehicle type). @returns {number} ms spent */
+export function prewarmVehicleModels(defs) {
+  const t0 = performance.now();
+  for (const def of defs || Object.values(VEHICLE_DEFS)) getType(def);
+  return performance.now() - t0;
+}
+export function vehicleModelStats(def) {
+  const t = getType(def);
+  return { lod0: t.tris0, lod1: t.tris1 };
+}
+
+// ------------------------------------------------------------------------------------------------ dents
+// Smooth pseudo-random crumple field: every vertex is pulled towards the body core by amp · s(p). The same field is
+// applied to the paint, glass and detail geometry so they stay glued together.
+function dentGeometry(src, level, seed, def) {
+  const g = src.clone();
+  const P = g.attributes.position, N = g.attributes.normal;
+  const amp = level === 1 ? 0.035 : level === 2 ? 0.075 : 0.11;
+  const k1 = 2.1 + (seed % 7) * 0.13, k2 = 3.3 + (seed % 5) * 0.21, k3 = 1.7 + (seed % 3) * 0.3, ph = seed * 1.37;
+  const half = def.length / 2, cy = def.height * 0.45;
+  for (let i = 0; i < P.count; i++) {
+    const x = P.getX(i), y = P.getY(i), z = P.getZ(i);
+    const ends = 0.45 + 0.55 * Math.min(1, Math.abs(z) / half) ** 2;
+    const a1 = k1 * z + ph, a2 = k2 * y + 1.3 * x + ph * 2, a3 = k3 * x - 2.2 * z + ph * 3;
+    const s = (0.5 + 0.5 * Math.sin(a1) * Math.sin(a2)) * (0.6 + 0.4 * Math.sin(a3)) * ends;
+    let dx = -x, dy = cy - y, dz = -z * 0.25;
+    const l = Math.hypot(dx, dy, dz) || 1; dx /= l; dy /= l; dz /= l;
+    P.setXYZ(i, x + dx * amp * s, Math.max(y + dy * amp * s, Math.min(y, 0.12)), z + dz * amp * s);
+    // tilt the normal by the gradient of the field so the dents catch the light
+    const gz = 0.5 * k1 * Math.cos(a1) * Math.sin(a2) * ends, gy = 0.5 * k2 * Math.sin(a1) * Math.cos(a2) * ends, gx = 0.5 * 1.3 * Math.sin(a1) * Math.cos(a2) * ends;
+    const nx = N.getX(i), ny = N.getY(i), nz = N.getZ(i);
+    const f = amp * 1.6 * (nx * dx + ny * dy + nz * dz);
+    let mx = nx - f * gx, my = ny - f * gy, mz = nz - f * gz;
+    const ml = Math.hypot(mx, my, mz) || 1;
+    N.setXYZ(i, mx / ml, my / ml, mz / ml);
+  }
+  g.computeBoundingSphere();
+  return g;
+}
+
+// ------------------------------------------------------------------------------------------------ instances
+let instanceSeed = 0;
+const clamp01 = (v) => (v > 0 ? (v < 1 ? v : 1) : 0);
+const vec = (p) => new THREE.Vector3(p.x, p.y, p.z);
+const num = (v) => (typeof v === 'number' && v === v ? v : 0);
 
 export function buildVehicleModel(def, opts = {}) {
+  const type = getType(def);
+  const st = type.st;
+  const seed = ++instanceSeed;
   const group = new THREE.Group();
-  const paint = new THREE.MeshPhysicalMaterial({ color: opts.color ?? PAINT_COLORS[0], roughness: 0.4, metalness: 0.5, clearcoat: 1, clearcoatRoughness: 0.1 });
-  const clearance = def.wheelRadius * 0.75;
-  const lowerH = (def.height - clearance) * 0.5;
-  const lower = new THREE.Mesh(new THREE.BoxGeometry(def.width, lowerH, def.length), paint);
-  lower.position.y = clearance + lowerH / 2;
-  const cabinH = def.height - clearance - lowerH;
-  const cabin = new THREE.Mesh(new THREE.BoxGeometry(def.width * 0.86, cabinH, def.length * 0.5), glassMat);
-  cabin.position.set(0, clearance + lowerH + cabinH / 2, -def.length * 0.06);
-  lower.castShadow = cabin.castShadow = true;
-  group.add(lower, cabin);
-  const headMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff2cc, emissiveIntensity: 0 });
-  const tailMat = new THREE.MeshStandardMaterial({ color: 0x551111, emissive: 0xff2222, emissiveIntensity: 0.2 });
-  const lightGeo = new THREE.BoxGeometry(def.width * 0.22, 0.14, 0.06);
-  const anchors = { headlights: [], taillights: [], exhaust: [new THREE.Vector3(-def.width * 0.3, clearance, -def.length / 2)], engine: new THREE.Vector3(0, clearance + lowerH, def.length * 0.32), siren: def.livery === 'police' ? new THREE.Vector3(0, def.height + 0.08, -0.1) : null };
-  for (const sx of [1, -1]) {
-    const h = new THREE.Mesh(lightGeo, headMat); h.position.set(sx * def.width * 0.32, clearance + lowerH * 0.7, def.length / 2 + 0.01); group.add(h);
-    const t = new THREE.Mesh(lightGeo, tailMat); t.position.set(sx * def.width * 0.32, clearance + lowerH * 0.7, -def.length / 2 - 0.01); group.add(t);
-    anchors.headlights.push(h.position.clone()); anchors.taillights.push(t.position.clone());
-  }
-  const wheels = [];
+  group.name = 'vehicle:' + def.id;
+
+  let colorHex = typeof opts.color === 'number' ? opts.color : PAINT_COLORS[0];
+  let wearStep = 0, dentLevel = 0, glassState = 0, damage = 0, lod = 0, disposed = false;
+  let paintMat = acquirePaint(colorHex, 0);
+  const detMat = createDetailMaterial();
+  const u = detMat.userData.u, lights = u.uLights.value;
+  u.uPaint.value.copy(paintMat.color);
+  const plateSlot = allocPlate(opts.plate || randomPlate());
+  plateOffset(plateSlot, u.uPlate.value);
+
+  const paintMesh = new THREE.Mesh(type.paintGeo, paintMat);
+  const glassMesh = new THREE.Mesh(type.glassGeo, glassMaterial(0));
+  const detMesh = new THREE.Mesh(type.detGeo, detMat);
+  const farMesh = new THREE.Mesh(type.farGeo, detMat);
+  paintMesh.castShadow = true; paintMesh.receiveShadow = true;
+  detMesh.castShadow = type.castDetail; detMesh.receiveShadow = type.castDetail;
+  farMesh.castShadow = true; farMesh.visible = false;
+  glassMesh.renderOrder = 2;
+  group.add(paintMesh, detMesh, glassMesh, farMesh);
+
+  const wheels = [], wheelMeshes = [];
   for (const [sx, sz] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
     const pivot = new THREE.Object3D(); pivot.position.set(sx * def.track / 2, def.wheelRadius, sz * def.wheelBase / 2);
     const spin = new THREE.Object3D();
-    const m = new THREE.Mesh(wheelGeo, wheelMat); m.scale.set(def.wheelWidth, def.wheelRadius, def.wheelRadius); m.castShadow = true;
-    spin.add(m); pivot.add(spin); group.add(pivot); wheels.push({ pivot, spin });
+    const m = new THREE.Mesh(type.wheelGeo, wheelMaterial());
+    if (sx < 0) m.rotation.y = Math.PI;
+    spin.add(m); pivot.add(spin); group.add(pivot);
+    wheels.push({ pivot, spin }); wheelMeshes.push(m);
   }
-  return {
-    group, wheels, anchors,
-    setLights(s) { headMat.emissiveIntensity = (s.head || 0) * 3; tailMat.emissiveIntensity = 0.2 + (s.head ? 0.6 : 0) + (s.brake || 0) * 3; },
-    setColor(hex) { paint.color.setHex(hex); },
-    setDamage(d) { paint.roughness = 0.4 + 0.5 * d; },
-    setLOD() {},
-    dispose() { paint.dispose(); headMat.dispose(); tailMat.dispose(); lower.geometry.dispose(); cabin.geometry.dispose(); },
+
+  const blob = new THREE.Mesh(unitPlane(), blobMaterial());
+  blob.scale.set(def.width * 1.22, 1, def.length * 1.12); blob.position.y = 0.02; blob.renderOrder = 1;
+  const beam = new THREE.Mesh(unitPlane(), beamMaterial());
+  const throwLen = 15;
+  beam.scale.set(def.width * 3.4, 1, throwLen); beam.position.set(0, 0.035, st.F + throwLen / 2 - 0.2);
+  beam.visible = false; beam.renderOrder = 1;
+  group.add(blob, beam);
+
+  const A = type.anchors;
+  const anchors = {
+    headlights: A.headlights.map(vec), taillights: A.taillights.map(vec),
+    exhaust: A.exhaust.map(vec), engine: vec(A.engine), siren: A.siren ? vec(A.siren) : null,
   };
+
+  let headOn = false;
+  const applyGeo = () => {
+    for (const [mesh, src] of [[paintMesh, type.paintGeo], [glassMesh, type.glassGeo], [detMesh, type.detGeo]]) {
+      if (mesh.geometry !== src) mesh.geometry.dispose();
+      mesh.geometry = dentLevel ? dentGeometry(src, dentLevel, seed, def) : src;
+    }
+  };
+  const applyPaint = () => {
+    releasePaint(paintMat);
+    paintMat = acquirePaint(colorHex, wearStep);
+    paintMesh.material = paintMat;
+    u.uPaint.value.copy(paintMat.color);
+  };
+
+  const model = {
+    group, wheels, anchors, type: def.id, lod: 0,
+    setLights(s) {
+      if (disposed || !s) return;
+      const alive = damage < 1 ? 1 : 0;
+      const head = clamp01(num(s.head)) * alive, brake = clamp01(num(s.brake)) * alive;
+      lights[LIGHT.head] = head * 9;
+      lights[LIGHT.drl] = head * 5;
+      lights[LIGHT.tail] = head * 1.6 + brake * 5.5;
+      lights[LIGHT.brake] = brake * 9;
+      lights[LIGHT.reverse] = clamp01(num(s.reverse)) * alive * 5;
+      lights[LIGHT.indL] = clamp01(num(s.indicatorL)) * alive * 7;
+      lights[LIGHT.indR] = clamp01(num(s.indicatorR)) * alive * 7;
+      lights[LIGHT.sign] = alive * (0.5 + head * 2.2);
+      if (s.siren && alive) {
+        // double-strobe per side, alternating red / blue
+        const t = num(s.time) * 1.9, ph = t - Math.floor(t), fl = (ph % 0.5) * 2;
+        const on = fl < 0.22 || (fl > 0.34 && fl < 0.56) ? 1 : 0.04;
+        lights[LIGHT.sirenR] = ph < 0.5 ? on * 14 : 0.04;
+        lights[LIGHT.sirenB] = ph < 0.5 ? 0.04 : on * 16;
+      } else { lights[LIGHT.sirenR] = 0; lights[LIGHT.sirenB] = 0; }
+      headOn = head > 0.05;
+      const showBeam = headOn && lod === 0;
+      if (beam.visible !== showBeam) beam.visible = showBeam;
+    },
+    setColor(hex) {
+      if (disposed || typeof hex !== 'number' || hex === colorHex) return;
+      colorHex = hex;
+      applyPaint();
+    },
+    setDamage(d) {
+      if (disposed) return;
+      d = clamp01(num(d));
+      damage = d;
+      const step = d >= 0.999 ? WEAR_STEPS : Math.min(WEAR_STEPS - 1, Math.floor(d * WEAR_STEPS));
+      if (step !== wearStep) { wearStep = step; applyPaint(); }
+      const dl = d >= 0.999 ? 3 : d >= 0.62 ? 2 : d >= 0.3 ? 1 : 0;
+      if (dl !== dentLevel) { dentLevel = dl; applyGeo(); }
+      const gs = d >= 0.999 ? 2 : d >= 0.45 ? 1 : 0;
+      if (gs !== glassState) { glassState = gs; glassMesh.material = glassMaterial(gs); }
+      u.uWear.value = d >= 0.999 ? 1 : d * d * 0.55;
+      if (d >= 0.999) { lights.fill(0); if (beam.visible) beam.visible = false; }
+    },
+    setLOD(level) {
+      level = level ? 1 : 0;
+      if (disposed || level === lod) return;
+      lod = level; model.lod = level;
+      const near = level === 0;
+      paintMesh.visible = near; glassMesh.visible = near; detMesh.visible = near;
+      for (let i = 0; i < 4; i++) wheelMeshes[i].visible = near;
+      farMesh.visible = !near;
+      beam.visible = near && headOn;
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      if (dentLevel) { dentLevel = 0; applyGeo(); }
+      releasePaint(paintMat);
+      detMat.dispose();
+      freePlate(plateSlot);
+      if (group.parent) group.parent.remove(group);
+    },
+  };
+  return model;
 }

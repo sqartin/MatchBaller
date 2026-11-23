@@ -5,13 +5,12 @@ import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { VEHICLE_DEFS } from '../../src/entities/vehicleDefs.js';
 import { createCharacters } from '../../src/entities/characters.js';
-import { createVehicles } from '../../src/entities/vehicles.js';
 import { createFx } from '../../src/fx/particles.js';
 import { createAudio } from '../../src/audio/audio.js';
 import { createUI } from '../../src/ui/ui.js';
 
 export const real = {};
-function pick(name, realFactory, fakeFactory) {
+export function pick(name, realFactory, fakeFactory) {
   return (game) => {
     let sys = null;
     try { sys = realFactory(game); } catch (e) { sys = null; }
@@ -273,7 +272,6 @@ export function fakePlayer(game) {
 }
 
 export const pickCharacters = pick('characters', createCharacters, fakeCharacters);
-export const pickVehicles = pick('vehicles', createVehicles, fakeVehicles);
 export const pickFx = pick('fx', createFx, fakeFx);
 export const pickAudio = pick('audio', createAudio, fakeAudio);
 export const pickUI = pick('ui', createUI, fakeUI);
@@ -287,4 +285,13 @@ export function census(game) {
   game.events._m.forEach((a) => { listeners += a.length; });
   const m = game.renderer.info.memory;
   return { objects, listeners, geometries: m.geometries, textures: m.textures, bodies: game.physics.world.bodies.length };
+}
+
+/**
+ * Harness-only workaround for a physics.js defect (reported in contractNotes): CANNON.Body's constructor computes the
+ * AABB at the origin and physics.addStaticBox / addStaticCylinder position the body afterwards without flagging it,
+ * so static bodies keep a stale AABB and both ray casts and the broadphase miss them. Call after adding static bodies.
+ */
+export function refreshStaticAabbs(game) {
+  for (const b of game.physics.world.bodies) if (b.type === CANNON.Body.STATIC) { b.aabbNeedsUpdate = true; b.updateAABB(); }
 }

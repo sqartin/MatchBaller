@@ -152,7 +152,7 @@ export const MENU_CSS = `
 .lm-actions .lm-btn { flex: 1 1 auto; }
 
 /* portrait tip */
-.lm-tip { position: absolute; left: 50%; top: calc(var(--safe-t) + 8px); transform: translateX(-50%); z-index: 9; pointer-events: auto; display: flex; align-items: center; gap: .6em; width: max-content; max-width: calc(100% - 24px);
+.lm-tip { position: absolute; left: 0; right: 0; margin: 0 auto; top: 42%; z-index: 9; pointer-events: auto; display: flex; align-items: center; gap: .6em; width: max-content; max-width: calc(100% - 24px);
   padding: .4em .5em .4em .8em; background: rgba(6, 17, 27, 0.94); border: 1px solid var(--line); border-left: 2px solid var(--sun); border-radius: 3px; box-shadow: var(--shadow); font-size: .92em; animation: lm-rise .3s ease both; }
 .lm-tip > i { width: 1.3em; height: 1.3em; color: var(--sun); flex: none; }
 .lm-tip button { appearance: none; border: 0; background: none; color: var(--muted); width: 32px; height: 32px; padding: 8px; cursor: pointer; flex: none; }

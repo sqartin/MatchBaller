@@ -82,12 +82,29 @@ export function createDialogue(game, stackEl) {
     } else if (gap > 0) gap -= realDt;
   }
 
-  const onTap = (e) => { e.preventDefault(); skip(); };
-  box.addEventListener('pointerdown', onTap);
+  // Tap-to-skip is detected at the window (capture phase): the touch layer sits above the HUD and receives the pointer
+  // itself, so the line cannot rely on being the event target. A tap = short press that stays on the line.
+  let tapId = -1, tapX = 0, tapY = 0, tapAt = 0;
+  const onLine = (e) => {
+    if (!cur || document.pointerLockElement || !box.classList.contains('on')) return false;
+    const r = box.getBoundingClientRect();
+    return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+  };
+  const onDown = (e) => {
+    if (e.isPrimary === false || !onLine(e)) { tapId = -1; return; }
+    tapId = e.pointerId; tapX = e.clientX; tapY = e.clientY; tapAt = performance.now();
+  };
+  const onUp = (e) => {
+    if (e.pointerId !== tapId) return;
+    tapId = -1;
+    if (performance.now() - tapAt < 400 && Math.abs(e.clientX - tapX) < 14 && Math.abs(e.clientY - tapY) < 14 && onLine(e)) skip();
+  };
+  window.addEventListener('pointerdown', onDown, true);
+  window.addEventListener('pointerup', onUp, true);
 
   return {
     subtitle, skip, clear, update,
     get active() { return !!cur || queue.length > 0; },
-    dispose() { box.removeEventListener('pointerdown', onTap); clear(); wrap.remove(); },
+    dispose() { window.removeEventListener('pointerdown', onDown, true); window.removeEventListener('pointerup', onUp, true); clear(); wrap.remove(); },
   };
 }

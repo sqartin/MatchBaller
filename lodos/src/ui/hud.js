@@ -4,12 +4,14 @@
 // Beyond the contract: showRadio(name), update(realDt), setScheme(s), resize(), initMinimap(), minimap, bottom (stack
 // element shared with dialogue.js), visible (getter), dispose(). setTimer counts down by itself between calls
 // (game time), so callers may set it once or every frame.
+// Touch: the bottom stack (subtitles, flashes, speedometer) is fitted into the free lane between the move stick and
+// the right-hand button cluster, read from game.input.touch.layout (polled, change-detected).
 import { formatMoney, formatTime } from '../core/util.js';
 import { createMinimap } from './minimap.js';
 import { h, frag, num, str, sfx, setClass, Txt, ICONS, WEAPON_ICONS, NOTE_ICONS, keyHint } from './uiDom.js';
 
 const PIPS = 5;
-const NOTES_MAX = 4;
+const NOTES_MAX = 4, NOTES_MAX_TOUCH = 2;
 const HEADINGS = ['K', 'KD', 'D', 'GD', 'G', 'GB', 'B', 'KB'];
 const pad2 = (n) => (n < 10 ? '0' + n : '' + n);
 
@@ -53,8 +55,9 @@ export function createHud(game, layer) {
   const tr = frag(`<div class="lh-tr lh-g">
     <div class="lh-inst lh-glass">
       <div class="lh-inst-top"><div class="lh-wanted" role="img"></div><div class="lh-clock lh-num"></div></div>
-      <div class="lh-money-row"><div class="lh-money lh-num"></div><div class="lh-delta lh-num"></div></div>
+      <div class="lh-money-row"><div class="lh-money lh-num"></div></div>
       <div class="lh-weapon"><i></i><div class="lh-ammo lh-num"><span></span><small></small></div></div>
+      <div class="lh-delta lh-num"></div>
     </div>
     <div class="lh-fps" hidden></div>
   </div>`);
@@ -118,6 +121,7 @@ export function createHud(game, layer) {
     inVeh: null, kmh: -1, val: -1, rpm: -1, gear: null, hull: -1, hullCls: '', fast: false,
     timer: null, timerHot: false, areaT: 0, flashT: 0,
     promptAction: null, promptText: '', fpsT: 0, fpsOn: false,
+    laneKey: '', laneT: 0,
   };
   const notes = []; // { el, t, out }
   let minimap = null;
@@ -190,8 +194,9 @@ export function createHud(game, layer) {
     el.appendChild(h('span', null, text));
     notesEl.appendChild(el);
     notes.push({ el, t: num(o.seconds, 4) > 0 ? num(o.seconds, 4) : 4, out: false });
+    const max = st.scheme === 'touch' ? NOTES_MAX_TOUCH : NOTES_MAX;
     let live = 0;
-    for (let i = notes.length - 1; i >= 0; i--) if (!notes[i].out && ++live > NOTES_MAX) notes[i].t = 0;
+    for (let i = notes.length - 1; i >= 0; i--) if (!notes[i].out && ++live > max) notes[i].t = 0;
   }
 
   function prompt(action, text) {
@@ -216,7 +221,31 @@ export function createHud(game, layer) {
     promptTxt.set(st.promptText);
   }
 
-  function setScheme(s) { st.scheme = s; drawPrompt(); }
+  function setScheme(s) { st.scheme = s; st.laneT = 0; drawPrompt(); }
+
+  /** Fit the bottom stack between the touch stick and the button cluster (landscape) or above both (portrait). */
+  function fitLane() {
+    const touch = st.scheme === 'touch' && game.input && game.input.touch;
+    const lay = touch && touch.visible === true ? touch.layout : null;
+    let key = '';
+    if (lay && lay.stick && lay.cluster && num(lay.width, 0) > 0) {
+      const W = lay.width, H = num(lay.height, 0);
+      if (lay.portrait === true) {
+        const top = Math.min(num(lay.cluster.y, H), num(lay.stick.y, H) - num(lay.stick.r, 0));
+        if (top > H * 0.35 && top < H) key = `p|${Math.round(H - top + 10)}`;
+      } else {
+        const l = Math.round(num(lay.stick.x, 0) + num(lay.stick.r, 0) * 0.85 + 8);
+        const r = Math.round(num(lay.cluster.w, 0) > 0 ? num(lay.cluster.x, W) - 6 : W - l);
+        if (r - l >= 180 && l >= 0 && r <= W) key = `l|${l}|${r - l}`;
+      }
+    }
+    if (key === st.laneKey) return;
+    st.laneKey = key;
+    const s = bc.style, p = key.split('|');
+    if (p[0] === 'l') { s.left = p[1] + 'px'; s.width = p[2] + 'px'; s.transform = 'none'; s.bottom = ''; }
+    else if (p[0] === 'p') { s.left = ''; s.width = ''; s.transform = ''; s.bottom = p[1] + 'px'; }
+    else { s.left = ''; s.width = ''; s.transform = ''; s.bottom = ''; }
+  }
 
   // ------------------------------------------------------------------ per-frame pulls
   function pullPlayer(dt) {
@@ -361,6 +390,8 @@ export function createHud(game, layer) {
     }
 
     if (!shown) return;
+    st.laneT -= realDt;
+    if (st.laneT <= 0) { st.laneT = 0.2; fitLane(); }
     pullPlayer(dt);
     pullWorld(realDt);
     if (minimap) minimap.update(dt);
@@ -374,7 +405,7 @@ export function createHud(game, layer) {
       minimap.setVisible(st.shown !== false);
     }
   }
-  function resize() { if (minimap) minimap.resize(); }
+  function resize() { st.laneT = 0; if (minimap) minimap.resize(); }
 
   const offs = [
     game.events.on('player:enterVehicle', (e) => { const v = e && e.vehicle; showVehicle(str(v && v.def && v.def.name, '')); }),

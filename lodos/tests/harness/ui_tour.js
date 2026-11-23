@@ -24,6 +24,9 @@ player.inVehicle = true; player.vehicle = vehicle; vehicle.speed = 38.6; vehicle
 game.wanted.level = 3; game.wanted.state = 'pursuit'; player.money = 14250; player.inventory.current = 'smg';
 game.events.emit('player:enterVehicle', { vehicle });
 ui.prompt(null);
+game.advance(4.5); await sleep(350); game.advance(0.4); // area flash and the oldest notes expire
+ui.notify('Oyun kaydedildi', { icon: 'save' });
+ui.notify('Yeni görev açıldı: Limanda Kayıp Konteyner', { icon: 'mission' });
 ui.hud.setObjective('Polisten kurtul');
 ui.hud.setTimer('Kalan süre', 8.4);
 ui.hud.setCounter('Paket', '3 / 5');
@@ -42,6 +45,7 @@ game.events.emit('radio:changed', { id: 'r1', name: 'Radyo Körfez 98.4' });
 ui.notify('Aranma seviyen yükseldi: bütün devriyeler seni arıyor, köprüler tutuldu', { icon: 'wanted' });
 await shot(game, 'hud_night_wanted5'); check('hud_night_wanted5', true);
 game.wanted.state = 'search';
+game.advance(0.5); await sleep(350); game.advance(0.4);
 vehicle.speed = -4; vehicle.gear = -1; player.inventory.current = 'fist';
 ui.subtitle('Komiser Aydan Tekin', 'Bu şehirde herkes bir şey saklar, Karaca. Ben sadece kimin neyi sakladığını bilmek isterim; gerisi lodosun işi, o hepsinin maskesini düşürür.');
 await shot(game, 'hud_search_longsub'); check('hud_search_longsub', true);

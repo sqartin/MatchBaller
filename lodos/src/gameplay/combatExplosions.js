@@ -7,21 +7,22 @@
 //   A victim hidden behind STATIC geometry (one ray per victim) takes BLAST.coverMul of the damage and impulse.
 //   A vehicle / explosive prop that would be destroyed is not damaged at once: it is queued and detonates
 //   BLAST.chainDelay seconds later (lethal damage attributed to the original source, then entity.explode()).
-//   At most BLAST.chainPerFrame queued detonations run per frame. A re-entrant explode() (called from inside a
-//   takeDamage / explode callback while a blast is being resolved) is deferred to the next frame.
+//   At most BLAST.chainPerFrame blasts run per frame: queued detonations and explode() calls beyond that wait for the
+//   next frame. A re-entrant explode() (called from inside a takeDamage / explode callback while a blast is being
+//   resolved) is deferred to the next frame too.
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { GROUPS } from '../core/config.js';
 import { clamp01 } from '../core/util.js';
 
 export const BLAST = {
-  vehicleMul: 5, coverMul: 0.2, chainDelay: 0.32, chainJitter: 0.25, chainPerFrame: 2,
+  vehicleMul: 6, coverMul: 0.2, chainDelay: 0.32, chainJitter: 0.25, chainPerFrame: 2,
   maxVictims: 28, queueSize: 24,
   charImpulse: 420, vehicleImpulse: 5200, propImpulse: 9,
 };
 
 const _c = new THREE.Vector3(), _p = new THREE.Vector3(), _d = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
-const _imp = new THREE.Vector3(), _ground = new THREE.Vector3(), _origin = new THREE.Vector3();
+const _imp = new THREE.Vector3(), _ground = new THREE.Vector3(), _origin = new THREE.Vector3(), _queued = new THREE.Vector3();
 const _ci = new CANNON.Vec3(), _cz = new CANNON.Vec3();
 const _losOpts = { mask: GROUPS.STATIC };
 const _fx = { position: new THREE.Vector3(), normal: new THREE.Vector3(0, 1, 0), scale: 1 };
@@ -40,6 +41,7 @@ export function createExplosions(game, ctx) {
   const pending = new Set();
   let depth = 0;
   let requested = false;      // an explode() call arrived while a blast / detonation was being resolved
+  let blastFrame = -1, blastsThisFrame = 0;
   const api = { count: 0, queued: 0 };
 
   function enqueue(time, entity, source, damage, position, radius, blast) {
@@ -156,8 +158,7 @@ export function createExplosions(game, ctx) {
     if (dealt > 0) ctx.emitHit(source || null, entity, dealt, point, false, 'explosion');
   }
 
-  function detonate(q) {
-    const e = q.entity;
+  function detonate(e, source, damage, radius, blastDamage) {
     pending.delete(e);
     if (!e || e.alive === false || !e.position) return;      // already destroyed by something else in the meantime
     const before = api.count;
@@ -165,14 +166,14 @@ export function createExplosions(game, ctx) {
     depth++;
     try {
       _d.set(0, 1, 0);
-      const info = ctx.nextInfo(q.source, 'explosion', e.position, _d, 'explosion');
-      const dealt = e.takeDamage(Math.max(q.damage, (e.health || 0) + 1), info);
-      ctx.emitHit(q.source, e, typeof dealt === 'number' && isFinite(dealt) ? dealt : q.damage, e.position, false, 'explosion');
-      if (!requested && typeof e.explode === 'function') e.explode();
+      const info = ctx.nextInfo(source, 'explosion', e.position, _d, 'explosion');
+      const dealt = e.takeDamage(Math.max(damage, (e.health || 0) + 1), info);
+      ctx.emitHit(source, e, typeof dealt === 'number' && isFinite(dealt) ? dealt : damage, e.position, false, 'explosion');
+      if (!requested && e.alive !== false && typeof e.explode === 'function') e.explode(info);
     } finally { depth--; }
     // The entity's own explode() is expected to call combat.explode (deferred to the next frame while depth > 0).
     // If nothing was requested, produce the blast here so the chain never silently stops.
-    if (api.count === before && !requested) blast(_origin.copy(e.position), q.radius, q.blast, q.source);
+    if (api.count === before && !requested) blast(_origin.copy(e.position), radius, blastDamage, source);
     requested = false;
   }
 
@@ -183,11 +184,15 @@ export function createExplosions(game, ctx) {
     if (!(radius > 0)) radius = 7;
     if (!(damage >= 0)) damage = 250;
     const source = (opts && opts.source) || null;
-    if (depth > 0) {
-      requested = true;
-      if (!enqueue(game.time.elapsed, null, source, damage, position, radius, damage)) { /* queue full: drop */ }
+    const frame = game.time.frame;
+    if (frame !== blastFrame) { blastFrame = frame; blastsThisFrame = 0; }
+    if (depth > 0 || blastsThisFrame >= BLAST.chainPerFrame) {
+      // re-entrant call, or too many blasts this frame: run it from update() (a full queue drops the blast)
+      if (depth > 0) requested = true;
+      enqueue(game.time.elapsed, null, source, damage, position, radius, damage);
       return;
     }
+    blastsThisFrame++;
     blast(_origin.copy(position), radius, damage, source);
   };
 
@@ -198,12 +203,12 @@ export function createExplosions(game, ctx) {
     for (let i = 0; i < queue.length && budget > 0; i++) {
       const q = queue[i];
       if (!q.active || q.time > now) continue;
-      q.active = false; api.queued--;
+      // release the slot before running it: the blast may queue new detonations into this very slot
+      const entity = q.entity, source = q.source, damage = q.damage, radius = q.radius, blastDamage = q.blast;
+      q.active = false; q.entity = null; q.source = null; api.queued--;
       budget--;
-      const entity = q.entity, source = q.source;
-      if (entity) detonate(q);
-      else blast(_origin.copy(q.position), q.radius, q.blast, source);
-      q.entity = null; q.source = null;
+      if (entity) detonate(entity, source, damage, radius, blastDamage);
+      else blast(_queued.copy(q.position), radius, blastDamage, source);
     }
   };
 

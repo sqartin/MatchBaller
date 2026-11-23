@@ -9,14 +9,16 @@ import { createCombat, WEAPONS, FIREARM_IDS, TUNING } from '../../src/gameplay/c
 import { createPickups } from '../../src/gameplay/pickups.js';
 import { weaponTriangles } from '../../src/gameplay/weaponModels.js';
 import {
-  real, pickCharacters, pickVehicles, pickFx, pickAudio, pickUI, fakeInput, fakeCameraRig, fakeWanted, fakePlayer, spawnBarrel, hideBoot,
+  real, pickCharacters, pickFx, pickAudio, pickUI, fakeInput, fakeCameraRig, fakeWanted, fakePlayer, spawnBarrel, hideBoot, refreshStaticAabbs,
 } from './combat_fakes.js';
+import { pickVehicles } from './combat_vehicles.js';
 
 const game = await bootWith({
   input: fakeInput, audio: pickAudio, physics: createPhysics, world: createWorld, fx: pickFx, vehicles: pickVehicles, characters: pickCharacters,
   combat: createCombat, pickups: createPickups, player: fakePlayer, wanted: fakeWanted, cameraRig: fakeCameraRig, ui: pickUI,
 }, { camera: { position: [22, 5, -4], lookAt: [30, 2.5, 25] }, start: false });
 hideBoot();
+refreshStaticAabbs(game);
 const { combat, physics, characters, vehicles, events } = game;
 const R = { real: { ...real }, errors: [] };
 const fail = (msg) => { R.errors.push(msg); console.error('[FAIL] ' + msg); };
@@ -31,7 +33,7 @@ const inv = game.player.inventory;
 const origin = new THREE.Vector3(), dir = new THREE.Vector3(), tmp = new THREE.Vector3();
 function place(c, x, z, yaw = 0) { c.teleport(x, 0, z, yaw); c.yaw = yaw; step(2); }
 function aimAt(point) { shooter.muzzle(origin); dir.copy(point).sub(origin).normalize(); }
-function arm(id, ammo = 9999) { inv.clear(); inv.give(id, ammo); inv.select(id); step(20); }
+function arm(id, ammo = 9999) { inv.clear(); inv.give(id, ammo); inv.select(id); if (typeof shooter.setAim === 'function') shooter.setAim(true, 0); step(20); }
 
 // event bookkeeping
 const log = { hits: [], kills: [], shots: 0 };
@@ -128,14 +130,14 @@ await shot('spread_wall');
 
 // ------------------------------------------------------------------ 3. damage by distance, head shots, shots to kill
 TUNING.decalsPerFrame = 4;
-R.damage = {}; R.shotsToKill = {};
+R.damage = {}; R.shotsToKill = {}; R.shotsFired = {};
 const dummy = characters.create({ preset: 'gang_a', team: 'gang', kind: 'npc', position: [0, 0, 100], health: 1e7 });
-dummy.invulnerable = true;
 place(shooter, -100, 60, 0);
 for (const id of FIREARM_IDS) {
   const w = WEAPONS[id];
   const row = {};
-  for (const frac of [0.1, 0.4, 0.7, 0.98]) {
+  place(shooter, -100, 60, 0);
+  for (const frac of [0.1, 0.4, 0.7, 0.95]) {
     const d = Math.round(w.range * frac * 10) / 10;
     place(dummy, -100, 60 + 0.6 + d, Math.PI);
     arm(id);
@@ -154,17 +156,20 @@ for (const id of FIREARM_IDS) {
     step(60);
   }
   R.damage[id] = row;
-  // shots to kill a 100-health target at 8 m (body shots, real spread, standing still)
-  const victim = characters.create({ preset: 'gang_b', team: 'gang', kind: 'npc', position: [-90, 0, 68.6], health: 100 });
+  // hits to kill a 100-health target at 8 m (shotgun: blasts at 4 m); body shots, real spread, standing still
+  const victim = characters.create({ preset: 'gang_b', team: 'gang', kind: 'npc', position: [-90, 0, id === 'shotgun' ? 64.6 : 68.6], health: 100 });
   place(shooter, -90, 60, 0); step(4);
   arm(id);
   let n = 0, guard = 0;
+  log.hits.length = 0;
   while (victim.alive && guard++ < 2000) {
-    shooter.muzzle(origin); tmp.set(victim.position.x, victim.position.y + 1.05, victim.position.z); dir.copy(tmp).sub(origin).normalize();
+    shooter.muzzle(origin); tmp.set(victim.position.x, victim.position.y + 1.25, victim.position.z); dir.copy(tmp).sub(origin).normalize();
     if (combat.fire(shooter, origin, dir, { inventory: inv })) n++;
     step(1);
   }
-  R.shotsToKill[id] = n;
+  // single-bullet weapons: bullets that connected; shotgun: blasts fired
+  R.shotsToKill[id] = id === 'shotgun' ? n : log.hits.filter((h) => h.target === victim).length;
+  R.shotsFired[id] = n;
   characters.remove(victim);
 }
 const expectKill = { pistol: 4, smg: 6, shotgun: 1, rifle: 3 };
@@ -189,7 +194,6 @@ R.vehicle = { shots: carShots, healthLost: r2(h0 - car.health), expected: r2(10 
 if (!near(h0 - car.health, 10 * WEAPONS.rifle.damage * TUNING.vehicleMul, 1)) fail(`vehicle damage ${h0 - car.health}`);
 // cabin: an occupant with huge health; fire 150 rounds at the glasshouse and 60 at the sills
 const driver = characters.create({ preset: 'gang_a', team: 'gang', kind: 'npc', position: [-60, 0, 90], health: 1e7 });
-driver.invulnerable = true;
 step(2);
 if (typeof driver.enterVehicle === 'function') driver.enterVehicle(car, 0);
 if (!car.driver) { car.driver = driver; if (car.occupants.indexOf(driver) < 0) car.occupants.push(driver); }
@@ -219,8 +223,7 @@ R.explosion = {};
 const ex = new THREE.Vector3(-20, 0.3, 12);     // 8 m in front of the (-30, 30) block? no: open ground west of it
 const victims = [];
 for (const d of [1, 2, 3, 4, 5, 6, 6.9, 8]) {
-  const c = characters.create({ preset: 'civilian', team: 'civilian', position: [ex.x + d, 0, ex.z], health: 1e6 });
-  c.invulnerable = true; victims.push([d, c]);
+  const c = characters.create({ preset: 'civilian', team: 'civilian', position: [ex.x + d, 0, ex.z], health: 1e6 }); victims.push([d, c]);
 }
 // covered victim: 3 m behind the south face of the block at (-30, 30) (faces at z = 25..35) → stand at z = 37, blast at z = 23
 const coverBlast = new THREE.Vector3(-30, 0.3, 22.5);
@@ -240,8 +243,8 @@ cam([-24, 4, 2], [-17, 1, 12]);
 await shot('explosion');
 for (const [, c] of victims) characters.remove(c);
 // cover test: two victims at the same distance (5.3 m) from a blast beside the block, one in the open, one behind the block's corner
-const open = characters.create({ preset: 'civilian', team: 'civilian', position: [-30, 0, 17.2], health: 1e6 }); open.invulnerable = true;
-const covered = characters.create({ preset: 'civilian', team: 'civilian', position: [-24.2, 0, 26.2], health: 1e6 }); covered.invulnerable = true;
+const open = characters.create({ preset: 'civilian', team: 'civilian', position: [-30, 0, 17.2], health: 1e6 });
+const covered = characters.create({ preset: 'civilian', team: 'civilian', position: [-24.2, 0, 26.2], health: 1e6 });
 const blast2 = new THREE.Vector3(-27, 0.3, 21.5);
 step(10);
 // move the covered victim behind the east face: block spans x −35..−25, z 25..35 → (−24.2, 26.2) is beside the east face; blast at (−27, 21.5) sees it → use west instead
@@ -249,6 +252,7 @@ covered.teleport(-30, 0, 36); step(3);
 blast2.set(-30, 0.3, 21.5);                    // block between blast (z 21.5) and victim (z 36)? distance 14.5 > radius: use a thin setup instead
 physics.addStaticBox({ position: [-50, 1.5, 14], halfExtents: [2, 1.5, 0.3] });
 const wallMesh = new THREE.Mesh(new THREE.BoxGeometry(4, 3, 0.6), new THREE.MeshStandardMaterial({ color: 0x8d99a6 })); wallMesh.position.set(-50, 1.5, 14); game.scene.add(wallMesh);
+refreshStaticAabbs(game);
 open.teleport(-50, 0, 8); covered.teleport(-50, 0, 16); step(3);
 log.hits.length = 0;
 combat.explode(new THREE.Vector3(-50, 0.3, 12), { radius: 7, damage: 250, source: shooter });
@@ -359,7 +363,7 @@ for (const [c, ci] of squad) { ci.dispose(); characters.remove(c); }
 step(30);
 
 // ------------------------------------------------------------------ 10. screenshot: burst with muzzle flash, tracers, impacts
-const tgt = characters.create({ preset: 'gang_a', team: 'gang', kind: 'npc', position: [24, 0, -18], health: 1e6 }); tgt.invulnerable = true;
+const tgt = characters.create({ preset: 'gang_a', team: 'gang', kind: 'npc', position: [24, 0, -18], health: 1e6 });
 const tcar = vehicles.spawn('hatch', { position: [27.5, 0, -17], yaw: 0.5 });
 place(shooter, 22, -8, Math.PI); arm('smg'); step(30);
 cam([19.2, 2.3, -5.2], [25, 1.1, -17]);

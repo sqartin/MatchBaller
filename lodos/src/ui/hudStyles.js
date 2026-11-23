@@ -55,11 +55,16 @@ export const HUD_CSS = `
 .lh-note.out { animation: lh-note-out .3s ease both; }
 .lh-note i { flex: none; width: 1.25em; height: 1.25em; color: var(--sun); margin-top: .02em; }
 .lh-note span { overflow-wrap: anywhere; }
+#ui-root.is-touch .lh-area { max-height: 0; margin-top: 0; transition: opacity .45s ease, transform .45s ease, max-height .3s ease, margin-top .3s ease; }
+#ui-root.is-touch .lh-area.on { max-height: 5em; margin-top: .9em; }
+#ui-root.is-touch .lh-notes { max-width: min(31vw, 19em); font-size: .93em; }
+#ui-root.is-touch .lh-note { padding: .38em .65em .4em .5em; }
+#ui-root.is-touch .lh-note span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 
 /* ---------- top-right: wanted / clock / money / weapon ---------- */
 .lh-tr { position: absolute; top: var(--edge-t); right: var(--edge-r); display: flex; flex-direction: column; align-items: flex-end; gap: .45em; }
 #ui-root.is-touch .lh-tr { right: calc(var(--edge-r) + 60px); }
-.lh-inst { min-width: clamp(128px, 27vmin, 200px); padding: .5em .75em .55em; }
+.lh-inst { position: relative; min-width: clamp(128px, 27vmin, 200px); padding: .5em .75em .55em; }
 .lh-inst-top { display: flex; align-items: center; justify-content: space-between; gap: .9em; padding-bottom: .42em; border-bottom: 1px solid var(--line); }
 .lh-wanted { display: flex; gap: .42em; align-items: center; height: 1.1em; }
 .lh-pip { position: relative; width: .62em; height: .62em; transform: rotate(45deg); border: 1px solid rgba(150, 215, 230, 0.38); border-radius: 1px; transition: border-color .2s; }
@@ -75,11 +80,12 @@ export const HUD_CSS = `
 .lh-money-row { display: flex; align-items: baseline; justify-content: flex-end; gap: .5em; padding-top: .34em; position: relative; }
 .lh-money { font-size: 1.72em; line-height: 1.05; color: var(--text); white-space: nowrap; }
 .lh-delta { position: absolute; right: 0; top: 100%; font-size: 1.05em; white-space: nowrap; opacity: 0; transform: translateY(-4px); transition: opacity .25s, transform .25s; color: var(--money);
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9); padding-top: .9em; z-index: 1; }
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9), 0 0 10px rgba(0, 0, 0, 0.7); padding: .25em .7em 0 0; z-index: 1; }
 .lh-delta.on { opacity: 1; transform: none; }
 .lh-delta.neg { color: var(--coral); }
 .lh-weapon { display: flex; align-items: center; justify-content: flex-end; gap: .6em; padding-top: .3em; }
 .lh-weapon i { width: 3.3em; height: 1.45em; color: var(--text); opacity: .92; }
+.lh-weapon svg { fill: currentColor; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.6)); }
 .lh-ammo { font-size: 1.22em; line-height: 1; white-space: nowrap; }
 .lh-ammo small { font-size: .78em; color: var(--muted); font-weight: 600; font-style: normal; }
 .lh-ammo.empty { color: var(--coral); }
@@ -88,7 +94,7 @@ export const HUD_CSS = `
 /* ---------- top-centre: objective, timer, counter ---------- */
 .lh-tc { position: absolute; top: var(--edge-t); left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: .5em;
   width: max-content; max-width: min(46vw, 34em); }
-#ui-root.is-touch .lh-tc { max-width: min(38vw, 34em); }
+#ui-root.is-touch .lh-tc { max-width: min(34vw, 34em); }
 .lh-objective { display: none; padding: .5em .95em .55em; text-align: center; line-height: 1.28; border-top: 2px solid var(--sun); font-weight: 500; text-wrap: balance; overflow-wrap: anywhere; }
 .lh-objective.on { display: block; }
 .lh-objective.reveal { animation: lh-obj .6s cubic-bezier(.2, .8, .2, 1) both; }
@@ -106,7 +112,7 @@ export const HUD_CSS = `
   width: min(64vw, 46em); }
 #ui-root.is-touch .lh-bc { width: min(48vw, 46em); }
 .lh-subs { width: 100%; display: flex; justify-content: center; min-height: 0; }
-.lh-sub { display: none; pointer-events: auto; cursor: pointer; text-align: center; padding: .5em 1em .58em; border-radius: 3px; max-width: 100%;
+.lh-sub { display: none; text-align: center; padding: .5em 1em .58em; border-radius: 3px; max-width: 100%;
   background: rgba(4, 11, 18, 0.74); box-shadow: 0 0 22px 8px rgba(4, 11, 18, 0.42); line-height: 1.34; font-size: 1.12em; font-weight: 500; }
 .lh-sub.on { display: block; animation: lh-sub-in .22s ease both; }
 .lh-sub b { display: block; color: var(--sun); font-family: var(--font-display); font-weight: 600; font-size: .8em; letter-spacing: .16em; text-transform: uppercase; margin-bottom: .1em; }
@@ -218,11 +224,17 @@ export const HUD_CSS = `
 @keyframes lf-siren { 0% { filter: none; } 50% { filter: hue-rotate(150deg) brightness(1.2); } }
 @keyframes lf-wind { from { transform: translateX(0); } to { transform: translateX(480%); } }
 
+@media (orientation: landscape) and (max-height: 480px) {
+  /* short phone screens: a spoken line outranks the vehicle / radio name flash */
+  #ui-root.is-touch .lh-bc:has(.lh-sub.on) .lh-flash { display: none; }
+  #ui-root.is-touch .lh-bc { gap: .4em; }
+  #ui-root.is-touch .lh-sub { font-size: 1.04em; padding: .4em .8em .46em; }
+}
 @media (orientation: portrait) {
   .lh-tc { top: calc(var(--edge-t) + var(--map) + 1.6em); max-width: min(92vw, 34em); }
   #ui-root.is-touch .lh-tc { max-width: min(92vw, 34em); }
-  .lh-tl > .lh-area, .lh-tl > .lh-notes { position: absolute; left: 0; top: calc(var(--map) + 7.5em); margin-top: 0; }
-  .lh-tl > .lh-notes { top: calc(var(--map) + 11.5em); max-width: 88vw; }
+  .lh-tl > .lh-area, #ui-root.is-touch .lh-tl > .lh-area, .lh-tl > .lh-notes { max-height: none; position: absolute; left: 0; top: calc(var(--map) + 7.5em); margin-top: 0; }
+  .lh-tl > .lh-notes, #ui-root.is-touch .lh-tl > .lh-notes { top: calc(var(--map) + 12.6em); max-width: 88vw; }
   .lh-bc, #ui-root.is-touch .lh-bc { width: min(92vw, 46em); }
   #ui-root.is-touch .lh-bc { bottom: calc(var(--edge-b) + 44vmin); }
   .lf-bar { height: 9vh; }

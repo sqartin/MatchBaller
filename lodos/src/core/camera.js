@@ -338,7 +338,7 @@ export function createCameraRig(game) {
     setAim(on) { aiming = !!on; },
 
     snap(behind = true) {
-      doSnap = true; smValid = false; vqValid = false;
+      doSnap = true; smValid = false; vqValid = false; idleLook = 0;
       if (behind && target) {
         yaw = wrapAngle(num(target.yaw)); pitch = PITCH_REST;
         vHead = yaw; vHeadVel = 0; freeYaw = 0; freePitch = 0; revT = 0; ahead.set(0, 0, 0);
@@ -473,6 +473,7 @@ export function createCameraRig(game) {
         if (Math.abs(fov - fovApplied) > 0.01 || Math.abs(cam.fov - fov) > 0.01) { cam.fov = fov; fovApplied = fov; cam.updateProjectionMatrix(); }
         position.copy(cam.position);
         forward.set(0, 0, -1).applyQuaternion(cam.quaternion);
+        cam.updateMatrixWorld();        // keeps matrixWorldInverse current for everyone who projects points (crosshair, HUD)
       }
 
       // movement reference: where the un-shaken camera looks, flattened
