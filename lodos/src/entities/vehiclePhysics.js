@@ -103,6 +103,7 @@ export class VehicleSim {
     this._safe = new Float64Array(4);  // x, y (road level), z, yaw
     this._ccdV = new Float64Array(5);  // unit velocity, true speed, applied scale
     this._ccd = false;
+    this._ccdCool = 0;
     this._hasSafe = false;
     this._resetState();
   }
@@ -123,7 +124,7 @@ export class VehicleSim {
     this.wheelsOnGround = 0; this.slip = 0; this.steerAngle = 0; this.shifted = false; this.lateralG = 0;
     this.righting = false;
     this._steerIn = 0; this._thr = 0; this._shift = 0; this._dwell = 0;
-    this._gatherIn = 0; this._surfI = 0; this._upside = 0; this._rightT = 0; this._safeT = 0; this._ccd = false;
+    this._gatherIn = 0; this._surfI = 0; this._upside = 0; this._rightT = 0; this._safeT = 0; this._ccd = false; this._ccdCool = 0;
   }
 
   /** Switch between dynamic simulation and kinematic rail mode. */
@@ -277,11 +278,13 @@ export class VehicleSim {
       rays.gather(this._cands, p.x, p.y, p.z, b.boundingRadius + 1.5 + speed * h * GATHER_EVERY * 2, rayLen, b);
     }
     const cands = this._cands;
-    if (speed * h > CCD_STEP) {
+    if (this._ccdCool > 0) this._ccdCool--;
+    else if (speed * h > CCD_STEP) {
       // continuous collision guard: probe along the velocity from the centre of mass to the hull's leading face
       const dx = vx / speed, dy = vy / speed, dz = vz / speed;
-      const hs = H.shapes[0].half;
-      const reach = Math.abs(dx * lx + dy * ly + dz * lz) * hs[0] + Math.abs(dx * ux + dy * uy + dz * uz) * hs[1] + Math.abs(dx * fx + dy * fy + dz * fz) * hs[2];
+      const hs = H.shapes[0].half, ho = H.shapes[0].offset;
+      const dl = dx * lx + dy * ly + dz * lz, du = dx * ux + dy * uy + dz * uz, df = dx * fx + dy * fy + dz * fz;
+      const reach = dl * ho[0] + du * ho[1] + df * ho[2] + Math.abs(dl) * hs[0] + Math.abs(du) * hs[1] + Math.abs(df) * hs[2];
       const d = rays.cast(cands, p.x, p.y, p.z, dx, dy, dz, reach + speed * h);
       if (d >= 0 && rays.hitBody.type === STATIC && rays.hitNX * dx + rays.hitNY * dy + rays.hitNZ * dz < -0.5) {
         const travel = d - reach + 0.04;
@@ -291,6 +294,7 @@ export class VehicleSim {
           c[0] = dx; c[1] = dy; c[2] = dz; c[3] = speed; c[4] = k;
           v.x *= k; v.y *= k; v.z *= k;
           this._ccd = true;
+          this._ccdCool = 2;                                  // the impact itself is the solver's job
         }
       }
     }
@@ -568,6 +572,7 @@ export class VehicleSim {
     // ---------------------------------------------------------------- upside down → gently self-right
     if (uy < 0.3 && speed < 2.5 && !this.righting) {
       this._upside += h;
+      b.timeLastSleepy = b.world ? b.world.time : 0;          // a car on its roof must not doze off before it is righted
       if (this._upside > 2) { this.righting = true; this._rightT = 0; }
     } else if (!this.righting) this._upside = 0;
     if (this.righting) {

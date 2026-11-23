@@ -71,7 +71,8 @@ const KB_MOVE_RATE = 10;                              // 1/s, digital → analog
 const KB_STEER_IN = 3.4, KB_STEER_FLIP = 9, KB_STEER_OUT = 6;
 const KB_PEDAL_IN = 6, KB_PEDAL_OUT = 10;
 const TOUCH_PEDAL_IN = 9, TOUCH_PEDAL_OUT = 12;
-const TOUCH_STEER_FOLLOW = 14, TOUCH_STEER_RETURN = 7;
+const TOUCH_STEER_FOLLOW = 14;
+const TOUCH_STEER_RETURN = 9, TOUCH_STEER_SETTLE = 0.6;   // exponential glide (1/s) + linear tail (1/s) so it lands exactly on 0
 
 const finite = (v, d) => (Number.isFinite(v) ? v : d);
 
@@ -493,7 +494,7 @@ export function createInput(game) {
         if (ts.steerHeld) {
           if (ts.steerAnalog) tSteer += (ts.steer - tSteer) * (1 - Math.exp(-TOUCH_STEER_FOLLOW * dt * 2));
           else tSteer = moveToward(tSteer, ts.steer, (ts.steer * tSteer < 0 ? KB_STEER_FLIP : KB_STEER_IN) * dt);
-        } else tSteer = moveToward(tSteer, 0, TOUCH_STEER_RETURN * dt);
+        } else tSteer = moveToward(tSteer * Math.exp(-TOUCH_STEER_RETURN * dt), 0, TOUCH_STEER_SETTLE * dt);
         tGas = moveToward(tGas, ts.gas ? 1 : 0, (ts.gas ? TOUCH_PEDAL_IN : TOUCH_PEDAL_OUT) * dt);
         tBrake = moveToward(tBrake, ts.brake ? 1 : 0, (ts.brake ? TOUCH_PEDAL_IN : TOUCH_PEDAL_OUT) * dt);
         steer = clamp(kbSteer + padMX + tSteer, -1, 1);

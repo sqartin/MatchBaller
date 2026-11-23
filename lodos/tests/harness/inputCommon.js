@@ -12,6 +12,8 @@ export const r3 = (v) => Math.round(v * 1000) / 1000;
 export async function bootInput() {
   const game = await bootWith({ input: createInput, physics: createPhysics, world: createWorld },
     { start: false, camera: { position: [6, 4.2, -46], lookAt: [0, 2.5, 0] } });
+  const boot = document.getElementById('boot-screen');
+  if (boot) boot.hidden = true;      // the fade-out would bleed into the first screenshots
   // something car-sized in front of the camera so the controls are judged over a real picture
   const car = new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.3, 4.4), new THREE.MeshStandardMaterial({ color: 0x1d6b78, roughness: 0.35, metalness: 0.4 }));
   car.position.set(3.5, 0.75, -36); car.rotation.y = 0.5; car.castShadow = true; game.scene.add(car);

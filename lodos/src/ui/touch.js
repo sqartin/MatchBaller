@@ -250,25 +250,34 @@ export function createTouchControls(game, bridge) {
     const pol = (c, radius, deg, d, pad) => place(c, px - Math.cos(deg * DEG) * radius * u, py - Math.sin(deg * DEG) * radius * u, d, pad);
     const padM = u * 0.16, padS = u * 0.2;
 
+    // portrait: the outer ring swings upwards so it clears the left-hand stick on a narrow screen
     if (mode === 'foot') {
       pol(byId.fire, 1.6, 40, L, padM);
       pol(byId.aim, 3.05, 16, M, padM);
       pol(byId.sprint, 3.05, 44, M, padM);
       pol(byId.jump, 3.05, 72, M, padM);
-      pol(byId.interact, 4.38, 9, M, padM);
-      pol(byId.weapon, 4.32, 33, S, padS);
-      pol(byId.reload, 4.32, 57, S, padS);
+      pol(byId.interact, 4.38, portrait ? 40 : 9, M, padM);
+      pol(byId.weapon, 4.32, portrait ? 60 : 33, S, padS);
+      pol(byId.reload, 4.32, portrait ? 78 : 57, S, padS);
     } else if (mode === 'vehicle') {
       pol(byId.gas, 1.6, 40, L, padM);
       place(byId.brake, px - 3.0 * u, py - 0.86 * u, u * 1.16, padM);
       pol(byId.handbrake, 3.05, 47, M, padM);
       pol(byId.vfire, 3.05, 74, M, padM);
-      pol(byId.horn, 4.42, 13, S, padS);
-      pol(byId.camera, 4.42, 30, S, padS);
-      pol(byId.radio, 4.42, 47, S, padS);
-      pol(byId.exit, 4.42, 64, S, padS);
-      pol(byId.lights, 4.42, 80.500, S, padS);
-      if (byId.lights.y - S / 2 < st + 84) byId.lights.placed = false;   // no room under the HUD corner on very low screens
+      if (portrait) {
+        pol(byId.camera, 4.42, 36, S, padS);
+        pol(byId.radio, 4.42, 52, S, padS);
+        pol(byId.exit, 4.42, 68, S, padS);
+        pol(byId.lights, 4.42, 84, S, padS);
+        pol(byId.horn, 5.72, 56, S, padS);
+      } else {
+        pol(byId.horn, 4.42, 13, S, padS);
+        pol(byId.camera, 4.42, 30, S, padS);
+        pol(byId.radio, 4.42, 47, S, padS);
+        pol(byId.exit, 4.42, 64, S, padS);
+        pol(byId.lights, 4.42, 80.5, S, padS);
+        if (byId.lights.y - S / 2 < st + 84) byId.lights.placed = false;   // no room under the HUD corner on very low screens
+      }
     } else if (mode === 'cutscene') {
       const c = byId.skip, w = u * 2.3, h = Math.max(48, u * 0.86);
       c.x = W - sr - m - w / 2 - 4; c.y = H - sb - m - h / 2 - 4; c.r = h / 2; c.pad = 12; c.hw = w / 2; c.hh = h / 2; c.placed = true;
@@ -296,7 +305,9 @@ export function createTouchControls(game, bridge) {
       knobEl.style.width = knobEl.style.height = k.toFixed(1) + 'px';
       knobEl.style.margin = (-k / 2).toFixed(1) + 'px 0 0 ' + (-k / 2).toFixed(1) + 'px';
     } else if (mode === 'vehicle') {
-      const d = u * 1.4, cy = H - sb - m - d / 2 - u * 0.24, cx = sl + m + d / 2 + u * 0.16;
+      // two large arrows; on a narrow screen they shrink just enough to stay clear of the brake pedal
+      const room = byId.brake.x - byId.brake.r - 10 - (sl + m + u * 0.36);
+      const d = clampN(Math.min(u * 1.4, room / 2), 40, 130), cy = H - sb - m - d / 2 - u * 0.24, cx = sl + m + d / 2 + u * 0.16;
       place(byId.steerL, cx, cy, d, padM);
       place(byId.steerR, cx + d + u * 0.2, cy, d, padM);
       padMid = cx + (d + u * 0.2) / 2;
