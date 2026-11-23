@@ -4,7 +4,7 @@
 //                               material.userData.u = { uLights, uPaint, uPlate, uWear } (uniform objects).
 //                               Vertex attribute aux = (metalness, roughness, light id, paint mask).
 //   LIGHT                       light-id table for the uLights uniform array
-//   wheelMaterial()             shared detail-shader material for every wheel (no lamps, no wear)
+//   wheelMaterial() / burntWheelMaterial()   shared detail-shader materials for every wheel (no lamps)
 //   acquirePaint(hex, wear) / releasePaint(mat)   ref-counted clearcoat paint cache (per colour × wear step)
 //   glassMaterial(state)        0 clean, 1 cracked / dusty, 2 burnt
 //   blobMaterial(), beamMaterial(), unitPlane()   contact shadow and fake headlight pool
@@ -26,7 +26,7 @@ function patchDetail(shader) {
     .replace('#include <color_fragment>', `#include <color_fragment>
       diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * uPaint, step(0.5, vAux.w));
       vec3 vmGrime = vec3(0.045, 0.04, 0.035);
-      diffuseColor.rgb = mix(diffuseColor.rgb, vmGrime, uWear * 0.72);`)
+      diffuseColor.rgb = mix(diffuseColor.rgb, vmGrime, uWear * (0.6 + 0.4 * uWear));`)
     .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(vAux.y, 1.0, uWear * 0.85);')
     .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = vAux.x * (1.0 - uWear * 0.8);')
     .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
@@ -47,15 +47,21 @@ export function createDetailMaterial() {
   return m;
 }
 
-let wheelMat = null;
+let wheelMat = null, wheelBurnt = null;
 export function wheelMaterial() {
   if (!wheelMat) { wheelMat = createDetailMaterial(); wheelMat.name = 'vehicle-wheel'; }
   return wheelMat;
 }
 
+/** Shared charred wheel material for wrecks. */
+export function burntWheelMaterial() {
+  if (!wheelBurnt) { wheelBurnt = createDetailMaterial(); wheelBurnt.userData.u.uWear.value = 1; wheelBurnt.name = 'vehicle-wheel-burnt'; }
+  return wheelBurnt;
+}
+
 // ------------------------------------------------------------------------------------------------ paint
 const paints = new Map();
-const _c = new THREE.Color(), _char = new THREE.Color(0x0e0d0b);
+const _c = new THREE.Color(), _char = new THREE.Color(0x0e0d0b), _dust = new THREE.Color(0x4a4238);
 /** Clearcoat paint for a colour at a wear step (0..WEAR_STEPS). Shared: release it with releasePaint(). */
 export function acquirePaint(hex, wear = 0) {
   const key = hex * 8 + wear;
@@ -66,11 +72,11 @@ export function acquirePaint(hex, wear = 0) {
     // light solid colours carry less flake, dark ones read as deep metallic
     const lum = 0.2126 * _c.r + 0.7152 * _c.g + 0.0722 * _c.b;
     const metal = THREE.MathUtils.lerp(0.62, 0.22, Math.min(1, lum * 1.6));
-    if (wreck) _c.copy(_char); else _c.lerp(_char, w * 0.55);
+    if (wreck) _c.copy(_char); else _c.lerp(_dust, w * 0.5).multiplyScalar(1 - w * 0.35);
     const mat = new THREE.MeshPhysicalMaterial({
       color: _c.clone(), vertexColors: true,
-      metalness: wreck ? 0.1 : metal * (1 - w * 0.6), roughness: wreck ? 0.95 : 0.36 + w * 0.5,
-      clearcoat: wreck ? 0 : 1 - w * 0.9, clearcoatRoughness: 0.05 + w * 0.5, envMapIntensity: 1.15,
+      metalness: wreck ? 0.1 : metal * (1 - w * 0.6), roughness: wreck ? 0.95 : 0.36 + w * 0.6,
+      clearcoat: wreck ? 0 : Math.max(0, 1 - w * 1.5), clearcoatRoughness: 0.05 + w * 0.6, envMapIntensity: 1.0,
     });
     mat.name = 'vehicle-paint';
     e = { mat, refs: 0, key };
@@ -136,7 +142,7 @@ export function beamMaterial() {
       for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
         // v = 0 at the car (top row), throw fades with distance; two overlapping lobes across
         const u = (x + 0.5) / s * 2 - 1, v = (y + 0.5) / s;
-        const spread = 0.34 + v * 0.5;
+        const spread = 0.2 + v * 0.42;
         const lobe = (c) => Math.exp(-((u - c) * (u - c)) / (spread * spread * 0.32));
         const along = Math.pow(Math.min(1, v / 0.1), 1.5) * Math.pow(1 - v, 1.7);
         const a = Math.min(1, (lobe(-0.2) + lobe(0.2)) * 0.62 * along * 2.4) * Math.min(1, (1 - Math.abs(u)) * 5);
@@ -145,12 +151,12 @@ export function beamMaterial() {
       }
       g.putImageData(img, 0, 0);
     });
-    beamMat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+    beamMat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
     beamMat.name = 'vehicle-beam';
   }
   return beamMat;
 }
-/** Unit quad in the XZ plane facing +Y, uv v = 0 at +Z … wait: v = 1 at −Z edge, shared. */
+/** Unit quad in the XZ plane facing +Y (uv v = 1 along the −Z edge), shared. */
 export function unitPlane() {
   if (!plane) {
     plane = new THREE.PlaneGeometry(1, 1);

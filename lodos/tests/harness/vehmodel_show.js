@@ -4,6 +4,7 @@ import { showroom, IDS, VEHICLE_DEFS, vehicleModelStats } from './vehmodel_commo
 const s = await showroom();
 const GROUPS = [['hatch', 'sedan', 'taxi', 'police'], ['sport', 'muscle', 'super', 'suv'], ['pickup', 'van', 'truck']];
 const models = {};
+s.look([8, 3, 9], [0, 1, 0], 40);
 const base = s.info();
 const stats = {};
 for (const id of IDS) {

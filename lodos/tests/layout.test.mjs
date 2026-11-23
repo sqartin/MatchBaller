@@ -1,0 +1,276 @@
+// City layout + navigation checks (plain node script):  node tests/layout.test.mjs
+// Exits with code 1 when any check fails; prints counts and timings.
+import { generateLayout, layoutHash, corridorHalf, signalStateOf } from '../src/world/layout.js';
+import { createNav } from '../src/world/nav.js';
+import { obbOverlap, circleObbOverlap, pointInRect } from '../src/world/layoutGeom.js';
+import { coastX, offshore } from '../src/world/layoutCoast.js';
+import { RNG } from '../src/core/rng.js';
+import { WORLD_SEED } from '../src/core/config.js';
+
+let failed = 0;
+const check = (ok, msg) => { if (ok) console.log('  ok   ' + msg); else { failed++; console.log('  FAIL ' + msg); } };
+const section = (t) => console.log('\n' + t);
+
+// ---------------------------------------------------------------- generation
+section('generation');
+generateLayout();                                   // warm-up (JIT)
+const times = [];
+let layout = null;
+for (let i = 0; i < 5; i++) { const t = performance.now(); layout = generateLayout(); times.push(performance.now() - t); }
+times.sort((a, b) => a - b);
+const second = generateLayout(WORLD_SEED);
+check(layoutHash(layout) === layoutHash(second) && JSON.stringify(layout) === JSON.stringify(second, null, 0).replace(/"generationMs":[\d.]+/, `"generationMs":${layout.stats.generationMs}`), `same seed → identical data (hash ${layoutHash(layout)})`);
+check(times[2] < 150, `generation takes ${times[2].toFixed(1)} ms median (< 150 ms; min ${times[0].toFixed(1)}, max ${times[4].toFixed(1)})`);
+check(layout.warnings.length === 0, `self-validation clean${layout.warnings.length ? ': ' + layout.warnings.join(' | ') : ''}`);
+for (const seed of [1, 7, 424242]) {
+  const other = generateLayout(seed);
+  check(other.warnings.length === 0 && layoutHash(other) !== layoutHash(layout), `seed ${seed}: valid and different (${other.stats.buildings} buildings${other.warnings.length ? '; ' + other.warnings.join(' | ') : ''})`);
+}
+const { nodes, edges, buildings, pois, parkingSpots, signals, walk } = layout;
+console.log('  counts', JSON.stringify(layout.stats));
+const kinds = {}; for (const e of edges) kinds[e.kind] = (kinds[e.kind] || 0) + 1;
+console.log('  edges by kind', JSON.stringify(kinds));
+const styles = {}; for (const b of buildings) styles[b.style] = (styles[b.style] || 0) + 1;
+console.log('  buildings by style', JSON.stringify(styles));
+check(buildings.length >= 500 && buildings.length <= 800, `${buildings.length} buildings (500–800)`);
+check(parkingSpots.length >= 150, `${parkingSpots.length} parking spots (≥ 150)`);
+
+// ---------------------------------------------------------------- road graph
+section('road graph');
+check(nodes.every((n, i) => n.id === i) && edges.every((e, i) => e.id === i), 'ids are indices');
+check(edges.every((e) => nodes[e.a].edges.includes(e.id) && nodes[e.b].edges.includes(e.id) && Math.abs(Math.hypot(e.bx - e.ax, e.bz - e.az) - e.length) < 0.02 && e.length > 6), 'edges consistent with their nodes, none shorter than 6 m');
+check(edges.every((e) => e.oneWay ? Math.abs(e.width - e.lanes * e.laneWidth) < 0.01 : e.width >= 2 * e.lanes * e.laneWidth + e.median - 0.01), 'road widths hold their lanes');
+const reach = (start, reverse) => {
+  const seen = new Uint8Array(nodes.length); const stack = [start]; seen[start] = 1; let count = 0;
+  while (stack.length) { const n = stack.pop(); count++; for (const id of nodes[n].edges) { const e = edges[id]; if (e.oneWay && (e.a === n) === reverse) continue; const o = e.a === n ? e.b : e.a; if (!seen[o]) { seen[o] = 1; stack.push(o); } } }
+  return count;
+};
+const nav = createNav(layout);
+const startNode = nav.nearestNode(layout.poi('ferry_pier').x, layout.poi('ferry_pier').z).id;
+check(reach(startNode, false) === nodes.length && reach(startNode, true) === nodes.length, `all ${nodes.length} nodes reachable from and to ferry_pier with one-way streets respected (strongly connected)`);
+let acute = 0;
+for (const n of nodes) for (let i = 0; i < n.edges.length; i++) for (let j = i + 1; j < n.edges.length; j++) {
+  const d = (e) => { const s = e.a === n.id ? 1 : -1; return [e.dirX * s, e.dirZ * s]; };
+  const p = d(edges[n.edges[i]]), q = d(edges[n.edges[j]]);
+  if (p[0] * q[0] + p[1] * q[1] > 0.82) acute++;
+}
+check(acute === 0, `no junction arms closer than 35° (${acute})`);
+let longest = 0; { // longest straight run of one road
+  for (const e of edges) { let len = e.length, n = e.b, cur = e; for (let guard = 0; guard < 100; guard++) { const nx = nodes[n].edges.map((id) => edges[id]).find((o) => o !== cur && o.name === cur.name && Math.abs(o.dirX * cur.dirX + o.dirZ * cur.dirZ) > 0.9995); if (!nx) break; len += nx.length; n = nx.a === n ? nx.b : nx.a; cur = nx; } longest = Math.max(longest, len); }
+}
+check(longest >= 600, `longest straight ${Math.round(longest)} m (≥ 600)`);
+check(kinds.expressway > 0 && kinds.avenue > 0 && kinds.boulevard > 0 && kinds.street > 0 && kinds.alley > 0 && kinds.bridge > 0 && nodes.some((n) => n.kind === 'roundabout'), 'road hierarchy complete (expressway, avenues, boulevard, streets, one-way alleys, bridge, roundabout)');
+let wet = 0; for (const e of edges) for (let k = 0; k <= 4; k++) if (layout.isWater(e.ax + (e.bx - e.ax) * k / 4, e.az + (e.bz - e.az) * k / 4)) wet++;
+check(wet === 0, `no road sample point in open water (${wet})`);
+
+// ---------------------------------------------------------------- buildings
+section('buildings');
+let roadHits = 0, pairHits = 0, wetB = 0, outside = 0;
+const axis = (b) => [Math.cos(b.yaw), -Math.sin(b.yaw)];
+for (const b of buildings) {
+  const [ux, uz] = axis(b);
+  for (const e of edges) {
+    if (obbOverlap(b.x, b.z, ux, uz, b.w / 2, b.d / 2, (e.ax + e.bx) / 2, (e.az + e.bz) / 2, e.dirX, e.dirZ, e.length / 2, corridorHalf(e))) roadHits++;
+    else if (circleObbOverlap(e.ax, e.az, corridorHalf(e), b.x, b.z, ux, uz, b.w / 2, b.d / 2) || circleObbOverlap(e.bx, e.bz, corridorHalf(e), b.x, b.z, ux, uz, b.w / 2, b.d / 2)) roadHits++;
+  }
+  for (const [sx, sz] of [[0, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+    const x = b.x + sx * b.w / 2 * ux + sz * b.d / 2 * uz, z = b.z + sx * b.w / 2 * uz - sz * b.d / 2 * ux;
+    if (layout.isWater(x, z) || layout.heightAt(x, z) !== 0) wetB++;
+    if (x < layout.bounds.minX || x > layout.bounds.maxX || z < layout.bounds.minZ || z > layout.bounds.maxZ) outside++;
+  }
+}
+for (let i = 0; i < buildings.length; i++) for (let j = i + 1; j < buildings.length; j++) {
+  const a = buildings[i], b = buildings[j];
+  if (Math.abs(a.x - b.x) > 120 || Math.abs(a.z - b.z) > 120) continue;
+  const [ux, uz] = axis(a), [vx, vz] = axis(b);
+  if (obbOverlap(a.x, a.z, ux, uz, a.w / 2, a.d / 2, b.x, b.z, vx, vz, b.w / 2, b.d / 2, -0.02)) pairHits++;
+}
+check(roadHits === 0, `no building touches a road corridor (${roadHits})`);
+check(pairHits === 0, `no two buildings overlap (${pairHits})`);
+check(wetB === 0 && outside === 0, `no building on the beach, in the sea or outside the bounds (${wetB}, ${outside})`);
+check(buildings.every((b) => layout.districtAt(b.x, b.z).id === b.district && b.height > 2 && b.floors >= 1 && b.w >= 8 && b.d >= 8), 'building records sane');
+const towers = buildings.filter((b) => b.style === 'tower');
+check(towers.length >= 20 && towers.every((b) => b.height >= 40 && b.height <= 140 && b.district === 'merkez'), `${towers.length} towers, 40–140 m, all in Merkez (tallest ${Math.max(...towers.map((b) => b.height))} m)`);
+check(buildings.filter((b) => b.district === 'eski_carsi').every((b) => b.floors >= 2 && b.floors <= 4), 'old town is 2–4 storeys');
+let lmHits = 0; for (const l of layout.landmarks) for (const b of buildings) { const [ux, uz] = axis(b); if (circleObbOverlap(l.x, l.z, l.radius, b.x, b.z, ux, uz, b.w / 2, b.d / 2)) lmHits++; }
+check(lmHits === 0, `no building inside a landmark footprint (${lmHits})`);
+
+// ---------------------------------------------------------------- POIs + routing
+section('POIs and routing');
+const need = ['ferry_pier', 'garage', 'safehouse', 'hospital', 'police_station', 'gun_shop', 'respray', 'marina_workshop', 'baron_villa', 'port_gate', 'warehouse_13', 'container_yard',
+  'lighthouse', 'clock_square', 'scrapyard', 'stadium_or_terminal', 'beach_club', 'viewpoint', 'expressway_start', 'expressway_end',
+  ...Array.from({ length: 12 }, (_, i) => `package_${i + 1}`), ...Array.from({ length: 6 }, (_, i) => `race_${i + 1}`)];
+check(need.every((n) => layout.poi(n)), `all ${need.length} required POIs exist (${pois.length} total)`);
+check(pois.every((p) => p.label && !layout.isWater(p.x, p.z) && layout.districtAt(p.x, p.z).id === p.district && !buildings.some((b) => pointInRect(p.x, p.z, b))), 'POIs are labelled, dry and outside buildings');
+check(pois.filter((p) => p.edge >= 0).every((p) => { const e = edges[p.edge]; return layout.isRoad(p.x, p.z) && Math.abs(Math.abs(Math.sin(p.yaw) * e.dirX + Math.cos(p.yaw) * e.dirZ) - 1) < 1e-3; }), 'driving POIs sit on the carriageway with yaw along the road');
+check(['garage', 'safehouse', 'hospital', 'police_station', 'gun_shop', 'respray', 'marina_workshop', 'baron_villa', 'warehouse_13', 'beach_club'].every((n) => layout.poi(n).building >= 0 && buildings[layout.poi(n).building].poi === n), 'place POIs own a building');
+let pairs = 0, bad = 0, worst = 0; const tA = performance.now();
+for (const a of pois) for (const b of pois) {
+  if (a === b) continue;
+  const path = nav.findPath(a, b); pairs++;
+  if (path.length < 2) { bad++; continue; }
+  const len = nav.pathLength(path), direct = Math.hypot(path[0].x - path[path.length - 1].x, path[0].z - path[path.length - 1].z);
+  if (len < direct - 0.01 || !path.every((p) => p.x === p.x && p.z === p.z)) bad++;
+  worst = Math.max(worst, len);
+}
+const tPath = (performance.now() - tA) / pairs * 1000;
+check(bad === 0, `findPath works between all ${pairs} POI pairs (${tPath.toFixed(0)} µs/path, longest route ${Math.round(worst)} m)`);
+{ // routes follow the graph and never drive against a one-way street
+  const rng = new RNG(5); let wrong = 0, offRoad = 0;
+  for (let i = 0; i < 300; i++) {
+    const path = nav.findPath({ x: rng.range(-700, 900), z: rng.range(-750, 750) }, { x: rng.range(-700, 900), z: rng.range(-750, 750) });
+    for (let k = 1; k < path.length; k++) {
+      const mx = (path[k].x + path[k - 1].x) / 2, mz = (path[k].z + path[k - 1].z) / 2, hit = nav.nearestRoad(mx, mz);
+      if (hit.dist > 0.5) offRoad++;
+      else if (hit.edge.oneWay && (path[k].x - path[k - 1].x) * hit.edge.dirX + (path[k].z - path[k - 1].z) * hit.edge.dirZ < -0.01) wrong++;
+    }
+  }
+  check(wrong === 0 && offRoad === 0, `300 random routes stay on road centre lines and obey one-way streets (${offRoad} off road, ${wrong} wrong way)`);
+}
+
+// ---------------------------------------------------------------- nav queries
+section('nav queries');
+{
+  const rng = new RNG(99), pts = []; for (let i = 0; i < 2000; i++) pts.push([rng.range(-1100, 920), rng.range(-760, 760)]);
+  let mism = 0, maxD = 0;
+  for (const [x, z] of pts) {
+    const hit = nav.nearestRoad(x, z);
+    let bd = Infinity; for (const e of edges) { const l2 = e.length * e.length; let t = ((x - e.ax) * (e.bx - e.ax) + (z - e.az) * (e.bz - e.az)) / l2; t = t < 0 ? 0 : t > 1 ? 1 : t; bd = Math.min(bd, Math.hypot(e.ax + (e.bx - e.ax) * t - x, e.az + (e.bz - e.az) * t - z)); }
+    if (!hit || Math.abs(hit.dist - bd) > 0.02 || !(hit.t >= 0 && hit.t <= 1)) mism++;
+    maxD = Math.max(maxD, bd);
+  }
+  for (let r = 0; r < 20; r++) for (const [x, z] of pts) nav.nearestRoad(x, z);
+  const t = performance.now(); for (let r = 0; r < 50; r++) for (const [x, z] of pts) nav.nearestRoad(x, z);
+  const us = (performance.now() - t) / (50 * pts.length) * 1000;
+  check(mism === 0, `nearestRoad equals brute force for 2000 random points (farthest ${Math.round(maxD)} m) — ${us.toFixed(2)} µs/op`);
+  check(nav.nearestRoad(0, 0, 0.001) === null || nav.nearestRoad(0, 0, 0.001).dist <= 0.001, 'nearestRoad honours maxDist');
+  let nodeBad = 0; for (const [x, z] of pts.slice(0, 500)) { let bd = Infinity, bi = -1; for (const n of nodes) { const d = Math.hypot(n.x - x, n.z - z); if (d < bd) { bd = d; bi = n.id; } } if (Math.abs(Math.hypot(nav.nearestNode(x, z).x - x, nav.nearestNode(x, z).z - z) - bd) > 1e-6) nodeBad++; }
+  check(nodeBad === 0, 'nearestNode equals brute force');
+}
+{
+  const out = { x: 0, z: 0, yaw: 0 }; let bad2 = 0;
+  for (const e of edges) for (const dir of [1, -1]) for (let lane = 0; lane < nav.laneCount(e, dir); lane++) {
+    nav.laneCenter(e, dir, lane, 0.5, out);
+    const side = (out.x - (e.ax + e.bx) / 2) * -e.dirZ * dir + (out.z - (e.az + e.bz) / 2) * e.dirX * dir;      // + = right of travel
+    if (!layout.isRoad(out.x, out.z) && !layout.isWater(out.x, out.z)) bad2++;
+    if (!e.oneWay && side <= 0) bad2++;
+    if (Math.abs(Math.sin(out.yaw) - e.dirX * dir) > 1e-6) bad2++;
+  }
+  check(bad2 === 0, 'every lane centre lies on its carriageway, right of the centre line, heading along the travel direction');
+  check(edges.filter((e) => e.oneWay).every((e) => nav.laneCount(e, -1) === 0 && nav.laneCount(e, 1) === e.lanes), 'laneCount is 0 against one-way streets');
+  let exitsBad = 0, turns = {};
+  for (const n of nodes) for (const id of n.edges) {
+    const from = edges[id]; if (from.oneWay && from.b !== n.id) continue;
+    const list = nav.nextEdges(n.id, id);
+    if (n.kind !== 'end' && list.filter((x) => x.turn !== 'uturn').length === 0) exitsBad++;
+    for (const x of list) { turns[x.turn] = (turns[x.turn] || 0) + 1; if (x.edge.oneWay && x.dirSign < 0) exitsBad++; if ((x.dirSign > 0 ? x.edge.a : x.edge.b) !== n.id) exitsBad++; }
+  }
+  check(exitsBad === 0, `nextEdges always offers a legal exit (${JSON.stringify(turns)})`);
+  const rb = nodes.find((n) => n.kind === 'roundabout');
+  const ringIn = rb.edges.map((id) => edges[id]).find((e) => e.ring && e.b === rb.id);
+  check(nav.nextEdges(rb.id, ringIn.id).every((x) => x.turn !== 'uturn') && edges.filter((e) => e.ring).every((e) => (e.ax - (-80)) * e.dirZ - (e.az - 150) * e.dirX < 0), 'roundabout ring is one-way with the island on the left');
+}
+{
+  const rng = new RNG(3); let lane = 0, walkN = 0, badS = 0;
+  const centre = { x: -100, z: 0 };
+  for (let i = 0; i < 500; i++) {
+    const p = nav.randomLanePoint(centre, 60, 220, rng);
+    if (p) { lane++; const d = Math.hypot(p.x - centre.x, p.z - centre.z); if (d < 60 || d > 220 || !layout.isRoad(p.x, p.z) || nav.laneCount(p.edge, p.dirSign) <= p.lane) badS++; }
+    const w = nav.randomSidewalkPoint(centre, 20, 150, rng);
+    if (w) { walkN++; const d = Math.hypot(w.x - centre.x, w.z - centre.z); if (d < 20 || d > 150 || layout.isRoad(w.x, w.z) || !walk.nodes[w.node]) badS++; }
+  }
+  check(lane > 400 && walkN > 400 && badS === 0, `spawn helpers: ${lane}/500 lane points, ${walkN}/500 sidewalk points, all valid`);
+  check(nav.randomLanePoint({ x: -1100, z: -700 }, 5, 30, rng) === null, 'randomLanePoint returns null far out at sea');
+}
+check(parkingSpots.every((p) => !layout.isWater(p.x, p.z) && !buildings.some((b) => pointInRect(p.x, p.z, b, 0.5)) && (p.kind === 'kerb' ? layout.isRoad(p.x, p.z) : !layout.isRoad(p.x, p.z))), 'parking spots: kerb spots on the carriageway edge, lot spots off the road, none inside buildings');
+{
+  const near = nav.parkingNear(-100, 0, 150).length; let brute = 0; for (const p of parkingSpots) if (Math.hypot(p.x + 100, p.z) <= 150) brute++;
+  check(near === brute && near > 0, `parkingNear matches brute force (${near} spots within 150 m of the centre)`);
+}
+
+// ---------------------------------------------------------------- signals
+section('signals');
+{
+  let conflict = 0, noGreen = 0;
+  for (const s of signals) {
+    const ids = Object.keys(s.groups).map(Number); let g0 = 0, g1 = 0;
+    for (let t = 0; t < s.cycle; t += 0.25) {
+      const states = ids.map((id) => nav.signalState(s.node, id, t));
+      const open = new Set(ids.filter((_, i) => states[i] !== 'red').map((id) => s.groups[id]));
+      if (open.size > 1) conflict++;
+      if (open.has(0)) g0++; if (open.has(1)) g1++;
+      if (nav.signalState(s.node, ids[0], t) !== signalStateOf(s, ids[0], t + s.cycle * 3)) conflict++;
+    }
+    if (!g0 || !g1 || !ids.some((id) => s.groups[id] === 0) || !ids.some((id) => s.groups[id] === 1)) noGreen++;
+    if (!nodes[s.node].signal) conflict++;
+  }
+  check(conflict === 0 && noGreen === 0, `${signals.length} signal plans: both phases get green, never at the same time, periodic`);
+  check(nav.signalState(nodes.find((n) => !n.signal).id, 0, 12) === 'green', 'unsignalled junctions read green');
+}
+
+// ---------------------------------------------------------------- pedestrians
+section('pedestrian graph');
+{
+  const seen = new Uint8Array(walk.nodes.length); const stack = [0]; seen[0] = 1; let count = 0;
+  while (stack.length) { const n = stack.pop(); count++; for (const o of nav.walkNeighbors(n)) if (!seen[o]) { seen[o] = 1; stack.push(o); } }
+  check(count === walk.nodes.length, `sidewalk graph connected (${walk.nodes.length} nodes, ${walk.edges.length} edges)`);
+  let inRoad = 0, inBuilding = 0, wetW = 0, long = 0;
+  for (const e of walk.edges) {
+    if (e.length > 400) long++;
+    for (let k = 1; k < 8; k++) {
+      const x = e.ax + (e.bx - e.ax) * k / 8, z = e.az + (e.bz - e.az) * k / 8;
+      if (layout.isWater(x, z)) wetW++;
+      if (e.kind === 'sidewalk' && layout.isRoad(x, z)) inRoad++;
+      if (e.kind !== 'crossing' && buildings.some((b) => pointInRect(x, z, b))) inBuilding++;
+    }
+  }
+  check(wetW === 0 && inBuilding === 0, `walk edges stay dry and outside buildings (${wetW}, ${inBuilding})`);
+  check(inRoad === 0, `sidewalk edges stay off the carriageway (${inRoad} sample points on asphalt)`);
+  const p = nav.walkPath(layout.poi('ferry_pier'), layout.poi('viewpoint'));
+  check(p.length > 5, `walkPath ferry_pier → viewpoint: ${p.length} points, ${Math.round(nav.pathLength(p))} m`);
+  const kindsW = {}; for (const e of walk.edges) kindsW[e.kind] = (kindsW[e.kind] || 0) + 1;
+  console.log('  walk edges by kind', JSON.stringify(kindsW));
+}
+
+// ---------------------------------------------------------------- terrain
+section('coast and terrain');
+{
+  const onDeck = (x, z) => layout.decks.some((d) => pointInRect(x, z, d, 0.6));
+  let jump = 0, maxStep = 0;
+  for (let z = -330; z <= 580; z += 7) {
+    const x0 = coastX(z); let prev = layout.heightAt(x0 + 80, z);
+    for (let d = 80; d >= -120; d -= 0.5) {
+      if (onDeck(x0 + d, z)) { prev = null; continue; }                        // decks (piers, causeway) are steps by design
+      const h = layout.heightAt(x0 + d, z);
+      if (prev !== null) { const step = Math.abs(h - prev); maxStep = Math.max(maxStep, step); if (step > 0.12) jump++; }
+      prev = h;
+    }
+  }
+  check(jump === 0, `beach profile continuous (largest step over 0.5 m: ${maxStep.toFixed(3)} m)`);
+  const zb = 200, x0 = coastX(zb), n = Math.hypot(1, (coastX(zb + 1) - coastX(zb - 1)) / 2);
+  check(Math.abs(layout.heightAt(x0, zb) + 0.5) < 0.02 && Math.abs(layout.heightAt(x0 - 45 * n, zb) + 3) < 0.05 && layout.heightAt(x0 - 150, zb) === -4 && layout.heightAt(x0 + 40, zb) === 0, 'waterline at −0.5, −3 at 45 m offshore, sea bed −4, flat inland');
+  let wrong = 0; const rng = new RNG(11);
+  for (let i = 0; i < 4000; i++) {
+    const x = rng.range(-1140, 920), z = rng.range(-760, 760), u = offshore(x, z), w = layout.isWater(x, z), depth = layout.waterDepthAt(x, z);
+    if (w !== depth > 0) wrong++;
+    if (w && layout.surfaceAt(x, z) !== 'water') wrong++;
+    if (u < -2 && w) wrong++;                                                       // inland is never water
+    if (u > 2 && !w && layout.heightAt(x, z) < -0.5) wrong++;                     // at sea: water unless island / deck
+    if (w && Math.abs(depth - (-0.5 - layout.heightAt(x, z))) > 1e-9) wrong++;
+  }
+  check(wrong === 0, 'isWater / waterDepthAt / surfaceAt agree with the coastline for 4000 random points');
+  const c = layout.coast.coastline;
+  check(c.every(([x, z]) => Math.abs(x - coastX(z)) < 0.01 && (onDeck(x - 3, z) || layout.isWater(x - 3, z)) && !layout.isWater(x + 3, z)), 'coastline polyline separates water from land');
+  const surf = {}; for (let i = 0; i < 20000; i++) { const s = layout.surfaceAt(rng.range(-1140, 920), rng.range(-760, 760)); surf[s] = (surf[s] || 0) + 1; }
+  check(['asphalt', 'sidewalk', 'grass', 'sand', 'dirt', 'water'].every((s) => surf[s] > 0) && Object.keys(surf).length === 6, `surfaceAt covers exactly the six surfaces ${JSON.stringify(surf)}`);
+  check(layout.heightAt(NaN, 0) === 0 && layout.isWater(NaN, NaN) === false && layout.districtAt(1e9, 1e9).id.length > 0 && nav.nearestRoad(NaN, 0) === null, 'NaN / far inputs are harmless');
+  const lh = layout.poi('lighthouse'), fp = layout.poi('ferry_pier');
+  check(layout.heightAt(lh.x, lh.z) === 0 && layout.heightAt(fp.x, fp.z) === 0 && layout.heightAt(-714, 60) === 0 && layout.isWater(-714, 75), 'island, causeway and ferry pier are drivable at y = 0 above the water');
+  const mm = layout.getMinimapData();
+  check(mm.roads.length === edges.length && mm.blocks.length === buildings.length && mm.water.length === 1 && mm.landmarks.length === layout.landmarks.length && mm === layout.getMinimapData(), 'getMinimapData shape');
+  const ids = new Set(['merkez', 'eski_carsi', 'kordon', 'liman', 'sanayi', 'yamaclar']); const used = new Set(buildings.map((b) => b.district));
+  check([...ids].every((d) => used.has(d)), 'all six districts have buildings');
+}
+
+console.log(failed ? `\n${failed} CHECK(S) FAILED` : '\nall checks passed');
+process.exit(failed ? 1 : 0);

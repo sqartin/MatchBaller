@@ -41,7 +41,7 @@ import { buildDetails } from './vehicleModelDetail.js';
 import { buildWheel, buildWheelSimple } from './vehicleModelWheel.js';
 import { allocPlate, freePlate, plateOffset, randomPlate } from './vehicleModelAtlas.js';
 import {
-  LIGHT, WEAR_STEPS, createDetailMaterial, wheelMaterial, acquirePaint, releasePaint, glassMaterial, blobMaterial, beamMaterial, unitPlane,
+  LIGHT, WEAR_STEPS, createDetailMaterial, wheelMaterial, burntWheelMaterial, acquirePaint, releasePaint, glassMaterial, blobMaterial, beamMaterial, unitPlane,
 } from './vehicleModelMaterials.js';
 
 export { randomPlate };
@@ -115,7 +115,8 @@ export function vehicleModelStats(def) {
 function dentGeometry(src, level, seed, def) {
   const g = src.clone();
   const P = g.attributes.position, N = g.attributes.normal;
-  const amp = level === 1 ? 0.035 : level === 2 ? 0.075 : 0.11;
+  const amp = level === 1 ? 0.06 : level === 2 ? 0.11 : 0.15;
+  const Cc = g.attributes.color, scuff = level === 1 ? 0.55 : level === 2 ? 0.8 : 0.85;
   const k1 = 2.1 + (seed % 7) * 0.13, k2 = 3.3 + (seed % 5) * 0.21, k3 = 1.7 + (seed % 3) * 0.3, ph = seed * 1.37;
   const half = def.length / 2, cy = def.height * 0.45;
   for (let i = 0; i < P.count; i++) {
@@ -129,10 +130,13 @@ function dentGeometry(src, level, seed, def) {
     // tilt the normal by the gradient of the field so the dents catch the light
     const gz = 0.5 * k1 * Math.cos(a1) * Math.sin(a2) * ends, gy = 0.5 * k2 * Math.sin(a1) * Math.cos(a2) * ends, gx = 0.5 * 1.3 * Math.sin(a1) * Math.cos(a2) * ends;
     const nx = N.getX(i), ny = N.getY(i), nz = N.getZ(i);
-    const f = amp * 1.6 * (nx * dx + ny * dy + nz * dz);
+    const f = amp * 3.6 * (nx * dx + ny * dy + nz * dz);
     let mx = nx - f * gx, my = ny - f * gy, mz = nz - f * gz;
     const ml = Math.hypot(mx, my, mz) || 1;
     N.setXYZ(i, mx / ml, my / ml, mz / ml);
+    // scuffed / sooty panels where the metal is pushed in the most
+    const k = 1 - scuff * s * s;
+    Cc.setXYZ(i, Cc.getX(i) * k, Cc.getY(i) * k, Cc.getZ(i) * k);
   }
   g.computeBoundingSphere();
   return g;
@@ -216,8 +220,8 @@ export function buildVehicleModel(def, opts = {}) {
       const head = clamp01(num(s.head)) * alive, brake = clamp01(num(s.brake)) * alive;
       lights[LIGHT.head] = head * 9;
       lights[LIGHT.drl] = head * 5;
-      lights[LIGHT.tail] = head * 1.6 + brake * 5.5;
-      lights[LIGHT.brake] = brake * 9;
+      lights[LIGHT.tail] = head * 1.1 + brake * 3.2;
+      lights[LIGHT.brake] = brake * 6;
       lights[LIGHT.reverse] = clamp01(num(s.reverse)) * alive * 5;
       lights[LIGHT.indL] = clamp01(num(s.indicatorL)) * alive * 7;
       lights[LIGHT.indR] = clamp01(num(s.indicatorR)) * alive * 7;
@@ -247,7 +251,11 @@ export function buildVehicleModel(def, opts = {}) {
       const dl = d >= 0.999 ? 3 : d >= 0.62 ? 2 : d >= 0.3 ? 1 : 0;
       if (dl !== dentLevel) { dentLevel = dl; applyGeo(); }
       const gs = d >= 0.999 ? 2 : d >= 0.45 ? 1 : 0;
-      if (gs !== glassState) { glassState = gs; glassMesh.material = glassMaterial(gs); }
+      if (gs !== glassState) {
+        glassState = gs; glassMesh.material = glassMaterial(gs);
+        const wm = gs === 2 ? burntWheelMaterial() : wheelMaterial();
+        for (let i = 0; i < 4; i++) wheelMeshes[i].material = wm;
+      }
       u.uWear.value = d >= 0.999 ? 1 : d * d * 0.55;
       if (d >= 0.999) { lights.fill(0); if (beam.visible) beam.visible = false; }
     },

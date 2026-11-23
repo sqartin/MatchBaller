@@ -103,7 +103,9 @@ void main() {
   float lit = 1.0 - vFx.x;
   // additive: G is the white-hot core.  lit: G is lumpy density, plus a soft light-from-above gradient
   float tone = mix(1.0 + 0.9 * tx.g, (0.72 + 0.5 * tx.g) * (1.0 + 0.28 * vFx.y), lit);
-  gl_FragColor = vec4(vCol.rgb * tone, 1.0);
+  // additive light is weighted BEFORE tone mapping (as it is in a linear HDR target): soft edges keep their hue,
+  // only the core burns out to white
+  gl_FragColor = vec4(vCol.rgb * tone * mix(a, 1.0, lit), 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
   float keep = 1.0;
@@ -116,7 +118,7 @@ void main() {
     gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, fogFactor * lit);
     keep = 1.0 - fogFactor * vFx.x;                     // additive light simply dies out in the haze
   #endif
-  gl_FragColor = vec4(gl_FragColor.rgb * a * keep, a * lit);   // premultiplied: one blend mode for both batches
+  gl_FragColor = vec4(gl_FragColor.rgb * mix(1.0, a, lit) * keep, a * lit);   // premultiplied: one blend mode for both batches
 }`;
 
 const _c = new THREE.Color();
@@ -334,7 +336,7 @@ export function createFx(game) {
     const cap = N >> 1;
     for (let i = 0; i < layers.length; i++) {
       const s = layers[i];
-      const want = s.n * mult;
+      const want = s.n * mult * (s.n > 2 ? density : 1);       // hero sprites (flash, shock ring) are never thinned out
       let n = Math.floor(want);
       if (Math.random() < want - n) n++;
       if (n > cap) n = cap;
@@ -368,7 +370,7 @@ export function createFx(game) {
     if (!def) return;
     if (!setContext(opts.position, opts.velocity, opts.normal, opts.scale, opts.color)) return;
     const count = opts.count;
-    const mult = (count > 0 && count < 1e4 ? count / def.unit : 1) * density;
+    const mult = count > 0 && count < 1e4 ? count / def.unit : 1;
     spawnLayers(def, mult, 0);
     if (type === 'explosion') lightFlash(ex, ey + 1.2 * eScale, ez, 1, 0.62, 0.3, 9 * eScale, 0.55);
   }
@@ -408,7 +410,7 @@ export function createFx(game) {
         let units = Math.floor(h._acc);
         h._acc -= units;
         if (units > MAX_UNITS_PER_FRAME) units = MAX_UNITS_PER_FRAME;
-        const mult = density / def.unit;
+        const mult = 1 / def.unit;
         for (let k = 0; k < units; k++) {
           const f = Math.random();                    // spread along the path travelled this frame: no clumps at speed
           _ep.x = q.x + (p.x - q.x) * f; _ep.y = q.y + (p.y - q.y) * f; _ep.z = q.z + (p.z - q.z) * f;

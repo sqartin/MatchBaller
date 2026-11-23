@@ -18,7 +18,7 @@ const V3 = (x, y, z) => ({ x, y, z });
 const LAMP = [lin(0x15181c), 0.9, 0.14];
 const LENS = [[0.86, 0.9, 0.95], 0.1, 0.1];
 const LENS_DIM = [[0.5, 0.52, 0.55], 0.5, 0.12];
-const RED = [[0.5, 0.015, 0.012], 0.1, 0.16];
+const RED = [[0.5, 0.006, 0.004], 0.1, 0.16];
 const REDDARK = [[0.2, 0.008, 0.008], 0.2, 0.14];
 const AMBER = [[0.95, 0.36, 0.02], 0.1, 0.16];
 const TEX = [[1, 1, 1], 0.35, 0.4];
@@ -50,7 +50,7 @@ export function buildDetails(sh, sinks, lod) {
   const b = sinks.det;
   const far = lod === 1;
   const K = far ? 2.6 : 1;                               // offset scale (z-fight margin at distance)
-  const O1 = 0.006 * K, O2 = 0.01 * K, O3 = 0.014 * K, O4 = 0.018 * K;
+  const O1 = 0.008 * K, O2 = 0.012 * K, O3 = 0.016 * K, O4 = 0.02 * K;
   const anchors = { headlights: [], taillights: [], exhaust: [], engine: null, siren: null };
   const pt = { x: 0, y: 0, z: 0, zs: 0 }, ro = { xE: 0, yE: 0, top: 0, xG: 0 };
   const paintMat = () => setMat(b, MAT.paint, 0, 1);
@@ -62,7 +62,14 @@ export function buildDetails(sh, sinks, lod) {
     const cy = (f) => (typeof f === 'function' ? (t) => Math.max(yMin, f(t)) : Math.max(yMin, f));
     const pivot = end > 0 ? st.nose.pivot : st.tail.pivot;
     const indId = (side) => (side > 0 ? LIGHT.indL : LIGHT.indR);
-    const P = (side, a0, a1, y0, y1, o) => patchEnd(sh, b, end, side, a0, a1, cy(y0), cy(y1), o);
+    // patches follow the curved corners closely: ~4.5° / 9 cm facets (coarser at LOD1)
+    const P = (side, a0, a1, y0, y1, o) => {
+      const span = side === 0 ? a1 * 2 : a1 - a0;
+      const ya = typeof y0 === 'function' ? y0(0.5) : y0, yb = typeof y1 === 'function' ? y1(0.5) : y1;
+      if (!o.nu) o.nu = far ? Math.max(1, Math.ceil(span / 16)) : Math.min(36, Math.max(1, Math.ceil(span / 4.5)));
+      if (!o.nv) o.nv = far ? 1 : Math.min(5, Math.max(1, Math.ceil(Math.abs(yb - ya) / 0.09)));
+      return patchEnd(sh, b, end, side, a0, a1, cy(y0), cy(y1), o);
+    };
     // sub-rectangle (t0..t1 across, v0..v1 up) of a lamp quad f = { a0, a1, y: [y0in, y0out, y1out, y1in] }
     const sub = (f, side, t0, t1, v0, v1, o) => {
       const yy = (tt, v) => lerp(lerp(f.y[0], f.y[1], tt), lerp(f.y[3], f.y[2], tt), v);
@@ -76,12 +83,12 @@ export function buildDetails(sh, sinks, lod) {
       const topF = Array.isArray(bumper.top) ? plerp(bumper.top) : () => bumper.top;
       if (!bumper.paint) {
         setMat(b, bumper.chrome ? MAT.chrome : bumper.gloss ? MAT.gloss : MAT.plastic);
-        P(0, 0, 80, yMin, (t) => topF(t * 80), { nu: far ? 6 : 14, nv: far ? 1 : 2, offset: O1 });
+        P(0, 0, 80, yMin, (t) => topF(t * 80), { offset: O1 });
         if (bumper.skid && !far) { setMat(b, ALU); P(0, 0, 26, yMin, yMin + 0.1, { offset: O2 }); }
       } else if (!far) {
-        if (bumper.chin > 0) { setMat(b, MAT.plastic); P(0, 0, 78, yMin, yMin + bumper.chin + 0.02, { nu: 12, offset: O1 }); }
+        if (bumper.chin > 0) { setMat(b, MAT.plastic); P(0, 0, 78, yMin, yMin + bumper.chin + 0.02, { offset: O1 }); }
         setMat(b, MAT.seam);
-        P(0, 0, 74, (t) => topF(t * 74) - 0.004, (t) => topF(t * 74) + 0.004, { nu: 12, offset: 0.003 });
+        P(0, 0, 74, (t) => topF(t * 74) - 0.004, (t) => topF(t * 74) + 0.004, { offset: 0.005, nv: 1 });
       }
       if (bumper.stepBumper && !far) { setMat(b, MAT.plastic); b.box(0, topF(0) + 0.012, R - 0.03, hwFull * 1.3, 0.025, 0.14); }
     }
@@ -120,7 +127,7 @@ export function buildDetails(sh, sinks, lod) {
         case 'head': {
           anchor(anchors.headlights, (f.a0 + f.a1) / 2, (f.y[0] + f.y[1] + f.y[2] + f.y[3]) / 4);
           for (const side of [1, -1]) {
-            if (far) { setMat(b, LENS, LIGHT.head); sub(f, side, 0, 1, 0, 1, { offset: O2, nu: 2 }); continue; }
+            if (far) { setMat(b, LENS, LIGHT.head); sub(f, side, 0, 1, 0, 1, { offset: O2 }); continue; }
             setMat(b, LAMP); sub(f, side, 0, 1, 0, 1, { offset: O1 });
             const d = f.drl;
             const v0 = d === 'under' || d === 'frame' ? 0.3 : 0.12, v1 = d === 'top' || d === 'edge' || d === 'frame' ? 0.72 : 0.88;
@@ -140,7 +147,7 @@ export function buildDetails(sh, sinks, lod) {
               const th = u * Math.PI * 2, rr = lerp(r0, r1, v);
               sh.endPoint(end, side * (f.a[k] * RAD + (rr * Math.cos(th)) / pivot), f.y + rr * Math.sin(th), pt);
               out.x = pt.x; out.y = pt.y; out.z = pt.z;
-            }, { offset: off, flip: side < 0 });
+            }, { offset: off, flip: side > 0 });
             if (!far) { setMat(b, MAT.chrome); disc(f.r * 0.82, f.r * 1.14, O3, 12); }
             setMat(b, LENS, k === 0 ? LIGHT.head : LIGHT.drl); disc(0.001, f.r * 0.86, O4, far ? 6 : 10);
           }
@@ -161,13 +168,13 @@ export function buildDetails(sh, sinks, lod) {
           const w = f.small ? 0.36 : 0.5, h = f.small ? 0.09 : 0.112;
           const a = Math.atan2(w / 2, pivot) / RAD;
           setMat(b, DECAL);
-          P(0, 0, a, f.y - h / 2, f.y + h / 2, { offset: O3 + 0.002, nu: 2, uv: PLATE_UV });
+          P(0, 0, a, f.y - h / 2, f.y + h / 2, { offset: O3 + 0.002, nu: 3, nv: 1, uv: PLATE_UV });
           break;
         }
         case 'tail': {
           anchor(anchors.taillights, (f.a0 + f.a1) / 2, (f.y[0] + f.y[1] + f.y[2] + f.y[3]) / 4);
           for (const side of [1, -1]) {
-            setMat(b, RED, LIGHT.tail); sub(f, side, 0, 1, 0, 1, { offset: far ? O2 : O1, nu: far ? 2 : 0 });
+            setMat(b, RED, LIGHT.tail); sub(f, side, 0, 1, 0, 1, { offset: far ? O2 : O1 });
             if (far) continue;
             if (f.vertical) {
               setMat(b, RED, LIGHT.brake); sub(f, side, 0.15, 0.85, 0.56, 0.94, { offset: O2 });
@@ -195,7 +202,7 @@ export function buildDetails(sh, sinks, lod) {
         }
         case 'tailbar': {
           setMat(b, RED, LIGHT.tail);
-          P(0, 0, f.a, f.y0, f.y1, { offset: O2, nu: far ? 6 : 0 });
+          P(0, 0, f.a, f.y0, f.y1, { offset: O2 });
           if (f.tail) {
             anchor(anchors.taillights, f.a * 0.7, (f.y0 + f.y1) / 2);
             if (far) break;
@@ -213,13 +220,13 @@ export function buildDetails(sh, sinks, lod) {
         case 'tailgate': {
           if (far) break;
           paintMat();
-          P(0, 0, f.a, f.y0, f.y1, { offset: 0.012, edge: 0.012, nu: 8, nv: 3 });
+          P(0, 0, f.a, f.y0, f.y1, { offset: 0.014, edge: 0.012 });
           setMat(b, MAT.plastic); P(0, 0, 5, f.y1 - 0.11, f.y1 - 0.07, { offset: 0.016 });
           break;
         }
         case 'doorseam': {
           if (far) break;
-          setMat(b, MAT.seam); P(0, 0, 0.35, f.y0, f.y1, { offset: 0.004, nu: 1, nv: 4 });
+          setMat(b, MAT.seam); P(0, 0, 0.35, f.y0, f.y1, { offset: 0.006 });
           setMat(b, MAT.plastic);
           for (const side of [1, -1]) P(side, 3, 6, lerp(f.y0, f.y1, 0.42), lerp(f.y0, f.y1, 0.5), { offset: O2 });
           break;
@@ -230,7 +237,7 @@ export function buildDetails(sh, sinks, lod) {
   }
   ends(1, st.front, st.bumperF);
   ends(-1, st.rear, st.bumperR);
-  if (st.rearCapGlass) { setMat(b, MAT.glass); patchEnd(sh, b, -1, 0, 0, 52, 1.22, def.height - 0.24, { offset: O1, nu: far ? 2 : 6, nv: far ? 1 : 2 }); }
+  if (st.rearCapGlass) { setMat(b, MAT.glass); patchEnd(sh, b, -1, 0, 0, 31, 1.22, def.height - 0.24, { offset: O1, nu: far ? 2 : 8, nv: far ? 1 : 3 }); }
 
   // ---------------------------------------------------------------------------------------------- liveries / roof gear
   const ex = st.extras;
@@ -395,9 +402,12 @@ export function buildDetails(sh, sinks, lod) {
       setMat(b, MAT.plastic);
       b.box(side * (xs + arm / 2 - 0.01), m.y - (m.tall ? 0 : 0.035 * s), m.z, arm + 0.04, 0.022, 0.05, 0);
       if (m.tall) setMat(b, MAT.plastic); else paintMat();
-      b.ellipsoid(xc, m.y, m.z, 0.075 * s, (m.tall ? 0.12 : 0.052) * s, 0.04 * s, 8, 4);
+      // wedge-shaped cap: full height outboard, tapering towards the door and the leading edge
+      const hh = (m.tall ? 0.24 : 0.105) * s, ww = 0.17 * s, dd = 0.075 * s;
+      b.taperBox(xc, m.y, m.z + dd * 0.1, ww, hh, dd, 0.86, 0.5, side * 0.012 * s, dd * 0.2, false);
       setMat(b, MAT.chrome);
-      b.quadFlat(xc - 0.06 * s, m.y - 0.036 * s, m.z - 0.041 * s, xc - 0.06 * s, m.y + 0.036 * s, m.z - 0.041 * s, xc + 0.06 * s, m.y + 0.036 * s, m.z - 0.041 * s, xc + 0.06 * s, m.y - 0.036 * s, m.z - 0.041 * s);
+      const zf = m.z + dd * 0.1 - dd / 2 - 0.002;
+      b.quadFlat(xc - ww * 0.42, m.y - hh * 0.38, zf, xc - ww * 0.42, m.y + hh * 0.36, zf, xc + ww * 0.42, m.y + hh * 0.36, zf, xc + ww * 0.42, m.y - hh * 0.38, zf);
     }
   }
 

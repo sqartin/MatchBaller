@@ -22,7 +22,7 @@ export function segParam(px, pz, ax, az, bx, bz) {
   return t < 0 ? 0 : t > 1 ? 1 : t;
 }
 
-/** Even-odd point in polygon; poly = [[x, z], ...]. */
+/** Even-odd point in polygon; poly = [[x, z], ...] (e.g. the `points` of a 'poly' area or a block). */
 export function pointInPoly(x, z, poly) {
   let inside = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
@@ -59,7 +59,7 @@ export function rectCorners(r, grow = 0) {
 export function obbOverlap(ax, az, aux, auz, ahx, ahz, bx, bz, bux, buz, bhx, bhz, gap = 0) {
   const dx = bx - ax, dz = bz - az;
   const c = Math.abs(aux * bux + auz * buz), s = Math.abs(aux * buz - auz * bux);
-  const eps = 1e-6 - gap;
+  const eps = gap - 1e-6;
   // axes of A: (aux, auz) and (−auz, aux)
   if (Math.abs(dx * aux + dz * auz) >= ahx + bhx * c + bhz * s + eps) return false;
   if (Math.abs(-dx * auz + dz * aux) >= ahz + bhx * s + bhz * c + eps) return false;
@@ -75,30 +75,6 @@ export function circleObbOverlap(cx, cz, r, bx, bz, bux, buz, bhx, bhz) {
   const lx = Math.abs(dx * bux + dz * buz) - bhx, lz = Math.abs(-dx * buz + dz * bux) - bhz;
   const ox = lx > 0 ? lx : 0, oz = lz > 0 ? lz : 0;
   return ox * ox + oz * oz < r * r;
-}
-
-/** Convex polygon against oriented box (SAT). poly = [[x, z], ...]. */
-export function polyObbOverlap(poly, bx, bz, bux, buz, bhx, bhz) {
-  // box axes
-  let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
-  for (let i = 0; i < poly.length; i++) {
-    const dx = poly[i][0] - bx, dz = poly[i][1] - bz;
-    const u = dx * bux + dz * buz, v = -dx * buz + dz * bux;
-    if (u < minU) minU = u; if (u > maxU) maxU = u;
-    if (v < minV) minV = v; if (v > maxV) maxV = v;
-  }
-  if (minU >= bhx || maxU <= -bhx || minV >= bhz || maxV <= -bhz) return false;
-  // polygon edge normals
-  const cxs = [bx + bux * bhx - buz * bhz, bx + bux * bhx + buz * bhz, bx - bux * bhx + buz * bhz, bx - bux * bhx - buz * bhz];
-  const czs = [bz + buz * bhx + bux * bhz, bz + buz * bhx - bux * bhz, bz - buz * bhx - bux * bhz, bz - buz * bhx + bux * bhz];
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const nx = poly[i][1] - poly[j][1], nz = poly[j][0] - poly[i][0];
-    let pMin = Infinity, pMax = -Infinity, bMin = Infinity, bMax = -Infinity;
-    for (let k = 0; k < poly.length; k++) { const p = poly[k][0] * nx + poly[k][1] * nz; if (p < pMin) pMin = p; if (p > pMax) pMax = p; }
-    for (let k = 0; k < 4; k++) { const p = cxs[k] * nx + czs[k] * nz; if (p < bMin) bMin = p; if (p > bMax) bMax = p; }
-    if (bMin >= pMax || bMax <= pMin) return false;
-  }
-  return true;
 }
 
 /**
@@ -184,4 +160,3 @@ export function hashString(str) {
 }
 
 export const round2 = (v) => Math.round(v * 100) / 100;
-export const round3 = (v) => Math.round(v * 1000) / 1000;

@@ -189,12 +189,14 @@ export function createShape(def, st) {
   function endPoint(end, a, y, out) {
     const aa = Math.abs(a), zp = end > 0 ? pivotN : pivotT;
     let lo = zp, hi = end > 0 ? F : R, X = 0, zA = hi;
-    for (let i = 0; i < 24; i++) {
+    for (let i = 0; i < 15; i++) {
       const mid = (lo + hi) / 2;
       X = Math.max(0, surfX(mid, y));
       zA = mid + zShift(mid, y);
       if (Math.atan2(X, end * (zA - zp)) > aa) lo = mid; else hi = mid;
     }
+    // on a blunt (near-flat) end the section width jumps within a fraction of a millimetre: stay on the requested ray
+    if (aa < 1.5) X = Math.min(X, Math.max(0, Math.tan(aa) * end * (zA - zp)));
     out.x = (a < 0 ? -1 : 1) * X; out.y = y; out.z = zA; out.zs = (lo + hi) / 2;
     return out;
   }
@@ -354,7 +356,7 @@ export function buildShell(sh, sinks, lod) {
     // skip quads collapsed onto the centre line
     if (P[pi(i, j)] < 1e-6 && P[pi(i, j + 1)] < 1e-6 && P[pi(i + 1, j)] < 1e-6 && P[pi(i + 1, j + 1)] < 1e-6) continue;
     const b = state(c);
-    const cid = b === det ? c : b === glass ? 10 : 0;   // one vertex cache per sink (ids are builder-local)
+    const cid = b === det ? c : b === glass ? 10 : c === C_TONE ? 11 : 0;   // one vertex cache per sink (ids are builder-local); two-tone edge stays crisp
     for (const side of [1, -1]) {
       const va = vertex(b, cid, i, j, g, side, false), vb = vertex(b, cid, i, j + 1, g, side, false);
       const vc = vertex(b, cid, i + 1, j + 1, g, side, false), vd = vertex(b, cid, i + 1, j, g, side, false);

@@ -21,7 +21,7 @@ const result = { types: fx.types, shots: [] };
 async function pass(tag) {
   game.advance(2.5);
   // bursts: camera looks north (−Z), so +X is on the right; order left → right as in BURST
-  h.cam([-6, 1.9, -34.5], [-6, 0.9, -40]); burst(); game.advance(3 / 60); await h.shot(tag + '_a_t0');
+  h.cam([-6, 1.9, -34.5], [-6, 0.9, -40]); burst(); game.advance(1 / 60); await h.shot(tag + '_a_t0');
   game.advance(0.15); await h.shot(tag + '_a_t1');
   game.advance(0.5); await h.shot(tag + '_a_t2');
   game.advance(3);

@@ -30,7 +30,8 @@
 //       'bridge'|'service'. width = kerb to kerb (m). lanes = lanes PER DIRECTION (one-way: total, travel a→b only).
 //       median (m, 0 = none), sidewalk (m each side, 0 = none), parking: 'none'|'left'|'right'|'both' relative to a→b (a 2.2 m
 //       strip at the kerb, inside width). speedLimit m/s. district = id at the mid point. rank 1..5 (alley..expressway).
-//       ring = true on the one-way roundabout carriageway.
+//       ring = true on the one-way roundabout carriageway (its pavement exists on the outer side only).
+//       One-way roads are the old-town alleys ("… Geçidi") and the ring; an alley segment that would trap traffic is two-way.
 //       Lane centre lines (see nav.laneCenter): two-way: lane i (0 = next to the centre line / median) lies
 //       median/2 + (i + 0.5)·laneWidth to the right of the travel direction; one-way: (i + 0.5 − lanes/2)·laneWidth, 0 = leftmost.
 //       Road corridor (never touched by buildings) = width/2 + sidewalk on both sides.
@@ -140,6 +141,7 @@ function finalizeRoads(graph) {
     };
     a.edges.push(e.id); b.edges.push(e.id); edges.push(e);
   }
+  openTraps(nodes, edges);
   for (const n of nodes) {
     let half = 0; for (const id of n.edges) half = Math.max(half, edges[id].width * 0.5);
     if (n.kind !== 'roundabout') n.kind = n.edges.length === 1 ? 'end' : n.edges.length === 2 ? 'bend' : 'junction';
@@ -147,6 +149,31 @@ function finalizeRoads(graph) {
     if (n.kind !== 'end') n.end = null; else if (!n.end) n.end = 'culdesac';
   }
   return { nodes, edges };
+}
+
+/** Arrivals (node, edge) that leave no way on except a U-turn, e.g. a street ending where only one-way alleys flow in. */
+function findTraps(nodes, edges) {
+  const traps = [];
+  for (const n of nodes) {
+    if (n.edges.length < 2) continue;
+    for (const id of n.edges) {
+      const from = edges[id];
+      if (from.oneWay && from.b !== n.id) continue;                 // nobody arrives over this edge
+      if (!n.edges.some((o) => o !== id && (!edges[o].oneWay || edges[o].a === n.id))) traps.push({ node: n, edge: from });
+    }
+  }
+  return traps;
+}
+
+/** Opens such traps by turning the blocking one-way alley segment into a narrow two-way old-town street. */
+function openTraps(nodes, edges) {
+  for (let guard = 0; guard < 64; guard++) {
+    const traps = findTraps(nodes, edges);
+    if (!traps.length) return;
+    const { node, edge } = traps[0];
+    const alley = edges[node.edges.find((id) => id !== edge.id && edges[id].oneWay)];
+    Object.assign(alley, { kind: 'street', oneWay: false, lanes: 1, laneWidth: 3.1, width: 6.2, sidewalk: 1.8, speedLimit: 8.3, rank: ROAD_KINDS.street.rank });
+  }
 }
 
 /** true when every node can drive to every other node (one-way streets respected). */
@@ -193,6 +220,7 @@ export function generateLayout(seed = WORLD_SEED) {
   warnings.push(...graph.warnings);
   const { nodes, edges } = finalizeRoads(graph);
   if (!stronglyConnected(nodes, edges)) warnings.push('road graph is not strongly connected');
+  if (findTraps(nodes, edges).length) warnings.push('a junction can only be left by a U-turn');
 
   // ---- terrain queries
   const decks = authorDecks();

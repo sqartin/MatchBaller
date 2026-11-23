@@ -116,16 +116,19 @@ void main() {
     float core = vEdge * vEdge * vEdge;
     a = (core * 0.92 + 0.08) * (pow(k, 1.7) + 0.05 * k) * (0.86 + 0.14 * sin(vUv.y * 70.0 - uTime * 5.0));
     body = 0.3;
-    glow = 1.0 + core * 0.6;
-  } else if (vPart < 3.5 || vPart > 4.5) {
+    glow = 1.0 + core * 0.35;
+  } else if (vPart < 3.5) {
     a = 1.0; body = 1.0;
+    glow = 1.05 + 0.75 * vUv.y;
+  } else if (vPart > 4.5) {
+    a = uHasNext; body = 1.0;                 // the direction arrow only exists while the gate has a next checkpoint
     glow = 1.05 + 0.75 * vUv.y;
   } else {
     a = 1.0; body = 1.0;
     glow = 1.25 + 0.45 * sin(vUv.x * 44.0 - uTime * 6.0);
   }
   a = clamp(a, 0.0, 1.0) * uFade;
-  gl_FragColor = vec4(uColor * glow * 1.7, 1.0);
+  gl_FragColor = vec4(uColor * glow * 1.15, 1.0);   // mild HDR: ACES would bleach the objective colour above this
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
   gl_FragColor = vec4(gl_FragColor.rgb * a, a * body);
@@ -353,8 +356,9 @@ export function createMarkers(game) {
       u.uYaw.value = m._yaw;
       u.uFade.value = m._fade * m._fade * (3 - 2 * m._fade);
       mesh.visible = !!m.visible;
-      const e = mesh.matrixWorld.elements;      // translation only: the shader does the rest
+      const e = mesh.matrix.elements;           // translation only: the shader does the rest
       e[12] = p.x; e[13] = p.y; e[14] = p.z;
+      mesh.matrixWorldNeedsUpdate = true;
     }
   }
 

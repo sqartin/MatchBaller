@@ -419,9 +419,9 @@ function pickup(def) {
     { kind: 'plate', y: 0.56, part: 'bumper' },
   ];
   s.rear = [
-    { kind: 'tail', a0: 37, a1: 51, y: [0.8, 0.8, 1.14, 1.14], wrap: true, vertical: true },
+    { kind: 'tail', a0: 33.5, a1: 42, y: [0.8, 0.8, 1.14, 1.14], vertical: true },
     { kind: 'plate', y: 0.55, part: 'bumper' },
-    { kind: 'tailgate', center: true, a: 34, y0: 0.72, y1: 1.16 },
+    { kind: 'tailgate', center: true, a: 31, y0: 0.72, y1: 1.16 },
   ];
   s.chmsl = { cab: true };
   s.bed = { z0: bed0 - 0.07, z1: R + 0.08, floor: 0.78, wall: 0.07 };
@@ -474,7 +474,7 @@ function van(def) {
     { kind: 'plate', y: 0.5, part: 'bumper' },
   ];
   s.rear = [
-    { kind: 'tail', a0: 38, a1: 50, y: [0.78, 0.78, 1.42, 1.42], wrap: true, vertical: true },
+    { kind: 'tail', a0: 33.5, a1: 42, y: [0.78, 0.78, 1.42, 1.42], vertical: true },
     { kind: 'plate', y: 0.8 },
     { kind: 'doorseam', y0: 0.52, y1: H - 0.12 },
   ];

@@ -96,7 +96,8 @@ export function createParticleAtlas() {
 
   // 2 — round flare: wide soft glow plus faint star streaks
   cell(g, S, 2, 0, (c, s) => {
-    blob(c, s / 2, s / 2, s * 0.48, R, 0.95, 0, 0.3, 0.26);
+    blob(c, s / 2, s / 2, s * 0.48, R, 0.45, 0, 0.4, 0.05);     // long faint tail: no visible disc edge after gamma
+    blob(c, s / 2, s / 2, s * 0.3, R, 0.5);
     blob(c, s / 2, s / 2, s * 0.16, R, 0.8);
     for (let k = 0; k < 2; k++) {
       c.save();

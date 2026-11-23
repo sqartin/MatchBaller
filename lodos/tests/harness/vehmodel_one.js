@@ -1,6 +1,7 @@
-// Quick single-vehicle turntable: node tools/harness.mjs tests/harness/vehmodel_one.js  (type via location hash or TYPE below)
-import { showroom, VEHICLE_DEFS, IDS } from './vehmodel_common.js';
-const TYPES = (new URLSearchParams(location.search).get('t') || window.__TYPES || 'suv,truck').split(',');
+// Quick close turntable (front 3/4, rear 3/4, side) of the types listed in TYPES.
+//   node tools/harness.mjs tests/harness/vehmodel_one.js --seconds 60
+import { showroom, VEHICLE_DEFS } from './vehmodel_common.js';
+const TYPES = ['van', 'pickup'];
 const s = await showroom();
 const res = {};
 let x = 0;

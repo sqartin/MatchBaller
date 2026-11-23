@@ -6,7 +6,7 @@
 // a landmark, the shore or another building.
 import { obbOverlap, circleObbOverlap, pointInRect, rectCorners, segParam, round2 } from './layoutGeom.js';
 import {
-  coastX, inlandX, offshore, quayFactor, ISLAND, BEACH_WIDTH, KORDON_OFFSET, PALM_OFFSET, PORT_Z1,
+  coastX, inlandX, offshore, ISLAND, BEACH_WIDTH, KORDON_OFFSET, PALM_OFFSET, PORT_Z1,
 } from './layoutCoast.js';
 import { kordonX, palmiyeX, seaNormal, FERRY_Z, FERRIS_Z, ROUNDABOUT, CLOCK_SQUARE } from './layoutRoads.js';
 
@@ -52,7 +52,7 @@ const ferrisBase = () => [coastX(FERRIS_Z), FERRIS_Z];
 /** Decks: flat platforms at y = 0 over the water (heightAt returns 0 on them). */
 export function authorDecks() {
   const fn = seaNormal(FERRY_Z), wn = seaNormal(FERRIS_Z);
-  const D = (id, type, name, r) => ({ id, type, name, x: round2(r.x), z: round2(r.z), w: r.w, d: r.d, yaw: r.yaw });
+  const D = (id, type, name, r) => ({ id, type, name, x: round2(r.x), z: round2(r.z), w: r.w, d: r.d, yaw: Math.round(r.yaw * 10000) / 10000 });
   return [
     D('causeway', 'bridge', 'Fener Köprüsü', { x: -714, z: 60, w: 268, d: 13, yaw: 0 }),
     D('ferry_pier', 'pier', 'Vapur İskelesi', axisRect(ferryBase(), fn, 40, 176, 18)),
@@ -109,7 +109,7 @@ export function authorAreas() {
   // Kordon
   add('park_palmiye', 'park', 'Palmiye Parkı', 'grass', 'rect', coastRect(-85, 113, 56, 60));
   add('lot_kordon', 'parking', 'Plaj Otoparkı', 'asphalt', 'rect', coastRect(322, 113, 60, 50));
-  add('quay_marina', 'quay', 'Marina', 'sidewalk', 'rect', rect(-703, 728, 166, 56));
+  add('quay_marina', 'quay', 'Marina', 'sidewalk', 'rect', rect(-703, 723, 166, 66));
   // Sanayi
   add('scrapyard', 'scrapyard', 'Hurdalık', 'dirt', 'rect', rect(150, -685, 200, 130));
   add('tank_farm', 'tank_farm', 'Akaryakıt Tankları', 'dirt', 'rect', rect(720, -690, 220, 120));
@@ -150,7 +150,7 @@ const AUTHORED = [
   ['garage', 'workshop', 'gable', 445, -440, 36, 24, Math.PI, 7, 1],
   ['respray', 'workshop', 'flat', 680, -60, 30, 22, 0, 6.5, 1],
   ['warehouse_13', 'warehouse', 'gable', -580, -420, 90, 50, Math.PI, 12, 1],
-  ['marina_workshop', 'workshop', 'gable', -590, 722, 34, 20, Math.PI, 8, 1],
+  ['marina_workshop', 'workshop', 'gable', -585, 701, 34, 20, Math.PI, 8, 1],
   ['baron_villa', 'villa', 'hip', 872, 434, 32, 22, Math.PI, 11, 3],
 ];
 { // the beach club sits in the middle of the shore strip and faces the sea
@@ -158,7 +158,7 @@ const AUTHORED = [
   AUTHORED.push(['beach_club', 'hotel', 'flat', r.x, r.z, r.w, r.d, r.yaw + Math.PI, 9, 2]);
 }
 
-const YARD_CHANCE = { sanayi: 0.5, yamaclar: 0.35, liman: 0.2 };
+const YARD_CHANCE = { sanayi: 0.5, yamaclar: 0.45, liman: 0.2, merkez_south: 0.25 };
 
 function zoneOf(x, z) {
   const id = districtAt(x, z).id;
@@ -184,7 +184,7 @@ function recipe(zone, rng, x, z, edge) {
     }
     case 'eski_carsi': {
       const floors = rng.int(2, 4), main = edge.kind !== 'alley' && edge.sidewalk > 2;
-      return { style: rng.chance(main ? 0.6 : 0.18) ? 'shop' : 'oldtown', roof: rng.chance(0.6) ? 'gable' : 'hip', w: R(15, 24), d: R(10, 13.5), setback: R(0.8, 1.4), gap: rng.chance(0.7) ? 0 : R(6, 14), height: floors * 3.2, floors, clear: 0 };
+      return { style: rng.chance(main ? 0.6 : 0.18) ? 'shop' : 'oldtown', roof: rng.chance(0.6) ? 'gable' : 'hip', w: R(15, 24), d: R(10, 13.5), setback: R(0.8, 1.4), gap: rng.chance(0.6) ? 0 : R(6, 14), height: floors * 3.2, floors, clear: 0 };
     }
     case 'kordon': {
       const k = rng.next();
@@ -220,6 +220,8 @@ export function generateBuildings(ctx) {
   const stamp = new Int32Array(edges.length); let tick = 0;
   const corridor = (e) => e.width * 0.5 + e.sidewalk + (e.kind === 'expressway' ? 6 : 0.6);
   const reserved = areas.filter((a) => a.reserved);
+  // every junction keeps a disc as wide as its widest corridor free (street corners, sight lines)
+  const nodeClear = nodes.map((n) => n.edges.reduce((m, id) => Math.max(m, corridor(edges[id])), 0));
 
   const free = (b, clear, authored) => {
     const ux = Math.cos(b.yaw), uz = -Math.sin(b.yaw), hx = b.w * 0.5, hz = b.d * 0.5, r = Math.hypot(hx, hz);
@@ -227,7 +229,7 @@ export function generateBuildings(ctx) {
     for (let i = 0; i < 5; i++) {
       const px = i < 4 ? cs[i][0] : b.x, pz = i < 4 ? cs[i][1] : b.z;
       if (px > BUILD_MAX_X || pz > BUILD_MAX_Z || pz < -BUILD_MAX_Z) return false;
-      if (offshore(px, pz) > (quayFactor(pz) > 0.5 ? -6 : -48)) return false;
+      if (offshore(px, pz) > (pz < -370 || pz > 655 ? -6 : -48)) return false;      // quays may be built up, the beach strip not
     }
     // road corridors and junction discs
     tick++;
@@ -239,8 +241,8 @@ export function generateBuildings(ctx) {
         const ei = grid.cells[k]; if (stamp[ei] === tick) continue; stamp[ei] = tick;
         const e = edges[ei], half = corridor(e);
         if (obbOverlap(b.x, b.z, ux, uz, hx, hz, (e.ax + e.bx) * 0.5, (e.az + e.bz) * 0.5, e.dirX, e.dirZ, e.length * 0.5, half)) return false;
-        if (circleObbOverlap(e.ax, e.az, Math.max(half, nodes[e.a].radius), b.x, b.z, ux, uz, hx, hz)) return false;
-        if (circleObbOverlap(e.bx, e.bz, Math.max(half, nodes[e.b].radius), b.x, b.z, ux, uz, hx, hz)) return false;
+        if (circleObbOverlap(e.ax, e.az, nodeClear[e.a], b.x, b.z, ux, uz, hx, hz)) return false;
+        if (circleObbOverlap(e.bx, e.bz, nodeClear[e.b], b.x, b.z, ux, uz, hx, hz)) return false;
       }
     }
     if (!authored) for (const a of reserved) {
@@ -326,7 +328,7 @@ export function resolvePois(ctx) {
     ['police_station', 'Emniyet Müdürlüğü', 'police', 100, -170, 'kerb', { road: 'Körfez Caddesi' }],
     ['gun_shop', 'Nişan Av Bayii', 'shop', -236, 300, 'kerb', { claim: 'shop' }],
     ['respray', 'Gökkuşağı Oto Boya', 'respray', 680, -60, 'kerb', { road: 'Marangozlar Sokağı' }],
-    ['marina_workshop', 'Selin Tekne Atölyesi', 'workshop', -590, 722, 'kerb', { road: 'Marina Yolu' }],
+    ['marina_workshop', 'Selin Tekne Atölyesi', 'workshop', -585, 701, 'kerb', { road: 'Marina Yolu' }],
     ['baron_villa', 'Baron\'un Villası', 'villa', 872, 434, 'kerb', { road: 'Baron Yolu' }],
     ['port_gate', 'Liman Kapısı', 'gate', -372, -476, 'kerb', { road: 'Liman Yolu' }],
     ['warehouse_13', '13 Numaralı Depo', 'warehouse', -580, -420, 'kerb', { road: 'Liman Yolu' }],

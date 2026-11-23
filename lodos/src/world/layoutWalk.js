@@ -2,7 +2,7 @@
 // plans and city blocks. Used only by world/layout.js (its header documents the resulting schema).
 import { round2 } from './layoutGeom.js';
 import { inlandX, BEACH_WIDTH, KORDON_OFFSET } from './layoutCoast.js';
-import { PARKING_WIDTH } from './layoutRoads.js';
+import { PARKING_WIDTH, ROUNDABOUT } from './layoutRoads.js';
 
 const TAU = Math.PI * 2;
 
@@ -60,20 +60,41 @@ export function buildWalkGraph({ nodes, edges, areas, decks }) {
           const m = Math.max(o1, o2) / cos;
           px = n.x + bx * m; pz = n.z + bz * m;
         }
+        // no pavement on the island side of the roundabout ring
+        if (n.kind === 'roundabout' && Math.hypot(px - ROUNDABOUT.x, pz - ROUNDABOUT.z) < ROUNDABOUT.radius) { list.push(-1); continue; }
         list.push(addNode(px, pz, 'corner', n.id));
       }
     }
     corners.push(list); rayIndex.push(index);
   }
-  // sidewalks along the roads
+  // sidewalks along the roads. Where a corner is shared with a wider road it lies off this road's own pavement line:
+  // a joint node brings the path back onto it just outside the junction.
+  const nodeClear = nodes.map((n) => n.edges.reduce((m, id) => Math.max(m, edges[id].width * 0.5 + edges[id].sidewalk), 0));
+  const side = (e, ca, cb, sign) => {
+    if (ca < 0 || cb < 0) return;
+    const o = walkOffset(e) * sign;
+    let from = ca, to = cb;
+    const lateral = (w) => (wn[w].x - e.ax) * -e.dirZ + (wn[w].z - e.az) * e.dirX;
+    if (Math.abs(lateral(ca) - o) > 1) {
+      const s = Math.min(nodeClear[e.a] + 1, e.length * 0.4);
+      from = addNode(e.ax + e.dirX * s - e.dirZ * o, e.az + e.dirZ * s + e.dirX * o, 'corner', e.a);
+      addEdge(ca, from, 'sidewalk', e.id, e.sidewalk);
+    }
+    if (Math.abs(lateral(cb) - o) > 1) {
+      const s = e.length - Math.min(nodeClear[e.b] + 1, e.length * 0.4);
+      to = addNode(e.ax + e.dirX * s - e.dirZ * o, e.az + e.dirZ * s + e.dirX * o, 'corner', e.b);
+      addEdge(to, cb, 'sidewalk', e.id, e.sidewalk);
+    }
+    addEdge(from, to, 'sidewalk', e.id, e.sidewalk);
+  };
   for (const e of edges) {
     if (!(e.sidewalk > 0)) continue;
     const ia = rayIndex[e.a].get(e.id), ib = rayIndex[e.b].get(e.id);
     const ca = corners[e.a], cb = corners[e.b], na = ca.length, nb = cb.length;
     // right side of a→b: wedge after the ray at a, wedge before the ray at b
     const rightA = ca[ia], leftA = ca[(ia + na - 1) % na], leftB = cb[ib], rightB = cb[(ib + nb - 1) % nb];
-    if (rightA >= 0 && rightB >= 0) addEdge(rightA, rightB, 'sidewalk', e.id, e.sidewalk);
-    if (leftA >= 0 && leftB >= 0) addEdge(leftA, leftB, 'sidewalk', e.id, e.sidewalk);
+    side(e, rightA, rightB, 1);
+    side(e, leftA, leftB, -1);
   }
   // crossings over every arm of a junction; the kerb around dead ends
   for (const n of nodes) {
@@ -121,9 +142,9 @@ export function buildWalkGraph({ nodes, edges, areas, decks }) {
     if (!(a.type === 'plaza' || a.type === 'park') || a.id === 'roundabout') continue;
     const c = addNode(a.x + (a.type === 'plaza' && a.shape === 'rect' ? 9 : 0), a.z, a.type, -1);
     const r = a.shape === 'rect' ? Math.hypot(a.w, a.d) * 0.5 + 16 : a.radius + 26;
-    const near = wn.filter((w) => w.kind === 'corner' && Math.hypot(w.x - a.x, w.z - a.z) < r)
+    const near = wn.filter((w) => w.kind === 'corner')
       .sort((p, q) => Math.hypot(p.x - a.x, p.z - a.z) - Math.hypot(q.x - a.x, q.z - a.z) || p.id - q.id).slice(0, 4);
-    for (const w of near) addEdge(c, w.id, 'path', -1, 4);
+    near.forEach((w, i) => { if (i < 2 || Math.hypot(w.x - a.x, w.z - a.z) < r) addEdge(c, w.id, 'path', -1, 4); });
   }
   // keep the main component only
   const comp = new Int32Array(wn.length).fill(-1); const sizes = [];
@@ -194,7 +215,8 @@ export function buildSignals({ nodes, edges }) {
     if (!n.signal) continue;
     const main = list.slice().sort((p, q) => q.rank - p.rank || q.width - p.width || p.id - q.id)[0];
     const groups = {};
-    for (const e of list) groups[e.id] = Math.abs(e.dirX * main.dirX + e.dirZ * main.dirZ) > 0.7 ? 0 : 1;
+    for (const e of list) groups[e.id] = Math.abs(e.dirX * main.dirX + e.dirZ * main.dirZ) > 0.8 ? 0 : 1;
+    if (!list.some((e) => groups[e.id] === 1)) { n.signal = false; continue; }
     const big = main.kind === 'expressway' || list.length > 3 && major >= 4;
     const green = big ? [20, 14] : [16, 10], yellow = 3, allRed = 1.5;
     signals.push({ node: n.id, cycle: green[0] + green[1] + 2 * (yellow + allRed), offset: round2(((n.x * 0.031 + n.z * 0.017) % 1 + 1) % 1 * 30), green, yellow, allRed, groups });

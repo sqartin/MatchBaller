@@ -27,14 +27,14 @@ export function buildWheel(b, def, ws) {
   const r = def.wheelRadius, w = def.wheelWidth, hw = w / 2;
   const rr = r * ws.rim;                           // rim (bead seat) radius
   const side = r - rr;
-  const seg = 20;
+  const seg = 18;
   const rimC = [lin(ws.color), 0.92, 0.3];
   const dark = ws.color < 0x404040;
   // --- tyre: sidewall bulge, rounded shoulders, flat tread
   setMat(b, MAT.rubber);
   b.lathe([
     [hw * 0.9, rr], [hw, rr + side * 0.42], [hw * 0.93, r - side * 0.2], [hw * 0.74, r - 0.004],
-    [-hw * 0.74, r - 0.004], [-hw * 0.93, r - side * 0.2], [-hw, rr + side * 0.42], [-hw * 0.9, rr],
+    [-hw * 0.74, r - 0.004], [-hw * 0.95, r - side * 0.3], [-hw * 0.9, rr],
   ], seg);
   // inner side: plain dark disc closes the wheel
   setMat(b, MAT.liner);
@@ -97,7 +97,7 @@ export function buildWheel(b, def, ws) {
 export function buildWheelSimple(b, def, ws, cx, cy, cz, dir) {
   const r = def.wheelRadius, hw = def.wheelWidth / 2;
   setMat(b, MAT.rubber);
-  b.cyl(cx - dir * hw, cy, cz, cx + dir * hw, cy, cz, r, r, 9, false, true);
+  b.cyl(cx - dir * hw, cy, cz, cx + dir * hw, cy, cz, r, r, 8, false, true);
   setMat(b, [lin(ws.color), 0.8, 0.4]);
   b.discX(cx + dir * (hw + 0.004), r * ws.rim, 8, dir, cy, cz);
 }
