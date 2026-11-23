@@ -32,7 +32,7 @@ import { aspectFov, createBoomProbe, makePose, quatFromYawPitch, shakeNoise } fr
 const BOOM = 4.2, BOOM_AIM = 2.4;
 const FOV_FOOT = 62, FOV_AIM = 50;
 const HEAD = 1.58, HEAD_AIM = 1.5;          // pivot height above the feet
-const SIDE = 0.12, SIDE_AIM = 0.62;         // shoulder offset to the right (m)
+const SIDE = 0.32, SIDE_AIM = 0.62;         // shoulder offset to the right (m): the head never covers the screen centre
 const PITCH_MIN = -1.15, PITCH_MAX = 0.95;  // look down / look up limits
 const PITCH_REST = -0.16;
 const RECENTRE_AFTER = 2.5;                 // s without look input

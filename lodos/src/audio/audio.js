@@ -29,7 +29,7 @@
 //   events: 'audio:unlocked' {} (first time the context runs)
 // The system installs its own gesture listeners (pointerdown / touchend / keydown), so unlock() from other modules
 // is welcome but not required; they also recover an iOS 'interrupted' context.
-import { AudioContextClass, createRig, measureMakeup, Patch, silentBuffer, driveCurve, glide } from './synth.js';
+import { AudioContextClass, createRig, measureMakeup, Patch, silentBuffer, driveCurve, glide, makeImpulse } from './synth.js';
 import { SFX, SFX_NAMES, BANK_ORDER, resolveSfxName, renderSfx, buildSfx } from './sfx.js';
 import { LOOPS, LOOP_NAMES } from './loops.js';
 import { EngineManager } from './engineSound.js';
@@ -558,7 +558,12 @@ export function createAudio(game) {
     init() {
       const ev = game.events;
       offs.push(ev.on('settings:changed', (e) => { if (e && (e.key === 'masterVolume' || e.key === 'musicVolume' || e.key === 'sfxVolume')) applyVolumes(); }));
-      offs.push(ev.on('quality:changed', (q) => { budget = BUDGET[q && q.name] || BUDGET.medium; }));
+      offs.push(ev.on('quality:changed', (q) => {
+        const next = BUDGET[q && q.name] || BUDGET.medium;
+        // the reverb tail length is part of the preset: swap the impulse response when it changes
+        if (rig && rig.convolver && next[2] !== budget[2]) { try { rig.convolver.buffer = makeImpulse(ctx, next[2]); } catch (err) { /* keep the old tail */ } }
+        budget = next;
+      }));
       offs.push(ev.on('app:visibility', (e) => setHidden(e && e.hidden)));
       offs.push(ev.on('game:paused', (e) => setPaused(e && e.paused)));
       offs.push(ev.on('player:enterVehicle', () => radio.setActive(true)));

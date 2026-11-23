@@ -8,6 +8,7 @@
 //   aiming, lockTarget, reversing, enterCandidate          live read-only gameplay state for HUD / AI
 //   serialize() → { money, health, armor, weapons: [{ id, mag, reserve }], current, position: [x, y, z], yaw }
 //   deserialize(data)                                       tolerant of missing / malformed fields
+//                                                           (replaces the loadout; rounds are kept, magazines come back full)
 //   spawn({ x, y?, z, yaw? })      also revives (full health, armor cleared after a death) and re-seats the camera
 //   exitVehicle({ instant?, silent? })                      silent: no door sounds
 //   wasted, busted                                          flags, cleared by spawn()
@@ -19,6 +20,8 @@
 //   (the Character object was replaced: the characters system has no revive, so a dead body is swapped for a new one).
 // Without a flow system (stub) the player respawns itself 4 s after 'player:wasted' / 'player:busted'.
 // Without a characters system enterVehicle() still works: the player then simply drives the vehicle.
+// Dying inside a vehicle takes the player out of it ('player:exitVehicle' fires before 'player:wasted').
+// Damage feedback also fires for hits the armor soaked completely. The weapon is holstered while driving.
 import * as THREE from 'three';
 import { clamp, clamp01 } from '../core/util.js';
 import { createFootControl } from './playerFoot.js';

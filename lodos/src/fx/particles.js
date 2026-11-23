@@ -102,7 +102,7 @@ void main() {
   float a = tx.r * vCol.a * clamp(vFx.z, 0.0, 1.0);
   float lit = 1.0 - vFx.x;
   // additive: G is the white-hot core.  lit: G is lumpy density, plus a soft light-from-above gradient
-  float tone = mix(1.0 + 1.5 * tx.g, (0.72 + 0.5 * tx.g) * (1.0 + 0.28 * vFx.y), lit);
+  float tone = mix(1.0 + 0.9 * tx.g, (0.72 + 0.5 * tx.g) * (1.0 + 0.28 * vFx.y), lit);
   gl_FragColor = vec4(vCol.rgb * tone, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>

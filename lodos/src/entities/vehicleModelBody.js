@@ -354,7 +354,7 @@ export function buildShell(sh, sinks, lod) {
     // skip quads collapsed onto the centre line
     if (P[pi(i, j)] < 1e-6 && P[pi(i, j + 1)] < 1e-6 && P[pi(i + 1, j)] < 1e-6 && P[pi(i + 1, j + 1)] < 1e-6) continue;
     const b = state(c);
-    const cid = b === det ? c : 0;
+    const cid = b === det ? c : b === glass ? 10 : 0;   // one vertex cache per sink (ids are builder-local)
     for (const side of [1, -1]) {
       const va = vertex(b, cid, i, j, g, side, false), vb = vertex(b, cid, i, j + 1, g, side, false);
       const vc = vertex(b, cid, i + 1, j + 1, g, side, false), vd = vertex(b, cid, i + 1, j, g, side, false);

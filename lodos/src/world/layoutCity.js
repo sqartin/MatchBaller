@@ -218,7 +218,7 @@ export function generateBuildings(ctx) {
   const corridor = (e) => e.width * 0.5 + e.sidewalk + (e.kind === 'expressway' ? 6 : 0.6);
   const reserved = areas.filter((a) => a.reserved);
 
-  const free = (b, clear) => {
+  const free = (b, clear, authored) => {
     const ux = Math.cos(b.yaw), uz = -Math.sin(b.yaw), hx = b.w * 0.5, hz = b.d * 0.5, r = Math.hypot(hx, hz);
     const cs = rectCorners(b);
     for (let i = 0; i < 5; i++) {
@@ -240,7 +240,7 @@ export function generateBuildings(ctx) {
         if (circleObbOverlap(e.bx, e.bz, Math.max(half, nodes[e.b].radius), b.x, b.z, ux, uz, hx, hz)) return false;
       }
     }
-    for (const a of reserved) {
+    if (!authored) for (const a of reserved) {
       if (a.shape === 'rect') { if (obbOverlap(b.x, b.z, ux, uz, hx, hz, a.x, a.z, Math.cos(a.yaw), -Math.sin(a.yaw), a.w * 0.5, a.d * 0.5, 2)) return false; }
       else if (circleObbOverlap(a.x, a.z, a.radius + 2, b.x, b.z, ux, uz, hx, hz)) return false;
     }
@@ -274,7 +274,7 @@ export function generateBuildings(ctx) {
 
   for (const [poi, style, roof, x, z, w, d, yaw, height, floors] of AUTHORED) {
     const b = make(x, z, w, d, yaw, height, floors, style, roof, poi);
-    if (!free(b, 2)) warnings.push(`authored building "${poi}" collides`);
+    if (!free(b, 2, true)) warnings.push(`authored building "${poi}" collides`);
     commit(b, 3);
   }
 

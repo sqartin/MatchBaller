@@ -9,7 +9,18 @@ async function start(hotData) {
   else {
     const sandbox = createSandbox(game);
     game.addSystem('sandbox', sandbox);
-    if (!sandbox.start()) game.setMode('play');
+    if (!sandbox.start()) {
+      // real player exists but no flow yet: a small free-roam playground
+      game.setMode('play');
+      try {
+        game.player.spawn({ x: 0, z: 0, yaw: 0 });
+        const types = ['sport', 'sedan', 'suv', 'muscle', 'police', 'van', 'super', 'pickup'];
+        types.forEach((t, i) => game.vehicles.spawn(t, { position: [6 + (i % 4) * 5, 0.8, 8 + Math.floor(i / 4) * 9], yaw: 0, mode: 'parked' }));
+        const inv = game.player.inventory;
+        if (inv && inv.give) { inv.give('pistol', 60); inv.give('smg', 150); inv.give('shotgun', 24); }
+        if (!game.ui.isStub) game.ui.hud.setObjective('Ön sürüm: serbest dolaşım. Bir araca yaklaş ve bin.');
+      } catch (err) { console.error('[lodos] playground setup failed', err); }
+    }
   }
 }
 

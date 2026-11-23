@@ -9,6 +9,8 @@ import { createMarkers } from '../../src/gameplay/markers.js';
 export async function bootFx(camera) {
   const game = await bootWith({ physics: createPhysics, world: createWorld, fx: createFx, markers: createMarkers },
     { camera: camera || { position: [0, 6, -16], lookAt: [0, 1.5, 0] } });
+  game.stop();                       // deterministic: only game.advance() moves time
+  const boot = document.getElementById('boot-screen'); if (boot) boot.hidden = true;
   const lights = [];
   game.scene.traverse((o) => { if (o.isDirectionalLight || o.isHemisphereLight) lights.push({ light: o, base: o.intensity }); });
   const dayBg = game.scene.background.clone();
@@ -35,10 +37,11 @@ export async function bootFx(camera) {
     drawCalls(prefix) {
       const hit = [];
       game.scene.traverse((o) => { if (o.name && o.name.startsWith(prefix) && o.visible && o.isMesh) hit.push(o); });
-      game.renderer.render(game.scene, game.camera);
+      const info = game.renderer.info;
+      info.reset(); game.renderer.render(game.scene, game.camera);
       const all = game.renderer.info.render.calls;
       for (const o of hit) o.visible = false;
-      game.renderer.render(game.scene, game.camera);
+      info.reset(); game.renderer.render(game.scene, game.camera);
       const none = game.renderer.info.render.calls;
       for (const o of hit) o.visible = true;
       return all - none;

@@ -17,6 +17,7 @@ const V3 = (x, y, z) => ({ x, y, z });
 // lamp / livery vertex materials: [linear rgb, metalness, roughness]
 const LAMP = [lin(0x15181c), 0.9, 0.14];
 const LENS = [[0.86, 0.9, 0.95], 0.1, 0.1];
+const LENS_DIM = [[0.5, 0.52, 0.55], 0.5, 0.12];
 const RED = [[0.5, 0.015, 0.012], 0.1, 0.16];
 const REDDARK = [[0.2, 0.008, 0.008], 0.2, 0.14];
 const AMBER = [[0.95, 0.36, 0.02], 0.1, 0.16];
@@ -150,7 +151,7 @@ export function buildDetails(sh, sinks, lod) {
           if (far) break;
           for (const side of [1, -1]) {
             setMat(b, LAMP); P(side, f.a0 - 1, f.a1 + 1, f.y0 - 0.01, f.y1 + 0.01, { offset: O2 + 0.002 });
-            if (f.amber) setMat(b, AMBER, indId(side)); else setMat(b, LENS, LIGHT.drl);
+            if (f.amber) setMat(b, AMBER, indId(side)); else setMat(b, LENS_DIM, LIGHT.drl);
             P(side, f.a0 + 1, f.a1 - 1, f.y0 + 0.012, f.y1 - 0.012, { offset: O3 + 0.002 });
           }
           break;
@@ -364,16 +365,23 @@ export function buildDetails(sh, sinks, lod) {
     }
   }
   if (st.vents) {
+    // fender vent: a forward-leaning blade with a bright strake
     for (const v of st.vents) for (const side of [1, -1]) {
-      setMat(b, MAT.gloss); patchSide(sh, b, side, v.z1, v.z0, v.y0, v.y1, { offset: 0.006, nu: 2 });
-      setMat(b, MAT.chrome); patchSide(sh, b, side, v.z1 + 0.02, v.z0 - 0.02, lerp(v.y0, v.y1, 0.42), lerp(v.y0, v.y1, 0.58), { offset: 0.01, nu: 1 });
+      const hgt = v.y1 - v.y0;
+      setMat(b, MAT.gloss);
+      patchSide(sh, b, side, v.z1, v.z0, (u) => v.y0 + hgt * 0.3 * u, (u) => v.y1 - hgt * 0.25 * u, { offset: 0.006, nu: 2 });
+      setMat(b, MAT.chrome);
+      patchSide(sh, b, side, v.z1 + 0.02, v.z0 - 0.03, lerp(v.y0, v.y1, 0.46), lerp(v.y0, v.y1, 0.56), { offset: 0.01, nu: 1 });
     }
   }
   if (st.sideIntake) {
-    const v = st.sideIntake;
+    // mid-engine scoop: tall at the rear, tapering to a point towards the door
+    const v = st.sideIntake, ym = (v.y0 + v.y1) / 2, hh = (v.y1 - v.y0) / 2;
     for (const side of [1, -1]) {
-      setMat(b, MAT.gloss); patchSide(sh, b, side, v.z1 - 0.02, v.z0 + 0.02, v.y0 - 0.02, v.y1 + 0.02, { offset: 0.006, nu: 3 });
-      setMat(b, TEX); patchSide(sh, b, side, v.z1, v.z0, v.y0, v.y1, { offset: 0.01, nu: 3, uv: ATLAS.mesh });
+      setMat(b, MAT.gloss);
+      patchSide(sh, b, side, v.z1 - 0.02, v.z0 + 0.05, (u) => ym - (hh + 0.02) * (1 - u * 0.86), (u) => ym + (hh + 0.02) * (1 - u * 0.5), { offset: 0.006, nu: 4 });
+      setMat(b, TEX);
+      patchSide(sh, b, side, v.z1, v.z1 + (v.z0 - v.z1) * 0.55, (u) => ym - hh * (1 - u * 0.5), (u) => ym + hh * (1 - u * 0.3), { offset: 0.01, nu: 2, uv: ATLAS.mesh });
     }
   }
   if (st.steps) {

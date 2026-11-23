@@ -20,6 +20,11 @@ game.events.on('audio:unlocked', () => events.push('unlocked'));
 async function run(frames, perSleep = 12, each = null) {
   for (let f = 0; f < frames; f++) { if (each) each(f); game.tick(1 / 60, false); if (f % perSleep === perSleep - 1) await sleep(16); }
 }
+/** Keep ticking in real time until cond() holds (ambience may fire its own one-shots, tails take real seconds). */
+async function until(cond, maxSec = 12) {
+  const end = performance.now() + maxSec * 1000;
+  while (!cond() && performance.now() < end) { game.tick(1 / 60, false); await sleep(16); }
+}
 let peak = 0;
 const listen = () => { const m = audio.meter(); if (m.peak > peak) peak = m.peak; return m; };
 async function level(ms) { peak = 0; const end = performance.now() + ms; while (performance.now() < end) { game.tick(1 / 60, false); listen(); await sleep(16); } return +peak.toFixed(4); }
@@ -89,7 +94,7 @@ out.steps.baseline = base;
   for (let i = 0; i < 300; i++) { if (audio.play(i % 3 ? 'bullet_impact' : 'gun_smg', { position: { x: (i % 20) - 10, y: 0, z: 8 } })) burst++; if (i % 4 === 0) await run(2, 1); }
   out.steps.burst = { started: burst, shotsNow: audio.stats().shots };
   expect(audio.stats().shots <= 26, 'voice limit exceeded: ' + audio.stats().shots);
-  await run(500, 6);                     // thunder tail
+  await until(() => audio.stats().shots === 0, 14);   // thunder tail
   expect(audio.stats().shots === 0, 'one-shot voices did not free up: ' + audio.stats().shots);
 }
 
@@ -168,7 +173,7 @@ out.steps.baseline = base;
   game.events.emit('player:enterVehicle', {}); expect(r.active === true, 'enterVehicle should activate the radio');
   r.setActive(false); audio.music('bogus'); expect(audio.cue === null, 'unknown cue → null');
   out.steps.music = levels;
-  await run(300, 6);
+  await until(() => audio.stats().kits === 0, 8);
   expect(audio.stats().kits === 0, 'music kits leaked: ' + audio.stats().kits);
   out.steps.events = events.slice(0, 8).join(' , ') + ` … (${events.length})`;
   expect(events.includes('unlocked') && events.some((e) => e.includes('Radyo Lodos')), 'events missing');
@@ -193,8 +198,8 @@ out.steps.baseline = base;
   out.steps.visibility = { hidden: hiddenState, back: audio.stats().state };
   expect(hiddenState === 'suspended' && audio.stats().state === 'running', 'suspend / resume failed');
   game.setSetting('sfxVolume', 0);
-  await run(30, 6); audio.play('explosion'); const mutedSfx = await level(400);
-  game.setSetting('musicVolume', 0); const silent = await level(600);
+  await level(500); audio.play('explosion'); const mutedSfx = await level(400);
+  game.setSetting('musicVolume', 0); await level(700); const silent = await level(600);
   game.setSetting('sfxVolume', 0.9); game.setSetting('musicVolume', 0.7); game.setSetting('masterVolume', 0.5); game.setSetting('masterVolume', 0.9);
   out.steps.volumes = { musicOnly: mutedSfx, allMuted: silent };
   expect(silent < 0.002, 'volume 0 is not silent: ' + silent);
@@ -227,7 +232,8 @@ out.steps.baseline = base;
   for (const e of eng) e.dispose();
   skid.stop(); siren.stop();
   audio.radio.setActive(false); audio.music(null);
-  await run(480, 6);
+  await until(() => { const s = audio.stats(); return s.shots === 0 && s.kits === 0 && s.fading === 0 && s.loopVoices === 0 && s.engineVoices === 0; }, 14);
+  await run(60, 6);
   const end = audio.stats();
   out.steps.end = end;
   // the meter's analyser (+1) is the only node that may remain on top of the baseline

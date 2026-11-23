@@ -248,8 +248,8 @@ function muscle(def) {
   s.bumperF = { top: [[0, 0.5], [45, 0.5], [75, 0.52]], paint: true, chin: 0.045 };
   s.bumperR = { top: [[0, 0.6], [45, 0.6], [75, 0.6]], paint: true, chin: 0.02 };
   s.front = [
-    { kind: 'grille', center: true, a: 62, y0: 0.555, y1: 0.77, yo: 0.77, tex: 'mesh', frame: 'black', wrap: true },
-    { kind: 'round', a: [26, 44], y: 0.665, r: 0.075 },
+    { kind: 'grille', center: true, a: 49, y0: 0.555, y1: 0.77, yo: 0.77, tex: 'mesh', frame: 'black', wrap: true },
+    { kind: 'round', a: [24, 38], y: 0.665, r: 0.075 },
     { kind: 'intake', center: true, a: 34, y0: 0.24, y1: 0.4, tex: 'slats', part: 'bumper' },
     { kind: 'fog', a0: 46, a1: 62, y0: 0.3, y1: 0.36, part: 'bumper' },
     { kind: 'plate', y: 0.455, part: 'bumper' },
@@ -363,7 +363,7 @@ function suv(def) {
     { kind: 'plate', y: 0.645, part: 'bumper-above' },
   ];
   s.rear = [
-    { kind: 'tail', a0: 40, a1: 72, y: [0.92, 0.94, 1.17, 1.15], wrap: true },
+    { kind: 'tail', a0: 40, a1: 64, y: [0.92, 0.94, 1.17, 1.15], wrap: true },
     { kind: 'tailbar', center: true, a: 40, y0: 1.085, y1: 1.11 },
     { kind: 'plate', y: 0.9 },
     { kind: 'reflector', a0: 40, a1: 58, y0: 0.52, y1: 0.555, part: 'bumper' },
@@ -413,15 +413,15 @@ function pickup(def) {
   s.bumperR = { top: [[0, 0.64], [45, 0.64], [78, 0.64]], paint: false, chin: 0.0, chrome: true, stepBumper: true };
   s.front = [
     { kind: 'grille', center: true, a: 34, y0: 0.76, y1: 1.03, yo: 1.02, tex: 'slats', frame: 'chrome', bars: 3 },
-    { kind: 'head', a0: 37, a1: 66, y: [0.86, 0.86, 1.04, 1.02], drl: 'frame' },
+    { kind: 'head', a0: 37, a1: 58, y: [0.86, 0.86, 1.04, 1.02], drl: 'frame' },
     { kind: 'intake', center: true, a: 30, y0: 0.5, y1: 0.63, tex: 'mesh', part: 'bumper' },
     { kind: 'fog', a0: 44, a1: 58, y0: 0.53, y1: 0.61, part: 'bumper' },
     { kind: 'plate', y: 0.56, part: 'bumper' },
   ];
   s.rear = [
-    { kind: 'tail', a0: 60, a1: 80, y: [0.8, 0.8, 1.14, 1.14], wrap: true, vertical: true },
+    { kind: 'tail', a0: 37, a1: 51, y: [0.8, 0.8, 1.14, 1.14], wrap: true, vertical: true },
     { kind: 'plate', y: 0.55, part: 'bumper' },
-    { kind: 'tailgate', center: true, a: 56, y0: 0.72, y1: 1.16 },
+    { kind: 'tailgate', center: true, a: 34, y0: 0.72, y1: 1.16 },
   ];
   s.chmsl = { cab: true };
   s.bed = { z0: bed0 - 0.07, z1: R + 0.08, floor: 0.78, wall: 0.07 };
@@ -474,7 +474,7 @@ function van(def) {
     { kind: 'plate', y: 0.5, part: 'bumper' },
   ];
   s.rear = [
-    { kind: 'tail', a0: 64, a1: 84, y: [0.75, 0.75, 1.5, 1.5], wrap: true, vertical: true },
+    { kind: 'tail', a0: 38, a1: 50, y: [0.78, 0.78, 1.42, 1.42], wrap: true, vertical: true },
     { kind: 'plate', y: 0.8 },
     { kind: 'doorseam', y0: 0.52, y1: H - 0.12 },
   ];

@@ -1,3 +1,5 @@
+// Quick live mix probe: master meter levels through pause, visibility and the three volume settings.
+//   node tools/harness.mjs tests/harness/audio_dbg.js --seconds 60 --shots 0
 import { bootWith } from '../../src/debug/boot.js';
 import { createAudio } from '../../src/audio/audio.js';
 import { createWorld } from '../../src/world/world.js';
