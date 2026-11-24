@@ -1,22 +1,26 @@
-// landmarks — the unique silhouettes of Lodos Körfezi, built from layout.landmarks / decks / areas:
-// lighthouse with a rotating night beam (Fener Adası), clock tower with working dials (Saat Meydanı), ferris wheel
-// that turns with a lit rim, four quay gantry cranes and the container stacks of the port, radio tower with blinking
-// aviation lights, oil tanks, stadium, two fountains, the port gate, the causeway's suspension towers, moored yachts,
-// sailboats, fishing boats and the bay ferry. Geometry: landmarkGeo.js (merged, vertex-coloured, night glow attribute).
-// createLandmarks(game, data) → { init, update(dt), dispose } — world/world.js calls it; data = createWorldData().
-// ~22 draw calls in total (every mesh is frustum-culled), static box / cylinder colliders. Billboards are drawn by props.js.
+// landmarks — the unique silhouettes of İstanbul, built from layout.landmarks / bridges / decks / areas:
+// six domed mosques with 2–6 minarets (floodlit at night), the Galata Kulesi, Kız Kulesi on its islet (lit lantern),
+// the Boğaz Köprüsü towers, main cables, hangers and anchorages (cable lights cycle colours at night, aviation lights
+// blink), the Çamlıca TV tower on the eastern hills, the Kapalıçarşı domes, two ferries that shuttle across the strait
+// (Üsküdar ⇄ Beşiktaş, Kadıköy ⇄ Eminönü), Ahırkapı lighthouse with a rotating night beam, the Dolmabahçe clock tower
+// with working dials, the Haydarpaşa quay cranes and container stacks, gasworks tanks, the Kadıköy stadium, fountains,
+// the port gate, moored yachts, sailboats and fishing boats. Geometry: landmarkGeo.js (merged, vertex-coloured, night
+// glow attribute). createLandmarks(game, data) → { init, update(dt), dispose } — world/world.js calls it.
+// Static box / cylinder colliders (moving ferries have none). Billboards are drawn by props.js.
 //
-// Extras: landmarks.stats { meshes, triangles, colliders, containers, boats }, landmarks.wheelSpeed (rad/s, default 0.07),
-//         landmarks.objects { lighthouse, beam, clock, wheel, ferry … } (THREE objects for cutscenes / debugging).
+// Extras: landmarks.stats { meshes, triangles, colliders, containers, boats, mosques, ferries },
+//         landmarks.wheelSpeed (legacy), landmarks.ferrySpeed (m/s, default 7.5),
+//         landmarks.objects { lighthouse, beam, clock, mosques, galata, maiden, bridge, cables, tv, ferries … }.
 import * as THREE from 'three';
 import { RNG } from '../core/rng.js';
 import { smoothstep } from '../core/util.js';
 import { Geo } from './propGeo.js';
-import { coastX } from './layoutCoast.js';
+import { coastX, hillHeight } from './layoutCoast.js';
 import {
-  LIGHTHOUSE, FERRIS, CRANE, TANK, GATE, BRIDGE, gateHalf,
+  LIGHTHOUSE, FERRIS, CRANE, TANK, GATE, ANCHOR_LAT, gateHalf,
   buildLighthouse, buildBeam, buildClockTower, buildDials, buildFerrisBase, buildFerrisWheel, buildGondola, buildCrane, buildContainer,
-  buildRadioTower, buildOilTank, buildStadium, buildFountain, buildGate, buildYacht, buildSailboat, buildFishingBoat, buildFerry, buildBridge,
+  buildRadioTower, buildOilTank, buildStadium, buildFountain, buildGate, buildYacht, buildSailboat, buildFishingBoat, buildFerry,
+  buildMosque, buildGalataTower, buildMaidenTower, buildBridgeTower, buildBridgeCables, buildAnchorage, buildTvTower, buildBazaar,
 } from './landmarkGeo.js';
 
 const TAU = Math.PI * 2, SEA = -0.5;
@@ -52,10 +56,10 @@ void main() {
 
 export function createLandmarks(game, data) {
   const { layout, nav } = data;
-  const meshes = [], disposables = [], bodies = [], boats = [], fleetMeshes = [];
-  const stats = { meshes: 0, triangles: 0, colliders: 0, containers: 0, boats: 0 };
+  const meshes = [], disposables = [], bodies = [], boats = [], fleetMeshes = [], ferryList = [];
+  const stats = { meshes: 0, triangles: 0, colliders: 0, containers: 0, boats: 0, mosques: 0, ferries: 0 };
   const objects = {};
-  let night = { value: 0 }, mat = null, beamMat = null, blinkMat = null, signMat = null, dialMat = null;
+  let night = { value: 0 }, mat = null, beamMat = null, blinkMat = null, signMat = null, dialMat = null, cableMat = null;
   let wheel = null, gondolas = null, wheelAngle = 0, clock = 10.17, ready = false, t = 0;
   const lmOf = (type) => layout.landmarks.filter((l) => l.type === type);
   const ground = (x, z) => Math.max(0, layout.heightAt(x, z));
@@ -236,11 +240,93 @@ export function createLandmarks(game, data) {
     for (const s of [-1, 1]) { box(l, s * hx, 0, 0.6, 3.7, 0.6); const [x, z] = toWorld(l, 0, s * 0.68); signs.quad(Math.min(hx * 2 - 0.6, 15), 1.25, x, y + GATE.beamY + 0.75, z, 0xffffff, { ry: l.yaw + (s > 0 ? 0 : Math.PI), uv: [0, 0.5, 1, 1] }); }
     box(l, hx + 2.7, 0, 1.5, 1.4, 1.5);
   }
-  function bridge() {
-    const d = layout.decks.find((k) => k.type === 'bridge'); if (!d) return;
-    objects.bridge = add(mesh(buildBridge(d.w, d.d), d.x, 0, d.z, d.yaw));
-    const hz = d.d / 2 + 0.75;
-    for (const x of [-d.w * 0.22, d.w * 0.22]) for (const s of [-1, 1]) box(d, x, s * hz, BRIDGE.legW / 2, 15, 0.55);
+  // ------------------------------------------------------------------------------------------- İstanbul
+  function mosques() {
+    const list = lmOf('mosque'); objects.mosques = [];
+    for (const l of list) {
+      const m = buildMosque(l.dome, l.minarets, l.court);
+      const y = ground(l.x, l.z);
+      objects.mosques.push(add(mesh(m.geometry, l.x, y, l.z, l.yaw)));
+      box(l, 0, m.hall.z, m.hall.half, m.hall.height * 0.5, m.hall.half, y);
+      for (const q of m.minarets) { const [x, z] = toWorld(l, q.x, q.z); cyl(x, z, q.r * 1.3, q.h); }
+      const c = m.court, hw = c.w / 2, hd = c.d / 2, seg = (c.w - c.gate) / 4;
+      for (const s of [-1, 1]) {
+        box(l, s * hw, 0, 0.45, c.wallH / 2, hd, y);
+        for (const zz of [-hd, hd]) box(l, s * (c.gate / 2 + seg), zz, seg, c.wallH / 2, 0.45, y);
+      }
+    }
+    stats.mosques = list.length;
+  }
+  function galata(l) {
+    const y = ground(l.x, l.z);
+    objects.galata = add(mesh(buildGalataTower(), l.x, y, l.z, l.yaw));
+    cyl(l.x, l.z, 8.4, 46);
+  }
+  function maiden(l) {
+    const y = Math.max(0, ground(l.x, l.z));
+    objects.maiden = add(mesh(buildMaidenTower(), l.x, y, l.z, l.yaw));
+    box(l, 1, -4, 3.6, 10, 3.6, y); box(l, -2, 5, 7.6, 2.8, 4.6, y);
+  }
+  function bogaz(blink) {
+    const br = layout.bridges && layout.bridges[0]; if (!br) return;
+    const deckAt = (x) => layout.heightAt(x, br.z);
+    objects.bridge = [];
+    for (const t of br.towers) {
+      objects.bridge.push(add(mesh(buildBridgeTower(br.towerHeight, br.legOffset, deckAt(t.x)), t.x, 0, t.z, Math.PI / 2)));
+      for (const s of [-1, 1]) {
+        if (physicsOk()) { bodies.push(game.physics.addStaticBox({ position: [t.x, br.towerHeight / 2, t.z + s * br.legOffset], halfExtents: [1.8, br.towerHeight / 2, 2.4] })); stats.colliders++; }
+        blink.box(1.0, 1.0, 1.0, t.x, br.towerHeight + 1.2, t.z + s * br.legOffset, 0xffffff);
+      }
+    }
+    for (const x of br.anchors) {
+      objects.bridge.push(add(mesh(buildAnchorage(), x, 0, br.z, Math.PI / 2)));
+      for (const s of [-1, 1]) if (physicsOk()) { bodies.push(game.physics.addStaticBox({ position: [x, 4.5, br.z + s * ANCHOR_LAT], halfExtents: [8, 4.5, 5.5] })); stats.colliders++; }
+    }
+    const cg = buildBridgeCables(br, deckAt, br.width / 2 + 0.75);
+    disposables.push(cg);
+    cableMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+    disposables.push(cableMat);
+    const cm = new THREE.Mesh(cg, cableMat); cm.matrixAutoUpdate = false; cm.castShadow = !!game.quality.shadows;
+    objects.cables = add(cm);
+  }
+  function tvTower(l, blink) {
+    const y = l.y || hillHeight(l.x, l.z, layout.bounds);
+    objects.tv = add(mesh(buildTvTower(l.size), l.x, y, l.z, l.yaw, mat, false));
+    blink.box(2.4, 2.4, 2.4, l.x, y + l.size + 1, l.z, 0xffffff).box(1.6, 1.6, 1.6, l.x + 5, y + l.size * 0.55, l.z, 0xffffff);
+  }
+  function bazaar(l) {
+    const y = ground(l.x, l.z);
+    objects.bazaar = add(mesh(buildBazaar(l.w, l.d), l.x, y, l.z, l.yaw));
+    box(l, 0, 0, l.w / 2, 4, l.d / 2, y);
+  }
+  /** Ferries shuttling between pier heads: dock point = head centre + head axis · (d/2 + 6.5). */
+  function ferries() {
+    objects.ferries = [];
+    for (const [a, b, ph] of [['ferry_head', 'besiktas_head', 0], ['kadikoy_head', 'eminonu_head', 0.45]]) {
+      const A = layout.decks.find((d) => d.id === a), B = layout.decks.find((d) => d.id === b);
+      if (!A || !B) continue;
+      const dock = (d) => [d.x + Math.sin(d.yaw) * (d.d / 2 + 6.5), d.z + Math.cos(d.yaw) * (d.d / 2 + 6.5)];
+      const p0 = dock(A), p1 = dock(B), len = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+      const m = mesh(buildFerry(), p0[0], SEA, p0[1], 0); m.matrixAutoUpdate = true;
+      add(m); objects.ferries.push(m);
+      const f = { mesh: m, p0, p1, len, phase: ph, x: p0[0], z: p0[1], yaw: 0, ph: ph * 7, roll: 0.008 };
+      ferryList.push(f); boats.push(f);
+    }
+    stats.ferries = ferryList.length;
+    moveFerries(0);
+  }
+  function moveFerries(dt) {
+    const v = landmarks.ferrySpeed, dwell = 22;
+    for (const f of ferryList) {
+      const travel = f.len / v, cycle = 2 * (travel + dwell);
+      f.phase = ((f.phase * cycle + dt) % cycle) / cycle;
+      let t = f.phase * cycle, from = f.p0, to = f.p1;
+      if (t > travel + dwell) { t -= travel + dwell; from = f.p1; to = f.p0; }
+      const k = t < dwell ? 0 : smoothstep(0, 1, (t - dwell) / travel);
+      f.x = from[0] + (to[0] - from[0]) * k; f.z = from[1] + (to[1] - from[1]) * k;
+      f.yaw = Math.atan2(to[0] - from[0], to[1] - from[1]);
+      f.mesh.position.x = f.x; f.mesh.position.z = f.z;
+    }
   }
   function fleet() {
     const rng = new RNG(layout.seed ^ 0xb0a7), q = !!game.quality.shadows;
@@ -257,7 +343,7 @@ export function createLandmarks(game, data) {
     }
     for (let z = -300; z < 600; z += 82) {
       const x = coastX(z) - rng.range(60, 120), zz = z + rng.range(-20, 20);
-      if (layout.waterDepthAt(x, zz) < 2 || layout.decks.some((d) => Math.hypot(d.x - x, d.z - zz) < Math.max(d.w, d.d) / 2 + 14)) continue;
+      if (layout.waterDepthAt(x, zz) < 2 || layout.decks.some((d) => Math.hypot(d.x - x, d.z - zz) < Math.max(d.w, d.d) / 2 + 14) || Math.hypot(x - 112, zz - 40) < 60) continue;
       lists.fish.push({ x, z: zz, yaw: rng.range(0, TAU), ph: rng.range(0, TAU), tint: rng.pick(BOAT_COLORS) });
     }
     for (const [name, build] of [['yacht', buildYacht], ['sail', buildSailboat], ['fish', buildFishingBoat]]) {
@@ -267,17 +353,6 @@ export function createLandmarks(game, data) {
       list.forEach((b, i) => { im.setColorAt(i, _c.set(b.tint)); b.im = im; b.i = i; b.roll = name === 'sail' ? 0.05 : 0.03; boats.push(b); });
       im.castShadow = q; im.receiveShadow = true;
       add(im); fleetMeshes.push(im);
-    }
-    // the bay ferry, moored along the seaward edge of the pier head
-    const head = layout.decks.find((d) => d.id === 'ferry_head');
-    if (head) {
-      const [x, z] = toWorld(head, 0, head.d / 2 + 6.2), yaw = head.yaw + Math.PI / 2;
-      if (layout.isWater(x, z)) {
-        const ferry = mesh(buildFerry(), x, SEA, z, yaw); ferry.matrixAutoUpdate = true;
-        objects.ferry = add(ferry);
-        boats.push({ x, z, yaw, ph: 1.3, mesh: ferry, roll: 0.008 });
-        if (physicsOk()) { bodies.push(game.physics.addStaticBox({ position: [x, 3, z], halfExtents: [5.3, 4.5, 23], yaw })); stats.colliders++; }
-      }
     }
     stats.boats = boats.length;
     bob();
@@ -297,7 +372,7 @@ export function createLandmarks(game, data) {
     const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 256;
     const c = cv.getContext('2d');
     const row = (y, bg, fg, text) => { c.fillStyle = bg; c.fillRect(0, y, 1024, 128); c.strokeStyle = fg; c.lineWidth = 6; c.strokeRect(8, y + 8, 1008, 112); c.fillStyle = fg; c.font = '900 84px "Arial Narrow", Arial, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(text, 512, y + 68); };
-    row(0, '#17324d', '#f2ead0', 'LODOS LİMANI'); row(128, '#f1eee6', '#1f4f8a', 'KÖRFEZ STADYUMU');
+    row(0, '#17324d', '#f2ead0', 'HAYDARPAŞA LİMANI'); row(128, '#f1eee6', '#1f4f8a', 'KADIKÖY STADYUMU');
     const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
     signMat = new THREE.MeshBasicMaterial({ map: tex });
     disposables.push(tex, signMat);
@@ -313,7 +388,9 @@ export function createLandmarks(game, data) {
     const steps = [
       () => lmOf('lighthouse').forEach(lighthouse), () => lmOf('clock_tower').forEach(clockTower), () => lmOf('ferris_wheel').slice(0, 1).forEach(ferris),
       () => cranes(lmOf('crane'), blink), containers, () => lmOf('radio_tower').forEach((l) => radioTower(l, blink)), () => tanks(lmOf('oil_tank')),
-      () => lmOf('stadium').forEach((l) => stadium(l, signs)), () => lmOf('fountain').forEach(fountain), () => lmOf('gate').forEach((l) => gate(l, signs)), bridge, fleet,
+      () => lmOf('stadium').forEach((l) => stadium(l, signs)), () => lmOf('fountain').forEach(fountain), () => lmOf('gate').forEach((l) => gate(l, signs)),
+      mosques, () => lmOf('galata_tower').forEach(galata), () => lmOf('maiden_tower').forEach(maiden), () => bogaz(blink),
+      () => lmOf('tv_tower').forEach((l) => tvTower(l, blink)), () => lmOf('bazaar').forEach(bazaar), fleet, ferries,
     ];
     for (const step of steps) { try { step(); } catch (err) { game._report?.('landmarks', 'build', err); } }
     if (blink.triangles) objects.blink = add(mesh(blink.build(), 0, 0, 0, 0, blinkMat, false));
@@ -331,18 +408,21 @@ export function createLandmarks(game, data) {
     dialMat.uniforms.uHour.value = ((hour % 12) / 12) * TAU; dialMat.uniforms.uMinute.value = (hour % 1) * TAU; dialMat.uniforms.uNight.value = on;
     if (objects.beam) { objects.beam.visible = on > 0.02; objects.beam.rotation.y = (t * 0.5) % TAU; beamMat.opacity = on * 0.22; }
     updateWheel(dt);
+    if (ferryList.length) moveFerries(dt);
     bob();
+    if (cableMat) { const h = (t * 0.015) % 1; _c.setHSL(h, 0.75, 0.55); cableMat.emissive.copy(_c).multiplyScalar(on * 0.9); }
     const lit = on > 0.2 && (t % 1.5) < 0.75;
     blinkMat.color.setRGB(lit ? 5 : 0.22, lit ? 0.25 : 0.01, lit ? 0.15 : 0.01);
     if (signMat) signMat.color.setScalar(0.8 + on * 0.7);
   }
 
   const landmarks = {
-    name: 'landmarks', stats, objects, wheelSpeed: 0.07, initMs: 0,
+    name: 'landmarks', stats, objects, wheelSpeed: 0.07, ferrySpeed: 7.5, initMs: 0,
     init, update,
     dispose() {
       ready = false;
-      for (const o of [objects.lighthouse, objects.beam, objects.clock, objects.dials, objects.ferris, objects.cranes, objects.containers, objects.radio, objects.tanks, objects.stadium, objects.gate, objects.bridge, objects.ferry, objects.blink, objects.signs]) if (o && o.parent) o.parent.remove(o);
+      for (const o of [objects.lighthouse, objects.beam, objects.clock, objects.dials, objects.ferris, objects.cranes, objects.containers, objects.radio, objects.tanks, objects.stadium, objects.gate, objects.galata, objects.maiden, objects.cables, objects.tv, objects.bazaar, objects.blink, objects.signs, ...(objects.mosques || []), ...(objects.bridge || []), ...(objects.ferries || [])]) if (o && o.parent) o.parent.remove(o);
+      ferryList.length = 0;
       for (const m of meshes) { if (m.parent) m.parent.remove(m); if (m.isInstancedMesh) m.dispose(); }
       for (const d of disposables) d.dispose();
       if (physicsOk()) for (const b of bodies) game.physics.removeBody(b);
