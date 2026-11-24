@@ -278,7 +278,7 @@ export function placeProps(data, opts = {}) {
       for (const dist of [18.5, 24]) {
         const m = valueNoise2(z / 30, dist, 5);
         const [sx, sz] = at(dist, rng.range(-1, 1));
-        if (m > 0.5 && layout.surfaceAt(sx, sz) === 'sand' && !onDeck(sx, sz) && keep(rng, 0.8)) put('beachSet', sx, sz, sea + rng.range(-0.15, 0.15), 1, { tint: PARASOL_TINTS[Math.floor(valueNoise2(z / 60, 1.5, 9) * PARASOL_TINTS.length) % PARASOL_TINTS.length] });
+        if (m > 0.5 && layout.surfaceAt(sx, sz) === 'sand' && !onDeck(sx, sz) && keep(rng, 0.8)) put('beachSet', sx, sz, sea + rng.range(-0.15, 0.15), 1, { tint: PARASOL_TINTS[(Math.floor(valueNoise2(z / 45, 1.5, 9) * 12) + (rng.chance(0.25) ? 1 : 0)) % PARASOL_TINTS.length] });
       }
       if (k % 5 === 2) { const [sx, sz] = at(27.5, rng.range(-2, 2)); if (layout.surfaceAt(sx, sz) === 'sand' && !onDeck(sx, sz)) tree('palm', sx, sz, rng, 0.9); }
     }
@@ -356,10 +356,15 @@ export function placeProps(data, opts = {}) {
       }
     }
     if (a.type === 'scrapyard') {
-      for (let i = 0; i < 70; i++) {
-        const [x, z] = local(a.x, a.z, a.yaw, rng.range(-a.w / 2 + 4, a.w / 2 - 4), rng.range(-a.d / 2 + 4, a.d / 2 - 4));
-        if (!offRoad(x, z) || !roadClear(x, z, 2) || inBuilding(x, z, 1.5) || !keep(rng)) continue;
-        if (i % 7 === 0) put('covcar', x, z, rng.range(0, TAU)); else clutter(x, z, rng, ['tyre', 'tyre', 'barrelA', 'barrelB', 'crate', 'bag']);
+      for (let c = 0; c < 26; c++) {          // junk piles
+        const [cx, cz] = local(a.x, a.z, a.yaw, rng.range(-a.w / 2 + 8, a.w / 2 - 8), rng.range(-a.d / 2 + 8, a.d / 2 - 8));
+        if (!offRoad(cx, cz) || !roadClear(cx, cz, 4) || inBuilding(cx, cz, 4)) continue;
+        if (c % 3 === 0) put('covcar', cx, cz, rng.range(0, TAU));
+        const set = c % 2 ? ['tyre', 'tyre', 'tyre', 'barrelA', 'bag'] : ['barrelA', 'barrelB', 'crate', 'crate', 'pcrate', 'tyre'];
+        for (let i = 0; i < 9; i++) {
+          const an = rng.range(0, TAU), r = rng.range(c % 3 === 0 ? 2.8 : 0.3, 4.6), x = cx + Math.cos(an) * r, z = cz + Math.sin(an) * r;
+          if (offRoad(x, z) && roadClear(x, z, 1.5) && !inBuilding(x, z, 1) && keep(rng)) clutter(x, z, rng, set);
+        }
       }
     }
     if (a.type === 'garden') for (let i = 0; i < 46; i++) {

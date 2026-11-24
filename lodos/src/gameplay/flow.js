@@ -117,12 +117,19 @@ export function createFlow(game) {
   /** The flat test world has no traffic: park a few cars beside the player so the build is playable. */
   function spawnFleet(at) {
     clearFleet();
-    if (!game.world || game.world.isStub !== true || !real(game.vehicles)) return;
-    const s = Math.sin(at.yaw), c = Math.cos(at.yaw);
+    if (!game.world || !real(game.vehicles)) return;
+    // the real city normally gets cars from traffic; until traffic exists, park a fleet nearby on the road
+    if (game.world.isStub !== true && real(game.traffic)) return;
+    let ax = at.x, az = at.z, ayaw = at.yaw;
+    if (game.world.isStub !== true && game.world.nav) {
+      const r = safe(() => game.world.nav.nearestRoad(at.x, at.z, 200), 'nav');
+      if (r) { ax = r.x; az = r.z; ayaw = r.yaw; }
+    }
+    const s = Math.sin(ayaw), c = Math.cos(ayaw);
     for (let i = 0; i < STUB_FLEET.length; i++) {
-      const side = 4.5 + 3.4 * i, ahead = 7;                  // a row to the player's right, a few metres ahead
-      const x = at.x - c * side + s * ahead, z = at.z + s * side + c * ahead;
-      const v = safe(() => game.vehicles.spawn(STUB_FLEET[i][0], { position: [x, groundY(x, z) + 0.6, z], yaw: at.yaw, color: STUB_FLEET[i][1], mode: 'parked' }), 'spawn');
+      const side = game.world.isStub === true ? 4.5 + 3.4 * i : 2.2, ahead = game.world.isStub === true ? 7 : 8 + 7 * i;
+      const x = ax - c * side + s * ahead, z = az + s * side + c * ahead;
+      const v = safe(() => game.vehicles.spawn(STUB_FLEET[i][0], { position: [x, groundY(x, z) + 0.6, z], yaw: ayaw, color: STUB_FLEET[i][1], mode: 'parked' }), 'spawn');
       if (v) fleet.push(v);
     }
   }

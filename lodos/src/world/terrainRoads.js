@@ -4,7 +4,7 @@
 //
 // API: buildRoads(layout, b /* builder */, col /* colliders */) → { ends }    (ends[edgeId][0|1].trim = junction set-back)
 import { M } from './terrainBuild.js';
-import { LAYER as L } from './terrainMaterial.js';
+import { LAYER as L, tintOf } from './terrainMaterial.js';
 
 export const SIDEWALK_Y = 0.15;
 const TAU = Math.PI * 2;
@@ -14,14 +14,14 @@ const SEG_MAX = 100;                 // long roads are cut into pieces so chunks
 const RB_TRIM = 6.9;                 // arm set-back at the roundabout (outer pavement edge)
 
 const MAT = {
-  asphalt: M(L.asphalt, { wet: 1 }),
-  worn: M(L.asphalt_worn, { wet: 1 }),
-  cobble: M(L.cobble, { wet: 0.75, tint: [0.92, 0.9, 0.88] }),
-  walk: M(L.sidewalk, { wet: 0.6 }),
-  walkOld: M(L.sidewalk, { wet: 0.6, tint: [1.05, 0.98, 0.9] }),
-  kerb: M(L.concrete, { wet: 0.5, tint: [1.12, 1.12, 1.1] }),
-  median: M(L.concrete, { wet: 0.5, tint: [0.95, 0.95, 0.94] }),
-  grass: M(L.grass, { tint: [0.95, 1.0, 0.9] }),
+  asphalt: M(L.asphalt, { wet: 1, tint: [0.92, 0.92, 0.95] }),
+  worn: M(L.asphalt, { wet: 1, tint: [1.2, 1.18, 1.14] }),
+  cobble: M(L.cobble, { wet: 0.75, tint: [0.8, 0.78, 0.76] }),
+  walk: M(L.sidewalk, { wet: 0.6, tint: tintOf(L.sidewalk, 150, 146, 140) }),
+  walkOld: M(L.sidewalk, { wet: 0.6, tint: tintOf(L.sidewalk, 160, 146, 128) }),
+  kerb: M(L.concrete, { wet: 0.5, tint: tintOf(L.concrete, 176, 174, 168) }),
+  median: M(L.concrete, { wet: 0.5, tint: tintOf(L.concrete, 150, 148, 143) }),
+  grass: M(L.grass, { tint: tintOf(L.grass, 84, 116, 50), wet: 0.3 }),
 };
 const paint = (layer, tint) => M(layer, { bias: 0, paint: true, tint, wet: 0.6 });
 const WHITE = [0.86, 0.86, 0.83], YELLOW = [0.92, 0.66, 0.1];
@@ -265,7 +265,7 @@ export function buildRoads(layout, b, col) {
     if (cobble || tB - tA < 3) continue;
 
     // -------------------------------------------------------- markings
-    const layer = road === MAT.worn ? L.asphalt_worn : L.asphalt;
+    const layer = L.asphalt;
     const wp = paint(layer, WHITE), yp = paint(layer, YELLOW);
     const line = (s0, s1, lat, w, m) => { if (s1 - s0 > 0.2) b.quad(P(s0, lat - w * 0.5, MARK_Y), P(s1, lat - w * 0.5, MARK_Y), P(s1, lat + w * 0.5, MARK_Y), P(s0, lat + w * 0.5, MARK_Y), m); };
     const solid = (s0, s1, lat, w, m) => { const n = Math.max(1, Math.ceil((s1 - s0) / SEG_MAX)); for (let i = 0; i < n; i++) line(s0 + ((s1 - s0) * i) / n, s0 + ((s1 - s0) * (i + 1)) / n, lat, w, m); };

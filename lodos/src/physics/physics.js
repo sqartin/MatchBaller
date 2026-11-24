@@ -17,16 +17,52 @@ export const MASKS = Object.freeze({
 export function createPhysics(game) {
   const world = new CANNON.World({ gravity: new CANNON.Vec3(0, -GRAVITY, 0) });
   world.broadphase = new CANNON.SAPBroadphase(world);
-  // SAPBroadphase.aabbQuery in cannon-es 0.20 misses bodies (ray casts would skip them); use an exact scan instead.
+  // SAPBroadphase.aabbQuery in cannon-es 0.20 misses bodies (ray casts would skip them). Replacement: static bodies
+  // live in a uniform 32 m grid (rebuilt lazily when statics are added/removed), others are scanned linearly.
+  const CELL = 32;
+  const grid = new Map();
+  const bigStatics = [];
+  const movers = [];
+  let gridDirty = true, stamp = 0;
+  const key = (ix, iz) => ix * 73856093 ^ iz * 19349663;
+  function rebuildGrid() {
+    grid.clear(); bigStatics.length = 0; movers.length = 0;
+    for (const b of world.bodies) {
+      if (b.type !== CANNON.Body.STATIC) { movers.push(b); continue; }
+      b.updateAABB();
+      const lo = b.aabb.lowerBound, hi = b.aabb.upperBound;
+      const x0 = Math.floor(lo.x / CELL), x1 = Math.floor(hi.x / CELL), z0 = Math.floor(lo.z / CELL), z1 = Math.floor(hi.z / CELL);
+      if (!isFinite(x0) || !isFinite(x1) || (x1 - x0 + 1) * (z1 - z0 + 1) > 64) { bigStatics.push(b); continue; }
+      for (let ix = x0; ix <= x1; ix++) for (let iz = z0; iz <= z1; iz++) {
+        const k = key(ix, iz); let a = grid.get(k); if (!a) { a = []; grid.set(k, a); } a.push(b);
+      }
+    }
+    gridDirty = false;
+  }
+  world.addEventListener('addBody', () => { gridDirty = true; });
+  world.addEventListener('removeBody', () => { gridDirty = true; });
   world.broadphase.aabbQuery = function (w, aabb, result = []) {
-    const bodies = w.bodies;
-    for (let i = 0; i < bodies.length; i++) {
-      const b = bodies[i];
+    if (gridDirty) rebuildGrid();
+    stamp++;
+    for (let i = 0; i < movers.length; i++) {
+      const b = movers[i];
       if (b.aabbNeedsUpdate) b.updateAABB();
       if (b.aabb.overlaps(aabb)) result.push(b);
     }
+    for (let i = 0; i < bigStatics.length; i++) { const b = bigStatics[i]; if (b.aabb.overlaps(aabb)) result.push(b); }
+    const lo = aabb.lowerBound, hi = aabb.upperBound;
+    const x0 = Math.floor(lo.x / CELL), x1 = Math.floor(hi.x / CELL), z0 = Math.floor(lo.z / CELL), z1 = Math.floor(hi.z / CELL);
+    if ((x1 - x0 + 1) * (z1 - z0 + 1) > 400) { // huge query (long ray): fall back to a scan of the grid lists
+      for (const a of grid.values()) for (const b of a) if (b._q !== stamp && b.aabb.overlaps(aabb)) { b._q = stamp; result.push(b); }
+      return result;
+    }
+    for (let ix = x0; ix <= x1; ix++) for (let iz = z0; iz <= z1; iz++) {
+      const a = grid.get(key(ix, iz)); if (!a) continue;
+      for (let i = 0; i < a.length; i++) { const b = a[i]; if (b._q !== stamp && b.aabb.overlaps(aabb)) { b._q = stamp; result.push(b); } }
+    }
     return result;
   };
+
   world.allowSleep = true;
   world.solver.iterations = 8;
   world.solver.tolerance = 0.002;

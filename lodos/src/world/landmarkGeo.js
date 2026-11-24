@@ -1,0 +1,293 @@
+// Procedural geometry of the Lodos Körfezi landmarks. Each builder returns a merged BufferGeometry (propGeo.js Geo:
+// vertex colours + "aux" = night glow 0..1) in the landmark's LOCAL frame: origin on the ground at the landmark
+// position, +Y up, local +Z = the landmark's yaw direction. Sizes follow layout.landmarks (size = height).
+import * as THREE from 'three';
+import { Geo } from './propGeo.js';
+
+const TAU = Math.PI * 2;
+const STONE = 0xcbbf9f, WHITE = 0xf1eee6, RED = 0xb8322a, DARK = 0x2b2f33, STEEL = 0x8b9197, GLASS = 0xffe2a6;
+
+// ------------------------------------------------------------------------------------------------ lighthouse (32 m)
+export const LIGHTHOUSE = { lampY: 27.2, radius: 3.6 };
+export function buildLighthouse() {
+  const g = new Geo();
+  g.cyl(5.2, 5.8, 1.6, 10, 0, 0, 0, 0x9c9584).cyl(4.3, 4.6, 0.6, 10, 0, 1.6, 0, 0xb5ae9b);
+  const bands = 6, y0 = 2.2, H = 21.6;
+  for (let i = 0; i < bands; i++) {
+    const t0 = i / bands, t1 = (i + 1) / bands, r0 = 3.5 - 1.25 * t0, r1 = 3.5 - 1.25 * t1;
+    g.cyl(r1, r0, H / bands, 14, 0, y0 + t0 * H, 0, i % 2 ? RED : WHITE);
+  }
+  g.box(1.2, 2.3, 0.3, 0, 3.3, 3.42, 0x3b2a1e);
+  for (let i = 0; i < 3; i++) g.box(0.5, 0.9, 0.2, 0, 8.5 + i * 5.2, 3.0 - i * 0.3, 0x1c2630, { aux: 0.5 });
+  g.cyl(3.5, 2.6, 0.5, 14, 0, 23.8, 0, DARK).cyl(3.5, 3.5, 0.12, 14, 0, 24.3, 0, 0x555a5e);
+  for (let i = 0; i < 14; i++) { const a = (i / 14) * TAU; g.box(0.06, 1.0, 0.06, Math.cos(a) * 3.35, 24.9, Math.sin(a) * 3.35, DARK); }
+  g.cyl(3.4, 3.4, 0.07, 14, 0, 25.4, 0, DARK, { open: true });
+  g.cyl(1.9, 2.1, 1.0, 12, 0, 24.4, 0, WHITE).cyl(1.75, 1.75, 2.9, 10, 0, 25.4, 0, GLASS, { aux: 1 });
+  for (let i = 0; i < 10; i++) { const a = (i / 10) * TAU; g.box(0.09, 2.9, 0.09, Math.cos(a) * 1.78, 26.85, Math.sin(a) * 1.78, DARK); }
+  g.cyl(0.25, 2.25, 2.1, 12, 0, 28.3, 0, RED).cyl(0.2, 0.3, 0.5, 6, 0, 30.4, 0, DARK).cyl(0.03, 0.03, 1.2, 4, 0, 30.9, 0, DARK);
+  // keeper's house
+  g.box(7, 3.4, 5.2, -7.6, 1.7, 0.5, WHITE).box(1.0, 2.0, 0.2, -6.2, 1.0, 3.12, 0x3b2a1e);
+  for (const x of [-9.6, -8.0]) g.box(0.9, 1.0, 0.2, x, 2.0, 3.12, 0x1c2630, { aux: 0.8 });
+  g.strip([[-11.3, 3.4, -2.3], [-11.3, 5.3, 0.5], [-11.3, 3.4, 3.3]], [[-3.9, 3.4, -2.3], [-3.9, 5.3, 0.5], [-3.9, 3.4, 3.3]], 0xa8472f);
+  g.box(0.7, 1.4, 0.7, -9.5, 5.2, -0.6, 0x9c9584);
+  return g.build();
+}
+/** Two opposite additive light cones (unit brightness at the lamp, fading to nothing), axis along ±Z, origin at the lamp. */
+export function buildBeam(length = 120) {
+  const g = new Geo();
+  for (const s of [1, -1]) {
+    const c = new THREE.CylinderGeometry(7.5, 0.5, length, 10, 1, true); c.rotateX(s * Math.PI / 2); c.translate(0, 0, s * (length / 2 + 1));
+    g.add(c, 0, 0, 0, 0xfff2cf);
+  }
+  const geo = g.build(), P = geo.attributes.position, C = geo.attributes.color;
+  for (let i = 0; i < P.count; i++) { const k = Math.pow(Math.max(0, 1 - Math.abs(P.getZ(i)) / (length + 1)), 1.6); C.setXYZ(i, k, k * 0.95, k * 0.8); }
+  return geo;
+}
+
+// ------------------------------------------------------------------------------------------------ clock tower (28 m)
+export const CLOCK = { dialY: 19.6, dialR: 1.75, half: 2.42 };
+export function buildClockTower() {
+  const g = new Geo();
+  g.box(8, 0.5, 8, 0, 0.25, 0, 0xa59c86).box(6.6, 0.5, 6.6, 0, 0.75, 0, 0xb3aa93).box(5.4, 2.6, 5.4, 0, 2.3, 0, 0xbfb394);
+  g.box(4.4, 12.4, 4.4, 0, 9.8, 0, STONE);
+  for (const [x, z] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) g.box(0.6, 15, 0.6, x * 2.2, 8.5, z * 2.2, 0xb9ad8c);
+  g.box(5.6, 0.5, 5.6, 0, 16.2, 0, 0xa59c86).box(6.4, 0.25, 6.4, 0, 16.55, 0, 0x8f8672);
+  for (let s = 0; s < 4; s++) {
+    const a = s * Math.PI / 2, sx = Math.sin(a), cx = Math.cos(a);
+    g.box(1.3, 2.6, 0.25, sx * 2.62, 2.5, cx * 2.62, 0x33261c, { ry: a });
+    for (const y of [7, 11.5]) g.box(0.6, 1.6, 0.2, sx * 2.22, y, cx * 2.22, 0x1c2630, { ry: a, aux: s % 2 ? 0.7 : 0 });
+    for (let i = -3; i <= 3; i++) g.box(0.1, 0.9, 0.1, sx * 3.1 + cx * i * 0.95, 17.1, cx * 3.1 - sx * i * 0.95, DARK);
+    g.box(6.3, 0.1, 0.1, sx * 3.1, 17.55, cx * 3.1, DARK, { ry: a });
+  }
+  g.box(4.8, 4.6, 4.8, 0, 19.2, 0, 0xd6caa8).box(5.5, 0.4, 5.5, 0, 21.7, 0, 0xa59c86);
+  g.cyl(0.2, 3.7, 4.6, 4, 0, 21.9, 0, 0x3f7d6b, { ry: Math.PI / 4 }).cyl(0.22, 0.22, 0.4, 6, 0, 26.4, 0, 0xc9a44c).cyl(0.03, 0.05, 1.3, 4, 0, 26.7, 0, 0xc9a44c);
+  return g.build();
+}
+/** Four dial quads (uv 0..1), one per face. */
+export function buildDials() {
+  const g = new Geo(), s = CLOCK.dialR * 2;
+  for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2; g.quad(s, s, Math.sin(a) * CLOCK.half, CLOCK.dialY, Math.cos(a) * CLOCK.half, 0xffffff, { ry: a }); }
+  return g.build();
+}
+
+// ------------------------------------------------------------------------------------------------ ferris wheel (46 m)
+export const FERRIS = { radius: 19.5, hubY: 23.5, cabins: 18, half: 1.25 };
+export function buildFerrisBase() {
+  const g = new Geo(), F = FERRIS;
+  g.box(30, 0.5, 9, 0, 0.25, 0, 0x7d8388);
+  for (const z of [-3.1, 3.1]) {
+    for (const x of [-10.5, 10.5]) g.beam([x, 0.5, z * 1.25], [0, F.hubY, z], 0.75, WHITE);
+    g.beam([-5.2, 12, z * 1.12], [5.2, 12, z * 1.12], 0.4, WHITE);
+  }
+  g.cyl(0.9, 0.9, 7.4, 10, 0, F.hubY, -3.7, 0xd9412f, { rx: Math.PI / 2 });
+  g.box(5, 3, 3.4, -11.5, 2, 7.2, 0xf2c230).box(5.6, 0.3, 4, -11.5, 3.65, 7.2, 0xd9412f).box(3.4, 1.3, 0.1, -11.5, 2.2, 8.92, 0x1c2630, { aux: 0.9 });
+  g.box(9, 0.9, 3.2, 0, 0.95, 5.4, 0x8a5a36);
+  return g.build();
+}
+export function buildFerrisWheel() {
+  const g = new Geo(), F = FERRIS, N = 36, R = F.radius;
+  const bulbs = [0xffe2a6, 0xff6fa5, 0x6fd8ff];
+  for (const z of [-F.half, F.half]) {
+    for (let i = 0; i < N; i++) {
+      const a0 = (i / N) * TAU, a1 = ((i + 1) / N) * TAU;
+      g.beam([Math.cos(a0) * R, Math.sin(a0) * R, z], [Math.cos(a1) * R, Math.sin(a1) * R, z], 0.26, WHITE);
+      g.beam([Math.cos(a0) * R * 0.62, Math.sin(a0) * R * 0.62, z], [Math.cos(a1) * R * 0.62, Math.sin(a1) * R * 0.62, z], 0.14, WHITE);
+      if (i % 2 === 0) g.beam([0, 0, z * 0.8], [Math.cos(a0) * R, Math.sin(a0) * R, z], 0.13, 0xe6e2d8);
+      g.box(0.3, 0.3, 0.16, Math.cos(a0) * (R + 0.05), Math.sin(a0) * (R + 0.05), z + Math.sign(z) * 0.18, bulbs[i % 3], { aux: 1, rz: a0 });
+    }
+  }
+  for (let i = 0; i < F.cabins; i++) { const a = (i / F.cabins) * TAU; g.beam([Math.cos(a) * R, Math.sin(a) * R, -F.half], [Math.cos(a) * R, Math.sin(a) * R, F.half], 0.18, 0xd9412f); }
+  g.cyl(1.5, 1.5, 3.0, 12, 0, 0, -1.5, 0xf2c230, { rx: Math.PI / 2 });
+  for (let i = 0; i < 8; i++) { const a = (i / 8) * TAU; g.box(0.5, 0.5, 0.2, Math.cos(a) * 1.9, Math.sin(a) * 1.9, 1.56, 0xffe2a6, { aux: 1 }); }
+  return g.build();
+}
+/** Gondola hanging from a pivot at the origin (white so the instance colour tints it). */
+export function buildGondola() {
+  const g = new Geo();
+  g.box(0.1, 0.8, 0.1, 0, -0.4, 0, STEEL).box(2.0, 0.14, 1.7, 0, -0.85, 0, 0xd8d4c8).box(1.9, 0.95, 1.6, 0, -2.5, 0, 0xffffff).box(2.0, 0.12, 1.7, 0, -3.02, 0, 0xbdb8aa);
+  for (const [x, z] of [[-0.9, -0.75], [0.9, -0.75], [0.9, 0.75], [-0.9, 0.75]]) g.box(0.08, 1.2, 0.08, x, -1.45, z, 0xd8d4c8);
+  g.box(1.5, 0.5, 0.05, 0, -1.6, 0.8, 0xffe2a6, { aux: 0.6 }).box(1.5, 0.5, 0.05, 0, -1.6, -0.8, 0xffe2a6, { aux: 0.6 });
+  return g.build();
+}
+
+// ------------------------------------------------------------------------------------------------ quay crane (55 m)
+export const CRANE = { legs: [[-9, -8], [9, -8], [9, 8], [-9, 8]], top: 55 };
+/** Ship-to-shore gantry crane. Local +Z is the waterside (boom over the ship). White-ish so the instance colour paints it. */
+export function buildCrane() {
+  const g = new Geo(), C = 0xffffff, D = 0xc9c9c9, yT = 38;
+  for (const [x, z] of CRANE.legs) g.box(1.5, yT, 1.5, x, yT / 2, z, C).box(2.6, 1.2, 4.2, x, 0.6, z, 0x30343a);
+  for (const z of [-8, 8]) g.box(19.5, 1.3, 1.3, 0, 13, z, C).box(19.5, 1.5, 1.5, 0, yT, z, C).beam([-9, 13.6, z], [9, yT - 0.8, z], 0.7, D).beam([9, 13.6, z], [-9, yT - 0.8, z], 0.7, D);
+  for (const x of [-9, 9]) g.box(1.3, 1.3, 17.5, x, 13, 0, C).box(1.3, 1.3, 17.5, x, yT, 0, C);
+  // boom girder: landside −26 … waterside +46
+  for (const x of [-3.2, 3.2]) g.box(1.1, 2.2, 72, x, yT + 2.2, 10, C);
+  for (let z = -26; z <= 46; z += 8) g.box(7.5, 0.5, 0.5, 0, yT + 3.2, z, D);
+  // A-frame + stays
+  for (const x of [-3.2, 3.2]) {
+    g.beam([x, yT + 3, 8], [x * 0.3, CRANE.top, 3], 1.0, C).beam([x, yT + 3, -8], [x * 0.3, CRANE.top, 3], 0.9, C);
+    g.beam([x * 0.3, CRANE.top, 3], [x, yT + 3.4, 44], 0.3, D).beam([x * 0.3, CRANE.top, 3], [x, yT + 3.4, 24], 0.3, D).beam([x * 0.3, CRANE.top, 3], [x, yT + 3.4, -25], 0.3, D);
+  }
+  g.box(9.5, 5, 9, 0, yT + 6, -14, 0xe8e8e8).box(9.9, 0.4, 9.4, 0, yT + 8.7, -14, 0x8b9197);
+  // trolley, cab, spreader
+  g.box(6, 1.4, 5, 0, yT + 0.6, 26, 0x30343a).box(2.6, 2.4, 3, 2.2, yT - 1.9, 23.5, 0xe8e8e8).box(2.4, 1.0, 0.1, 2.2, yT - 1.9, 25.05, 0x1c2630, { aux: 0.9 });
+  for (const [x, z] of [[-2.4, 23.5], [2.4, 23.5], [-2.4, 28.5], [2.4, 28.5]]) g.box(0.08, 16, 0.08, x * 0.6, yT - 8, z, 0x1b1b1b);
+  g.box(6.4, 0.5, 2.7, 0, yT - 16.2, 26, 0xf2c230);
+  // floodlights under the boom
+  for (const z of [-4, 12, 30, 44]) g.box(1.2, 0.2, 0.8, 0, yT + 0.9, z, 0xfff0c8, { aux: 1 });
+  return g.build();
+}
+/** Unit 20-ft container (6.06 × 2.59 × 2.44), origin at the base centre, long axis X. uv mapped for the rib texture. */
+export function buildContainer() {
+  const g = new THREE.BoxGeometry(6.06, 2.59, 2.44); g.translate(0, 1.295, 0);
+  return g;
+}
+
+// ------------------------------------------------------------------------------------------------ radio tower (90 m)
+export function buildRadioTower() {
+  const g = new Geo(), H = 78, n = 10, half = (y) => 4.2 - 3.5 * Math.min(1, y / H);
+  for (let i = 0; i < n; i++) {
+    const y0 = (i / n) * H, y1 = ((i + 1) / n) * H, h0 = half(y0), h1 = half(y1), col = i % 2 ? WHITE : 0xc8372d;
+    const c0 = [[-h0, -h0], [h0, -h0], [h0, h0], [-h0, h0]], c1 = [[-h1, -h1], [h1, -h1], [h1, h1], [-h1, h1]];
+    for (let k = 0; k < 4; k++) {
+      const a = c0[k], b = c1[k], a2 = c0[(k + 1) % 4], b2 = c1[(k + 1) % 4];
+      g.beam([a[0], y0, a[1]], [b[0], y1, b[1]], 0.32, col).beam([a[0], y0, a[1]], [b2[0], y1, b2[1]], 0.14, col).beam([a2[0], y0, a2[1]], [b[0], y1, b[1]], 0.14, col).beam([b[0], y1, b[1]], [b2[0], y1, b2[1]], 0.16, col);
+    }
+  }
+  for (const y of [42, 62]) { const h = half(y) + 1.1; g.box(h * 2, 0.2, h * 2, 0, y, 0, 0x555a5e); for (const s of [-1, 1]) g.box(h * 2, 0.9, 0.06, 0, y + 0.55, s * h, DARK).box(0.06, 0.9, h * 2, s * h, y + 0.55, 0, DARK); }
+  for (const [y, a, r] of [[44, 0.6, 1.5], [46.5, 2.6, 1.2], [64, 4.2, 1.3], [66, 1.5, 0.9]]) { const d = half(y) + 0.9; g.cyl(r, r * 0.55, 0.5, 12, Math.sin(a) * d, y, Math.cos(a) * d, 0xe8e8e8, { rx: Math.PI / 2, ry: a }); }
+  g.cyl(0.12, 0.3, 12, 6, 0, H, 0, 0xc8372d).box(6, 3, 4.5, 7.5, 1.5, 0, 0xb7b2a4).box(6.4, 0.3, 4.9, 7.5, 3.1, 0, 0x6a6f73).box(1, 2, 0.1, 7.5, 1, 2.3, 0x33261c);
+  return g.build();
+}
+
+// ------------------------------------------------------------------------------------------------ oil tank (16 m, r 12)
+export const TANK = { radius: 12, height: 14 };
+export function buildOilTank(g, x, z, band) {
+  const R = TANK.radius, H = TANK.height;
+  g.cyl(R, R, H, 28, x, 0, z, 0xe9e6dc, { grad: [0.82, 1.03] }).cyl(R + 0.06, R + 0.06, 1.6, 28, x, H * 0.62, z, band, { open: true }).cyl(0.6, R, 1.9, 28, x, H, z, 0xd4d0c4);
+  g.cyl(R + 0.5, R + 0.5, 0.35, 28, x, 0, z, 0x8d897d);
+  for (let i = 0; i < 22; i++) { const a = 0.4 + i * 0.075, y = 0.6 + i * (H - 0.4) / 22; g.box(1.3, 0.12, 0.6, x + Math.cos(a) * (R + 0.7), y, z + Math.sin(a) * (R + 0.7), 0x595e62, { ry: -a }); }
+  for (let i = 0; i < 16; i++) { const a = (i / 16) * TAU; g.box(0.07, 1.1, 0.07, x + Math.cos(a) * (R - 0.2), H + 0.55, z + Math.sin(a) * (R - 0.2), 0x595e62); }
+  g.cyl(R - 0.2, R - 0.2, 0.07, 28, x, H + 1.05, z, 0x595e62, { open: true });
+  return g;
+}
+
+// ------------------------------------------------------------------------------------------------ stadium (130 × 100 × 28)
+export function buildStadium(w, d, h) {
+  const g = new Geo(), N = 40, A = w / 2, B = d / 2, depth = 21;
+  const pt = (i, inset, y) => { const a = (i / N) * TAU; return [Math.cos(a) * (A - inset), y, Math.sin(a) * (B - inset)]; };
+  for (let i = 0; i < N; i++) {
+    const j = i + 1, team = i % 2 ? 0x2d6fb8 : 0xe9eef2;
+    g.strip([pt(i, 0, 0), pt(i, 0, h * 0.72)], [pt(j, 0, 0), pt(j, 0, h * 0.72)], 0xcfc9ba);                               // outer wall
+    g.strip([pt(i, 0.05, h * 0.3), pt(i, 0.05, h * 0.42)], [pt(j, 0.05, h * 0.3), pt(j, 0.05, h * 0.42)].map((p) => p), i % 3 ? 0x25313c : 0xffe2a6, () => (i % 3 ? 0 : 0.7));
+    g.strip([pt(i, 0, h * 0.72), pt(i, depth, 2.2)], [pt(j, 0, h * 0.72), pt(j, depth, 2.2)], team);                         // seats
+    g.strip([pt(i, depth, 2.2), pt(i, depth, 0)], [pt(j, depth, 2.2), pt(j, depth, 0)], 0x9a9588);                          // pitch wall
+    g.strip([pt(i, -1.5, h * 0.95), pt(i, 13, h * 0.86)], [pt(j, -1.5, h * 0.95), pt(j, 13, h * 0.86)], 0xf3f1ea);           // roof
+    if (i % 2 === 0) g.beam(pt(i, 0, h * 0.72), pt(i, -1.2, h * 0.95), 0.5, 0x8b9197);
+  }
+  // pitch
+  const pw = (A - depth) * 2 - 10, pd = (B - depth) * 2 - 8;
+  g.box(pw + 8, 0.1, pd + 8, 0, 0.05, 0, 0x4d7a3a);
+  for (let i = 0; i < 10; i++) g.box(pw / 10, 0.04, pd, -pw / 2 + (i + 0.5) * pw / 10, 0.12, 0, i % 2 ? 0x4f8a3c : 0x5b9a45);
+  const line = 0xf4f4ee;
+  g.box(pw, 0.03, 0.3, 0, 0.16, pd / 2, line).box(pw, 0.03, 0.3, 0, 0.16, -pd / 2, line).box(0.3, 0.03, pd, pw / 2, 0.16, 0, line).box(0.3, 0.03, pd, -pw / 2, 0.16, 0, line).box(0.3, 0.03, pd, 0, 0.16, 0, line);
+  g.cyl(6, 6, 0.03, 20, 0, 0.15, 0, line, { open: true });
+  for (const s of [-1, 1]) g.box(0.3, 0.03, pd * 0.45, s * (pw / 2 - 11), 0.16, 0, line).box(11, 0.03, 0.3, s * (pw / 2 - 5.5), 0.16, pd * 0.225, line).box(11, 0.03, 0.3, s * (pw / 2 - 5.5), 0.16, -pd * 0.225, line);
+  // floodlight masts
+  for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+    const x = sx * (A * 0.8), z = sz * (B * 0.86);
+    g.cyl(0.35, 0.6, h * 1.25, 8, x, 0, z, 0x8b9197).box(5, 3, 0.5, x, h * 1.25 + 1, z, 0x3a3f44, { ry: Math.atan2(-x, -z) }).box(4.4, 2.4, 0.2, x - Math.sign(x) * 0.25, h * 1.25 + 1, z - Math.sign(z) * 0.25, 0xfff4d6, { ry: Math.atan2(-x, -z), aux: 1 });
+  }
+  return g.build();
+}
+
+// ------------------------------------------------------------------------------------------------ fountain
+export function buildFountain(g, x, z, radius, height) {
+  const R = radius - 0.6;
+  g.cyl(R + 0.5, R + 0.7, 0.25, 24, x, 0, z, 0xb9b1a0).cyl(R, R + 0.2, 0.75, 24, x, 0.25, z, 0xd2cab6).cyl(R - 0.45, R - 0.45, 0.05, 24, x, 0.82, z, 0x4fa7b8, { aux: 0.25 });
+  g.cyl(1.0, 1.4, 1.5, 10, x, 0.3, z, 0xc3bba7).cyl(2.3, 0.9, 0.5, 14, x, 1.8, z, 0xd2cab6).cyl(2.1, 2.1, 0.05, 14, x, 2.28, z, 0x5fb4c4, { aux: 0.25 });
+  g.cyl(0.45, 0.6, height - 3.3, 8, x, 2.3, z, 0xc3bba7).cyl(1.1, 0.4, 0.35, 10, x, height - 1.0, z, 0xd2cab6).cyl(0.05, 0.22, 1.5, 6, x, height - 0.7, z, 0xdff3f7, { aux: 0.3 });
+  for (let i = 0; i < 8; i++) { const a = (i / 8) * TAU; g.cyl(0.03, 0.14, 1.9, 5, x + Math.cos(a) * (R - 1.6), 0.8, z + Math.sin(a) * (R - 1.6), 0xdff3f7, { aux: 0.3, rz: Math.cos(a) * 0.35, rx: -Math.sin(a) * 0.35 }); }
+  return g;
+}
+
+// ------------------------------------------------------------------------------------------------ port gate
+/** Gantry across a road of the given width: local Z along the road, posts at ±gateHalf(width) on local X, booth beyond +X. */
+export const GATE = { beamY: 6.3 };
+export const gateHalf = (roadWidth) => roadWidth / 2 + 1.3;
+export function buildGate(roadWidth) {
+  const g = new Geo(), hx = gateHalf(roadWidth), BLUE = 0x2f4c66;
+  for (const s of [-1, 1]) {
+    g.box(1.1, 7.4, 1.1, s * hx, 3.7, 0, BLUE).box(1.7, 0.5, 1.7, s * hx, 0.25, 0, 0x8d897d).box(0.5, 1.1, 0.5, s * (hx - 0.95), 0.55, 0, 0xe8e2d0);
+    const tip = [s * (hx - 0.95) - s * roadWidth * 0.12, 1.0 + roadWidth * 0.42, 0];
+    g.beam([s * (hx - 0.95), 1.0, 0], tip, 0.16, 0xf4f4ee).beam([s * (hx - 0.95) - s * roadWidth * 0.04, 1.0 + roadWidth * 0.14, 0], [s * (hx - 0.95) - s * roadWidth * 0.08, 1.0 + roadWidth * 0.28, 0], 0.18, RED);
+  }
+  g.box(hx * 2 + 1.1, 1.5, 1.3, 0, GATE.beamY + 0.75, 0, BLUE).box(hx * 2 + 1.7, 0.2, 1.9, 0, GATE.beamY + 1.6, 0, 0x8b9197);
+  for (const s of [-1, 1]) g.box(1.6, 0.16, 0.5, s * hx * 0.5, GATE.beamY - 0.1, 0, 0xfff0c8, { aux: 1 });
+  g.box(3, 2.7, 3, hx + 2.7, 1.35, 0, 0xe8e2d0).box(3.5, 0.25, 3.5, hx + 2.7, 2.82, 0, BLUE).box(2.2, 1.0, 0.1, hx + 2.7, 1.7, 1.52, 0x1c2630, { aux: 0.9 }).box(0.1, 1.0, 2.2, hx + 1.18, 1.7, 0, 0x1c2630, { aux: 0.9 });
+  return g.build();
+}
+
+// ------------------------------------------------------------------------------------------------ boats
+export function buildYacht() {
+  const g = new Geo();
+  g.hull(11, 3.6, 1.5, 0, -0.45, 0, 0xf4f2ec).hull(10.6, 3.3, 0.12, 0, 1.05, 0, 0x9b6b3f);
+  g.box(2.6, 1.1, 4.6, 0, 1.7, -0.6, 0xf4f2ec).box(2.62, 0.45, 4.2, 0, 1.85, -0.5, 0x1c2630, { aux: 0.5 }).box(2.2, 0.8, 2.4, 0, 2.6, -1.2, 0xf4f2ec).box(2.22, 0.35, 2.0, 0, 2.7, -1.1, 0x1c2630, { aux: 0.4 });
+  g.box(2.5, 0.08, 2.9, 0, 3.05, -1.3, 0xe6e2d8).cyl(0.03, 0.03, 1.6, 4, 0, 3.05, -1.6, STEEL).box(0.12, 0.5, 9.2, 0, 0.35, 0.2, 0x1f3a5c);
+  return g.build();
+}
+export function buildSailboat() {
+  const g = new Geo();
+  g.hull(9, 2.8, 1.3, 0, -0.45, 0, 0xf1eee6).hull(8.7, 2.55, 0.1, 0, 0.85, 0, 0xb58a58).box(0.1, 0.4, 7.6, 0, 0.3, 0.1, 0xb8322a);
+  g.box(1.7, 0.6, 3.0, 0, 1.2, 0.2, 0xf1eee6).box(1.72, 0.22, 2.4, 0, 1.25, 0.3, 0x1c2630);
+  g.cyl(0.07, 0.09, 11.5, 6, 0, 0.9, 1.0, 0xd9d6cc).beam([0, 2.3, 0.9], [0, 2.2, -3.4], 0.14, 0xd9d6cc).beam([0, 2.45, 0.8], [0, 2.35, -3.3], 0.3, 0xe9e4d4);
+  g.beam([0, 12.3, 1.0], [0, 0.95, 4.3], 0.03, STEEL).beam([0, 12.3, 1.0], [0, 0.95, -4.3], 0.03, STEEL);
+  return g.build();
+}
+/** Small wooden fishing boat; white parts take the instance colour. */
+export function buildFishingBoat() {
+  const g = new Geo();
+  g.hull(7.2, 2.5, 1.2, 0, -0.4, 0, 0xffffff).hull(6.9, 2.25, 0.1, 0, 0.75, 0, 0xa9814f).box(0.12, 0.25, 6.3, 0, 0.7, 0, 0xf4f2ec);
+  g.box(1.4, 1.5, 1.5, 0, 1.55, -1.3, 0xf4f2ec).box(1.42, 0.5, 1.2, 0, 1.85, -1.2, 0x1c2630, { aux: 0.5 }).box(1.7, 0.1, 1.9, 0, 2.35, -1.3, 0xffffff);
+  g.cyl(0.04, 0.05, 3.2, 5, 0, 0.8, 1.2, 0x8a5a36).box(0.8, 0.5, 0.8, 0.4, 1.05, 0.2, 0x2d6fb8);
+  return g.build();
+}
+/** Bay ferry, 46 m, bow +Z. */
+export function buildFerry() {
+  const g = new Geo();
+  g.hull(46, 10.5, 3.6, 0, -1.0, 0, 0x1f3a5c).hull(45.6, 10.2, 0.5, 0, 2.6, 0, 0xf4f2ec).box(10.6, 0.25, 40, 0, 2.2, -1, 0xb8322a);
+  for (const [y, len, wd] of [[3.1, 36, 9.2], [5.9, 30, 8.4]]) {
+    g.box(wd, 2.6, len, 0, y + 1.3, -2, 0xf4f2ec);
+    for (const s of [-1, 1]) for (let z = -len / 2 + 2; z < len / 2 - 1.5; z += 2.4) g.box(0.08, 1.0, 1.5, s * (wd / 2 + 0.02), y + 1.5, z - 2, 0x1c2630, { aux: (Math.round(z) % 3 ? 0.9 : 0.1) });
+    g.box(wd + 0.8, 0.2, len + 1.5, 0, y + 2.7, -2, 0xd9d6cc);
+  }
+  g.box(6.4, 2.4, 5, 0, 10.0, 9, 0xf4f2ec).box(6.44, 1.0, 4.4, 0, 10.4, 9.4, 0x1c2630, { aux: 0.7 }).box(7.2, 0.2, 6, 0, 11.3, 9, 0xd9d6cc);
+  g.cyl(1.25, 1.45, 4.2, 10, 0, 8.8, -6, 0xb8322a).cyl(1.28, 1.3, 0.8, 10, 0, 11.6, -6, 0x16181a).cyl(1.47, 1.47, 0.6, 10, 0, 10.2, -6, 0xf4f2ec, { open: true });
+  g.cyl(0.06, 0.08, 4, 5, 0, 11.4, 9, STEEL);
+  for (const s of [-1, 1]) for (const z of [-12, -2]) g.hull(4.2, 1.5, 0.7, s * 3.3, 8.9, z, 0xe8793a);
+  return g.build();
+}
+
+// ------------------------------------------------------------------------------------------------ causeway towers
+/** Two pylons with suspension cables for a deck of the given length (along X) and width, in the deck's local frame. */
+export const BRIDGE = { towerH: 30, legW: 1.3 };
+export function buildBridge(len, width) {
+  const g = new Geo(), T = BRIDGE.towerH, hz = width / 2 + 0.75, xs = [-len * 0.22, len * 0.22], col = 0xe4dfd2;
+  for (const x of xs) {
+    for (const s of [-1, 1]) g.box(BRIDGE.legW + 0.5, 6, 1.9, x, -1, s * hz, 0x9c9584).box(BRIDGE.legW, T, 1.1, x, T / 2, s * hz * (1 - 0.0), col).cyl(0.35, 0.5, 0.8, 6, x, T, s * hz, 0xffe2a6, { aux: 1 });
+    g.box(BRIDGE.legW * 0.8, 1.4, hz * 2, x, 9, 0, col).box(BRIDGE.legW * 0.8, 1.8, hz * 2, x, T - 2, 0, col).box(BRIDGE.legW * 0.6, 0.5, hz * 2, x, T - 5, 0, col);
+  }
+  const cab = 0x3d4347, seg = 12;
+  for (const s of [-1, 1]) {
+    const z = s * hz;
+    const span = (x0, y0, x1, y1, sag) => {
+      for (let i = 0; i < seg; i++) {
+        const t0 = i / seg, t1 = (i + 1) / seg, f = (t) => [x0 + (x1 - x0) * t, y0 + (y1 - y0) * t - sag * 4 * t * (1 - t), z];
+        g.beam(f(t0), f(t1), 0.22, cab);
+        if (i > 0) { const p = f(t0); if (p[1] > 2.2) g.beam(p, [p[0], 1.1, z], 0.07, cab); }
+      }
+    };
+    span(xs[0], T - 0.4, xs[1], T - 0.4, T - 5.5);
+    span(-len / 2 + 4, 1.4, xs[0], T - 0.4, 3);
+    span(xs[1], T - 0.4, len / 2 - 4, 1.4, 3);
+  }
+  return g.build();
+}

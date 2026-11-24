@@ -1,7 +1,354 @@
-// STUB — replaced by the real implementation: unique structures (lighthouse, clock tower, cranes, ferris wheel, boats, containers, billboards).
-// INTERFACE: createLandmarks(game, data) → { init(): void|Promise, update(dt), dispose() }
-//   data = createWorldData() from world/worldData.js ({ layout, nav, heightAt, isWater, surfaceAt, ... } — pure data, no meshes).
-//   world/world.js creates the four city builders in this order: terrain, buildings, props, landmarks; calls init() once and update(dt) every frame.
+// landmarks — the unique silhouettes of Lodos Körfezi, built from layout.landmarks / decks / areas:
+// lighthouse with a rotating night beam (Fener Adası), clock tower with working dials (Saat Meydanı), ferris wheel
+// that turns with a lit rim, four quay gantry cranes and the container stacks of the port, radio tower with blinking
+// aviation lights, oil tanks, stadium, two fountains, the port gate, the causeway's suspension towers, moored yachts,
+// sailboats, fishing boats and the bay ferry. Geometry: landmarkGeo.js (merged, vertex-coloured, night glow attribute).
+// createLandmarks(game, data) → { init, update(dt), dispose } — world/world.js calls it; data = createWorldData().
+// ~22 draw calls in total (every mesh is frustum-culled), static box / cylinder colliders. Billboards are drawn by props.js.
+//
+// Extras: landmarks.stats { meshes, triangles, colliders, containers, boats }, landmarks.wheelSpeed (rad/s, default 0.07),
+//         landmarks.objects { lighthouse, beam, clock, wheel, ferry … } (THREE objects for cutscenes / debugging).
+import * as THREE from 'three';
+import { RNG } from '../core/rng.js';
+import { smoothstep } from '../core/util.js';
+import { Geo } from './propGeo.js';
+import { coastX } from './layoutCoast.js';
+import {
+  LIGHTHOUSE, FERRIS, CRANE, TANK, GATE, BRIDGE, gateHalf,
+  buildLighthouse, buildBeam, buildClockTower, buildDials, buildFerrisBase, buildFerrisWheel, buildGondola, buildCrane, buildContainer,
+  buildRadioTower, buildOilTank, buildStadium, buildFountain, buildGate, buildYacht, buildSailboat, buildFishingBoat, buildFerry, buildBridge,
+} from './landmarkGeo.js';
+
+const TAU = Math.PI * 2, SEA = -0.5;
+const CONTAINER_COLORS = [0xb5432e, 0x2f5f8f, 0x3c7a4e, 0xd08a2a, 0x7d8388, 0x8c2f39, 0x1f6f78, 0xc9c4b4, 0x4a4f6e];
+const CABIN_COLORS = [0xd9412f, 0xf2c230, 0x2d6fb8, 0x2f9a78, 0xe8793a, 0xf5f2ea];
+const BOAT_COLORS = [0x2d6fb8, 0xd9412f, 0xf5f2ea, 0x2f9a78, 0xf2c230];
+const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _p = new THREE.Vector3(), _s = new THREE.Vector3(1, 1, 1), _c = new THREE.Color();
+
+const DIAL_VERT = `varying vec2 vUv;
+#include <common>
+#include <fog_pars_vertex>
+void main() { vUv = uv; vec4 mvPosition = modelViewMatrix * vec4( position, 1.0 ); gl_Position = projectionMatrix * mvPosition;
+#include <fog_vertex>
+}`;
+const DIAL_FRAG = `varying vec2 vUv; uniform float uHour; uniform float uMinute; uniform float uNight;
+#include <common>
+#include <fog_pars_fragment>
+float hand( vec2 p, float a, float len, float w ) { vec2 d = vec2( sin( a ), cos( a ) ); float t = clamp( dot( p, d ), -0.1, len ); return 1.0 - smoothstep( w * 0.7, w, length( p - d * t ) ); }
+void main() {
+  vec2 p = ( vUv - 0.5 ) * 2.0; float r = length( p );
+  if ( r > 1.0 ) discard;
+  vec3 col = vec3( 0.94, 0.9, 0.8 );
+  float tick = abs( fract( atan( p.x, p.y ) / 6.2831853 * 12.0 + 0.5 ) - 0.5 );
+  col = mix( col, vec3( 0.1, 0.09, 0.08 ), step( tick, 0.045 ) * step( 0.66, r ) * step( r, 0.84 ) );
+  col = mix( col, vec3( 0.1, 0.09, 0.08 ), max( hand( p, uHour, 0.5, 0.075 ), hand( p, uMinute, 0.76, 0.05 ) ) );
+  col = mix( col, vec3( 0.1, 0.09, 0.08 ), 1.0 - smoothstep( 0.07, 0.09, r ) );
+  col = mix( col, vec3( 0.55, 0.42, 0.18 ), smoothstep( 0.88, 0.9, r ) );
+  gl_FragColor = vec4( col * mix( 0.9, 2.3, uNight ), 1.0 );
+#include <tonemapping_fragment>
+#include <colorspace_fragment>
+#include <fog_fragment>
+}`;
+
 export function createLandmarks(game, data) {
-  return { init() {}, update() {}, dispose() {} };
+  const { layout, nav } = data;
+  const meshes = [], disposables = [], bodies = [], boats = [];
+  const stats = { meshes: 0, triangles: 0, colliders: 0, containers: 0, boats: 0 };
+  const objects = {};
+  let night = { value: 0 }, mat = null, beamMat = null, blinkMat = null, signMat = null, dialMat = null;
+  let wheel = null, gondolas = null, wheelAngle = 0, clock = 10.17, ready = false, t = 0;
+  const lmOf = (type) => layout.landmarks.filter((l) => l.type === type);
+  const ground = (x, z) => Math.max(0, layout.heightAt(x, z));
+  const toWorld = (l, lx, lz) => [l.x + lx * Math.cos(l.yaw) + lz * Math.sin(l.yaw), l.z - lx * Math.sin(l.yaw) + lz * Math.cos(l.yaw)];
+
+  function add(obj, parent) {
+    (parent || game.scene).add(obj);
+    obj.traverse((o) => { if (o.isMesh) { const g = o.geometry; stats.triangles += ((g.index ? g.index.count : g.attributes.position.count) / 3) * (o.isInstancedMesh ? o.count : 1); stats.meshes++; meshes.push(o); } });
+    return obj;
+  }
+  function mesh(geometry, x, y, z, yaw, material = mat, cast = true) {
+    disposables.push(geometry);
+    const m = new THREE.Mesh(geometry, material);
+    m.position.set(x, y, z); m.rotation.y = yaw || 0; m.updateMatrix(); m.matrixAutoUpdate = false;
+    m.castShadow = cast && !!game.quality.shadows; m.receiveShadow = true;
+    return m;
+  }
+  const physicsOk = () => game.physics && !game.physics.isStub;
+  function box(l, lx, lz, hx, hy, hz, y = 0) {
+    if (!physicsOk()) return;
+    const [x, z] = toWorld(l, lx, lz);
+    bodies.push(game.physics.addStaticBox({ position: [x, y + hy, z], halfExtents: [hx, hy, hz], yaw: l.yaw })); stats.colliders++;
+  }
+  function cyl(x, z, radius, height) {
+    if (!physicsOk()) return;
+    bodies.push(game.physics.addStaticCylinder({ position: [x, height / 2, z], radius, height })); stats.colliders++;
+  }
+
+  function makeMaterials() {
+    mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+    mat.onBeforeCompile = (sh) => {
+      sh.uniforms.uNight = night;
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aux;\nvarying float vAux;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvAux = aux;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vAux;\nuniform float uNight;')
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vColor.rgb * vAux * ( 0.12 + uNight * 2.4 );');
+    };
+    beamMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false, opacity: 0 });
+    blinkMat = new THREE.MeshBasicMaterial({ color: 0x300000 });
+    dialMat = new THREE.ShaderMaterial({
+      uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uHour: { value: 0 }, uMinute: { value: 0 }, uNight: { value: 0 } }]),
+      vertexShader: DIAL_VERT, fragmentShader: DIAL_FRAG, fog: true,
+    });
+    disposables.push(mat, beamMat, blinkMat, dialMat);
+  }
+
+  // ------------------------------------------------------------------------------------------- builders
+  function lighthouse(l) {
+    const y = ground(l.x, l.z);
+    objects.lighthouse = add(mesh(buildLighthouse(), l.x, y, l.z, l.yaw));
+    const beam = new THREE.Mesh(buildBeam(130), beamMat);
+    disposables.push(beam.geometry);
+    beam.position.set(l.x, y + LIGHTHOUSE.lampY, l.z); beam.rotation.order = 'YXZ'; beam.rotation.x = 0.035; beam.renderOrder = 5; beam.visible = false;
+    objects.beam = add(beam);
+    cyl(l.x, l.z, LIGHTHOUSE.radius, 24); box(l, -7.6, 0.5, 3.5, 1.9, 2.6);
+  }
+  function clockTower(l) {
+    const y = ground(l.x, l.z);
+    objects.clock = add(mesh(buildClockTower(), l.x, y, l.z, l.yaw));
+    objects.dials = add(mesh(buildDials(), l.x, y, l.z, l.yaw, dialMat, false));
+    box(l, 0, 0, 2.8, 11, 2.8); box(l, 0, 0, 4, 0.5, 4);
+  }
+  function ferris(l) {
+    const y = ground(l.x, l.z), group = new THREE.Group();
+    group.position.set(l.x, y, l.z); group.rotation.y = l.yaw; group.updateMatrix();
+    group.add(mesh(buildFerrisBase(), 0, 0, 0, 0));
+    wheel = mesh(buildFerrisWheel(), 0, FERRIS.hubY, 0, 0); wheel.matrixAutoUpdate = true;
+    wheel.geometry.computeBoundingSphere();
+    group.add(wheel);
+    const gg = buildGondola(); disposables.push(gg);
+    gondolas = new THREE.InstancedMesh(gg, mat, FERRIS.cabins);
+    gondolas.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(FERRIS.cabins * 3), 3);
+    for (let i = 0; i < FERRIS.cabins; i++) { _c.set(CABIN_COLORS[i % CABIN_COLORS.length]); gondolas.setColorAt(i, _c); }
+    gondolas.frustumCulled = false; gondolas.castShadow = !!game.quality.shadows;
+    group.add(gondolas);
+    objects.ferris = add(group); objects.wheel = wheel;
+    for (const z of [-3.9, 3.9]) for (const x of [-10.5, 10.5]) box(l, x, z, 0.7, 2.2, 0.7);
+    box(l, -11.5, 7.2, 2.6, 1.8, 1.8);
+    updateWheel(0);
+  }
+  function updateWheel(dt) {
+    if (!wheel) return;
+    wheelAngle = (wheelAngle + dt * landmarks.wheelSpeed) % TAU;
+    wheel.rotation.z = wheelAngle;
+    for (let i = 0; i < FERRIS.cabins; i++) {
+      const a = wheelAngle + (i / FERRIS.cabins) * TAU;
+      _e.set(0, 0, Math.sin(t * 0.8 + i * 1.7) * 0.035);
+      _m.compose(_p.set(Math.cos(a) * FERRIS.radius, FERRIS.hubY + Math.sin(a) * FERRIS.radius, 0), _q.setFromEuler(_e), _s);
+      gondolas.setMatrixAt(i, _m);
+    }
+    gondolas.instanceMatrix.needsUpdate = true;
+  }
+  function cranes(list, blink) {
+    if (!list.length) return;
+    const g = buildCrane(); disposables.push(g);
+    const im = new THREE.InstancedMesh(g, mat, list.length), tints = [0xe8793a, 0x2d6fb8, 0xe8793a, 0xf2c230];
+    list.forEach((l, i) => {
+      _e.set(0, l.yaw, 0); _m.compose(_p.set(l.x, ground(l.x, l.z), l.z), _q.setFromEuler(_e), _s); im.setMatrixAt(i, _m); im.setColorAt(i, _c.set(tints[i % tints.length]));
+      for (const [lx, lz] of CRANE.legs) box(l, lx, lz, 1.3, 7, 2.1);
+      const [bx, bz] = toWorld(l, 0, 3); blink.box(0.9, 0.9, 0.9, bx, CRANE.top + 0.6, bz, 0xffffff);
+    });
+    im.computeBoundingSphere(); im.castShadow = !!game.quality.shadows; im.receiveShadow = true;
+    objects.cranes = add(im);
+  }
+  function containers() {
+    const yards = layout.areas.filter((a) => a.type === 'container_yard');
+    if (!yards.length) return;
+    const cv = document.createElement('canvas'); cv.width = 128; cv.height = 64;
+    const c = cv.getContext('2d'); c.fillStyle = '#e6e6e6'; c.fillRect(0, 0, 128, 64);
+    for (let x = 0; x < 128; x += 8) { c.fillStyle = '#b9b9b9'; c.fillRect(x, 3, 3, 58); c.fillStyle = '#f6f6f6'; c.fillRect(x + 3, 3, 2, 58); }
+    c.strokeStyle = '#8f8f8f'; c.lineWidth = 4; c.strokeRect(1, 1, 126, 62);
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+    const cmat = new THREE.MeshLambertMaterial({ map: tex }), geo = buildContainer(), CAP = 1800;
+    disposables.push(tex, cmat, geo);
+    const im = new THREE.InstancedMesh(geo, cmat, CAP), rng = new RNG(layout.seed ^ 0xc0ffee);
+    const pois = layout.pois.filter((p) => p.type !== 'package');
+    let n = 0;
+    const L20 = 6.06, H = 2.59, W = 2.44, bay = L20 * 2 + 0.3, rows = 4, pitch = W + 0.16, depth = rows * pitch, aisle = 8.5;
+    for (const a of yards) {
+      for (let bz = -a.d / 2 + 7; bz + depth <= a.d / 2 - 7; bz += depth + aisle) {
+        let k = 0;
+        for (let bx = -a.w / 2 + 7; bx + bay <= a.w / 2 - 7; bx += bay + (++k % 3 === 0 ? 7 : 0.6)) {
+          const cx = a.x + bx + bay / 2, cz = a.z + bz + depth / 2, r = rng.next(), base = rng.int(1, 3);
+          if (r < 0.18 || layout.isRoad(cx, cz) || layout.isWater(cx, cz)) continue;
+          const road = nav.nearestRoad(cx, cz, 40);
+          if (road && road.dist < road.edge.width / 2 + road.edge.sidewalk + bay / 2 + 1) continue;
+          if (pois.some((p) => Math.abs(p.x - cx) < bay / 2 + 6 && Math.abs(p.z - cz) < depth / 2 + 6)) continue;
+          for (let row = 0; row < rows; row++) {
+            const levels = base + (rng.chance(0.35) ? 1 : 0) - (rng.chance(0.15) ? 1 : 0), z = a.z + bz + (row + 0.5) * pitch;
+            for (let lv = 0; lv < levels && n < CAP - 2; lv++) {
+              const long = rng.chance(0.45);
+              for (let h = 0; h < (long ? 1 : 2); h++) {
+                const x = long ? cx : cx + (h ? 1 : -1) * (L20 / 2 + 0.08);
+                _m.compose(_p.set(x, lv * H, z), _q.identity(), _s.set(long ? 2.02 : 1, 1, 1)); im.setMatrixAt(n, _m); _s.set(1, 1, 1);
+                im.setColorAt(n++, _c.set(rng.pick(CONTAINER_COLORS)).multiplyScalar(rng.range(0.8, 1.05)));
+              }
+            }
+          }
+          if (physicsOk()) { bodies.push(game.physics.addStaticBox({ position: [cx, base * H / 2, cz], halfExtents: [bay / 2, base * H / 2, depth / 2] })); stats.colliders++; }
+        }
+      }
+    }
+    im.count = n; im.computeBoundingSphere(); im.castShadow = !!game.quality.shadows; im.receiveShadow = true;
+    stats.containers = n;
+    objects.containers = add(im);
+  }
+  function radioTower(l, blink) {
+    const y = ground(l.x, l.z);
+    objects.radio = add(mesh(buildRadioTower(), l.x, y, l.z, l.yaw));
+    blink.box(1.0, 1.0, 1.0, l.x, y + l.size + 0.6, l.z, 0xffffff).box(0.8, 0.8, 0.8, l.x + 2.3, y + 43.6, l.z + 2.3, 0xffffff).box(0.8, 0.8, 0.8, l.x - 1.6, y + 63.6, l.z - 1.6, 0xffffff);
+    box(l, 0, 0, 4.4, 9, 4.4); box(l, 7.5, 0, 3, 1.6, 2.3);
+  }
+  function tanks(list) {
+    if (!list.length) return;
+    const cx = list.reduce((s, l) => s + l.x, 0) / list.length, cz = list.reduce((s, l) => s + l.z, 0) / list.length, g = new Geo();
+    const bands = [0x2d6fb8, 0xb8322a, 0x2d6fb8, 0xd08a2a];
+    list.forEach((l, i) => { buildOilTank(g, l.x - cx, l.z - cz, bands[i % 4]); cyl(l.x, l.z, TANK.radius + 0.2, TANK.height); });
+    for (let i = 0; i < list.length; i++) { const a = list[i], b = list[(i + 1) % list.length]; g.beam([a.x - cx, 0.6, a.z - cz], [b.x - cx, 0.6, b.z - cz], 0.5, 0x8b9197); }
+    objects.tanks = add(mesh(g.build(), cx, ground(cx, cz), cz, 0));
+  }
+  function stadium(l, signs) {
+    const w = l.w || 130, d = l.d || 100, y = ground(l.x, l.z);
+    objects.stadium = add(mesh(buildStadium(w, d, l.size), l.x, y, l.z, l.yaw));
+    const N = 20, A = w / 2 - 2, B = d / 2 - 2;
+    for (let i = 0; i < N; i++) {
+      const a = ((i + 0.5) / N) * TAU, tx = -A * Math.sin(a), tz = B * Math.cos(a), len = Math.hypot(tx, tz) * (TAU / N) / 2 + 0.8;
+      if (physicsOk()) { const [x, z] = toWorld(l, Math.cos(a) * A, Math.sin(a) * B); bodies.push(game.physics.addStaticBox({ position: [x, 10, z], halfExtents: [2.2, 10, len], yaw: l.yaw + Math.atan2(tx, tz) })); stats.colliders++; }
+    }
+    for (const s of [-1, 1]) { const [x, z] = toWorld(l, s * (w / 2 + 0.35), 0); signs.quad(38, 4.75, x, y + l.size * 0.56, z, 0xffffff, { ry: l.yaw + s * Math.PI / 2, uv: [0, 0, 1, 0.5] }); }
+  }
+  function fountain(l) {
+    const g = new Geo(); buildFountain(g, 0, 0, l.radius, l.size);
+    add(mesh(g.build(), l.x, ground(l.x, l.z), l.z, l.yaw));
+    cyl(l.x, l.z, l.radius - 0.3, 1.0);
+  }
+  function gate(l, signs) {
+    const r = nav.nearestRoad(l.x, l.z, 30), width = r ? r.edge.width : 9, hx = gateHalf(width), y = ground(l.x, l.z);
+    objects.gate = add(mesh(buildGate(width), l.x, y, l.z, l.yaw));
+    for (const s of [-1, 1]) { box(l, s * hx, 0, 0.6, 3.7, 0.6); const [x, z] = toWorld(l, 0, s * 0.68); signs.quad(Math.min(hx * 2 - 0.6, 15), 1.25, x, y + GATE.beamY + 0.75, z, 0xffffff, { ry: l.yaw + (s > 0 ? 0 : Math.PI), uv: [0, 0.5, 1, 1] }); }
+    box(l, hx + 2.7, 0, 1.5, 1.4, 1.5);
+  }
+  function bridge() {
+    const d = layout.decks.find((k) => k.type === 'bridge'); if (!d) return;
+    objects.bridge = add(mesh(buildBridge(d.w, d.d), d.x, 0, d.z, d.yaw));
+    const hz = d.d / 2 + 0.75;
+    for (const x of [-d.w * 0.22, d.w * 0.22]) for (const s of [-1, 1]) box(d, x, s * hz, BRIDGE.legW / 2, 15, 0.55);
+  }
+  function fleet() {
+    const rng = new RNG(layout.seed ^ 0xb0a7), q = !!game.quality.shadows;
+    const lists = { yacht: [], sail: [], fish: [] };
+    for (const j of layout.decks.filter((d) => d.type === 'jetty')) {
+      for (const s of [-1, 1]) for (let lx = -j.w / 2 + 4; lx <= j.w / 2 - 3; lx += 7.6) {
+        const kind = rng.chance(0.5) ? 'yacht' : 'sail', off = j.d / 2 + (kind === 'yacht' ? 6.3 : 5.3);
+        const [x, z] = toWorld(j, lx, s * off), [fx, fz] = toWorld(j, lx, s * (off + 5));
+        if (rng.chance(0.2) || !layout.isWater(x, z) || !layout.isWater(fx, fz)) continue;
+        const yaw = j.yaw + (s > 0 ? 0 : Math.PI);
+        lists[kind].push({ x, z, yaw, ph: rng.range(0, TAU), tint: 0xffffff });
+        if (physicsOk()) { bodies.push(game.physics.addStaticBox({ position: [x, 0.2, z], halfExtents: [1.7, 1.4, kind === 'yacht' ? 5.4 : 4.4], yaw })); stats.colliders++; }
+      }
+    }
+    for (let z = -300; z < 600; z += 82) {
+      const x = coastX(z) - rng.range(60, 120), zz = z + rng.range(-20, 20);
+      if (layout.waterDepthAt(x, zz) < 2 || layout.decks.some((d) => Math.hypot(d.x - x, d.z - zz) < Math.max(d.w, d.d) / 2 + 14)) continue;
+      lists.fish.push({ x, z: zz, yaw: rng.range(0, TAU), ph: rng.range(0, TAU), tint: rng.pick(BOAT_COLORS) });
+    }
+    for (const [name, build] of [['yacht', buildYacht], ['sail', buildSailboat], ['fish', buildFishingBoat]]) {
+      const list = lists[name]; if (!list.length) continue;
+      const g = build(); disposables.push(g);
+      const im = new THREE.InstancedMesh(g, mat, list.length);
+      list.forEach((b, i) => { im.setColorAt(i, _c.set(b.tint)); b.im = im; b.i = i; b.roll = name === 'sail' ? 0.05 : 0.03; boats.push(b); });
+      im.frustumCulled = false; im.castShadow = q; im.receiveShadow = true;
+      add(im);
+    }
+    // the bay ferry, moored along the seaward edge of the pier head
+    const head = layout.decks.find((d) => d.id === 'ferry_head');
+    if (head) {
+      const [x, z] = toWorld(head, 0, head.d / 2 + 6.2), yaw = head.yaw + Math.PI / 2;
+      if (layout.isWater(x, z)) {
+        const ferry = mesh(buildFerry(), x, SEA, z, yaw); ferry.matrixAutoUpdate = true;
+        objects.ferry = add(ferry);
+        boats.push({ x, z, yaw, ph: 1.3, mesh: ferry, roll: 0.008 });
+        if (physicsOk()) { bodies.push(game.physics.addStaticBox({ position: [x, 3, z], halfExtents: [5.3, 4.5, 23], yaw })); stats.colliders++; }
+      }
+    }
+    stats.boats = boats.length;
+    bob(0);
+  }
+  function bob() {
+    let dirty = null;
+    for (let i = 0; i < boats.length; i++) {
+      const b = boats[i], y = SEA + Math.sin(t * 0.9 + b.ph) * (b.mesh ? 0.05 : 0.09);
+      const roll = Math.sin(t * 0.7 + b.ph * 1.7) * b.roll, pitch = Math.sin(t * 0.55 + b.ph) * b.roll * 0.6;
+      if (b.mesh) { b.mesh.position.y = y; b.mesh.rotation.set(pitch, b.yaw, roll, 'YXZ'); continue; }
+      _e.set(pitch, b.yaw, roll, 'YXZ'); _m.compose(_p.set(b.x, y, b.z), _q.setFromEuler(_e), _s);
+      b.im.setMatrixAt(b.i, _m); b.im.instanceMatrix.needsUpdate = true; dirty = b.im;
+    }
+    return dirty;
+  }
+  function signMesh(signs) {
+    if (!signs.triangles) return;
+    const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 256;
+    const c = cv.getContext('2d');
+    const row = (y, bg, fg, text) => { c.fillStyle = bg; c.fillRect(0, y, 1024, 128); c.strokeStyle = fg; c.lineWidth = 6; c.strokeRect(8, y + 8, 1008, 112); c.fillStyle = fg; c.font = '900 84px "Arial Narrow", Arial, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(text, 512, y + 68); };
+    row(0, '#17324d', '#f2ead0', 'LODOS LİMANI'); row(128, '#f1eee6', '#1f4f8a', 'KÖRFEZ STADYUMU');
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+    signMat = new THREE.MeshBasicMaterial({ map: tex });
+    disposables.push(tex, signMat);
+    objects.signs = add(mesh(signs.build(), 0, 0, 0, 0, signMat, false));
+  }
+
+  // ------------------------------------------------------------------------------------------- lifecycle
+  function init() {
+    const t0 = performance.now(), sky = game.sky;
+    if (sky && !sky.isStub && sky.uniforms && sky.uniforms.night) night = sky.uniforms.night;
+    makeMaterials();
+    const blink = new Geo(), signs = new Geo();
+    const steps = [
+      () => lmOf('lighthouse').forEach(lighthouse), () => lmOf('clock_tower').forEach(clockTower), () => lmOf('ferris_wheel').slice(0, 1).forEach(ferris),
+      () => cranes(lmOf('crane'), blink), containers, () => lmOf('radio_tower').forEach((l) => radioTower(l, blink)), () => tanks(lmOf('oil_tank')),
+      () => lmOf('stadium').forEach((l) => stadium(l, signs)), () => lmOf('fountain').forEach(fountain), () => lmOf('gate').forEach((l) => gate(l, signs)), bridge, fleet,
+    ];
+    for (const step of steps) { try { step(); } catch (err) { game._report?.('landmarks', 'build', err); } }
+    if (blink.triangles) objects.blink = add(mesh(blink.build(), 0, 0, 0, 0, blinkMat, false));
+    signMesh(signs);
+    ready = true;
+    landmarks.initMs = Math.round(performance.now() - t0);
+    update(0);
+  }
+
+  function update(dt) {
+    if (!ready) return;
+    t += dt;
+    const sky = game.sky, n = night.value, on = smoothstep(0.3, 0.6, n);
+    const hour = sky && !sky.isStub && Number.isFinite(sky.timeOfDay) ? sky.timeOfDay : (clock = (clock + dt / 3600) % 24);
+    dialMat.uniforms.uHour.value = ((hour % 12) / 12) * TAU; dialMat.uniforms.uMinute.value = (hour % 1) * TAU; dialMat.uniforms.uNight.value = on;
+    if (objects.beam) { objects.beam.visible = on > 0.02; objects.beam.rotation.y = (t * 0.5) % TAU; beamMat.opacity = on * 0.22; }
+    updateWheel(dt);
+    bob();
+    const lit = on > 0.2 && (t % 1.5) < 0.75;
+    blinkMat.color.setRGB(lit ? 5 : 0.22, lit ? 0.25 : 0.01, lit ? 0.15 : 0.01);
+    if (signMat) signMat.color.setScalar(0.8 + on * 0.7);
+  }
+
+  const landmarks = {
+    name: 'landmarks', stats, objects, wheelSpeed: 0.07, initMs: 0,
+    init, update,
+    dispose() {
+      ready = false;
+      for (const o of [objects.lighthouse, objects.beam, objects.clock, objects.dials, objects.ferris, objects.cranes, objects.containers, objects.radio, objects.tanks, objects.stadium, objects.gate, objects.bridge, objects.ferry, objects.blink, objects.signs]) if (o && o.parent) o.parent.remove(o);
+      for (const m of meshes) { if (m.parent) m.parent.remove(m); if (m.isInstancedMesh) m.dispose(); }
+      for (const d of disposables) d.dispose();
+      if (physicsOk()) for (const b of bodies) game.physics.removeBody(b);
+      meshes.length = 0; bodies.length = 0; boats.length = 0;
+    },
+  };
+  return landmarks;
 }

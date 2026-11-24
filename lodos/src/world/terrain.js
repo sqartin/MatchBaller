@@ -22,7 +22,7 @@ const CHUNK = 200;
 export function createTerrain(game, data) {
   const layout = data.layout;
   const group = new THREE.Group(); group.name = 'terrain';
-  let chunks = [], bodies = [], mat = null, timer = 0;
+  let chunks = [], bodies = [], mat = null;
   const terrain = {
     group, SIDEWALK_Y,
     stats: { chunks: 0, triangles: 0, bodies: 0, initMs: 0, photographic: false, textureSize: 0 },
@@ -36,8 +36,8 @@ export function createTerrain(game, data) {
       const tGeo = performance.now() - t0;
       mat = await pending;
       const triangles = b.triangles;
-      chunks = b.build(mat.material);
-      for (const c of chunks) group.add(c.mesh);
+      chunks = b.build((key) => (/^hill/.test(key) ? mat.backdrop : mat.material));
+      for (const c of chunks) { c.backdrop = /hill|seabed/.test(c.mesh.name); group.add(c.mesh); }
       game.scene.add(group);
 
       const physics = game.physics;
@@ -57,18 +57,17 @@ export function createTerrain(game, data) {
         chunks: chunks.length, triangles, bodies: bodies.length, photographic: mat.photographic, textureSize: mat.textureSize,
         geometryMs: Math.round(tGeo), initMs: Math.round(performance.now() - t0),
       });
-      terrain.update(1);
+      terrain.update();
     },
 
-    /** Chunk visibility by game.quality.drawDistance (a few times per second; frustum culling is three's). */
-    update(dt) {
-      timer -= dt;
-      if (timer > 0 || !chunks.length) return;
-      timer = 0.2;
-      const cam = game.camera.position, far = ((game.quality && game.quality.drawDistance) || 480) * 1.6 + 60;
+    /** Chunk visibility by game.quality.drawDistance (every frame: ~100 distance tests; frustum culling is three's). */
+    update() {
+      const cam = game.camera.position, far = ((game.quality && game.quality.drawDistance) || 480) + 10;   // sky fog is opaque at drawDistance
       for (let i = 0; i < chunks.length; i++) {
-        const c = chunks[i], dx = c.cx - cam.x, dy = c.cy - cam.y, dz = c.cz - cam.z, r = far + c.radius;
-        c.mesh.visible = c.radius > 420 || dx * dx + dy * dy + dz * dz < r * r;
+        const c = chunks[i];
+        if (c.backdrop) continue;
+        const dx = c.cx - cam.x, dy = c.cy - cam.y, dz = c.cz - cam.z, r = far + c.radius;
+        c.mesh.visible = dx * dx + dy * dy + dz * dz < r * r;
       }
     },
 

@@ -35,20 +35,22 @@ const CAP_MEDIANS = 6;       // photographed sun cores are compressed above this
 const LR = 0.2126, LG = 0.7152, LB = 0.0722;
 const HALF_PI = Math.PI / 2;
 
-// art direction per keyframe: [r, g, b] tint (applied after normalisation) and luminance gain
+// art direction per keyframe: [r, g, b] tint (after normalisation), luminance gain, saturation, contrast, shoulder; (luminance
+// power below the expected mean: deepens the zenith), highlight shoulder (power above the mean: tames the glare). The puresky shots are hazy and pale; the grade gives them the deep Aegean blues
+// and the warm horizon of the palette without touching their structure.
 const GRADE = {
-  night: [0.80, 0.93, 1.32, 1.0],
-  dawn: [0.98, 0.98, 1.04, 1.0],
-  sunrise: [1.04, 1.0, 0.98, 1.0],
-  morning: [1.0, 1.0, 1.0, 1.0],
-  noon: [0.97, 1.0, 1.04, 1.0],
-  afternoon: [0.98, 1.0, 1.03, 1.0],
-  late: [1.03, 1.0, 0.97, 1.0],
-  sunset: [1.06, 0.99, 0.94, 1.0],
-  dusk: [0.96, 0.96, 1.08, 1.0],
-  overcast: [0.98, 1.0, 1.03, 1.0],
+  night: [0.62, 0.86, 1.55, 1.6, 1.35, 0.85, 0],
+  dawn: [1.00, 0.97, 1.05, 1.0, 1.60, 1.25, -0.15],
+  sunrise: [1.05, 0.98, 0.97, 1.0, 1.60, 1.25, -0.2],
+  morning: [1.00, 1.00, 1.00, 0.95, 1.70, 1.30, -0.25],
+  noon: [0.97, 1.00, 1.04, 0.92, 1.80, 1.30, -0.25],
+  afternoon: [0.97, 1.00, 1.04, 0.92, 1.80, 1.30, -0.25],
+  late: [1.02, 1.00, 0.98, 0.88, 1.70, 1.30, -0.3],
+  sunset: [1.06, 0.98, 0.93, 1.0, 1.60, 1.30, -0.25],
+  dusk: [0.97, 0.95, 1.08, 1.0, 1.50, 1.20, -0.1],
+  overcast: [0.98, 1.00, 1.03, 1.0, 1.10, 1.10, 0],
 };
-const NO_GRADE = [1, 1, 1, 1];
+const NO_GRADE = [1, 1, 1, 1, 1, 1, 0];
 
 export const PHOTO_GLSL = /* glsl */`
 #ifdef SKY_PHOTO
@@ -62,8 +64,16 @@ uniform vec3 uPhotoCap;     // per-key soft cap (RGBM units) that tames the phot
 uniform vec3 uPhotoRot;     // per-key u offset (azimuth alignment)
 uniform vec4 uPhotoWarpA;   // elevation warp: x game-side sun elevation, y slope below, z slope above, w photo sun elevation
 uniform vec4 uPhotoWarpB;
+uniform vec4 uPhotoWarpO;
 uniform vec4 uPhotoFog;     // rgb fog colour, a amount
 uniform vec4 uPhotoMisc;    // x clear sky (disc / stars visibility), y star gain
+uniform vec4 uPhotoGrade;   // x saturation, y contrast - 1 (below the mean), z 1 / expected mean luminance, w highlight shoulder
+vec3 photoGrade(vec3 c) {
+  float L = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  c = max(mix(vec3(L), c, uPhotoGrade.x), 0.0);
+  float r = L * uPhotoGrade.z;
+  return c * (pow(clamp(r, 1e-4, 1.0), uPhotoGrade.y) * pow(max(r, 1.0), uPhotoGrade.w));
+}
 vec3 photoTap(sampler2D t, vec2 uv, float cap) {
   vec4 s = texture2D(t, uv);
   vec3 c = s.rgb * s.a;
@@ -80,8 +90,8 @@ vec3 photoSky(vec3 d) {
   vec3 c = vec3(0.0);
   if (uPhotoKA.g > 0.0) c += uPhotoKA * photoTap(uPhotoA, vec2(u + uPhotoRot.x, photoWarp(el, uPhotoWarpA) * 0.31830989 + 0.5), uPhotoCap.x);
   if (uPhotoKB.g > 0.0) c += uPhotoKB * photoTap(uPhotoB, vec2(u + uPhotoRot.y, photoWarp(el, uPhotoWarpB) * 0.31830989 + 0.5), uPhotoCap.y);
-  if (uPhotoKO.g > 0.0) c += uPhotoKO * photoTap(uPhotoO, vec2(u + uPhotoRot.z, el * 0.31830989 + 0.5), uPhotoCap.z);
-  return mix(c, uPhotoFog.rgb, uPhotoFog.a * (1.0 - 0.35 * max(d.y, 0.0)));
+  if (uPhotoKO.g > 0.0) c += uPhotoKO * photoTap(uPhotoO, vec2(u + uPhotoRot.z, photoWarp(el, uPhotoWarpO) * 0.31830989 + 0.5), uPhotoCap.z);
+  return mix(photoGrade(c), uPhotoFog.rgb, uPhotoFog.a * (1.0 - 0.35 * max(d.y, 0.0)));
 }
 // horizontal direction only (y = 0): no asin / warp
 vec3 photoHorizon(vec3 d) {
@@ -90,7 +100,7 @@ vec3 photoHorizon(vec3 d) {
   if (uPhotoKA.g > 0.0) c += uPhotoKA * photoTap(uPhotoA, vec2(u + uPhotoRot.x, 0.5), uPhotoCap.x);
   if (uPhotoKB.g > 0.0) c += uPhotoKB * photoTap(uPhotoB, vec2(u + uPhotoRot.y, 0.5), uPhotoCap.y);
   if (uPhotoKO.g > 0.0) c += uPhotoKO * photoTap(uPhotoO, vec2(u + uPhotoRot.z, 0.5), uPhotoCap.z);
-  return mix(c, uPhotoFog.rgb, uPhotoFog.a);
+  return mix(photoGrade(c), uPhotoFog.rgb, uPhotoFog.a);
 }
 #endif
 `;
@@ -104,8 +114,10 @@ export function createPhotoUniforms() {
     uPhotoRot: v3(),
     uPhotoWarpA: { value: new THREE.Vector4(1, 1, 1, 1) },
     uPhotoWarpB: { value: new THREE.Vector4(1, 1, 1, 1) },
+    uPhotoWarpO: { value: new THREE.Vector4(1, 1, 1, 1) },
     uPhotoFog: { value: new THREE.Vector4(0, 0, 0, 0) },
     uPhotoMisc: { value: new THREE.Vector4(1, 1, 0, 0) },
+    uPhotoGrade: { value: new THREE.Vector4(1, 0, 1, 0) },
   };
 }
 
@@ -257,6 +269,15 @@ export function createSkyPhoto(game, U) {
     { e: null, w: 0, k: [0, 0, 0], rot: 0 },   // overcast
   ];
   const fogMix = [0, 0, 0, 0];
+  const grade = [1, 0, 1, 0];   // CPU mirror of uPhotoGrade
+  function applyGrade(out, r, g, b) {
+    const L = r * LR + g * LG + b * LB;
+    const sat = grade[0];
+    const r0 = L * grade[2];
+    const k = Math.pow(clamp(r0, 1e-4, 1), grade[1]) * Math.pow(Math.max(r0, 1), grade[3]);
+    out.r = Math.max(L + (r - L) * sat, 0) * k; out.g = Math.max(L + (g - L) * sat, 0) * k; out.b = Math.max(L + (b - L) * sat, 0) * k;
+    return out;
+  }
   const wantList = [];
   let wantedCount = 0;
   const signature = { a: '', b: '', t: 0, o: 0 };
@@ -357,7 +378,7 @@ export function createSkyPhoto(game, U) {
       const h = s.hour;
       const sc = schedule(h);
       const cover = clamp01(s.cover);
-      const wO = overcastMeta ? smoothstep(0.35, 0.95, cover) : 0;
+      const wO = overcastMeta ? smoothstep(0.45, 0.97, cover) : 0;
       let wA = (1 - sc.t) * (1 - wO), wB = sc.t * (1 - wO), wOv = wO;
       let A = sc.a, B = sc.b;
       const O = overcastMeta ? st.get(overcastMeta.key) : null;
@@ -407,12 +428,17 @@ export function createSkyPhoto(game, U) {
       const eG = Math.asin(clamp(sv.y, -1, 1));
       warp(U.uPhotoWarpA.value, A.elev, eG, !A.night);
       warp(U.uPhotoWarpB.value, B.elev, eG, !B.night);
+      if (O) warp(U.uPhotoWarpO.value, O.elev, eG, true);
 
       // fog bank: the whole dome dissolves into one luminous grey of the expected brightness
       const fog = clamp01(s.fog);
       fogMix[0] = target * 0.97; fogMix[1] = target * 1.0; fogMix[2] = target * 1.05; fogMix[3] = fog * 0.88;
       U.uPhotoFog.value.set(fogMix[0], fogMix[1], fogMix[2], fogMix[3]);
       U.uPhotoMisc.value.x = (1 - 0.95 * wO) * (1 - 0.9 * fog);
+      let ws = 0, sat = 0, con = 0, hi = 0;
+      for (let k = 0; k < 3; k++) { const sl = slot[k]; if (sl.w > 0) { const g = sl.e.grade; ws += sl.w; sat += g[4] * sl.w; con += g[5] * sl.w; hi += g[6] * sl.w; } }
+      grade[0] = ws > 0 ? sat / ws : 1; grade[1] = ws > 0 ? con / ws - 1 : 0; grade[2] = 1 / target; grade[3] = ws > 0 ? hi / ws : 0;
+      U.uPhotoGrade.value.set(grade[0], grade[1], grade[2], grade[3]);
 
       signature.a = A.meta.key; signature.b = B.meta.key;
       signature.t = wA + wB > 0 ? wB / (wA + wB) : 0; signature.o = wOv;
@@ -433,8 +459,9 @@ export function createSkyPhoto(game, U) {
         g += sl.k[1] * (row[i0 * 3 + 1] + (row[i1 * 3 + 1] - row[i0 * 3 + 1]) * f);
         b += sl.k[2] * (row[i0 * 3 + 2] + (row[i1 * 3 + 2] - row[i0 * 3 + 2]) * f);
       }
+      applyGrade(out, r, g, b);
       const fa = fogMix[3];
-      out.r = r + (fogMix[0] - r) * fa; out.g = g + (fogMix[1] - g) * fa; out.b = b + (fogMix[2] - b) * fa;
+      out.r += (fogMix[0] - out.r) * fa; out.g += (fogMix[1] - out.g) * fa; out.b += (fogMix[2] - out.b) * fa;
       return out;
     },
 
@@ -446,8 +473,9 @@ export function createSkyPhoto(game, U) {
         const irr = sl.e.stats.irr;
         r += sl.k[0] * irr[0]; g += sl.k[1] * irr[1]; b += sl.k[2] * irr[2];
       }
+      applyGrade(out, r, g, b);
       const fa = fogMix[3];
-      out.r = r + (fogMix[0] - r) * fa; out.g = g + (fogMix[1] - g) * fa; out.b = b + (fogMix[2] - b) * fa;
+      out.r += (fogMix[0] - out.r) * fa; out.g += (fogMix[1] - out.g) * fa; out.b += (fogMix[2] - out.b) * fa;
       return out;
     },
 

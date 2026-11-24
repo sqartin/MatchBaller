@@ -5,7 +5,7 @@
 //
 // API: buildLand(layout, b /* builder */, col /* colliders */, { promenadeY })
 import { M } from './terrainBuild.js';
-import { LAYER as L } from './terrainMaterial.js';
+import { LAYER as L, tintOf } from './terrainMaterial.js';
 import { createCoastQueries, coastX, offshore, inlandX, quayFactor, ISLAND, BEACH_WIDTH, BEACH_TOP, SEA_BED } from './layoutCoast.js';
 import { distSqToSeg } from './layoutGeom.js';
 
@@ -14,12 +14,12 @@ const SEAM_X = -500;                 // shore mesh west of this line, regular gr
 const CELL = 20;
 const sm = (t) => { t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); };
 
-const GROUND_TINT = { [L.grass]: [0.98, 1.0, 0.92], [L.dirt]: [1.0, 0.97, 0.92], [L.sand]: [1.06, 1.03, 0.98], [L.sidewalk]: [0.9, 0.89, 0.87], [L.asphalt_worn]: [0.95, 0.95, 0.95], [L.concrete]: [0.95, 0.95, 0.94], [L.rock]: [1, 1, 1] };
-const GROUND_WET = { [L.sidewalk]: 0.6, [L.asphalt_worn]: 0.9, [L.concrete]: 0.6 };
+const GROUND_TINT = { [L.grass]: tintOf(L.grass, 104, 124, 62), [L.dirt]: tintOf(L.dirt, 136, 116, 94), [L.sand]: tintOf(L.sand, 216, 194, 152), [L.sidewalk]: tintOf(L.sidewalk, 128, 124, 118), [L.asphalt]: [1.3, 1.3, 1.28], [L.concrete]: tintOf(L.concrete, 150, 148, 142), [L.rock]: tintOf(L.rock, 124, 118, 104) };
+const GROUND_WET = { [L.sidewalk]: 0.6, [L.asphalt]: 0.9, [L.concrete]: 0.6 };
 const gcache = new Map();
 function gm(la, lb) {
   const k = la * 16 + lb; let m = gcache.get(k);
-  if (!m) { m = M(la, { lb, bias: la === L.sand || la === L.rock ? 1 : 3, tint: GROUND_TINT[la] || [1, 1, 1], wet: GROUND_WET[la] || 0.3 }); gcache.set(k, m); }
+  if (!m) { m = M(la, { lb, bias: 3, tint: GROUND_TINT[la] || [1, 1, 1], wet: GROUND_WET[la] || 0.3 }); gcache.set(k, m); }
   return m;
 }
 
@@ -27,7 +27,7 @@ export function buildLand(layout, b, col, opts) {
   const B = layout.bounds, Y = opts.promenadeY;
   const pure = createCoastQueries([]);               // ground without decks
   const H = (x, z) => pure.heightAt(x, z);
-  const DEFAULT = { merkez: L.sidewalk, eski_carsi: L.sidewalk, liman: L.asphalt_worn, sanayi: L.dirt, yamaclar: L.grass, kordon: L.grass };
+  const DEFAULT = { merkez: L.sidewalk, eski_carsi: L.sidewalk, liman: L.asphalt, sanayi: L.dirt, yamaclar: L.grass, kordon: L.grass };
   const gType = (x, z) => (z > 700 && x > -620 ? L.grass : DEFAULT[layout.districtAt(x, z).id]);
   const normalAt = (x, z, h) => {
     if (h > -0.02) return UP;
@@ -36,7 +36,8 @@ export function buildLand(layout, b, col, opts) {
   };
   const gtri = (p, t, n, i, j, k) => {
     const la = t[i], lb = t[j] !== la ? t[j] : t[k];
-    b.tri(p[i], p[j], p[k], gm(la, lb), UP, lb === la ? null : [0, t[j] === la ? 0 : 255, t[k] === la ? 0 : 255], n ? [n[i], n[j], n[k]] : null);
+    const fl = (q) => (q[1] > -0.05 ? 3 : 1);          // ground below the beach top is not layered under anything
+    b.tri(p[i], p[j], p[k], gm(la, lb), UP, lb === la ? null : [0, t[j] === la ? 0 : 255, t[k] === la ? 0 : 255], n ? [n[i], n[j], n[k]] : null, [fl(p[i]), fl(p[j]), fl(p[k])]);
   };
 
   // ------------------------------------------------------------ inland ground grid
@@ -75,7 +76,7 @@ export function buildLand(layout, b, col, opts) {
         const h = H(x, z), u = idx >= steps ? US[idx - steps] : -100;
         let t;
         if (q >= 0.5) t = u > -0.2 ? L.concrete : gType(x, z);
-        else t = u > -BEACH_WIDTH + 0.01 ? L.sand : gType(x, z);
+        else t = u > -BEACH_WIDTH - 0.01 ? L.sand : gType(x, z);
         return { p: [x, h, z], t, n: normalAt(x, z, h) };
       }));
     }
@@ -130,11 +131,11 @@ export function buildLand(layout, b, col, opts) {
   };
   const U = (layer, tint, wet) => M(layer, { bias: 2, tint, wet });
   const AREA = {
-    quay: U(L.concrete, [0.98, 0.98, 0.97], 0.6), container_yard: U(L.asphalt_worn, [0.86, 0.86, 0.88], 0.9), truck_park: U(L.asphalt_worn, [1, 1, 1], 0.9),
-    parking: U(L.asphalt_worn, [0.92, 0.92, 0.93], 0.9), plaza: U(L.plaza, [1, 1, 1], 0.6), stadium: U(L.concrete, [1.08, 1.07, 1.04], 0.6),
-    park: U(L.grass, [1.02, 1.12, 0.96], 0.3), garden: U(L.grass, [1.0, 1.1, 0.95], 0.3), scrapyard: U(L.dirt, [0.74, 0.72, 0.7], 0.3), tank_farm: U(L.dirt, [1.0, 0.97, 0.9], 0.3),
+    quay: U(L.concrete, tintOf(L.concrete, 134, 132, 127), 0.6), container_yard: U(L.concrete, tintOf(L.concrete, 104, 106, 108), 0.7), truck_park: U(L.asphalt, [1.35, 1.33, 1.28], 0.9),
+    parking: U(L.asphalt, [1.05, 1.05, 1.07], 0.9), plaza: U(L.plaza, tintOf(L.plaza, 176, 164, 148), 0.6), stadium: U(L.concrete, tintOf(L.concrete, 166, 164, 158), 0.6),
+    park: U(L.grass, tintOf(L.grass, 78, 120, 50), 0.3), garden: U(L.grass, tintOf(L.grass, 84, 122, 56), 0.3), scrapyard: U(L.dirt, tintOf(L.dirt, 98, 86, 76), 0.3), tank_farm: U(L.asphalt_worn, tintOf(L.asphalt_worn, 112, 108, 102), 0.5),
   };
-  const edging = M(L.concrete, { tint: [1.1, 1.1, 1.08], wet: 0.5 });
+  const edging = M(L.concrete, { tint: tintOf(L.concrete, 176, 174, 168), wet: 0.5 });
   for (const a of layout.areas) {
     const m = AREA[a.type];
     if (!m || a.id === 'roundabout') continue;
@@ -151,7 +152,7 @@ export function buildLand(layout, b, col, opts) {
     }
   }
   {
-    const wp = M(L.asphalt_worn, { bias: 0, paint: true, tint: [0.86, 0.86, 0.83], wet: 0.6 });
+    const wp = M(L.asphalt, { bias: 0, paint: true, tint: [0.86, 0.86, 0.83], wet: 0.6 });
     for (const s of layout.parkingSpots) {
       if (s.kind !== 'lot') continue;
       const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw), rx = fz, rz = -fx;
@@ -172,7 +173,7 @@ export function buildLand(layout, b, col, opts) {
       for (const e of near) { const r = e.width * 0.5 + e.sidewalk + 0.4; if (distSqToSeg(x, z, e.ax, e.az, e.bx, e.bz) < r * r) return true; }
       return false;
     };
-    const deck = M(L.plaza, { tint: [1.04, 1.0, 0.94], wet: 0.6 }), kerb = M(L.concrete, { tint: [1.12, 1.12, 1.1], wet: 0.5 });
+    const deck = M(L.plaza, { tint: tintOf(L.plaza, 180, 166, 146), wet: 0.6 }), kerb = M(L.concrete, { tint: tintOf(L.concrete, 176, 174, 168), wet: 0.5 });
     const slices = [];
     for (let i = 0; i + 1 < half; i++) {
       const s0 = pts[i], s1 = pts[i + 1], l0 = pts[n - 1 - i], l1 = pts[n - 2 - i];
@@ -209,14 +210,15 @@ export function buildLand(layout, b, col, opts) {
 
   // ------------------------------------------------------------ decks: causeway, piers, jetties
   {
-    const conc = M(L.concrete, { tint: [0.96, 0.96, 0.95], wet: 0.6 }), wood = M(L.concrete, { tint: [0.92, 0.74, 0.52], wet: 0.4 });
-    const metal = M(L.concrete, { tint: [0.34, 0.37, 0.4], wet: 0.4 });
+    const CONC = tintOf(L.concrete, 152, 152, 148), WOOD = tintOf(L.concrete, 142, 112, 82);
+    const conc = M(L.concrete, { tint: CONC, wet: 0.6 }), wood = M(L.concrete, { tint: WOOD, wet: 0.4 });
+    const metal = M(L.concrete, { tint: tintOf(L.concrete, 62, 68, 76), wet: 0.4 });
     for (const d of layout.decks) {
       const c = Math.cos(d.yaw), s = Math.sin(d.yaw);
       const alongX = d.w >= d.d;
       const ux = alongX ? c : s, uz = alongX ? -s : c, hl = (alongX ? d.w : d.d) * 0.5, hw = (alongX ? d.d : d.w) * 0.5;
       const px = -uz, pz = ux;
-      const side = d.type === 'bridge' ? conc : wood, top = M(L.concrete, { bias: 2, tint: d.type === 'bridge' ? [0.96, 0.96, 0.95] : [0.92, 0.74, 0.52], wet: 0.5 });
+      const side = d.type === 'bridge' ? conc : wood, top = M(L.concrete, { bias: 2, tint: d.type === 'bridge' ? CONC : WOOD, wet: 0.5 });
       const P = (l, w, y = 0) => [d.x + ux * l + px * w, y, d.z + uz * l + pz * w];
       b.quad(P(-hl, -hw), P(hl, -hw), P(hl, hw), P(-hl, hw), top);
       b.box(d.x, -0.35, d.z, ux, uz, hl, 0.35, hw, side, 'bse');
@@ -265,18 +267,18 @@ export function buildLand(layout, b, col, opts) {
     const ox = Math.sin(p.yaw), oz = Math.cos(p.yaw), qx = -oz, qz = ox;
     const a = e.width * 0.5 + e.sidewalk;
     if (p.type === 'barrier') {
-      const red = M(L.concrete, { paint: true, bias: 1, tint: [0.8, 0.08, 0.06] }), white = M(L.concrete, { paint: true, bias: 1, tint: [0.9, 0.9, 0.88] });
+      const red = M(L.concrete, { paint: true, bias: 1, tint: [0.7, 0.05, 0.04] }), white = M(L.concrete, { paint: true, bias: 1, tint: [0.9, 0.9, 0.88] });
       const cx = p.x + ox * 1.5, cz = p.z + oz * 1.5, n = 8, w = (a + 1) * 2;
       for (let i = 0; i < n; i++) { const l = -w * 0.5 + (w * (i + 0.5)) / n; b.box(cx + qx * l, 1.0, cz + qz * l, qx, qz, w / n / 2, 0.09, 0.07, i % 2 ? white : red, 'tbs'); }
-      const blockM = M(L.concrete, { tint: [0.9, 0.9, 0.88], wet: 0.5 });
+      const blockM = M(L.concrete, { tint: tintOf(L.concrete, 170, 168, 160), wet: 0.5 });
       for (const sd of [-1, 1]) { b.box(cx + qx * sd * (a + 1.3), 0.6, cz + qz * sd * (a + 1.3), ox, oz, 0.5, 0.6, 0.5, blockM, 'tse'); col.box({ x: cx + qx * sd * (a + 1.3), y: 0.6, z: cz + qz * sd * (a + 1.3), hx: 0.5, hy: 0.6, hz: 0.5, yaw: p.yaw }); }
       for (const l of [-a * 0.5, a * 0.5]) b.box(cx + qx * l + ox * 2.2, 0.45, cz + qz * l + oz * 2.2, qx, qz, 1.6, 0.45, 0.3, blockM, 'tse');
       col.box({ x: cx + ox * 1.1, y: 0.7, z: cz + oz * 1.1, hx: a + 1, hy: 0.7, hz: 1.4, yaw: p.yaw });
       continue;
     }
     const tx = ox > 1e-6 ? (B.maxX - p.x) / ox : ox < -1e-6 ? (B.minX - p.x) / ox : Infinity, tz = oz > 1e-6 ? (B.maxZ - p.z) / oz : oz < -1e-6 ? (B.minZ - p.z) / oz : Infinity;
-    const D = Math.min(tx, tz, 60) + 22, HO = 5.6, HT = 8.4, wing = 5;
-    const wall = M(L.concrete, { tint: [0.9, 0.89, 0.86], wet: 0.4 }), dark = M(L.concrete, { tint: [0.1, 0.1, 0.11] }), black = M(L.concrete, { tint: [0.01, 0.01, 0.012] });
+    const D = Math.min(tx, tz, 60) + 22, HO = 5.6, HT = 7.6, wing = 3.5;
+    const wall = M(L.concrete, { tint: tintOf(L.concrete, 158, 156, 148), wet: 0.4 }), dark = M(L.concrete, { tint: [0.1, 0.1, 0.11] }), black = M(L.concrete, { tint: [0.01, 0.01, 0.012] });
     const mx = p.x + ox * D * 0.5, mz = p.z + oz * D * 0.5;
     for (const sd of [-1, 1]) {
       const cx = mx + qx * sd * (a + wing), cz = mz + qz * sd * (a + wing);
@@ -307,7 +309,7 @@ export function buildLand(layout, b, col, opts) {
       h = h * tp - (1 - tp) * 6;
       return h;
     };
-    const hm = [M(L.grass, { lb: L.rock, bias: 1, tint: [1.08, 1.0, 0.82], wet: 0.2 }), M(L.dirt, { lb: L.rock, bias: 1, tint: [1.05, 1.0, 0.9], wet: 0.2 })];
+    const hm = [M(L.grass, { lb: L.rock, bias: 1, tint: tintOf(L.grass, 124, 128, 76), wet: 0.2 }), M(L.dirt, { lb: L.rock, bias: 1, tint: [1.05, 1.0, 0.9], wet: 0.2 })];
     const strip = (x0, x1, z0, z1, name) => {
       const nx = Math.max(1, Math.round((x1 - x0) / 40)), nz = Math.max(1, Math.round((z1 - z0) / 40));
       const V = [];

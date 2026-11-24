@@ -12,7 +12,7 @@ export const VIEWS = {
   // looking back east / inland across the test objects
   east: { position: [-602, 3.4, 66], lookAt: [-560, 3, 53] },
   // high three-quarter view for shadow inspection
-  shadow: { position: [-566, 9, 73], lookAt: [-584, 0.8, 54] },
+  shadow: { position: [-566, 9, 44], lookAt: [-584, 0.8, 58] },
   // straight up-ish for clouds / stars
   up: { position: [-562, 3, 64], lookAt: [-610, 60, 17] },
   // low over the water

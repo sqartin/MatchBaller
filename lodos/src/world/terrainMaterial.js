@@ -7,15 +7,21 @@
 //
 // API
 //   LAYER                         { asphalt, asphalt_worn, sidewalk, plaza, cobble, concrete, sand, grass, dirt, rock }
-//   createTerrainMaterial(game) → Promise<{ material, photographic: bool, textureSize, dispose() }>
-//   Vertex attributes expected:   position, normal, aTint (u8 ×4 normalised: rgb = tint / 2, a = wettable 0..1),
+//   createTerrainMaterial(game) → Promise<{ material, backdrop (same look, fixed aerial haze instead of scene fog — for the
+//                                 mountains beyond the draw distance), photographic: bool, textureSize, dispose() }>
+//   Vertex attributes expected:   position, normal, aTint (u8 ×4 normalised: rgb = tint / 4, a = wettable 0..1),
 //                                 aMat (u8 ×4: layerA, layerB, blend 0..255, flags = bias level 0..3 | 4 = paint)
 import * as THREE from 'three';
 
 export const LAYER = Object.freeze({ asphalt: 0, asphalt_worn: 1, sidewalk: 2, plaza: 3, cobble: 4, concrete: 5, sand: 6, grass: 7, dirt: 8, rock: 9 });
 const SLOTS = ['asphalt', 'asphalt_worn', 'sidewalk', 'plaza', 'cobble', 'concrete', 'sand', 'grass', 'dirt', 'rock'];
+/** Mean linear albedo of each layer (photographic sets; the procedural fallbacks are painted to match). */
+const MEAN = [[0.102, 0.102, 0.091], [0.061, 0.041, 0.028], [0.168, 0.117, 0.08], [0.178, 0.122, 0.089], [0.287, 0.258, 0.216], [0.188, 0.156, 0.105], [0.223, 0.168, 0.105], [0.309, 0.227, 0.1], [0.3, 0.171, 0.076], [0.156, 0.107, 0.034]];
+const lin = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+/** Tint (linear multiplier, ≤ 4) that grades `layer` to the average sRGB colour (r, g, b 0..255). */
+export function tintOf(layer, r, g, b) { const m = MEAN[layer]; return [Math.min(4, lin(r) / m[0]), Math.min(4, lin(g) / m[1]), Math.min(4, lin(b) / m[2])]; }
 /** World metres covered by one texture tile, per layer. */
-const TILE_M = [5, 6, 3, 4, 3, 4, 3.5, 4, 5, 9];
+const TILE_M = [5, 6, 3, 4, 3, 4, 3.5, 4.5, 6, 9];
 const FALLBACK_ROUGH = [0.86, 0.9, 0.82, 0.78, 0.8, 0.84, 0.95, 0.95, 0.96, 0.9];
 
 // ---------------------------------------------------------------- procedural fallback textures
@@ -63,29 +69,29 @@ function drawFallback(layer, ctx, S) {
   const r = rnd(1234 + layer * 977);
   const fill = (c) => { ctx.fillStyle = c; ctx.fillRect(0, 0, S, S); };
   switch (SLOTS[layer]) {
-    case 'asphalt': fill('#3a3b3e'); blotches(ctx, S, r, 16, 0.35, 30, 80); cracks(ctx, S, r, 3, 'rgba(15,15,17,0.7)', S / 400); grain(ctx, S, r, 34); break;
+    case 'asphalt': fill('#5a5a55'); blotches(ctx, S, r, 16, 0.35, 50, 120); cracks(ctx, S, r, 3, 'rgba(15,15,17,0.7)', S / 400); grain(ctx, S, r, 34); break;
     case 'asphalt_worn':
-      fill('#55565a'); blotches(ctx, S, r, 12, 0.5, 40, 120);
+      fill('#46392f'); blotches(ctx, S, r, 12, 0.5, 30, 100);
       ctx.fillStyle = 'rgba(40,40,44,0.5)'; wrapped(ctx, S, () => { for (let i = 0; i < 3; i++) ctx.fillRect(r() * S, r() * S, S * (0.1 + r() * 0.2), S * (0.08 + r() * 0.15)); });
       cracks(ctx, S, r, 8, 'rgba(20,20,22,0.8)', S / 330); grain(ctx, S, r, 40); break;
-    case 'sidewalk': tiles(ctx, S, r, 8, 8, true, S / 170, '#6f6c66', gray(168, 26, 1, 0.99, 0.96)); blotches(ctx, S, r, 16, 0.18, 60, 200); grain(ctx, S, r, 18); break;
-    case 'plaza': tiles(ctx, S, r, 4, 8, true, S / 200, '#8a8172', gray(196, 30, 1, 0.96, 0.88)); blotches(ctx, S, r, 12, 0.15, 90, 230); grain(ctx, S, r, 14); break;
-    case 'cobble': tiles(ctx, S, r, 12, 16, true, S / 110, '#3d3a36', gray(128, 46, 1, 0.97, 0.93), S / 90); blotches(ctx, S, r, 16, 0.2, 40, 170); grain(ctx, S, r, 22); break;
-    case 'concrete': fill('#a09d97'); blotches(ctx, S, r, 10, 0.3, 110, 190); ctx.fillStyle = 'rgba(70,68,64,0.6)'; ctx.fillRect(0, 0, S, S / 220); ctx.fillRect(0, 0, S / 220, S); cracks(ctx, S, r, 2, 'rgba(60,58,55,0.5)', S / 500); grain(ctx, S, r, 16); break;
+    case 'sidewalk': tiles(ctx, S, r, 8, 8, true, S / 170, '#4f4338', gray(120, 22, 1, 0.84, 0.7)); blotches(ctx, S, r, 16, 0.18, 60, 200); grain(ctx, S, r, 18); break;
+    case 'plaza': tiles(ctx, S, r, 4, 8, true, S / 200, '#4f4338', gray(124, 24, 1, 0.84, 0.72)); blotches(ctx, S, r, 12, 0.15, 90, 230); grain(ctx, S, r, 14); break;
+    case 'cobble': tiles(ctx, S, r, 12, 16, true, S / 110, '#55504a', gray(152, 46, 1, 0.95, 0.88), S / 90); blotches(ctx, S, r, 16, 0.2, 40, 170); grain(ctx, S, r, 22); break;
+    case 'concrete': fill('#786e5b'); blotches(ctx, S, r, 10, 0.3, 80, 160); ctx.fillStyle = 'rgba(70,68,64,0.6)'; ctx.fillRect(0, 0, S, S / 220); ctx.fillRect(0, 0, S / 220, S); cracks(ctx, S, r, 2, 'rgba(60,58,55,0.5)', S / 500); grain(ctx, S, r, 16); break;
     case 'sand':
-      fill('#d9c59a'); blotches(ctx, S, r, 14, 0.3, 170, 240);
-      ctx.strokeStyle = 'rgba(150,128,90,0.16)'; ctx.lineWidth = S / 90;
+      fill('#82725b'); blotches(ctx, S, r, 14, 0.3, 100, 160);
+      ctx.strokeStyle = 'rgba(90,76,54,0.16)'; ctx.lineWidth = S / 90;
       wrapped(ctx, S, () => { for (let i = 0; i < 14; i++) { const y = (i + 0.5) * S / 14; ctx.beginPath(); for (let x = 0; x <= S; x += S / 32) ctx.lineTo(x, y + Math.sin(x / S * 12.566 + i) * S / 60); ctx.stroke(); } });
       grain(ctx, S, r, 22); break;
     case 'grass': {
-      fill('#56722f'); blotches(ctx, S, r, 14, 0.5, 40, 130);
+      fill('#978359'); blotches(ctx, S, r, 14, 0.4, 90, 180);
       const blades = []; for (let i = 0; i < 2600; i++) blades.push([r() * S, r() * S, (r() - 0.5) * S / 40, r()]);
       ctx.lineWidth = Math.max(1, S / 512);
-      wrapped(ctx, S, () => { for (const b of blades) { ctx.strokeStyle = b[3] < 0.5 ? 'rgba(120,150,60,0.45)' : 'rgba(40,70,25,0.45)'; ctx.beginPath(); ctx.moveTo(b[0], b[1]); ctx.lineTo(b[0] + b[2], b[1] - S / 45); ctx.stroke(); } });
+      wrapped(ctx, S, () => { for (const b of blades) { ctx.strokeStyle = b[3] < 0.5 ? 'rgba(190,170,110,0.45)' : 'rgba(110,95,60,0.45)'; ctx.beginPath(); ctx.moveTo(b[0], b[1]); ctx.lineTo(b[0] + b[2], b[1] - S / 45); ctx.stroke(); } });
       grain(ctx, S, r, 20); break;
     }
-    case 'dirt': fill('#8a6c4a'); blotches(ctx, S, r, 10, 0.45, 60, 190); blotches(ctx, S, r, 40, 0.25, 40, 200); grain(ctx, S, r, 30); break;
-    default: fill('#8d8779'); blotches(ctx, S, r, 8, 0.5, 60, 200); cracks(ctx, S, r, 14, 'rgba(50,46,40,0.55)', S / 160); blotches(ctx, S, r, 36, 0.25, 40, 210); grain(ctx, S, r, 26);
+    case 'dirt': fill('#95734e'); blotches(ctx, S, r, 10, 0.45, 60, 190); blotches(ctx, S, r, 40, 0.25, 40, 200); grain(ctx, S, r, 30); break;
+    default: fill('#6e5c34'); blotches(ctx, S, r, 8, 0.5, 60, 170); cracks(ctx, S, r, 14, 'rgba(50,46,40,0.55)', S / 160); blotches(ctx, S, r, 36, 0.25, 40, 210); grain(ctx, S, r, 26);
   }
 }
 
@@ -148,14 +154,18 @@ varying vec4 vTTint;
 varying float vTMix;
 flat varying vec3 vTLay;
 `;
+// Coplanar layers (ground < underlay < road < markings) are separated by a tiny vertical shift proportional to the view
+// depth (affine in position, so it interpolates identically on any tessellation): invisible, yet immune to z-fighting
+// even at grazing angles. Capped so the ground never sinks below the sea plane.
+const VERT_BEGIN = /* glsl */`
+float tLevel = floor(mod(aMat.w + 0.5, 4.0)) - 1.0;
+float tDepth = -(modelViewMatrix * vec4(position, 1.0)).z;
+transformed.y -= tLevel * min(3.0e-4 * tDepth + 0.0006, 0.12);
+`;
 const VERT_MAIN = /* glsl */`
 vTW = position; vTN = normal; vTTint = aTint; vTMix = aMat.z / 255.0;
 float tFlags = aMat.w + 0.5;
-float tBias = mod(tFlags, 4.0);
 vTLay = vec3(aMat.x, aMat.y, step(4.0, tFlags));
-float tDist = length(mvPosition.xyz);
-float tPush = (floor(tBias) - 1.0) * min(1.0e-6 * tDist * tDist + 0.003, 0.2);
-gl_Position = projectionMatrix * vec4(mvPosition.xyz * (1.0 + tPush / max(tDist, 0.01)), 1.0);
 `;
 const FRAG_DECL = /* glsl */`
 uniform highp sampler2DArray uTAlb;
@@ -163,6 +173,7 @@ uniform highp sampler2DArray uTNrm;
 uniform float uTScale[${SLOTS.length}];
 uniform float uTWet;
 uniform float uTNormal;
+uniform vec3 uTFog;
 varying vec3 vTW;
 varying vec3 vTN;
 varying vec4 vTTint;
@@ -177,8 +188,10 @@ float tUp = clamp(vTN.y, 0.0, 1.0);
 vec2 tBase = tUp > 0.5 ? vTW.xz : vec2(vTW.x + vTW.z, vTW.y);
 float tLa = floor(vTLay.x + 0.5), tLb = floor(vTLay.y + 0.5);
 vec2 tUvA = tBase / uTScale[int(tLa)];
-vec4 tC = texture(uTAlb, vec3(tUvA, tLa));
-vec4 tN = texture(uTNrm, vec3(tUvA, tLa));
+float tFar = clamp((length(vViewPosition) - 30.0) / 170.0, 0.0, 1.0);
+float tLod = tFar * (tLa > 5.5 ? 2.6 : 1.0);
+vec4 tC = texture(uTAlb, vec3(tUvA, tLa), tLod);
+vec4 tN = texture(uTNrm, vec3(tUvA, tLa), tLod);
 vec2 tUvB = tBase / uTScale[int(tLb)];
 vec2 tDx = dFdx(tUvB), tDy = dFdy(tUvB);
 if (vTMix > 0.004) {
@@ -189,9 +202,9 @@ if (vTMix > 0.004) {
   tC = mix(tC, tCb, tM); tN = mix(tN, tNb, tM);
 }
 float tMacro = tNoise(vTW.xz * 0.045) * 0.6 + tNoise(vTW.xz * 0.0117 + 7.3) * 0.4;
-vec3 tAlb = tC.rgb * (0.80 + 0.40 * tMacro) * mix(1.0, tN.b, 0.5);
+vec3 tAlb = tC.rgb * (0.86 + 0.28 * tMacro) * mix(1.0, tN.b, 0.5);
 float tRough = tC.a;
-vec3 tTint = vTTint.rgb * 2.0;
+vec3 tTint = vTTint.rgb * 4.0;
 if (vTLay.z > 0.5) {
   float tWear = smoothstep(0.50, 0.92, tNoise(vTW.xz * 2.3) * 0.55 + tNoise(vTW.xz * 0.37) * 0.45 + (1.0 - tC.g * 3.0) * 0.12);
   tAlb = mix(tTint * (0.82 + 0.3 * tC.g), tAlb, tWear * 0.8);
@@ -200,7 +213,7 @@ if (vTLay.z > 0.5) {
   tAlb *= tTint;
 }
 float tWet = uTWet * vTTint.a;
-float tPuddle = smoothstep(0.60, 0.74, tMacro + (tNoise(vTW.xz * 0.31) - 0.5) * 0.25) * smoothstep(0.35, 0.9, tWet) * tUp;
+float tPuddle = smoothstep(0.50, 0.60, tMacro + (tNoise(vTW.xz * 0.31) - 0.5) * 0.3) * smoothstep(0.35, 0.9, tWet) * tUp;
 tAlb *= 1.0 - 0.42 * tWet - 0.2 * tPuddle;
 tRough = mix(mix(tRough, tRough * 0.42, tWet), 0.035, tPuddle);
 diffuseColor.rgb *= tAlb;
@@ -214,31 +227,39 @@ normal = normalize(mix(normal, normalize((viewMatrix * vec4(tWN, 0.0)).xyz), tUp
 /** @returns {Promise<{material: THREE.MeshStandardMaterial, photographic: boolean, textureSize: number, dispose: Function}>} */
 export async function createTerrainMaterial(game) {
   const q = game.quality || {};
-  const S = q.name === 'high' || q.name === 'ultra' ? 1024 : 512;
+  const S = (q.name === 'high' || q.name === 'ultra') && !game.isMobile ? 1024 : 512;     // 27 MB vs 107 MB of GPU memory
   const tex = await buildArrays(game, S);
   const sky = game.sky;
   const wetRef = sky && !sky.isStub && sky.uniforms && sky.uniforms.wetness ? sky.uniforms.wetness : { value: 0 };
-  const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0 });
-  material.name = 'terrain';
-  material.envMapIntensity = 1;
-  material.onBeforeCompile = (shader) => {
-    shader.uniforms.uTAlb = { value: tex.albedo };
-    shader.uniforms.uTNrm = { value: tex.normal };
-    shader.uniforms.uTScale = { value: TILE_M };
-    shader.uniforms.uTWet = wetRef;
-    shader.uniforms.uTNormal = { value: tex.photographic ? 0.9 : 0 };
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\n' + VERT_DECL)
-      .replace('#include <project_vertex>', '#include <project_vertex>\n' + VERT_MAIN);
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\n' + FRAG_DECL)
-      .replace('#include <map_fragment>', FRAG_MAP)
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(tRough, 0.03, 1.0);')
-      .replace('#include <normal_fragment_maps>', FRAG_NORMAL);
+  const fogRef = sky && !sky.isStub && sky.uniforms && sky.uniforms.fogColor ? sky.uniforms.fogColor : { value: new THREE.Color(0x9fc4e4) };
+  const make = (backdrop) => {
+    const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0, fog: !backdrop });
+    material.name = backdrop ? 'terrain-backdrop' : 'terrain';
+    material.onBeforeCompile = (shader) => {
+      shader.uniforms.uTAlb = { value: tex.albedo };
+      shader.uniforms.uTNrm = { value: tex.normal };
+      shader.uniforms.uTScale = { value: TILE_M };
+      shader.uniforms.uTWet = wetRef;
+      shader.uniforms.uTNormal = { value: tex.photographic ? 0.9 : 0 };
+      shader.uniforms.uTFog = fogRef;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\n' + VERT_DECL)
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + VERT_BEGIN)
+        .replace('#include <project_vertex>', '#include <project_vertex>\n' + VERT_MAIN);
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\n' + FRAG_DECL)
+        .replace('#include <map_fragment>', FRAG_MAP)
+        .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(tRough, 0.03, 1.0);')
+        .replace('#include <normal_fragment_maps>', FRAG_NORMAL);
+      // the mountain backdrop lies beyond the fog range: it gets a fixed aerial haze instead, so it keeps its shading
+      if (backdrop) shader.fragmentShader = shader.fragmentShader.replace('#include <fog_fragment>', 'gl_FragColor.rgb = mix(gl_FragColor.rgb, uTFog, 0.5 + 0.34 * smoothstep(300.0, 1800.0, length(vViewPosition)));');
+    };
+    material.customProgramCacheKey = () => (backdrop ? 'lodos-terrain-backdrop' : 'lodos-terrain');
+    return material;
   };
-  material.customProgramCacheKey = () => 'lodos-terrain';
+  const material = make(false), backdrop = make(true);
   return {
-    material, photographic: tex.photographic, textureSize: S,
-    dispose() { tex.albedo.dispose(); tex.normal.dispose(); material.dispose(); },
+    material, backdrop, photographic: tex.photographic, textureSize: S,
+    dispose() { tex.albedo.dispose(); tex.normal.dispose(); material.dispose(); backdrop.dispose(); },
   };
 }

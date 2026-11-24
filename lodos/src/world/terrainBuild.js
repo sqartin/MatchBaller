@@ -5,14 +5,14 @@
 //   M(layer, { lb?, bias?=1, paint?, tint?=[1,1,1], wet?=0 }) → material record (bias: 0 markings · 1 roads · 2 underlay · 3 ground)
 //   createBuilder(chunkSize) → { quad(a, b, c, d, m, hint?, mixes?), tri(a, b, c, m, hint?, mixes?), fan(centre, pts, m, closed),
 //                               box(cx, cy, cz, ux, uz, hl, hy, hw, m, faces?), group (set to route into a named big mesh),
-//                               build(material) → [{ mesh, cx, cz, radius }], triangles }
+//                               build(materialOf(key)) → [{ mesh, cx, cy, cz, radius }], triangles }
 //   createColliders() → { box(desc), seg(x0, z0, x1, z1, halfWidth, top, depth), list() → box descriptors (segments merged) }
 import * as THREE from 'three';
 
 const UP = [0, 1, 0];
 export function M(layer, o = {}) {
   const t = o.tint || [1, 1, 1];
-  const c = (v) => Math.max(0, Math.min(255, Math.round(v * 127.5)));
+  const c = (v) => Math.max(0, Math.min(255, Math.round(v * 63.75)));
   return {
     mat: [layer, o.lb === undefined ? layer : o.lb, (o.bias === undefined ? 1 : o.bias) + (o.paint ? 4 : 0)],
     tint: [c(t[0]), c(t[1]), c(t[2]), Math.round((o.wet || 0) * 255)],
@@ -29,11 +29,11 @@ export function createBuilder(chunkSize) {
     if (!c) { c = { pos: [], nrm: [], tint: [], mat: [], idx: [], n: 0 }; chunks.set(key, c); }
     return c;
   }
-  function vert(c, p, nx, ny, nz, m, mix) {
+  function vert(c, p, nx, ny, nz, m, mix, flags) {
     c.pos.push(p[0], p[1], p[2]);
     c.nrm.push(Math.round(nx * 127), Math.round(ny * 127), Math.round(nz * 127), 0);
     c.tint.push(m.tint[0], m.tint[1], m.tint[2], m.tint[3]);
-    c.mat.push(m.mat[0], m.mat[1], mix, m.mat[2]);
+    c.mat.push(m.mat[0], m.mat[1], mix, flags === undefined ? m.mat[2] : flags);
     return c.n++;
   }
   function normalOf(a, p, q, hint) {
@@ -54,12 +54,13 @@ export function createBuilder(chunkSize) {
     if (n[3]) c.idx.push(i0, i2, i1, i0, i3, i2); else c.idx.push(i0, i1, i2, i0, i2, i3);
     triangles += 2;
   };
-  b.tri = (p0, p1, p2, m, hint = UP, mixes = null, normals = null) => {
+  b.tri = (p0, p1, p2, m, hint = UP, mixes = null, normals = null, flags = null) => {
     const n = normalOf(p0, p1, p2, hint);
     if (!n) return;
     const c = chunkAt((p0[0] + p1[0] + p2[0]) / 3, (p0[2] + p1[2] + p2[2]) / 3);
     const nn = (k) => (normals ? normals[k] : n);
-    const i0 = vert(c, p0, nn(0)[0], nn(0)[1], nn(0)[2], m, mixes ? mixes[0] : 0), i1 = vert(c, p1, nn(1)[0], nn(1)[1], nn(1)[2], m, mixes ? mixes[1] : 0), i2 = vert(c, p2, nn(2)[0], nn(2)[1], nn(2)[2], m, mixes ? mixes[2] : 0);
+    const fl = (k) => (flags ? flags[k] : undefined);
+    const i0 = vert(c, p0, nn(0)[0], nn(0)[1], nn(0)[2], m, mixes ? mixes[0] : 0, fl(0)), i1 = vert(c, p1, nn(1)[0], nn(1)[1], nn(1)[2], m, mixes ? mixes[1] : 0, fl(1)), i2 = vert(c, p2, nn(2)[0], nn(2)[1], nn(2)[2], m, mixes ? mixes[2] : 0, fl(2));
     if (n[3]) c.idx.push(i0, i2, i1); else c.idx.push(i0, i1, i2);
     triangles++;
   };
@@ -86,7 +87,7 @@ export function createBuilder(chunkSize) {
     if (faces.includes('s')) { b.quad(P(-1, -1, 1), P(1, -1, 1), P(1, 1, 1), P(-1, 1, 1), m, [px, 0, pz]); b.quad(P(-1, -1, -1), P(1, -1, -1), P(1, 1, -1), P(-1, 1, -1), m, [-px, 0, -pz]); }
     if (faces.includes('e')) { b.quad(P(1, -1, -1), P(1, -1, 1), P(1, 1, 1), P(1, 1, -1), m, [ux, 0, uz]); b.quad(P(-1, -1, -1), P(-1, -1, 1), P(-1, 1, 1), P(-1, 1, -1), m, [-ux, 0, -uz]); }
   };
-  b.build = (material) => {
+  b.build = (materialOf) => {
     const out = [];
     for (const [key, c] of chunks) {
       if (!c.idx.length) continue;
@@ -97,7 +98,7 @@ export function createBuilder(chunkSize) {
       g.setAttribute('aMat', new THREE.BufferAttribute(new Uint8Array(c.mat), 4, false));
       g.setIndex(new THREE.BufferAttribute(c.n > 65535 ? new Uint32Array(c.idx) : new Uint16Array(c.idx), 1));
       g.computeBoundingSphere(); g.computeBoundingBox();
-      const mesh = new THREE.Mesh(g, material);
+      const mesh = new THREE.Mesh(g, materialOf(key));
       mesh.name = 'terrain:' + key; mesh.receiveShadow = true; mesh.matrixAutoUpdate = false;
       const s = g.boundingSphere;
       out.push({ mesh, cx: s.center.x, cy: s.center.y, cz: s.center.z, radius: s.radius, triangles: c.idx.length / 3 });

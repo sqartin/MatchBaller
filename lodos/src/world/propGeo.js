@@ -5,7 +5,8 @@
 // Conventions: origin at the base centre on the ground, +Y up, the prop's FRONT is local +Z, metres.
 //
 //   new Geo() .box(w,h,d, x,y,z, color, o) .cyl(rTop,rBot,h,seg, x,y,z, color, o) .blob(r, x,y,z, color, o)
-//             .quad(w,h, x,y,z, color, o) .strip(left[], right[], color, auxFn) .build() → BufferGeometry
+//             .quad(w,h, x,y,z, color, o) .strip(left[], right[], color, auxFn) .beam(a, b, t, color, o)
+//             .hull(L, B, H, x, y0, z, color, o) .build() → BufferGeometry
 //       box / blob / quad are centred on (x,y,z); cyl stands on (x,y,z). o = { rx, ry, rz, sx, sy, sz, aux: number |
 //       (x,y,z) → number, grad: [bottomMul, topMul], uv: [u0,v0,u1,v1], jitter }.
 //   buildFurniture() → { name: BufferGeometry }     buildVegetation() → { name: BufferGeometry }
@@ -13,6 +14,7 @@ import * as THREE from 'three';
 
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _p = new THREE.Vector3(), _s = new THREE.Vector3();
 const _c = new THREE.Color(), _v = new THREE.Vector3(), _n = new THREE.Vector3(), _nm = new THREE.Matrix3();
+const _bq = new THREE.Quaternion(), _bd = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
 const hash3 = (x, y, z) => { const s = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453; return s - Math.floor(s); };
 
 export class Geo {
@@ -21,7 +23,8 @@ export class Geo {
   /** Append a primitive geometry (disposed afterwards) transformed by o and tinted with `color`. */
   add(g, x, y, z, color, o = {}) {
     _e.set(o.rx || 0, o.ry || 0, o.rz || 0, 'YXZ');
-    _m.compose(_p.set(x, y, z), _q.setFromEuler(_e), _s.set(o.sx || 1, o.sy || 1, o.sz || 1));
+    if (o.q) _q.copy(o.q); else _q.setFromEuler(_e);
+    _m.compose(_p.set(x, y, z), _q, _s.set(o.sx || 1, o.sy || 1, o.sz || 1));
     _nm.getNormalMatrix(_m);
     _c.set(color);
     const P = g.attributes.position, N = g.attributes.normal, U = g.attributes.uv, base = this.pos.length / 3;
@@ -48,15 +51,37 @@ export class Geo {
   }
   box(w, h, d, x, y, z, color, o) { return this.add(new THREE.BoxGeometry(w, h, d), x, y, z, color, o); }
   cyl(rt, rb, h, seg, x, y, z, color, o) { const g = new THREE.CylinderGeometry(rt, rb, h, seg, 1, !!(o && o.open)); g.translate(0, h / 2, 0); return this.add(g, x, y, z, color, o); }
-  blob(r, x, y, z, color, o) { return this.add(new THREE.IcosahedronGeometry(r, (o && o.detail) || 0), x, y, z, color, o); }
+  /** Icosphere with spherical (smooth) normals whatever the detail, so even 20-triangle crowns shade softly. */
+  blob(r, x, y, z, color, o) {
+    const g = new THREE.IcosahedronGeometry(r, (o && o.detail) || 0), P = g.attributes.position, N = g.attributes.normal;
+    for (let i = 0; i < P.count; i++) { _v.fromBufferAttribute(P, i).normalize(); N.setXYZ(i, _v.x, _v.y, _v.z); }
+    return this.add(g, x, y, z, color, o);
+  }
   quad(w, h, x, y, z, color, o) { return this.add(new THREE.PlaneGeometry(w, h), x, y, z, color, o); }
+  /** Square bar of thickness t (optionally t × t2) from point a to point b ([x,y,z]). */
+  beam(a, b, t, color, o = {}) {
+    const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], len = Math.hypot(dx, dy, dz) || 1e-6;
+    _bq.setFromUnitVectors(_up, _bd.set(dx / len, dy / len, dz / len));
+    return this.add(new THREE.BoxGeometry(t, len, o.t2 || t), (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2, color, { ...o, q: _bq });
+  }
+  /** Boat hull: pointed bow towards +Z, length L, beam B, from y0 up to y0 + H, slightly narrower at the keel. */
+  hull(L, B, H, x, y0, z, color, o) {
+    const sh = new THREE.Shape(), hb = B / 2, hl = L / 2;
+    sh.moveTo(-hb * 0.82, -hl); sh.lineTo(hb * 0.82, -hl); sh.lineTo(hb, -hl * 0.2); sh.quadraticCurveTo(hb * 0.9, hl * 0.6, 0, hl); sh.quadraticCurveTo(-hb * 0.9, hl * 0.6, -hb, -hl * 0.2); sh.closePath();
+    const g = new THREE.ExtrudeGeometry(sh, { depth: H, bevelEnabled: false, curveSegments: 4 });
+    g.rotateX(Math.PI / 2); g.translate(0, H, 0);
+    return this.add(g, x, y0, z, color, o);
+  }
   /** Ribbon between two point lists ([x,y,z] each), normals facing up-ish; used for palm fronds, cables, awnings. */
   strip(left, right, color, auxFn) {
     _c.set(color);
     const base = this.pos.length / 3, n = left.length;
     for (let i = 0; i < n; i++) {
       for (const p of [left[i], right[i]]) {
-        this.pos.push(p[0], p[1], p[2]); this.nor.push(0, 1, 0);
+        const a = left[Math.max(0, i - 1)], b2 = left[Math.min(n - 1, i + 1)];
+        _v.set(b2[0] - a[0], b2[1] - a[1], b2[2] - a[2]); _n.set(right[i][0] - left[i][0], right[i][1] - left[i][1], right[i][2] - left[i][2]).cross(_v).normalize();
+        if (!(_n.lengthSq() > 0.5)) _n.set(0, 1, 0);
+        this.pos.push(p[0], p[1], p[2]); this.nor.push(_n.x, _n.y, _n.z);
         const k = 0.8 + 0.25 * (i / (n - 1));
         this.col.push(_c.r * k, _c.g * k, _c.b * k); this.uv.push(0, 0);
         this.aux.push(auxFn ? auxFn(i / (n - 1)) : 0);
@@ -220,38 +245,40 @@ export function buildPoster() {
 }
 
 // ------------------------------------------------------------------------------------------------ vegetation
-const LEAF = 0x3f7d3a;
+const LEAF = 0x4c7a3f;
 const sway = (h, k = 1) => (x, y) => Math.min(1, (y / h) * (y / h)) * k;
 
-export function buildVegetation() {
-  const out = {};
+/** hi = true builds the close-up LOD (denser crowns and fronds). */
+export function buildVegetation(hi = false) {
+  const out = {}, D = hi ? 1 : 0, FR = hi ? 15 : 9, FS = hi ? 5 : 3, TS = hi ? 8 : 5;
+  const lod = (list) => (hi ? list : list.slice(0, 3));
   // date palm ~8.5 m
   let g = new Geo();
-  const H = 7.6, seg = 6;
+  const H = 7.6, seg = hi ? 6 : 3;
   let px = 0;
   for (let i = 0; i < seg; i++) {
     const t0 = i / seg, lean = 0.5 * (t0 * t0), r0 = 0.24 - 0.09 * t0;
-    g.cyl(r0 - 0.02, r0, H / seg + 0.02, 6, lean, t0 * H, 0, i % 2 ? 0x6e5a44 : 0x7c6850, { rz: -0.035 * i, aux: sway(H, 0.35) });
+    g.cyl(r0 - 0.09 / seg, r0, H / seg + 0.02, TS, lean, t0 * H, 0, i % 2 ? 0x6e5a44 : 0x7c6850, { rz: -0.21 * t0, aux: sway(H, 0.35) });
     px = lean;
   }
   px = 0.5 + 0.12;
   g.blob(0.42, px, H + 0.05, 0, 0x5a4a34, { sy: 0.8, aux: 0.35 });
-  for (let i = 0; i < 11; i++) {
-    const a = (i / 11) * Math.PI * 2 + (i % 2) * 0.2, L = 3.0 + (i % 3) * 0.35, lift = 0.9 - (i % 2) * 0.55;
+  for (let i = 0; i < FR; i++) {
+    const a = (i / FR) * Math.PI * 2 + (i % 2) * 0.2, L = 3.0 + (i % 3) * 0.35, lift = 0.9 - (i % 2) * 0.55;
     const dx = Math.cos(a), dz = Math.sin(a), left = [], right = [];
-    for (let k = 0; k <= 3; k++) {
-      const t = k / 3, d = L * t, y = H + 0.15 + lift * Math.sin(t * 2.2) - 1.7 * t * t, w = (0.62 - 0.5 * t * t) * (k ? 1 : 0.3);
+    for (let k = 0; k <= FS; k++) {
+      const t = k / FS, d = L * t, y = H + 0.15 + lift * Math.sin(t * 2.2) - 1.7 * t * t, w = (0.62 - 0.5 * t * t) * (k ? 1 : 0.3);
       left.push([px + dx * d - dz * w, y - (k ? 0.12 : 0), dz * d + dx * w]); right.push([px + dx * d + dz * w, y - (k ? 0.12 : 0), dz * d - dx * w]);
     }
-    g.strip(left, right, i % 2 ? 0x3d7a34 : 0x4b8a3a, (t) => 0.35 + 0.65 * t);
+    g.strip(left, right, i % 2 ? 0x3f6f33 : 0x527f3a, (t) => 0.35 + 0.65 * t);
   }
   out.palm = g.build();
   // stone pine (umbrella crown) ~8 m
   g = new Geo();
   g.cyl(0.13, 0.22, 5.4, 6, 0, 0, 0, 0x6a4f3a, { rz: 0.03, aux: sway(8, 0.5) });
-  g.cyl(0.06, 0.1, 1.6, 5, -0.1, 4.6, 0, 0x6a4f3a, { rz: 0.7, aux: 0.4 }).cyl(0.06, 0.1, 1.5, 5, -0.1, 4.7, 0, 0x6a4f3a, { rz: -0.75, aux: 0.4 });
-  for (const [x, y, z, r] of [[0, 6.6, 0, 2.3], [-1.5, 6.1, 0.5, 1.7], [1.5, 6.2, -0.4, 1.8], [0.2, 6.3, 1.5, 1.5], [-0.3, 6.2, -1.5, 1.6]]) {
-    g.blob(r, x, y, z, 0x2f6233, { sy: 0.48, jitter: 0.22, grad: [0.55, 1.12], aux: 0.75 });
+  if (hi) g.cyl(0.06, 0.1, 1.6, 5, -0.1, 4.6, 0, 0x6a4f3a, { rz: 0.7, aux: 0.4 }).cyl(0.06, 0.1, 1.5, 5, -0.1, 4.7, 0, 0x6a4f3a, { rz: -0.75, aux: 0.4 });
+  for (const [x, y, z, r] of lod([[0, 6.6, 0, 2.3], [-1.5, 6.1, 0.5, 1.7], [1.5, 6.2, -0.4, 1.8], [0.2, 6.3, 1.5, 1.5], [-0.3, 6.2, -1.5, 1.6]])) {
+    g.blob(r, x, y, z, 0x3a6338, { sy: 0.48, jitter: 0.22, grad: [0.5, 1.15], aux: 0.75, detail: D });
   }
   out.pine = g.build();
   // Mediterranean cypress ~9 m
@@ -260,18 +287,19 @@ export function buildVegetation() {
   out.cypress = g.build();
   // olive ~4.5 m
   g = new Geo();
-  g.cyl(0.2, 0.34, 1.3, 6, 0, 0, 0, 0x6b5a48, { rz: 0.12 }).cyl(0.1, 0.18, 1.3, 5, -0.15, 1.2, 0, 0x6b5a48, { rz: 0.55, aux: 0.2 }).cyl(0.1, 0.18, 1.3, 5, -0.15, 1.2, 0, 0x6b5a48, { rz: -0.5, ry: 0.8, aux: 0.2 });
-  for (const [x, y, z, r] of [[-0.9, 3.0, 0.1, 1.35], [0.8, 3.1, 0.5, 1.3], [0.1, 3.5, -0.7, 1.4], [0, 2.6, 0.2, 1.1]]) g.blob(r, x, y, z, 0x6f8a5e, { sy: 0.72, jitter: 0.28, grad: [0.6, 1.1], aux: 0.7 });
+  g.cyl(0.2, 0.34, 1.3, 6, 0, 0, 0, 0x6b5a48, { rz: 0.12 });
+  if (hi) g.cyl(0.1, 0.18, 1.3, 5, -0.15, 1.2, 0, 0x6b5a48, { rz: 0.55, aux: 0.2 }).cyl(0.1, 0.18, 1.3, 5, -0.15, 1.2, 0, 0x6b5a48, { rz: -0.5, ry: 0.8, aux: 0.2 });
+  for (const [x, y, z, r] of lod([[-0.9, 3.0, 0.1, 1.35], [0.8, 3.1, 0.5, 1.3], [0.1, 3.5, -0.7, 1.4], [0, 2.6, 0.2, 1.1]])) g.blob(r, x, y, z, 0x76896a, { sy: 0.72, jitter: 0.28, grad: [0.5, 1.12], aux: 0.7, detail: D });
   out.olive = g.build();
   // plane tree ~9.5 m
   g = new Geo();
   g.cyl(0.19, 0.3, 4.2, 6, 0, 0, 0, 0x9a9484, { aux: sway(9.5, 0.4) });
-  g.cyl(0.08, 0.16, 2.4, 5, 0, 3.8, 0, 0x9a9484, { rz: 0.6, aux: 0.3 }).cyl(0.08, 0.16, 2.4, 5, 0, 3.8, 0, 0x9a9484, { rz: -0.6, ry: 1.0, aux: 0.3 }).cyl(0.08, 0.16, 2.2, 5, 0, 3.9, 0, 0x9a9484, { rx: 0.6, aux: 0.3 });
-  for (const [x, y, z, r] of [[0, 7.4, 0, 2.4], [-1.9, 6.2, 0.4, 2.0], [1.8, 6.3, -0.7, 2.1], [0.3, 6.0, 1.9, 1.9], [-0.2, 6.1, -1.9, 1.9]]) g.blob(r, x, y, z, 0x4f8a3c, { sy: 0.85, jitter: 0.26, grad: [0.55, 1.12], aux: 0.8 });
+  if (hi) g.cyl(0.08, 0.16, 2.4, 5, 0, 3.8, 0, 0x9a9484, { rz: 0.6, aux: 0.3 }).cyl(0.08, 0.16, 2.4, 5, 0, 3.8, 0, 0x9a9484, { rz: -0.6, ry: 1.0, aux: 0.3 }).cyl(0.08, 0.16, 2.2, 5, 0, 3.9, 0, 0x9a9484, { rx: 0.6, aux: 0.3 });
+  for (const [x, y, z, r] of lod([[0, 7.4, 0, 2.4], [-1.9, 6.2, 0.4, 2.0], [1.8, 6.3, -0.7, 2.1], [0.3, 6.0, 1.9, 1.9], [-0.2, 6.1, -1.9, 1.9]])) g.blob(r, x, y, z, 0x5b8243, { sy: 0.85, jitter: 0.26, grad: [0.48, 1.15], aux: 0.8, detail: D });
   out.plane = g.build();
   // shrub ~1.1 m
   g = new Geo();
-  for (const [x, y, z, r] of [[0, 0.5, 0, 0.62], [0.45, 0.4, 0.2, 0.45], [-0.4, 0.42, -0.25, 0.5]]) g.blob(r, x, y, z, LEAF, { sy: 0.85, jitter: 0.3, grad: [0.55, 1.1], aux: (px2, y2) => y2 * 0.25 });
+  for (const [x, y, z, r] of lod([[0, 0.5, 0, 0.62], [0.45, 0.4, 0.2, 0.45], [-0.4, 0.42, -0.25, 0.5]])) g.blob(r, x, y, z, LEAF, { sy: 0.85, jitter: 0.3, grad: [0.5, 1.1], aux: (px2, y2) => y2 * 0.25, detail: D });
   out.shrub = g.build();
   return out;
 }

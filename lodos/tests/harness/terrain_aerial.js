@@ -3,7 +3,7 @@ import { bootTerrain } from './terrain_common.js';
 const { game, terrain, shot } = await bootTerrain();
 const rows = [];
 game.quality = { ...game.quality, drawDistance: 4000 }; terrain.update(1);
-rows.push(await shot('city', [-100, 1500, 500], [-100, 0, 20], 60));
+rows.push(await shot('city', [-100, 820, 700], [-100, 0, 40], 75));
 rows.push(await shot('merkez', [-60, 330, 250], [-60, 0, -40]));
 rows.push(await shot('eski_carsi', [-300, 260, 640], [-300, 0, 380]));
 rows.push(await shot('kordon', [-760, 240, 330], [-600, 0, 120]));
