@@ -44,7 +44,7 @@ export function createSandbox(game) {
   // ---- a simple self-contained car, used only until the real vehicle system exists
   function makeSimpleCar(def) {
     const P = game.physics;
-    const model = buildVehicleModel(def, { color: 0x1d6b78, plate: '35 LDS 001' });
+    const model = buildVehicleModel(def, { color: 0x1d6b78, plate: '34 LDS 001' });
     game.scene.add(model.group);
     const body = new CANNON.Body({ mass: def.mass, material: P.materials.vehicle });
     body.addShape(new CANNON.Box(new CANNON.Vec3(def.width / 2, 0.3, def.length / 2)), new CANNON.Vec3(0, 0.35, 0));

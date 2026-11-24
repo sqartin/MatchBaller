@@ -61,12 +61,13 @@ export async function bootQA({ start = false } = {}) {
   }
   const shot = async (label) => { for (let i = 0; i < 3; i++) { game.tick(0, true); await new Promise((r) => setTimeout(r, 40)); } await window.__shot(label); };
   function census() {
-    let objs = 0; game.scene.traverse(() => { objs++; });
+    let objs = 0; const gs = new Set(), ms = new Set();
+    game.scene.traverse((o) => { objs++; if (o.geometry) gs.add(o.geometry); if (o.material) { if (Array.isArray(o.material)) for (const m of o.material) ms.add(m); else ms.add(o.material); } });
     return {
       t: Math.round(game.time.elapsed), objs, bodies: game.physics.world ? game.physics.world.bodies.length : 0,
       veh: game.vehicles.list ? game.vehicles.list.length : 0, chars: game.characters.list ? game.characters.list.length : 0,
       npcs: game.npcs.list ? game.npcs.list.length : 0, police: game.police.units ? game.police.units.length : 0,
-      geos: game.renderer.info.memory.geometries, tex: game.renderer.info.memory.textures, calls: game.renderer.info.render.calls,
+      sceneGeos: gs.size, sceneMats: ms.size, geos: game.renderer.info.memory.geometries, tex: game.renderer.info.memory.textures, calls: game.renderer.info.render.calls,
       heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : null,
     };
   }

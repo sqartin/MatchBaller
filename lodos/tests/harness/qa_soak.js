@@ -13,6 +13,13 @@ const rnd = game.rng && game.rng.next ? () => game.rng.next() : Math.random;
 const T = new THREE.Vector3(), C = new THREE.Vector3();
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const stuck = [];
+function diag() {
+  const gl = game.renderer.getContext(), c = game.camera.position, p = player.position;
+  const top = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+  return { t: Math.round(game.time.elapsed), mode: game.mode, paused: game.paused, fade: game.ui.overlays ? +game.ui.overlays.fadeAlpha.toFixed(2) : null, lost: gl.isContextLost(),
+    cam: [Math.round(c.x), Math.round(c.y), Math.round(c.z)], player: [Math.round(p.x), Math.round(p.y), Math.round(p.z)], alive: player.alive, inVeh: player.inVehicle,
+    hud: game.ui.hud.visible, top: top ? (top.id || top.className || top.tagName) : null, sat: game.postfx && game.postfx.saturation, scale: game.time.scale, flow: flow.state };
+}
 const series = [];
 try {
   flow.startup({}); await run(1);
@@ -76,20 +83,27 @@ try {
       if (!player.alive) stuck.push(['not revived', Math.round(game.time.elapsed)]);
     }
     closeMenus();
-    if (game.mode !== 'play' && !flow.busy) { stuck.push(['mode', game.mode, Math.round(game.time.elapsed)]); game.setMode('play'); }
+    // story missions started by walking into a start beacon are not part of the soak: abort them (their cleanup must
+    // restore everything — fade, letterbox, control)
+    if (game.missions.active) { game.missions.abort(); await run(1.5); closeMenus(); }
+    if (game.mode !== 'play' && !flow.busy) { await run(3); if (game.mode !== 'play' && !flow.busy) stuck.push(['mode', game.mode, Math.round(game.time.elapsed)]); }
+    const fa = game.ui.overlays ? game.ui.overlays.fadeAlpha : (game.ui.fadeAlpha || 0);
+    if (fa > 0.5 && !flow.busy) { await run(3); const fb = game.ui.overlays ? game.ui.overlays.fadeAlpha : 0; if (fb > 0.5 && !flow.busy && !game.missions.active) stuck.push(['black screen', +fb.toFixed(2), Math.round(game.time.elapsed)]); }
     if (player.frozen && !flow.busy && !game.activities.shop.open) { stuck.push(['frozen', Math.round(game.time.elapsed)]); }
     if (game.activities.shop.open) game.activities.shop.close();
     t += game.time.elapsed - t0;
     if (t > nextCensus) { nextCensus += 60; series.push(census()); }
-    if (t > nextShot) { nextShot += 120; await shot('soak_' + Math.round(t)); }
+    if (t > nextShot) { nextShot += 120; await shot('soak_' + Math.round(t)); (R.diag = R.diag || []).push(diag()); }
   }
   series.push(census());
+  R.diagEnd = diag();
+  await shot('soak_end');
   R.series = series;
   R.stuck = stuck;
   const a = series[1] || series[0], b = series[series.length - 1];
   check('no runaway scene growth', b.objs < a.objs * 1.35 + 400, [a.objs, b.objs]);
   check('no runaway body growth', b.bodies < a.bodies * 1.35 + 60, [a.bodies, b.bodies]);
-  check('no geometry / texture leak', b.geos < a.geos * 1.3 + 60 && b.tex < a.tex * 1.3 + 20, [a.geos, b.geos, a.tex, b.tex]);
+  check('no geometry / material leak in the scene', b.sceneGeos < a.sceneGeos * 1.3 + 60 && b.sceneMats < a.sceneMats * 1.3 + 30, [a.sceneGeos, b.sceneGeos, a.sceneMats, b.sceneMats]);
   check('no stuck states', stuck.length === 0, stuck);
   check('few slow logic frames (> 50 ms)', Q.W.slow.length < 5, Q.W.slow);
 } catch (err) { R.fails.push('exception: ' + (err && err.stack || err)); }

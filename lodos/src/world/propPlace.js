@@ -271,7 +271,7 @@ export function placeProps(data, opts = {}) {
         const f = frame(z), sea = Math.atan2(f.nx, f.nz);
         const at = (dist, along = 0) => [X(z, dist) + f.tx * along, z + f.tz * along];
         const beach = an && z > BEACH_Z0 - 10 && z < BEACH_Z1 + 10;
-        const line = beach ? BEACH_WIDTH + 1.3 : an ? Math.min(BEACH_WIDTH + 1.3, kerbIn - 8) : 3.2;
+        const line = beach ? BEACH_WIDTH + 2.8 : an ? Math.min(BEACH_WIDTH + 1.3, kerbIn - 8) : 3.2;   // Moda: the paving starts behind the sand
         const [x, zz] = at(line);
         if (okProm(x, zz) && !nearPath(x, zz, 1.2)) {
           if (k % 4 === 0) lamp(x, zz, sea, true);

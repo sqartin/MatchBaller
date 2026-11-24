@@ -1,6 +1,6 @@
 // Global constants. Keep this file dependency-free.
 export const VERSION = '1.0.0';
-export const GAME_TITLE = 'LODOS Körfezi';
+export const GAME_TITLE = 'LODOS İstanbul';
 export const SAVE_KEY = 'lodos.save.v1';
 export const SETTINGS_KEY = 'lodos.settings.v1';
 

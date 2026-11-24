@@ -39,8 +39,13 @@ export function createPhysics(game) {
     }
     gridDirty = false;
   }
-  world.addEventListener('addBody', () => { gridDirty = true; });
-  world.addEventListener('removeBody', () => { gridDirty = true; });
+  // only static changes rebuild the grid; movers (characters, vehicles, knocked props) come and go constantly
+  world.addEventListener('addBody', (e) => { const b = e && e.body; if (!b || b.type === CANNON.Body.STATIC) gridDirty = true; else if (!gridDirty) movers.push(b); });
+  world.addEventListener('removeBody', (e) => {
+    const b = e && e.body;
+    if (!b || b.type === CANNON.Body.STATIC) { gridDirty = true; return; }
+    const i = movers.indexOf(b); if (i >= 0) { movers[i] = movers[movers.length - 1]; movers.pop(); }
+  });
   world.broadphase.aabbQuery = function (w, aabb, result = []) {
     if (gridDirty) rebuildGrid();
     stamp++;
@@ -62,6 +67,49 @@ export function createPhysics(game) {
     }
     return result;
   };
+
+  // Broadphase pairs from the same structure. cannon-es' SAPBroadphase.collisionPairs is O(N²) with thousands of
+  // static colliders (a static/static pair `continue`s instead of ending the sweep), only re-sorts when bodies are
+  // added (stale order → missed pairs for movers) and tests bounding SPHERES (a 200 m land slab "touches" everything
+  // near it, so the narrowphase ran box tests against dozens of far-away slabs). Profiled in the city at ~55 ms per
+  // fixed step on desktop. Here: movers × movers (AABB) + movers × the statics in their grid cells (AABB).
+  world.broadphase.collisionPairs = function (w, p1, p2) {
+    if (gridDirty) rebuildGrid();
+    const n = movers.length;
+    for (let i = 0; i < n; i++) { const b = movers[i]; if (b.aabbNeedsUpdate) b.updateAABB(); }
+    for (let i = 0; i < n; i++) {
+      const a = movers[i];
+      for (let j = i + 1; j < n; j++) {
+        const b = movers[j];
+        if (this.needBroadphaseCollision(a, b) && a.aabb.overlaps(b.aabb)) { p1.push(a); p2.push(b); }
+      }
+      // sleeping movers never pair with statics; kinematic ones (rail traffic) cannot be pushed by them either
+      if (a.sleepState === CANNON.Body.SLEEPING || a.type === CANNON.Body.KINEMATIC) continue;
+      stamp++;
+      for (let k = 0; k < bigStatics.length; k++) { const b = bigStatics[k]; if (this.needBroadphaseCollision(a, b) && a.aabb.overlaps(b.aabb)) { p1.push(b); p2.push(a); } }
+      const lo = a.aabb.lowerBound, hi = a.aabb.upperBound;
+      const x0 = Math.floor(lo.x / CELL), x1 = Math.floor(hi.x / CELL), z0 = Math.floor(lo.z / CELL), z1 = Math.floor(hi.z / CELL);
+      if (!((x1 - x0 + 1) * (z1 - z0 + 1) <= 64)) continue;      // a mover with a broken / gigantic AABB: no static pairs
+      for (let ix = x0; ix <= x1; ix++) for (let iz = z0; iz <= z1; iz++) {
+        const c = grid.get(key(ix, iz)); if (!c) continue;
+        for (let k = 0; k < c.length; k++) { const b = c[k]; if (b._q !== stamp && this.needBroadphaseCollision(a, b) && a.aabb.overlaps(b.aabb)) { b._q = stamp; p1.push(b); p2.push(a); } }
+      }
+    }
+  };
+
+  // cannon-es' ArrayCollisionMatrix is a dense N·(N−1)/2 array that World.internalStep zeroes EVERY step: with ~3300
+  // static colliders in the city that is 5.4 M writes per fixed step (≈40 ms headless, the single biggest frame cost).
+  // Only touching pairs are ever set, so a sparse set keyed by body ids does the same job in O(pairs).
+  class SparsePairs {
+    constructor() { this.set_ = new Set(); }
+    _k(bi, bj) { let i = bi.id, j = bj.id; if (j > i) { const t = j; j = i; i = t; } return i * 4194304 + j; }
+    get(bi, bj) { return this.set_.has(this._k(bi, bj)) ? 1 : 0; }
+    set(bi, bj, value) { const k = this._k(bi, bj); if (value) this.set_.add(k); else this.set_.delete(k); }
+    reset() { this.set_.clear(); }
+    setNumObjects() {}
+  }
+  world.collisionMatrix = new SparsePairs();
+  world.collisionMatrixPrevious = new SparsePairs();
 
   world.allowSleep = true;
   world.solver.iterations = 8;

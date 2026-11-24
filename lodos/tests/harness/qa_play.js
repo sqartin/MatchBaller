@@ -111,7 +111,7 @@ try {
     let victim = null;
     await run(90, () => (victim = game.traffic.list.find((t) => t.alive && t.driver && t.mode === 'kinematic' && Math.abs(t.speed) < 0.3 && dist2(t.position, player.position) < 600) || null));
     if (victim) {
-      victim.doorPosition('left', T); putFoot(T.x, T.z, victim.yaw); await run(0.1);
+      victim.doorPosition('left', T); putFoot(T.x, T.z, victim.yaw); await run(0.5, () => player.enterCandidate === victim);
       const n0 = count('player:carjack');
       tap('interact'); await run(6, () => player.inVehicle);
       check('carjack: player takes the car', player.inVehicle && player.vehicle === victim, [player.inVehicle, count('player:carjack') - n0]);
@@ -169,13 +169,20 @@ try {
     for (let k = 0; k < 2; k++) {
       const ped = game.peds.list.filter((c) => c.alive && c.body).sort((a, b) => dist2(a.position, p) - dist2(b.position, p))[0];
       if (!ped) break;
-      putFoot(ped.position.x + 5, ped.position.z + 5, 0); await run(0.2);
-      for (let i = 0; i < 30 && ped.alive; i++) { aimAt(ped); hold('aim', true); tap('fire'); await run(0.25); }
+      for (let i = 0; i < 30 && ped.alive; i++) {
+        if (i % 6 === 0) { putFoot(ped.position.x + 4, ped.position.z + 4, 0); await run(0.2); }   // keep up with a fleeing ped
+        aimAt(ped); hold('aim', true); tap('fire'); await run(0.25);
+      }
       if (!ped.alive) downs++;
     }
     hold('aim', false);
     check('shooting: civilians can be shot', downs >= 1, downs);
-    await run(20, () => wanted.level >= 1);           // civilian witnesses phone in after a delay
+    // gunfire in front of a crowd: civilian witnesses phone the police after a few seconds
+    const crowdAt = (q) => game.peds.list.filter((c) => c.alive && dist2(c.position, q) < 30).length;
+    const crowd = game.peds.list.filter((c) => c.alive).map((c) => c.position).sort((a, b) => crowdAt(b) - crowdAt(a))[0];
+    if (crowd) { putFoot(crowd.x + 8, crowd.z + 8, 0); await run(0.3); game.cameraRig.pitch = 0.5; for (let i = 0; i < 4; i++) { hold('aim', true); tap('fire'); await run(0.3); } hold('aim', false); }
+    R.notes.crowd = crowd ? crowdAt(crowd) : 0;
+    await run(20, () => wanted.level >= 1);
     check('shooting: wanted level rises', wanted.level >= 1, [wanted.level, game.wanted.reports && game.wanted.reports.length]);
     await shot('05_shooting');
     wanted.clear(); await run(1);
@@ -189,16 +196,16 @@ try {
     const done = {};
     for (const z of shops) {
       wanted.clear();
+      if (z.shop === 'food') await run((activities.eatReadyIn || 0) + 0.5);   // meal cooldown between burger shops
       if (player.inVehicle) player.exitVehicle({ instant: true });
       putFoot(z.x + 6, z.z, 0); await run(0.6);
-      if (z.shop === 'hospital') { player.character.health = 40; }
+      if (z.shop === 'hospital' || z.shop === 'food') { player.character.health = 40; }   // food / care is refused at full health
       putFoot(z.x, z.z, 0); await run(1.6);
       const ok = activities.shop.open;
       check('shop opens on walk-in: ' + (z.poi || z.id), ok, [z.shop, z.x, z.z]);
       if (ok) {
         const items = activities.shop.items.filter((it) => !it.disabled && it.price > 0);
         const id = buys[z.shop] && items.some((it) => it.id === buys[z.shop]) ? buys[z.shop] : items[0] && items[0].id;
-        if (z.shop === 'food') await run(Math.max(0, activities.eatReadyIn || 0) + 0.5);   // meal cooldown between burger shops
         const m0 = player.money;
         const bought = activities.shop.buy(id);
         await run(3.2);

@@ -138,14 +138,23 @@ export function createFlow(game) {
     // the real city normally gets cars from traffic; until traffic exists, park a fleet nearby on the road
     // there are no parking spots near the ferry pier, so even with real traffic park two cars by the player
     const fleetSize = game.world.isStub !== true && real(game.traffic) ? 2 : STUB_FLEET.length;
-    let ax = at.x, az = at.z, ayaw = at.yaw;
+    let ax = at.x, az = at.z, ayaw = at.yaw, kerbSide = 2.2;
     if (game.world.isStub !== true && game.world.nav) {
       const r = safe(() => game.world.nav.nearestRoad(at.x, at.z, 200), 'nav');
-      if (r) { ax = r.x; az = r.z; ayaw = r.yaw; }
+      if (r) {
+        ax = r.x; az = r.z; ayaw = r.yaw;
+        // no parking lane (the Üsküdar pier road): park up on the pavement beside the kerb instead of blocking the lane
+        const e = r.edge, w = game.world;
+        if (e && e.parking === 'none' && e.sidewalk > 1.8) {
+          const side = e.width * 0.5 + 1.25, s0 = Math.sin(ayaw), c0 = Math.cos(ayaw);
+          const ok = (ahead) => { const x = ax - c0 * side + s0 * ahead, z = az + s0 * side + c0 * ahead; return !w.isWater(x, z) && !w.isRoad(x, z); };
+          if (ok(8) && ok(15)) kerbSide = side;
+        }
+      }
     }
     const s = Math.sin(ayaw), c = Math.cos(ayaw);
     for (let i = 0; i < fleetSize; i++) {
-      const side = game.world.isStub === true ? 4.5 + 3.4 * i : 2.2, ahead = game.world.isStub === true ? 7 : 8 + 7 * i;
+      const side = game.world.isStub === true ? 4.5 + 3.4 * i : kerbSide, ahead = game.world.isStub === true ? 7 : 8 + 7 * i;
       const x = ax - c * side + s * ahead, z = az + s * side + c * ahead;
       const v = safe(() => game.vehicles.spawn(STUB_FLEET[i][0], { position: [x, groundY(x, z) + 0.6, z], yaw: ayaw, color: STUB_FLEET[i][1], mode: 'parked' }), 'spawn');
       if (v) fleet.push(v);
