@@ -3,7 +3,7 @@ import { DENIZ, SELIN, selin, gang, stand, talkShot, ramBonus } from './_cast.js
 
 export default {
   id: 'liman_baskini', title: 'Liman Baskını', giver: SELIN, reward: 3500, start: 'port_gate',
-  brief: 'Konteyner Sahası\'ndaki dört kaçak yüklü Hamal\'ı havaya uçur ve limandan kaybol.',
+  brief: 'Haydarpaşa\'daki Konteyner Sahası\'nda dört kaçak yüklü Hamal\'ı havaya uçur ve limandan kaybol.',
   async run(m) {
     const gate = m.poi('port_gate'), yard = m.poi('container_yard');
     m.setTime(21.4);
@@ -37,15 +37,15 @@ export default {
     off(); m.counter('Hamal', null);
     m.wanted.suppress(false);
     m.wanted.set(3);
-    m.say(SELIN, 'Dört üzerinden dört. Liman güvenliği bu sefer gerçekten polisi aradı. Kaybol.');
+    m.say(SELIN, 'Dört üzerinden dört. Haydarpaşa güvenliği bu sefer gerçekten polisi aradı. Kaybol.');
     m.objective('Polisi atlat ve limandan uzaklaş');
     await m.wanted.untilClear();
-    await m.until(() => m.dist(m.player.position, yard) > 220, { solve: () => m.putPlayer(gate) });
+    await m.until(() => m.dist(m.player.position, yard) > 220, { solve: () => m.putPlayer('respray') });   // the port gate is only ~150 m from the yard on the İstanbul map
     m.objective(null); m.music(null);
     await m.phone([
       { who: SELIN, text: 'Baron sigortasını arıyor. Sigortası da onu arıyor. Kimse açmıyor.' },
       { who: DENIZ, text: 'Komiser dördüncü dosyayı okur mu dersin?' },
-      { who: SELIN, text: 'Okumak zorunda kalmayacak. Körfezin her yerinden görünüyordu.' },
+      { who: SELIN, text: 'Okumak zorunda kalmayacak. Boğaz\'ın iki yakasından da görünüyordu.' },
     ]);
   },
 };

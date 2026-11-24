@@ -15,7 +15,7 @@ export const SHOP_KINDS = Object.freeze({
   gun: { title: 'Silahçı', sub: 'Nişan Av Bayii', color: 0xffb23e, accent: 'var(--sun)', blipLabel: 'Silahçı', match: byName(/^gun_shop(_\d+)?$/, ['gun_shop', 'gunshop', 'weapons']) },
   food: { title: 'Burgerci', sub: 'Lodos Burger', color: 0xff8a3d, accent: '#ff8a3d', blipLabel: 'Burgerci', match: byName(/^burger_shop(_\d+)?$/, ['burger_shop', 'burger', 'food']) },
   hospital: { title: 'Hastane', sub: 'Acil Servis', color: 0xff5a5f, accent: 'var(--coral)', blipLabel: 'Hastane', match: byName(/^hospital(_\d+)?$/, ['hospital']) },
-  clothes: { title: 'Kıyafetçi', sub: 'Kordon Butik', color: 0x9b7bff, accent: '#b39bff', blipLabel: 'Kıyafetçi', match: byName(/^clothing_store(_\d+)?$/, ['clothing_store', 'clothes', 'clothing']) },
+  clothes: { title: 'Kıyafetçi', sub: 'Bağdat Butik', color: 0x9b7bff, accent: '#b39bff', blipLabel: 'Kıyafetçi', match: byName(/^clothing_store(_\d+)?$/, ['clothing_store', 'clothes', 'clothing']) },
 });
 
 export const GUN_ITEMS = Object.freeze([
@@ -54,7 +54,7 @@ export const OUTFITS = Object.freeze([
   { id: 'trenc', name: 'Bej trençkot', desc: 'Kasket ve koyu pantolon', price: 1100, look: { top: 'trench', bottom: 'pants', hat: 'flatcap', hatColor: 0x4a4038, glasses: false, topColor: 0xc9b089, accent: 0x2b3a4e, bottomColor: 0x25282e, shoeColor: 0x1a1a1c } },
   { id: 'tamirci', name: 'Tamirci tulumu', desc: 'Garajın ruhu', price: 200, look: { top: 'overalls', bottom: 'pants', hat: null, glasses: false, topColor: 0xd9d3c4, bottomColor: 0x2c5d9b, shoeColor: 0x2e2620 } },
   { id: 'gece', name: 'Gece mesaisi', desc: 'Siyah kazak, bere, gözlük', price: 750, look: { top: 'long', bottom: 'pants', hat: 'beanie', hatColor: 0x1b1c20, glasses: true, topColor: 0x1d1e22, bottomColor: 0x16171a, shoeColor: 0x0f0f11 } },
-  { id: 'kordon', name: 'Kordon gömleği', desc: 'Mercan gömlek, bej pantolon', price: 350, look: { top: 'long', bottom: 'pants', hat: null, glasses: true, topColor: 0xe0674f, bottomColor: 0xd6c9a8, shoeColor: 0x6b4a32 } },
+  { id: 'kordon', name: 'Moda gömleği', desc: 'Mercan gömlek, bej pantolon', price: 350, look: { top: 'long', bottom: 'pants', hat: null, glasses: true, topColor: 0xe0674f, bottomColor: 0xd6c9a8, shoeColor: 0x6b4a32 } },
   { id: 'kirmizi', name: 'Kırmızı eşofman', desc: 'Siyah şeritli', price: 400, look: { top: 'track', bottom: 'track', hat: null, glasses: false, topColor: 0xb3202a, accent: 0x15161a, bottomColor: 0x15161a, shoeColor: 0xf0f0ee } },
 ]);
 export const DEFAULT_OUTFIT = 'kot';

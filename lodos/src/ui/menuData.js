@@ -61,6 +61,8 @@ export const TIPS = [
   'Fenerler kırmızı-mavi yanıp sönüyorsa polis peşinde. Gözden kaybol, ışıklar sönene kadar bekle.',
   'Boyahane hem aracı onarır hem de aranma seviyesini siler.',
   'El freniyle keskin dönüşlere gir; lodos estiğinde yollar ıslak ve kaygandır.',
+  'Avrupa ile Anadolu yakasını tek bir yol bağlar: Çevre Yolu\'ndan Boğaz Köprüsü\'ne çık.',
+  'Vurulursan en yakın hastanede, yakalanırsan Emniyet\'te gözünü açarsın. Hastane ve burgerci canını tazeler.',
 ];
 
 /** Map legend: [blip type, label, CSS colour]. */

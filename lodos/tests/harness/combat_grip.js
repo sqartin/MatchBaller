@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { bootWith } from '../../src/debug/boot.js';
 import { createPhysics } from '../../src/physics/physics.js';
-import { createWorld } from '../../src/world/world.js';
+import { createFlatWorld as createWorld } from './flatWorld.js';   // flat test ground (world.js is the real city now)
 import { createCombat, FIREARM_IDS } from '../../src/gameplay/combat.js';
 import { real, pickCharacters, pickFx, pickAudio, hideBoot } from './combat_fakes.js';
 

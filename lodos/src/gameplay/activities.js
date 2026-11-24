@@ -1,4 +1,4 @@
-// activities — side content of Lodos Körfezi. See ARCHITECTURE.md ("activities").
+// activities — side content of LODOS (İstanbul). See ARCHITECTURE.md ("activities").
 //   Respray     "Gökkuşağı Oto Boya" (POI respray): drive in and stop → repair + new colour + wanted cleared (not while
 //               the police have you in sight) for RESPRAY_COST.
 //   Shops       walk-in shops at every shop POI found in world.pois (activitiesShops.js: gun_shop*, hospital*,
@@ -12,7 +12,7 @@
 //                           re-applied after respawn, character swap and continue.
 //   Health      gameplay/health.js (regen to 50 % after 6 s without damage, low-health heartbeat + hint), updated here.
 //   Packages    12 hidden "Lodos feneri" pickups at the layout's package POIs: bonus per find, a big one for all twelve.
-//   Races       6 street races at the race-grid POIs, open after story mission "Kordon Gecesi": stop on the grid in a
+//   Races       6 street races at the race-grid POIs, open after story mission "Boğaz Gecesi" (kordon_gecesi): stop on the grid in a
 //               vehicle to start; run through game.missions.launch() with the story's race helper (story/race.js).
 //   Blips       static minimap blips (type 'shop') for every shop + the respray garage; safehouse, garage, police
 //               (tag 'activity').
@@ -39,10 +39,10 @@ const SHOP_R = 1.9, SHOP_SIDE = 2.6, EAT_TIME = 2.4;
 const PAINTS = [0xd9482b, 0x2d5f8a, 0xe0a526, 0x3b3f45, 0xf4f5f7, 0x1f7a5c, 0x7a2d6b, 0x14161a, 0x9aa3ab, 0xc96f2e];
 const RACES = [
   { id: 'race_1', title: 'Çevre Yolu Sprinti', reward: 800, stops: ['police_station', 'port_gate'], rivals: ['sedan', 'hatch', 'muscle'] },
-  { id: 'race_2', title: 'Kordon Turu', reward: 1000, stops: ['beach_club', 'clock_square', 'marina_workshop'], rivals: ['sport', 'muscle', 'sedan'] },
-  { id: 'race_3', title: 'Körfez Düzlüğü', reward: 900, stops: ['police_station', 'hospital', 'beach_club'], rivals: ['sedan', 'sport', 'taxi'] },
-  { id: 'race_4', title: 'Sanayi Drag', reward: 1100, stops: ['garage', 'scrapyard', 'expressway_end'], rivals: ['muscle', 'pickup', 'muscle'] },
-  { id: 'race_5', title: 'Yamaç Virajları', reward: 1400, stops: ['viewpoint', 'baron_villa', 'respray'], rivals: ['sport', 'super', 'sport'] },
+  { id: 'race_2', title: 'Moda Turu', reward: 1000, stops: ['beach_club', 'clock_square', 'marina_workshop'], rivals: ['sport', 'muscle', 'sedan'] },
+  { id: 'race_3', title: 'Köprü Düzlüğü', reward: 900, stops: ['police_station', 'hospital', 'beach_club'], rivals: ['sedan', 'sport', 'taxi'] },
+  { id: 'race_4', title: 'Hasanpaşa Drag', reward: 1100, stops: ['garage', 'scrapyard', 'expressway_end'], rivals: ['muscle', 'pickup', 'muscle'] },
+  { id: 'race_5', title: 'Beylerbeyi Virajları', reward: 1400, stops: ['viewpoint', 'baron_villa', 'respray'], rivals: ['sport', 'super', 'sport'] },
   { id: 'race_6', title: 'Otogar Koşusu', reward: 2000, stops: ['expressway_end', 'port_gate', 'hospital', 'safehouse', 'expressway_start'], rivals: ['super', 'sport', 'muscle'] },
 ];
 const RACE_GATE = 'kordon_gecesi';
@@ -151,7 +151,7 @@ export function createActivities(game) {
     if (packages.found >= packages.total) {
       safe(() => game.player.addMoney(PACKAGE_ALL_BONUS));
       const u = ui();
-      if (u) safe(() => u.banner({ kind: 'info', title: 'On İki Fener', subtitle: `Körfezin bütün fenerlerini buldun  ·  +${lira(PACKAGE_ALL_BONUS)}`, seconds: 6 }));
+      if (u) safe(() => u.banner({ kind: 'info', title: 'On İki Fener', subtitle: `İstanbul\'un bütün fenerlerini buldun  ·  +${lira(PACKAGE_ALL_BONUS)}`, seconds: 6 }));
     } else notify(`Fener primi: +${lira(PACKAGE_BONUS)}`);
     persist();
     game.events.emit('activity:package', { found: packages.found, total: packages.total });

@@ -3,20 +3,20 @@ import { DENIZ, RIZA, riza, stand, talkShot, touch } from './_cast.js';
 
 export default {
   id: 'eve_donus', title: 'Eve Dönüş', giver: RIZA, reward: 250, start: 'ferry_pier',
-  brief: 'Beş yıl sonra Lodos Körfezi. İskeledeki eski Sardalya\'yı al, tamirhaneye sür.',
+  brief: 'Beş yıl sonra İstanbul. Üsküdar İskelesi\'ndeki eski Sardalya\'yı al, köprüden geçip Kasımpaşa\'daki tamirhaneye sür.',
   async run(m) {
     const pier = m.poi('ferry_pier'), garage = m.poi('garage');
     m.setTime(17.6); m.setWeather('clear', 0);
     m.wanted.suppress(true);
     const spot = m.along(pier, garage, 75);
-    const car = m.spawnVehicle('hatch', m.offset(spot, 2.2, 0), { color: 0x7c8f6a, plate: '35 RZA 61', critical: 'Sardalya hurdaya döndü. Rıza Usta bunu asla unutmayacak.' });
+    const car = m.spawnVehicle('hatch', m.offset(spot, 2.2, 0), { color: 0x7c8f6a, plate: '34 RZA 61', critical: 'Sardalya hurdaya döndü. Rıza Usta bunu asla unutmayacak.' });
     const usta = riza(m, stand(m, garage, 5, 3));
 
     await m.intro([
       { at: pier, from: [9, 16, -34], look: m.player, lookUp: 1, fov: 50, move: [0, -0.6, 2.2], seconds: 5.5,
-        lines: [{ who: DENIZ, text: 'Beş yıl. Vapur aynı vapur, martılar aynı martılar. Bir tek ben biraz daha borçluyum.' }] },
+        lines: [{ who: DENIZ, text: 'Beş yıl. Üsküdar vapuru aynı vapur, martılar aynı martılar. Bir tek ben biraz daha borçluyum.' }] },
       { at: m.player, from: [1.1, 1.6, 3.2], lookUp: 1.5, fov: 38,
-        lines: [{ who: DENIZ, text: 'Lodos Körfezi. Evim. Maalesef.' }] },
+        lines: [{ who: DENIZ, text: 'İstanbul. Evim. Maalesef.' }] },
     ]);
     await m.title();
     await m.phone([
@@ -37,7 +37,7 @@ export default {
         { who: RIZA, text: 'Radyo çalışıyor ama. Onu ben tamir ettim.' },
       ]);
     });
-    await m.reach(garage, 7, { inVehicle: car, stop: 4, text: 'Rıza Usta\'nın tamirhanesine sür' });
+    await m.reach(garage, 7, { inVehicle: car, stop: 4, text: 'Köprüden geç, Rıza Usta\'nın Kasımpaşa\'daki tamirhanesine sür' });
     m.objective(null);
     await m.cutscene([
       talkShot(usta, [
@@ -46,7 +46,7 @@ export default {
         { who: RIZA, text: 'Dükkân ayakta. Ben ayaktayım. Baron denen adam da kapıda, elinde ipotek kâğıdıyla bekliyor.' },
       ]),
       talkShot(usta, [
-        { who: DENIZ, text: 'Haldun Vural mı? Limandaki?' },
+        { who: DENIZ, text: 'Haldun Vural mı? Haydarpaşa\'daki?' },
         { who: RIZA, text: 'Limanın yarısı onun. Öbür yarısı ona borçlu. Biz ikinci yarıdayız.' },
         { who: RIZA, text: 'Neyse. Yarın iş var. Sardalya sende kalsın; zaten senden başka isteyen yok.' },
       ], { from: [-1.6, 1.7, 4.2], fov: 46 }),

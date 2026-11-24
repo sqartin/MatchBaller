@@ -684,7 +684,7 @@ export function createVehicles(game) {
       let plate = opts.plate;
       if (!plate) {
         const L = PLATE_LETTERS;
-        plate = `35 ${L[rng.int(0, L.length - 1)]}${L[rng.int(0, L.length - 1)]}${L[rng.int(0, L.length - 1)]} ${String(rng.int(1, 999)).padStart(3, '0')}`;
+        plate = `34 ${L[rng.int(0, L.length - 1)]}${L[rng.int(0, L.length - 1)]}${L[rng.int(0, L.length - 1)]} ${String(rng.int(1, 999)).padStart(3, '0')}`;
       }
       const v = new Vehicle(sys, nextId++, def, {
         x: num(Array.isArray(p) ? p[0] : p && p.x), y: num(Array.isArray(p) ? p[1] : p && p.y), z: num(Array.isArray(p) ? p[2] : p && p.z),

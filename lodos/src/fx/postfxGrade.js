@@ -63,7 +63,7 @@ export function createGrade() {
       const low = smoothstep(-3, 2, el) * (1 - smoothstep(14, 40, el));
       const day = smoothstep(-2, 4, el);
       const haze = p ? clamp01(p.toward.w * 900) : 0.3;
-      const raysT = day * (0.25 + 0.75 * low) * (0.7 + 0.6 * haze) * (1 - 0.85 * murk);
+      const raysT = day * low * (0.7 + 0.6 * haze) * (1 - 0.85 * murk);
       if (!seeded || !(dt > 0)) { cur.set(tgt); grade.rays = raysT; seeded = true; }
       else {
         for (let k = 0; k < N; k++) cur[k] = damp(cur[k], tgt[k], 2.5, dt);

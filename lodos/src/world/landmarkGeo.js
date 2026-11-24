@@ -1,4 +1,4 @@
-// Procedural geometry of the Lodos Körfezi landmarks. Each builder returns a merged BufferGeometry (propGeo.js Geo:
+// Procedural geometry of the LODOS (İstanbul) landmarks. Each builder returns a merged BufferGeometry (propGeo.js Geo:
 // vertex colours + "aux" = night glow 0..1) in the landmark's LOCAL frame: origin on the ground at the landmark
 // position, +Y up, local +Z = the landmark's yaw direction. Sizes follow layout.landmarks (size = height).
 import * as THREE from 'three';

@@ -5,7 +5,7 @@
 //   PLATE            plate-slot metrics in uv space (slot 0 origin, size, columns)
 //   getAtlasTexture() lazily created THREE.CanvasTexture
 //   allocPlate(text) → slot index (draws the plate), freePlate(slot), plateOffset(slot, outVec2)
-//   randomPlate(seed) → a plausible fictional plate string ("35 LDS 417")
+//   randomPlate(seed) → a plausible fictional plate string ("34 LDS 417")
 import * as THREE from 'three';
 
 const W = 1024, H = 512;
@@ -51,7 +51,7 @@ function drawStatic(g) {
     g.fillStyle = '#12808a'; g.font = `600 50px ${FONT}`;
     g.fillText('LOJİSTİK', x + 144, y + 134, 240);
     g.fillStyle = '#5b6470'; g.font = `500 20px ${FONT}`;
-    g.fillText('Lodos Körfezi  •  0 800 537 82 6', x + 146, y + 172, 340);
+    g.fillText('İstanbul  •  0 800 537 82 6', x + 146, y + 172, 340);
     g.textAlign = 'center';
   }
   // --- POLİS (white on transparent-black: the patch is drawn with a white vertex colour over the blue door)
@@ -146,11 +146,11 @@ export function plateOffset(slot, out) {
 
 const LETTERS = 'ABCDEFGHJKLMNPRSTUVYZ';
 let plateCounter = 0;
-/** Fictional Lodos Körfezi plate, e.g. "35 LDK 417". */
+/** Fictional İstanbul plate, e.g. "34 LDK 417". */
 export function randomPlate(seed) {
   let s = (seed === undefined ? (plateCounter = (plateCounter + 1) | 0) * 2654435761 : seed * 2654435761) >>> 0;
   const next = (n) => { s = (Math.imul(s ^ (s >>> 15), 2246822519) + 0x9e3779b9) >>> 0; return s % n; };
   const l = () => LETTERS[next(LETTERS.length)];
   const letters = next(3) === 0 ? l() + l() : l() + l() + l();
-  return `35 ${letters} ${String(10 + next(letters.length === 2 ? 9990 : 990))}`;
+  return `34 ${letters} ${String(10 + next(letters.length === 2 ? 9990 : 990))}`;
 }

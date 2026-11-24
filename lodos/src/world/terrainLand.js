@@ -188,9 +188,14 @@ export function buildLand(layout, b, col, opts) {
       for (let k = 0; k < 4; k++) {
         const f0 = k / 4, f1 = (k + 1) / 4, mix = (p, q, f) => [p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f];
         const a = mix(s0, s1, f0), c = mix(s0, s1, f1), d = mix(l0, l1, f1), e = mix(l0, l1, f0);
+        // on the Moda beach the paving starts behind the sand (it used to cover the beach down to the water, while
+        // surfaceAt / surfaceY report sand there: props and characters sat 0.35 m inside the paving)
+        const mz0 = (a[1] + c[1]) * 0.5, wd = Math.hypot(e[0] - a[0], e[1] - a[1]);
+        const fb = prom.points[0][0] > 0 ? Math.min(0.8, (BEACH_WIDTH + 1) * (1 - quayFactor(mz0, 1)) / Math.max(1, wd)) : 0;
+        if (fb > 0.01) { const a2 = mix(a, e, fb), c2 = mix(c, d, fb); a[0] = a2[0]; a[1] = a2[1]; c[0] = c2[0]; c[1] = c2[1]; }
         let hit = false;
         for (const f of [0.1, 0.5, 0.9]) { const mx = (a[0] + c[0]) * 0.5, mz = (a[1] + c[1]) * 0.5, ex = (e[0] + d[0]) * 0.5, ez = (e[1] + d[1]) * 0.5; if (blocked(mx + (ex - mx) * f, mz + (ez - mz) * f)) hit = true; }
-        slices.push(hit ? null : { a, c, d, e });
+        slices.push(hit ? null : { a, c, d, e, fb: fb > 0.01 });
       }
     }
     let runStart = -1;
@@ -206,7 +211,7 @@ export function buildLand(layout, b, col, opts) {
         if (!slices[i + 1]) b.quad([c[0], 0, c[1]], [d[0], 0, d[1]], [d[0], Y, d[1]], [c[0], Y, c[1]], kerb, [c[0] - a[0], 0, c[1] - a[1]]);
         if (runStart < 0) runStart = i;
       }
-      if (runStart >= 0 && (!s || i - runStart >= 6 || i === slices.length - 1)) {
+      if (runStart >= 0 && (!s || i - runStart >= 6 || i === slices.length - 1 || s.fb || (slices[i + 1] && slices[i + 1].fb))) {
         const first = slices[runStart], last = slices[s ? i : i - 1];
         const x0 = (first.a[0] + first.e[0]) * 0.5, z0 = (first.a[1] + first.e[1]) * 0.5, x1 = (last.c[0] + last.d[0]) * 0.5, z1 = (last.c[1] + last.d[1]) * 0.5;
         const wdt = Math.hypot(first.e[0] - first.a[0], first.e[1] - first.a[1]);
@@ -356,6 +361,7 @@ export function buildLand(layout, b, col, opts) {
       for (const key of runs) { const r = open.get(key); if (r && j + 1 - r.j0 > 10) { flush(key, r); open.delete(key); } if (open.has(key)) open.get(key).j1 = j + 1; else open.set(key, { j0: j, j1: j + 1 }); }
     }
     // shore slabs: oriented boxes whose seaward face follows the traced waterlines (land on the given side)
+    const slabs = [];
     const quayLine = (raw, landRight) => {
       const pts = [raw[0]];                                // resample: ~30 m chords
       for (let i = 1; i < raw.length; i++) { const p = pts[pts.length - 1]; if (Math.hypot(raw[i][0] - p[0], raw[i][1] - p[1]) >= 28 || i === raw.length - 1) pts.push(raw[i]); }
@@ -373,11 +379,48 @@ export function buildLand(layout, b, col, opts) {
           if (offshore(mx + nx * 6, mz + nz * 6) > -2 || offshore(mx - nx * 2, mz - nz * 2) < 0.5) continue;    // not a real waterline here
           const T = 17;
           col.box({ x: mx + nx * T, y: -2.5, z: mz + nz * T, hx: T, hy: 2.5, hz: l * 0.5 + 0.8, yaw: Math.atan2(dx, dz) });
+          slabs.push({ x: mx + nx * T, z: mz + nz * T, hx: T, hz: l * 0.5 + 0.8, dx, dz });
         }
       }
     };
     quayLine(layout.coast.coastline, false);
     quayLine(layout.coast.euroCoastline, true);
+    // gap filler: the ~30 m chords of the shore slabs cut corners (port quay ends, the Haliç head, sharp bends), which
+    // left holes where characters / cars fell through to the sea-bed plane at y = −4 although the visual ground is at 0.
+    // Every flat dry spot of the shore band that no slab covers gets a thin box (merged into runs along x).
+    {
+      const G = 40, grid = new Map();
+      for (const sb of slabs) {
+        const r = Math.hypot(sb.hx, sb.hz);
+        for (let gx = Math.floor((sb.x - r) / G); gx <= Math.floor((sb.x + r) / G); gx++) for (let gz = Math.floor((sb.z - r) / G); gz <= Math.floor((sb.z + r) / G); gz++) {
+          const k = gx * 8192 + gz; let l = grid.get(k); if (!l) grid.set(k, l = []); l.push(sb);
+        }
+      }
+      const covered = (x, z) => {
+        const l = grid.get(Math.floor(x / G) * 8192 + Math.floor(z / G));
+        if (l) for (const sb of l) { const px = x - sb.x, pz = z - sb.z; if (Math.abs(px * sb.dx + pz * sb.dz) <= sb.hz && Math.abs(px * sb.dz - pz * sb.dx) <= sb.hx) return true; }
+        return false;
+      };
+      const ST = 1.25, half = ST * 0.5;
+      for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
+        if (landCell[j * NX + i] !== 2) continue;
+        const x0 = B.minX + i * CELL, z0 = B.minZ + j * CELL;
+        let open = new Map();                              // "c0:c1" → { r0, r1 }: identical spans in consecutive rows merge
+        const emit = (key, o) => { const [c0, c1] = key.split(':').map(Number); const xa = x0 + c0 * ST, xb = x0 + c1 * ST, za = z0 + o.r0 * ST, zb = z0 + o.r1 * ST; col.box({ x: (xa + xb) * 0.5, y: -1.5, z: (za + zb) * 0.5, hx: (xb - xa) * 0.5 + 0.05, hy: 1.5, hz: (zb - za) * 0.5 + 0.05 }); };
+        for (let r = 0; r <= CELL / ST; r++) {
+          const z = z0 + (r + 0.5) * ST, next = new Map();
+          let run = -1;
+          if (r < CELL / ST) for (let c = 0; c <= CELL / ST; c++) {
+            const x = x0 + (c + 0.5) * ST;
+            const need = c < CELL / ST && !smoothAt(x, z) && offshore(x, z) < -half - 0.05 && Math.abs(H(x, z)) < 0.05 && !covered(x, z);
+            if (need) { if (run < 0) run = c; continue; }
+            if (run >= 0) { const key = run + ':' + c, o = open.get(key); next.set(key, o ? (o.r1 = r + 1, o) : { r0: r, r1: r + 1 }); open.delete(key); run = -1; }
+          }
+          for (const [key, o] of open) emit(key, o);
+          open = next;
+        }
+      }
+    }
     // the Moda beach: sloped slabs along the Anatolian waterline
     const SL = 20;
     for (let zc = BEACH_Z0 - 20; zc < BEACH_Z1 + 20; zc += SL) {

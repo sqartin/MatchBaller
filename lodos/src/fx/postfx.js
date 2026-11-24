@@ -195,7 +195,7 @@ export function createPostfx(game) {
     if (!(Math.abs(_sun.x) < 50 && Math.abs(_sun.y) < 50)) return 0;
     raysPass.sunUv.set(_sun.x * 0.5 + 0.5, _sun.y * 0.5 + 0.5);
     const off = Math.max(Math.abs(_sun.x), Math.abs(_sun.y));            // 1 = at the screen edge
-    return smoothstep(0.05, 0.45, facing) * (1 - smoothstep(1.0, 2.2, off));
+    return smoothstep(0.2, 0.6, facing) * (1 - smoothstep(0.9, 1.5, off));
   }
 
   function wire() {

@@ -2,7 +2,7 @@
 //   node tools/harness.mjs tests/harness/audio_dbg.js --seconds 60 --shots 0
 import { bootWith } from '../../src/debug/boot.js';
 import { createAudio } from '../../src/audio/audio.js';
-import { createWorld } from '../../src/world/world.js';
+import { createFlatWorld as createWorld } from './flatWorld.js';   // flat test ground (world.js is the real city now)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const game = await bootWith({ audio: createAudio, world: createWorld }, { start: false });
 const audio = game.audio; const log = [];

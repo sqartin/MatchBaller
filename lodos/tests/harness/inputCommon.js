@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { bootWith } from '../../src/debug/boot.js';
 import { createInput } from '../../src/core/input.js';
 import { createPhysics } from '../../src/physics/physics.js';
-import { createWorld } from '../../src/world/world.js';
+import { createFlatWorld as createWorld } from './flatWorld.js';   // flat test ground (world.js is the real city now)
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const r3 = (v) => Math.round(v * 1000) / 1000;

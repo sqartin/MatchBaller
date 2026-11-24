@@ -10,6 +10,7 @@
 //   newGame() / continueGame() / respawn() return a Promise that resolves when the transition has finished
 //   saveGame() → bool       false when there is nothing sane to save (menu, dead, mid-transition)
 //   dispose()
+// Respawn: wasted → the hospital* POI nearest to where the player fell; busted → the nearest police_station* POI.
 // Save format (game.save key 'game'): { version, player: player.serialize(), time: hours, weather }.
 // Story progress lives under 'story' and is owned by missions; newGame() removes both keys and calls
 // missions.reset() when the missions system offers it.
@@ -102,6 +103,22 @@ export function createFlow(game) {
     }
     const pos = game.player && game.player.position;
     return { x: fin(pos && pos.x), z: fin(pos && pos.z), yaw: fin(game.player && game.player.yaw) };
+  }
+
+  /** The POI whose name matches `re` that lies nearest to the player (respawn: nearest hospital / police station). */
+  function nearest(re, ...fallback) {
+    const w = game.world, pos = game.player && game.player.position;
+    const list = w && w.isStub !== true && Array.isArray(w.pois) ? w.pois : (w && w.layout && Array.isArray(w.layout.pois) ? w.layout.pois : null);
+    if (list && pos && Number.isFinite(pos.x) && Number.isFinite(pos.z)) {
+      let best = null, bd = Infinity;
+      for (const p of list) {
+        if (!p || !re.test(p.name) || !Number.isFinite(p.x) || !Number.isFinite(p.z)) continue;
+        const d = (p.x - pos.x) * (p.x - pos.x) + (p.z - pos.z) * (p.z - pos.z);
+        if (d < bd) { bd = d; best = p; }
+      }
+      if (best) return { x: best.x, z: best.z, yaw: fin(best.yaw) };
+    }
+    return place(...fallback);
   }
 
   function groundY(x, z) {
@@ -240,7 +257,7 @@ export function createFlow(game) {
         const m = game.missions;
         const first = real(m) && Array.isArray(m.list) && m.list[0] ? m.list[0].id : null;
         if (first != null && typeof m.start === 'function') m.start(first);
-        else game.ui.notify('Lodos Körfezi\'ne hoş geldin. Şehir senin: bir araca yaklaş ve bin.', { seconds: 6 });
+        else game.ui.notify('İstanbul\'a hoş geldin. Şehir senin: bir araca yaklaş ve bin.', { seconds: 6 });
       } },
     ], 'starting');
   }
@@ -300,7 +317,7 @@ export function createFlow(game) {
         safe(() => game.wanted.clear(), 'wanted');
         safe(() => { if (typeof game.combat.reset === 'function') game.combat.reset(); }, 'combat');
         const p = game.player;
-        const at = busted ? place('police_station', 'hospital', 'safehouse') : place('hospital', 'safehouse');
+        const at = busted ? nearest(/^police_station(_\d+)?$/, 'police_station', 'hospital', 'safehouse') : nearest(/^hospital(_\d+)?$/, 'hospital', 'safehouse');
         safe(() => { p.spawn(at); p.heal(fin(p.maxHealth, 100)); }, 'player');
         cost = Math.min(FEE_MAX, Math.floor(Math.max(0, fin(p.money)) * FEE_RATE));
         if (cost > 0) safe(() => p.addMoney(-cost), 'money');

@@ -1,4 +1,4 @@
-// Shared casting helpers for the mission scripts (original characters of Lodos Körfezi).
+// Shared casting helpers for the mission scripts (original characters of LODOS, set in İstanbul).
 export const DENIZ = 'Deniz', RIZA = 'Rıza Usta', SELIN = 'Selin', BARON = 'Baron', TEKIN = 'Komiser Tekin';
 
 /** A standing spot beside a kerb POI: `right` metres toward the building, facing the street. */

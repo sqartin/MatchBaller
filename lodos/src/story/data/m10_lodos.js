@@ -1,9 +1,9 @@
-// 10 — "Lodos": finale in the storm. Chase Baron along the coast to the lighthouse, final confrontation, epilogue.
+// 10 — "Lodos": finale in the storm. Chase Baron from Beşiktaş over the Boğaz bridge to Kız Kulesi, final confrontation, epilogue.
 import { DENIZ, RIZA, BARON, TEKIN, riza, baron, tekin, gang, stand, talkShot, ramBonus } from './_cast.js';
 
 export default {
   id: 'lodos', title: 'Lodos', giver: TEKIN, reward: 20000, start: 'clock_square',
-  brief: 'Fırtına bastırdı, Baron kaçıyor. Kordon boyunca Fener Adası\'na kadar peşini bırakma.',
+  brief: 'Fırtına bastırdı, Baron kaçıyor. Köprüden Kız Kulesi\'ne kadar peşini bırakma.',
   async run(m) {
     const square = m.poi('clock_square'), isle = m.poi('lighthouse'), garage = m.poi('garage');
     m.setTime(19.5, true);
@@ -11,7 +11,7 @@ export default {
     m.density(0.15, 0.1);
     m.wanted.suppress(true);
     m.music('finale');
-    const mine = m.spawnVehicle('sport', m.offset(square, 0, 9), { color: 0x2d5f8a, plate: '35 LDS 10' });
+    const mine = m.spawnVehicle('sport', m.offset(square, 0, 9), { color: 0x2d5f8a, plate: '34 LDS 10' });
     const limo = m.spawnVehicle('suv', m.along(square, isle, 110), { color: 0x0e0f12, plate: 'BARON 1', mode: 'physics', health: 3000, locked: true });
     const boss = baron(m, limo, { health: 400, weapon: 'pistol', accuracy: 0.45, behavior: 'idle', vehicle: limo, seat: 0 });
     const tail = m.spawnVehicle('sedan', m.along(square, isle, 80), { color: 0x14161a, mode: 'physics', health: 500, locked: true, driver: { preset: 'gang_b', team: 'gang', seed: 9 } });
@@ -20,9 +20,9 @@ export default {
     await m.phone([
       { who: TEKIN, text: 'Karaca. Defterlerin kopyası masamda. Bu sefer çekmeceye sığmadı.' },
       { who: DENIZ, text: 'Yani Baron\'u alıyorsunuz.' },
-      { who: TEKIN, text: 'Alacaktım. Biri haber uçurmuş; Fener Adası\'ndaki teknesine gidiyor. Bu fırtınada ekiplerim köprüyü kırk dakikadan önce tutamaz.' },
+      { who: TEKIN, text: 'Alacaktım. Biri haber uçurmuş; Kız Kulesi\'nin önündeki teknesine gidiyor. Bu fırtınada ekiplerim köprüyü kırk dakikadan önce tutamaz.' },
       { who: DENIZ, text: 'Benden ne istiyorsunuz Komiser?' },
-      { who: TEKIN, text: 'Resmî olarak hiçbir şey. Gayriresmî olarak: Kordon\'da hız sınırı bu gece uygulanmıyor.' },
+      { who: TEKIN, text: 'Resmî olarak hiçbir şey. Gayriresmî olarak: Boğaz Köprüsü\'nde hız sınırı bu gece uygulanmıyor.' },
     ]);
     m.objective('Bir araca bin');
     await m.until(() => m.player.inVehicle, { solve: () => m.seatPlayer(mine) });
@@ -30,7 +30,7 @@ export default {
     drv.goto(isle, { speed: 20, obey: false, arriveRadius: 14 });
     const td = m.driver(tail); if (td) td.chase(m.player, { aggression: 0.8, speed: 26 });
     const mark = m.blip(limo, { type: 'enemy', marker: 'arrow', color: 0xff5a5f, height: 3 });
-    m.objective('Baron\'un Bozkır\'ını Fener Adası\'na kadar kovala');
+    m.objective('Baron\'un Bozkır\'ını Kız Kulesi\'ne kadar kovala');
     let lost = 0;
     const off = m.every((dt) => {
       if (limo.health < 1500) limo.health = 1500;               // armoured: the chase always ends at the lighthouse
@@ -41,7 +41,7 @@ export default {
     const offLost = m.failIf(() => lost > 12, 'Baron teknesine ulaştı. Lodos onu da aldı götürdü.');
     m.aside(async () => { await m.wait(12); await m.dialogue([
       { who: DENIZ, text: 'Zırhlı Bozkır. Tabii ki zırhlı.' },
-      { who: TEKIN, text: 'Durdurmaya çalışma, sadece gözden kaçırma. Adada yol biter.' },
+      { who: TEKIN, text: 'Durdurmaya çalışma, sadece gözden kaçırma. Kız Kulesi\'nde yol biter.' },
     ]); });
     await m.until(() => drv.arrived === true || m.dist(limo, isle) < 18, { solve: () => {
       limo.teleport(isle.x, m.groundY(isle.x, isle.z) + 0.5, isle.z, isle.yaw);
@@ -106,11 +106,11 @@ export default {
       talkShot(usta, [
         { who: DENIZ, text: 'Dükkân senin usta.' },
         { who: RIZA, text: 'Bizim. Tabelaya adını yazdırdım. Yanlış yazmışlar, "Deniz Kraca". Düzelttirmedim, indirimli oldu.' },
-        { who: RIZA, text: 'Lodos dindi. Bu şehirde lodos esince herkesin maskesi düşer derler. Seninki düşmedi, çünkü hiç takmamışsın.' },
+        { who: RIZA, text: 'Lodos dindi. İstanbul\'da lodos esince herkesin maskesi düşer derler. Seninki düşmedi, çünkü hiç takmamışsın.' },
         { who: DENIZ, text: 'Çay var mı?' },
         { who: RIZA, text: 'Demliyorum. Sen şu Sardalya\'nın balatalarına bak.' },
       ]),
     ]);
-    await m.banner({ kind: 'info', title: 'LODOS KÖRFEZİ', subtitle: 'Bir Deniz Karaca hikâyesi  ·  Oynadığın için teşekkürler', seconds: 7 });
+    await m.banner({ kind: 'info', title: 'LODOS', subtitle: 'Bir Deniz Karaca hikâyesi  ·  Oynadığın için teşekkürler', seconds: 7 });
   },
 };

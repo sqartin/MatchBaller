@@ -3,16 +3,16 @@ import { DENIZ, RIZA, riza, gang, stand, talkShot } from './_cast.js';
 
 export default {
   id: 'tahsilat', title: 'Tahsilat', giver: RIZA, reward: 2000, start: 'garage',
-  brief: 'Baron\'un tahsilatçıları dükkânın kasasını boşalttı. Para 13 Numaralı Depo\'da sayılıyor.',
+  brief: 'Baron\'un tahsilatçıları dükkânın kasasını boşalttı. Para Haydarpaşa\'daki 13 Numaralı Depo\'da sayılıyor.',
   async run(m) {
     const garage = m.poi('garage'), depot = m.poi('warehouse_13');
     const usta = riza(m, stand(m, garage, 5, 2));
-    m.spawnVehicle('hatch', m.offset(garage, 0, 9), { color: 0x7c8f6a, plate: '35 RZA 61' });
+    m.spawnVehicle('hatch', m.offset(garage, 0, 9), { color: 0x7c8f6a, plate: '34 RZA 61' });
     await m.intro([
       talkShot(usta, [
         { who: RIZA, text: 'Baron\'un tahsilatçıları dün geldi. Kasadaki parayı "koruma bedeli" diye aldılar. Fiş de kesmediler.' },
         { who: DENIZ, text: 'Para şimdi nerede?' },
-        { who: RIZA, text: 'On üç numaralı depoda sayıyorlarmış. Selin öyle diyor. O kız her şeyi biliyor, ürkütücü.' },
+        { who: RIZA, text: 'Haydarpaşa\'da, on üç numaralı depoda sayıyorlarmış. Selin öyle diyor. O kız her şeyi biliyor, ürkütücü.' },
       ]),
       talkShot(usta, [
         { who: RIZA, text: 'Al şunu. Kırlangıç. Ben hiç kullanmadım; sen de mecbur kalmadıkça kullanma.' },
@@ -22,7 +22,7 @@ export default {
     ]);
     m.give('pistol', 84);
     await m.title();
-    await m.reach(depot, 75, { text: '13 Numaralı Depo\'ya git' });
+    await m.reach(depot, 75, { text: 'Köprüden geç, Haydarpaşa\'daki 13 Numaralı Depo\'ya git' });
     m.wanted.suppress(true);
     m.density(0.3, 0);
     const spots = [[6, -13, 'pistol'], [7, 1, 'pistol'], [6, 13, 'smg'], [9, 7, 'pistol'], [4, -22, 'pistol'], [5, 23, 'smg']];
@@ -42,7 +42,7 @@ export default {
     m.say(DENIZ, 'Üç çanta. Fişini de ben keseyim bari.');
     const backup = m.hostiles([0, 1, 2].map((i) => gang(m, stand(m, depot, 3 + i * 2, 48 + i * 3), i, { weapon: i === 1 ? 'smg' : 'pistol', behavior: 'attack' })));
     backup.attack();
-    m.notify('Takviye geliyor! Limandan çık.');
+    m.notify('Takviye geliyor! Haydarpaşa Limanı\'ndan çık.');
     await m.reach('port_gate', 10, { text: 'Liman Kapısı\'ndan çık' });
     m.objective(null); m.music(null);
     await m.phone([

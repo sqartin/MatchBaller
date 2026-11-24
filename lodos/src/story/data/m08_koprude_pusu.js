@@ -1,9 +1,9 @@
-// 8 — "Köprüde Pusu": escort Selin's van across town to Fener Adası while Baron's cars attack it.
+// 8 — "Köprüde Pusu": escort Selin's van from Kasımpaşa over the Boğaz bridge to Kız Kulesi while Baron's cars attack it.
 import { DENIZ, RIZA, SELIN, riza, selin, stand, talkShot, ramBonus } from './_cast.js';
 
 export default {
   id: 'koprude_pusu', title: 'Köprüde Pusu', giver: SELIN, reward: 4500, start: 'garage',
-  brief: 'Baron\'un defterleri Selin\'in kamyonetinde. Fener Adası\'na varana kadar onu koru.',
+  brief: 'Baron\'un defterleri Selin\'in kamyonetinde. Köprüyü geçip Kız Kulesi\'ne varana kadar onu koru.',
   async run(m) {
     const garage = m.poi('garage'), isle = m.poi('lighthouse');
     m.setTime(16.2);
@@ -11,11 +11,11 @@ export default {
     m.density(0.35, 0.6);
     const usta = riza(m, stand(m, garage, 5, 0));
     const sel = selin(m, stand(m, garage, 5, 3));
-    const mine = m.spawnVehicle('muscle', m.offset(garage, 0, -9), { color: 0x1c1d21, plate: '35 KRY 08' });
-    const van = m.spawnVehicle('van', m.offset(garage, 0, 10), { color: 0xe8e6df, plate: '35 SLN 34', health: 1500, locked: true, critical: 'Kamyonet yandı. Defterler de, Selin\'in sabrı da.' });
+    const mine = m.spawnVehicle('muscle', m.offset(garage, 0, -9), { color: 0x1c1d21, plate: '34 KRY 08' });
+    const van = m.spawnVehicle('van', m.offset(garage, 0, 10), { color: 0xe8e6df, plate: '34 SLN 34', health: 1500, locked: true, critical: 'Kamyonet yandı. Defterler de, Selin\'in sabrı da.' });
     await m.intro([
       talkShot(sel, [
-        { who: SELIN, text: 'Depodan çıkan defterler bu kasada. Baron\'un on yıllık muhasebesi. Fener Adası\'ndaki eski telsiz odasına saklayacağım.' },
+        { who: SELIN, text: 'Depodan çıkan defterler bu kasada. Baron\'un on yıllık muhasebesi. Kız Kulesi\'ndeki eski telsiz odasına saklayacağım.' },
         { who: RIZA, text: 'Kızım, o Hamal\'ın balataları benden yaşlı. Yavaş git.' },
         { who: SELIN, text: 'Yavaş gideceğim. O yüzden Deniz arkamda olacak.' },
       ], { from: [-0.6, 1.6, 4.2], fov: 44 }),
@@ -34,7 +34,7 @@ export default {
     drv.goto(isle, { speed: 13.5, obey: false, arriveRadius: 12 });
     const total = Math.max(1, m.dist(van, isle));
     const vanMark = m.blip(van, { type: 'friend', marker: 'arrow', color: 0x1fd6c7, height: 3.3 });
-    m.objective('Selin\'in kamyonetini Fener Adası\'na kadar koru');
+    m.objective('Selin\'in kamyonetini köprüden Kız Kulesi\'ne kadar koru');
     m.music('tension');
     const foes = [];
     const beaten = ramBonus(m, foes, 34);
@@ -58,7 +58,7 @@ export default {
     m.every((dt) => {
       const prog = 1 - m.dist(van, isle) / total;
       if (wave === 0 && prog > 0.3) { wave = 1; ambush([['sedan', 0, -55], ['sedan', -3.5, -68]]); m.say(SELIN, 'Aynada iki siyah Meltem. Baron selam yollamış.'); }
-      if (wave === 1 && prog > 0.72) { wave = 2; ambush([['suv', 0, -50], ['sedan', -3.5, -62], ['suv', 0, 95]]); m.say(SELIN, 'Köprünün başında bekliyorlar! Pusu bu, Deniz!'); }
+      if (wave === 1 && prog > 0.72) { wave = 2; ambush([['suv', 0, -50], ['sedan', -3.5, -62], ['suv', 0, 95]]); m.say(SELIN, 'Köprünün öbür ucunda bekliyorlar! Pusu bu, Deniz!'); }
       for (const f of pack) {
         if (!f.v.alive || beaten.has(f.v)) { if (f.mark) { f.mark.remove(); f.mark = null; } continue; }
         if (m.dist(f.v, van) < 17) {

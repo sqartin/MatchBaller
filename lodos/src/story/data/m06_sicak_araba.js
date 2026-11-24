@@ -1,9 +1,9 @@
-// 6 — "Sıcak Araba": steal the marked supercar from Baron's villa, lose a 3-star wanted level, deliver it to the respray.
+// 6 — "Sıcak Araba": steal the marked supercar from Baron's yalı in Beylerbeyi, lose a 3-star wanted level, deliver it to the respray.
 import { DENIZ, SELIN, gang, stand } from './_cast.js';
 
 export default {
   id: 'sicak_araba', title: 'Sıcak Araba', giver: SELIN, reward: 2500, start: 'safehouse',
-  brief: 'Baron\'un yeğeninin sarı Fırtına\'sını villadan al, polisi atlat, Gökkuşağı Oto Boya\'ya götür.',
+  brief: 'Baron\'un yeğeninin sarı Fırtına\'sını Beylerbeyi\'ndeki yalıdan al, polisi atlat, Gökkuşağı Oto Boya\'ya götür.',
   async run(m) {
     const home = m.poi('safehouse'), villa = m.poi('baron_villa'), shop = m.poi('respray');
     m.reserve('respray');
@@ -12,13 +12,13 @@ export default {
     const guards = m.hostiles([gang(m, stand(m, villa, 4, 3), 0), gang(m, stand(m, villa, 5, 12), 1)], { blips: false });
     if (!m.isRetry) await m.title();
     await m.phone([
-      { who: SELIN, text: 'Baron\'un yeğeni kaybettiği yarışı hazmedememiş. Yeni oyuncağıyla villada hava atıyor: sarı bir Fırtına.' },
+      { who: SELIN, text: 'Baron\'un yeğeni kaybettiği yarışı hazmedememiş. Yeni oyuncağıyla Beylerbeyi\'ndeki yalıda hava atıyor: sarı bir Fırtına.' },
       { who: DENIZ, text: 'Ve sen o oyuncağı istiyorsun.' },
-      { who: SELIN, text: 'Torpido gözünde amcasının liman geçiş kartları var. Arabayı al, Gökkuşağı Oto Boya\'ya götür. Rengi değişsin, kartlar bana gelsin.' },
-      { who: DENIZ, text: 'Villanın korumaları?' },
+      { who: SELIN, text: 'Torpido gözünde amcasının Haydarpaşa Limanı geçiş kartları var. Arabayı al, Gökkuşağı Oto Boya\'ya götür. Rengi değişsin, kartlar bana gelsin.' },
+      { who: DENIZ, text: 'Yalının korumaları?' },
       { who: SELIN, text: 'İki kişi. Biri sürekli telefonda. Öbürü maalesef değil.' },
     ]);
-    await m.reach(villa, 60, { text: 'Yamaçlar\'daki Baron\'un Villası\'na git' });
+    await m.reach(villa, 60, { text: 'Beylerbeyi\'ndeki Baron\'un Yalısı\'na git' });
     m.aside(async () => { await m.until(() => m.dist(m.player.position, villa) < 24); guards.attack(); });
     await m.enter(car, 'Sarı Fırtına\'yı çal');
     const alarm = m.game.audio.loop ? m.game.audio.loop('alarm', { position: car.position, volume: 0.8 }) : null;
@@ -49,7 +49,7 @@ export default {
     await m.phone([
       { who: SELIN, text: 'Mavi. Cesur seçim. Kartlar torpidoda mı?' },
       { who: DENIZ, text: 'Kartlar, bir güneş gözlüğü ve yarım simit.' },
-      { who: SELIN, text: 'Simit senin. Limanın kapıları artık bize de açık.' },
+      { who: SELIN, text: 'Simit senin. Haydarpaşa\'nın kapıları artık bize de açık.' },
     ]);
   },
 };

@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { bootWith } from '../../src/debug/boot.js';
 import { createPhysics } from '../../src/physics/physics.js';
-import { createWorld } from '../../src/world/world.js';
+import { createFlatWorld as createWorld } from './flatWorld.js';   // flat test ground (world.js is the real city now)
 const game = await bootWith({ physics: createPhysics, world: createWorld }, { camera: { position: [14, 8, -18], lookAt: [0, 2, 0] }, start: false });
 const mesh = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), new THREE.MeshPhysicalMaterial({ color: 0x1fd6c7, clearcoat: 1, roughness: 0.3 }));
 mesh.castShadow = true; game.scene.add(mesh);

@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { bootWith } from '../../src/debug/boot.js';
 import { createPhysics } from '../../src/physics/physics.js';
-import { createWorld } from '../../src/world/world.js';
+import { createFlatWorld as createWorld } from './flatWorld.js';   // flat test ground (world.js is the real city now)
 import * as CANNON from 'cannon-es';
 import { createCharacters, WALK, RUN, SPRINT } from '../../src/entities/characters.js';
 

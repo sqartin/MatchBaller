@@ -1,4 +1,4 @@
-// Street-race helper shared by the story ("Kordon Gecesi") and the activities' race events.
+// Street-race helper shared by the story ("Boğaz Gecesi") and the activities' race events.
 //   buildCheckpoints(m, stops, spacing = 150) → [{ x, z }]     road route through the stops (POI names / points), one
 //                                                             checkpoint every `spacing` metres + the finish
 //   runRace(m, { checkpoints, vehicle, rivals: [{ type, color, skill, name }], failOnLoss?, lossReason? }) → { place, time }

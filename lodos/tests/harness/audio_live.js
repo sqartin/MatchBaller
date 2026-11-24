@@ -4,7 +4,7 @@
 //   node tools/harness.mjs tests/harness/audio_live.js --seconds 120 --shots 0
 import { bootWith } from '../../src/debug/boot.js';
 import { createAudio } from '../../src/audio/audio.js';
-import { createWorld } from '../../src/world/world.js';
+import { createFlatWorld as createWorld } from './flatWorld.js';   // flat test ground (world.js is the real city now)
 import { VEHICLE_DEFS } from '../../src/entities/vehicleDefs.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

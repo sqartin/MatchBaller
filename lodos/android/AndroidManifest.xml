@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- LODOS Körfezi: tam ekran bir WebView içinde çalışan oyun. uses-sdk / sürüm bilgisi derleme sırasında eklenir. -->
+<!-- LODOS (İstanbul): tam ekran bir WebView içinde çalışan oyun. uses-sdk / sürüm bilgisi derleme sırasında eklenir. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.lodos.korfezi">
 

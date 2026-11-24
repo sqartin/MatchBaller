@@ -8,7 +8,7 @@ import { buildVehicleModel } from '../../src/entities/vehicleModels.js';
 import { getHandling } from '../../src/entities/vehicleHandling.js';
 import { VehicleSim } from '../../src/entities/vehiclePhysics.js';
 import { WheelRaycaster } from '../../src/entities/vehicleSimRays.js';
-import { createWorld } from '../../src/world/world.js';
+import { createFlatWorld as createWorld } from './flatWorld.js';   // flat test ground (world.js is the real city now)
 
 export const WALK = 1.6, RUN = 5.2, SPRINT = 7.2;
 const wrap = (a) => { a = (a + Math.PI) % (Math.PI * 2); if (a < 0) a += Math.PI * 2; return a - Math.PI; };

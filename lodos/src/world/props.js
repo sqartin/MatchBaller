@@ -1,4 +1,4 @@
-// props — street furniture, vegetation, traffic lights and knockable props of Lodos Körfezi.
+// props — street furniture, vegetation, traffic lights and knockable props of LODOS (İstanbul).
 // createProps(game, data) → { init, update(dt), dispose } (called by world/world.js; data = createWorldData()).
 // Helpers: propPlace.js (deterministic placement), propGeo.js (procedural geometry), propAtlas.js (signs / ads).
 //

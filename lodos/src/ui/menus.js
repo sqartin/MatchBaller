@@ -358,7 +358,7 @@ export function createMenus(game, layer, deps) {
   const SCREENS = {
     main() {
       return column('lm-main', (col) => {
-        const logo = frag('<div class="lm-logo"><div class="lm-wind"><i></i><i></i><i></i><i></i></div>LODOS<small>KÖRFEZİ</small></div>');
+        const logo = frag('<div class="lm-logo"><div class="lm-wind"><i></i><i></i><i></i><i></i></div>LODOS<small>İSTANBUL</small></div>');
         col.appendChild(logo);
         col.appendChild(h('p', 'lm-tag', 'Lodos esince herkesin maskesi düşer.'));
         const hasSave = flowReady() && game.flow.hasSave === true;

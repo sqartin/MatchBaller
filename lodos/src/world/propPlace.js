@@ -7,7 +7,8 @@
 // opts = { density (game.quality.propDensity), vegetation (game.quality.vegetation), seed }
 import { RNG, valueNoise2 } from '../core/rng.js';
 import { distSqToSeg, pointInRect } from './layoutGeom.js';
-import { inlandX, coastX, BEACH_WIDTH, KORDON_OFFSET, ISLAND } from './layoutCoast.js';
+import { inlandX, coastX, euroX, euroInlandX, BEACH_WIDTH, BEACH_Z0, BEACH_Z1, ISLAND } from './layoutCoast.js';
+import { PROMENADES } from './layoutCity.js';
 import { LAMP_HEAD_Y, TALL_LAMP } from './propGeo.js';
 
 const TAU = Math.PI * 2;
@@ -252,43 +253,56 @@ export function placeProps(data, opts = {}) {
   }
 
   // =============================================================================================== shore
+  // Both shores of the Boğaz: every promenade run of layoutCity.PROMENADES ([side, z0, z1, width], 'an' = Anatolian
+  // waterline coastX, 'eu' = European waterline euroX; width = promenade depth inland of the waterline) gets a seaside
+  // line (lamps, palms, benches facing the water) and café terraces / planters on its boulevard side; the Moda beach
+  // gets parasols. Everything is checked dry (never over the sea) and on the promenade's own sidewalk surface.
   {
-    const rng = root.fork(501), kerbIn = KORDON_OFFSET - 12.6;
+    const rng = root.fork(501);
     const onDeck = (x, z) => { for (const d of decks) if (pointInRect(x, z, d, 3.5)) return true; return false; };
-    const frame = (z) => { const sl = (coastX(z + 1) - coastX(z - 1)) * 0.5, l = Math.hypot(1, sl); return { nx: -1 / l, nz: sl / l, tx: sl / l, tz: 1 / l }; };
-    const okProm = (x, z) => layout.surfaceAt(x, z) === 'sidewalk' && !onDeck(x, z) && !inBuilding(x, z, 1) && !nearLandmark(x, z);
-    let k = 0;
-    for (let z = -332; z < 636; z += 6.5, k++) {
-      const f = frame(z), sea = Math.atan2(f.nx, f.nz);
-      const at = (dist, along = 0) => [inlandX(z, dist) + f.tx * along, z + f.tz * along];
-      const [x, zz] = at(BEACH_WIDTH + 1.3);
-      if (okProm(x, zz) && !nearPath(x, zz, 1.2)) {
-        if (k % 4 === 0) lamp(x, zz, sea, true);
-        else if (k % 2 === 0) tree('palm', x, zz, rng, 1);
-        else if (keep(rng, 0.5)) { const [bx, bz] = at(BEACH_WIDTH + 1.5); put('bench', bx, bz, sea, 1.45); if (rng.chance(0.4)) { const [cx, cz] = at(BEACH_WIDTH + 1.5, 1.8); put('bin', cx, cz, sea); } }
+    const okProm = (x, z) => dry(x, z) && layout.surfaceAt(x, z) === 'sidewalk' && !onDeck(x, z) && !inBuilding(x, z, 1) && !nearLandmark(x, z);
+    for (const [side, z0, z1, width] of PROMENADES) {
+      const an = side === 'an', W = an ? coastX : euroX, X = an ? inlandX : euroInlandX;
+      const kerbIn = width;
+      // unit normal pointing at the sea (Anatolia: −x, Europe: +x) and the tangent along +z
+      const frame = (z) => { const sl = (W(z + 1) - W(z - 1)) * 0.5, l = Math.hypot(1, sl); return an ? { nx: -1 / l, nz: sl / l, tx: sl / l, tz: 1 / l } : { nx: 1 / l, nz: -sl / l, tx: sl / l, tz: 1 / l }; };
+      let k = 0;
+      for (let z = z0 + 3; z < z1 - 3; z += 6.5, k++) {
+        const f = frame(z), sea = Math.atan2(f.nx, f.nz);
+        const at = (dist, along = 0) => [X(z, dist) + f.tx * along, z + f.tz * along];
+        const beach = an && z > BEACH_Z0 - 10 && z < BEACH_Z1 + 10;
+        const line = beach ? BEACH_WIDTH + 1.3 : an ? Math.min(BEACH_WIDTH + 1.3, kerbIn - 8) : 3.2;
+        const [x, zz] = at(line);
+        if (okProm(x, zz) && !nearPath(x, zz, 1.2)) {
+          if (k % 4 === 0) lamp(x, zz, sea, true);
+          else if (k % 2 === 0) tree('palm', x, zz, rng, 1);
+          else if (keep(rng, 0.5)) { const [bx, bz] = at(line + 0.2); put('bench', bx, bz, sea, 1.45); if (rng.chance(0.4)) { const [cx, cz] = at(line + 0.2, 1.8); if (okProm(cx, cz)) put('bin', cx, cz, sea); } }
+        }
+        // café terraces on the boulevard side of the promenade
+        const cl = valueNoise2(z / 38, an ? 3.3 : 8.1, 77);
+        if (cl > 0.56) {
+          const [cx, cz] = at(kerbIn - 2.1);
+          if (okProm(cx, cz) && !nearPath(cx, cz, 5.5) && keep(rng, 0.75)) cafeSet(cx, cz, sea, rng);
+        } else if (k % 3 === 1) {
+          const [cx, cz] = at(kerbIn - 1.1);
+          if (okProm(cx, cz) && !nearPath(cx, cz, 4) && keep(rng, 0.7)) { if (rng.chance(0.6)) put('planter', cx, cz, sea); else pot(cx, cz, rng); }
+        }
+        if (!beach) continue;
+        // Moda beach: parasol + sunbed groups, a few palms on the sand
+        for (const dist of [18.5, 24]) {
+          const m = valueNoise2(z / 30, dist, 5);
+          const [sx, sz] = at(dist, rng.range(-1, 1));
+          if (m > 0.5 && dry(sx, sz) && layout.surfaceAt(sx, sz) === 'sand' && !onDeck(sx, sz) && keep(rng, 0.8)) put('beachSet', sx, sz, sea + rng.range(-0.15, 0.15), 1, { tint: PARASOL_TINTS[(Math.floor(valueNoise2(z / 45, 1.5, 9) * 12) + (rng.chance(0.25) ? 1 : 0)) % PARASOL_TINTS.length] });
+        }
+        if (k % 5 === 2) { const [sx, sz] = at(27.5, rng.range(-2, 2)); if (dry(sx, sz) && layout.surfaceAt(sx, sz) === 'sand' && !onDeck(sx, sz)) tree('palm', sx, sz, rng, 0.9); }
       }
-      // café terraces on the boulevard side of the promenade
-      const cl = valueNoise2(z / 38, 3.3, 77);
-      if (cl > 0.56 && k % 1 === 0) {
-        const [cx, cz] = at(kerbIn - 2.1);
-        if (okProm(cx, cz) && !nearPath(cx, cz, 5.5) && keep(rng, 0.75)) cafeSet(cx, cz, sea, rng);
-      } else if (k % 3 === 1) {
-        const [cx, cz] = at(kerbIn - 1.1);
-        if (okProm(cx, cz) && !nearPath(cx, cz, 4) && keep(rng, 0.7)) { if (rng.chance(0.6)) put('planter', cx, cz, sea); else pot(cx, cz, rng); }
-      }
-      // beach: parasol + sunbed groups, a few palms on the sand
-      for (const dist of [18.5, 24]) {
-        const m = valueNoise2(z / 30, dist, 5);
-        const [sx, sz] = at(dist, rng.range(-1, 1));
-        if (m > 0.5 && layout.surfaceAt(sx, sz) === 'sand' && !onDeck(sx, sz) && keep(rng, 0.8)) put('beachSet', sx, sz, sea + rng.range(-0.15, 0.15), 1, { tint: PARASOL_TINTS[(Math.floor(valueNoise2(z / 45, 1.5, 9) * 12) + (rng.chance(0.25) ? 1 : 0)) % PARASOL_TINTS.length] });
-      }
-      if (k % 5 === 2) { const [sx, sz] = at(27.5, rng.range(-2, 2)); if (layout.surfaceAt(sx, sz) === 'sand' && !onDeck(sx, sz)) tree('palm', sx, sz, rng, 0.9); }
     }
-    // Fener Adası: pines, olives, shrubs
-    for (let i = 0; i < 90; i++) {
-      const a = rng.range(0, TAU), r = Math.sqrt(rng.next()) * 0.86, x = ISLAND.x + Math.cos(a) * ISLAND.rx * r, z = ISLAND.z + Math.sin(a) * ISLAND.rz * r;
-      if (!dry(x, z) || nearLandmark(x, z, 6) || !roadClear(x, z, 2.5) || onDeck(x, z)) continue;
-      tree(i % 3 === 0 ? 'shrub' : i % 3 === 1 ? 'pine' : 'olive', x, z, rng, 1);
+    // Kız Kulesi islet: a paved rock with the tower — a ring of old lamps and a few benches, no trees
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * TAU + 0.31, r = ISLAND.rx - 5.5, x = ISLAND.x + Math.cos(a) * r, z = ISLAND.z + Math.sin(a) * r;
+      if (!dry(x, z) || nearLandmark(x, z, 1) || onDeck(x, z) || !roadClear(x, z, 1)) continue;
+      const face = Math.atan2(Math.cos(a), Math.sin(a));            // facing out to the water
+      if (i % 2 === 0) lamp(x, z, face, true); else put('bench', x, z, face, 1.45);
     }
   }
 

@@ -228,7 +228,7 @@ export const STYLES = {
 
 export const STATIONS = Object.freeze([
   Object.freeze({ id: 'lodos', name: 'Radyo Lodos', genre: 'Gün batımı synthwave' }),
-  Object.freeze({ id: 'kordon', name: 'Kordon FM', genre: 'Sakin lo-fi' }),
+  Object.freeze({ id: 'kordon', name: 'Moda FM', genre: 'Sakin lo-fi' }),
   Object.freeze({ id: 'anadolu', name: 'Anadolu Ekspres', genre: 'Hicaz groove' }),
   Object.freeze({ id: 'gece', name: 'Gece Vardiyası', genre: 'Karanlık tekno' }),
 ]);

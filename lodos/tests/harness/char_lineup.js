@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { bootWith } from '../../src/debug/boot.js';
 import { createPhysics } from '../../src/physics/physics.js';
-import { createWorld } from '../../src/world/world.js';
+import { createFlatWorld as createWorld } from './flatWorld.js';   // flat test ground (world.js is the real city now)
 import { PRESETS, resolveLook, buildCharacterModel, modelStats } from '../../src/entities/characterModel.js';
 
 const game = await bootWith({ physics: createPhysics, world: createWorld }, { start: false });

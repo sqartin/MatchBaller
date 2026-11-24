@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { bootWith } from '../../src/debug/boot.js';
 import { createPhysics } from '../../src/physics/physics.js';
-import { createWorld } from '../../src/world/world.js';
+import { createFlatWorld as createWorld } from './flatWorld.js';   // flat test ground (world.js is the real city now)
 import { VEHICLE_DEFS } from '../../src/entities/vehicleDefs.js';
 import { buildVehicleModel, PAINT_BY_BODY, prewarmVehicleModels, vehicleModelStats } from '../../src/entities/vehicleModels.js';
 

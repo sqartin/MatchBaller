@@ -68,7 +68,7 @@ export const PAINT_BY_BODY = {
 };
 export const PAINT_NAMES = {
   [C.white]: 'Beyaz', [C.pearl]: 'Sedef', [C.silver]: 'Gümüş', [C.steel]: 'Çelik Grisi', [C.graphite]: 'Grafit', [C.black]: 'Siyah',
-  [C.navy]: 'Lacivert', [C.azure]: 'Körfez Mavisi', [C.teal]: 'Ege Turkuazı', [C.burgundy]: 'Bordo', [C.red]: 'Kırmızı', [C.sand]: 'Kum Beji',
+  [C.navy]: 'Lacivert', [C.azure]: 'Boğaz Mavisi', [C.teal]: 'Marmara Turkuazı', [C.burgundy]: 'Bordo', [C.red]: 'Kırmızı', [C.sand]: 'Kum Beji',
   [C.forest]: 'Orman Yeşili', [C.orange]: 'Günbatımı Turuncusu', [C.yellow]: 'Sarı', [C.olive]: 'Zeytin',
 };
 

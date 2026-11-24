@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { bootWith } from '../../src/debug/boot.js';
 import { createPhysics } from '../../src/physics/physics.js';
-import { createWorld } from '../../src/world/world.js';
+import { createFlatWorld as createWorld } from './flatWorld.js';   // flat test ground (world.js is the real city now)
 import { createCombat, WEAPONS, FIREARM_IDS, TUNING } from '../../src/gameplay/combat.js';
 import { createPickups } from '../../src/gameplay/pickups.js';
 import { weaponTriangles } from '../../src/gameplay/weaponModels.js';

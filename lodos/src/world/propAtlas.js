@@ -72,11 +72,11 @@ function drawPoster(c, name, w, h) {
     grad('#ffd9e6', '#ff8fb3');
     poly(c, [[98, 150], [158, 150], [128, 236]], '#d9a15a', '#b47a36', 3);
     disc(c, 110, 132, 30, '#fff3d6'); disc(c, 146, 132, 30, '#7fd4c1'); disc(c, 128, 104, 30, '#ff6f91');
-    text(c, 'KORDON', 128, 34, 44, '#8a1846'); text(c, 'DONDURMA', 128, 68, 30, '#8a1846', 700);
+    text(c, 'MODA', 128, 34, 44, '#8a1846'); text(c, 'DONDURMA', 128, 68, 30, '#8a1846', 700);
   } else if (name === 'poster_taksi') {
     grad('#ffd21f', '#f2a900');
     c.fillStyle = BLACK; for (let i = 0; i < 8; i++) { c.fillRect(i * 32, 96 + (i % 2) * 14, 16, 14); c.fillRect(i * 32 + 16, 110 - (i % 2) * 14, 16, 14); }
-    text(c, 'MELTEM', 128, 44, 48, BLACK); text(c, 'TAKSİ', 128, 160, 62, BLACK); text(c, 'Körfezin her köşesine', 128, 212, 21, '#3a2c00', 700);
+    text(c, 'MELTEM', 128, 44, 48, BLACK); text(c, 'TAKSİ', 128, 160, 62, BLACK); text(c, 'Şehrin her köşesine', 128, 212, 21, '#3a2c00', 700);
   } else if (name === 'poster_bank') {
     grad('#0e2f55', '#06162b');
     poly(c, [[128, 44], [196, 84], [60, 84]], '#e7c35a'); c.fillStyle = '#e7c35a'; for (let i = 0; i < 4; i++) c.fillRect(72 + i * 32, 90, 16, 46); c.fillRect(60, 140, 136, 10);
@@ -105,7 +105,7 @@ function drawBillboard(c, name, w, h) {
     grad(['#ff4f7b', '#ff9a3d'], true);
     c.strokeStyle = 'rgba(255,255,255,0.55)'; c.lineWidth = 6; for (let i = 0; i < 5; i++) { c.beginPath(); c.arc(92, 128, 26 + i * 22, -0.9, 0.9); c.stroke(); }
     disc(c, 92, 128, 14, '#ffffff');
-    text(c, 'İMBAT FM', 322, 84, 84, '#ffffff'); text(c, '98.6', 322, 162, 78, '#2a0f3d'); text(c, 'Körfezin sesi', 322, 222, 32, '#ffffff', 700);
+    text(c, 'İMBAT FM', 322, 84, 84, '#ffffff'); text(c, '98.6', 322, 162, 78, '#2a0f3d'); text(c, 'Boğaz\'ın sesi', 322, 222, 32, '#ffffff', 700);
   } else {
     grad(['#141414', '#3a0d0d']);
     poly(c, [[40, 196], [70, 160], [150, 150], [200, 118], [300, 114], [352, 148], [440, 158], [468, 196]], '#d21f1f'); poly(c, [[206, 124], [292, 121], [330, 148], [172, 150]], '#1a1a1a');

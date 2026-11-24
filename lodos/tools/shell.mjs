@@ -1,5 +1,5 @@
 // Shared HTML shell used by the production build, the artifact build and the dev harness.
-export const TITLE = 'Lodos Körfezi';
+export const TITLE = 'Lodos — İstanbul';
 export const FONT_LINK = '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:ital,wght@0,500;0,600;0,700;1,600;1,700&display=swap">';
 
 // Layout: one fixed full-bleed stage (canvas) with a DOM overlay; every edge control adds safe-area insets itself.
@@ -36,7 +36,7 @@ export const SHELL_BODY = `
   <canvas id="game-canvas" tabindex="0" aria-label="Oyun ekranı"></canvas>
   <div id="ui-root"></div>
   <div id="boot-screen" role="status" aria-live="polite">
-    <div id="boot-logo">LODOS<small>KÖRFEZİ</small></div>
+    <div id="boot-logo">LODOS<small>İSTANBUL</small></div>
     <div id="boot-bar"><div id="boot-fill"></div></div>
     <div id="boot-label">Şehir kuruluyor</div>
   </div>

@@ -8,21 +8,21 @@ export default {
     const home = m.poi('safehouse'), square = m.poi('clock_square'), stadium = m.poi('stadium_or_terminal'), marina = m.poi('marina_workshop');
     const office = m.along(home, 'police_station', 270);
     m.setTime(23.2, true);
-    const suv = m.spawnVehicle('suv', m.offset(home, 0, 9), { color: 0x23262b, plate: '35 BZK 09', critical: 'Kaçış arabası gitti. Kaçış da.' });
+    const suv = m.spawnVehicle('suv', m.offset(home, 0, 9), { color: 0x23262b, plate: '34 BZK 09', critical: 'Kaçış arabası gitti. Kaçış da.' });
     const sel = selin(m, stand(m, square, 4, 2), { critical: 'Selin vuruldu. Plan onunla birlikte bitti.' });
     const usta = riza(m, stand(m, stadium, 4, 2), { critical: 'Rıza Usta\'yı kaybettin. Bunu kimse affetmez.' });
     m.give('rifle', 150);
     if (!m.isRetry) await m.title();
     await m.phone([
-      { who: SELIN, text: 'Vural Holding\'in Merkez\'deki ofisi. Kasada Baron\'un "emeklilik fonu" var. Bu gece o fon el değiştiriyor.' },
+      { who: SELIN, text: 'Vural Holding\'in Üsküdar\'daki ofisi. Kasada Baron\'un "emeklilik fonu" var. Bu gece o fon el değiştiriyor.' },
       { who: DENIZ, text: 'Ekip kim?' },
       { who: SELIN, text: 'Ben, sen ve o kasayı açabilecek tek kişi: yirmi yıl önce onu monte eden usta.' },
-      { who: SELIN, text: 'Bozkır\'ı al. Önce beni Saat Meydanı\'ndan, sonra ustayı stadyumun önünden.' },
+      { who: SELIN, text: 'Bozkır\'ı al. Önce beni karşı yakadan, Dolmabahçe Meydanı\'ndan; sonra ustayı Kadıköy Stadyumu\'nun önünden.' },
     ]);
     await m.enter(suv, 'Bozkır\'a bin');
-    await m.reach(square, 7, { inVehicle: suv, stop: 3, text: 'Selin\'i Saat Meydanı\'ndan al' });
+    await m.reach(square, 7, { inVehicle: suv, stop: 3, text: 'Köprüden geç, Selin\'i Dolmabahçe Meydanı\'ndan al' });
     await board(m, sel, suv, 1);
-    await m.reach(stadium, 7, { inVehicle: suv, stop: 3, text: 'Rıza Usta\'yı stadyumun önünden al' });
+    await m.reach(stadium, 7, { inVehicle: suv, stop: 3, text: 'Rıza Usta\'yı Kadıköy Stadyumu\'nun önünden al' });
     await board(m, usta, suv, 2);
     m.aside(() => m.dialogue([
       { who: RIZA, text: 'Ben bu yaşta soygun mu yapacağım?' },
@@ -69,7 +69,7 @@ export default {
     ]); });
     await m.wanted.untilClear();
     m.music('tension');
-    await m.reach(marina, 7, { inVehicle: suv, stop: 3, text: 'Ekibi Selin\'in tekne atölyesine götür', when: () => m.wanted.level === 0, whenText: 'Polisi atölyeye taşıma.' });
+    await m.reach(marina, 7, { inVehicle: suv, stop: 3, text: 'Ekibi Moda\'daki tekne atölyesine götür', when: () => m.wanted.level === 0, whenText: 'Polisi atölyeye taşıma.' });
     m.objective(null); m.music(null);
     await m.dialogue([
       { who: SELIN, text: 'Baron\'un emeklilik fonu artık bizim sigortamız. Defterlerin kopyası da yarın sabah Komiser\'in masasında.' },
