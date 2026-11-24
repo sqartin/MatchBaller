@@ -119,14 +119,15 @@ export function createFlow(game) {
     clearFleet();
     if (!game.world || !real(game.vehicles)) return;
     // the real city normally gets cars from traffic; until traffic exists, park a fleet nearby on the road
-    if (game.world.isStub !== true && real(game.traffic)) return;
+    // there are no parking spots near the ferry pier, so even with real traffic park two cars by the player
+    const fleetSize = game.world.isStub !== true && real(game.traffic) ? 2 : STUB_FLEET.length;
     let ax = at.x, az = at.z, ayaw = at.yaw;
     if (game.world.isStub !== true && game.world.nav) {
       const r = safe(() => game.world.nav.nearestRoad(at.x, at.z, 200), 'nav');
       if (r) { ax = r.x; az = r.z; ayaw = r.yaw; }
     }
     const s = Math.sin(ayaw), c = Math.cos(ayaw);
-    for (let i = 0; i < STUB_FLEET.length; i++) {
+    for (let i = 0; i < fleetSize; i++) {
       const side = game.world.isStub === true ? 4.5 + 3.4 * i : 2.2, ahead = game.world.isStub === true ? 7 : 8 + 7 * i;
       const x = ax - c * side + s * ahead, z = az + s * side + c * ahead;
       const v = safe(() => game.vehicles.spawn(STUB_FLEET[i][0], { position: [x, groundY(x, z) + 0.6, z], yaw: ayaw, color: STUB_FLEET[i][1], mode: 'parked' }), 'spawn');
