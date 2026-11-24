@@ -13,7 +13,8 @@
 //                                    uGlitter, uFogRange, uCloudRefl, uShoreRect, uWash)
 //   ocean.setDetail(0|1|2)           shader tier (game.quality.oceanDetail)
 //   ocean.setPhoto(bool)             reflect / fade into the photographic sky (skyPhoto.js) instead of the analytic one
-//   ocean.bakeShore(world)           builds the shore-depth map from world.isWater / waterDepthAt / heightAt; returns bool
+//   ocean.bakeShore(world)           builds the shore-depth map from world.isSea / waterDepthAt / groundAt (falls back to
+//                                    isWater / heightAt); returns bool
 //   ocean.advance(dt, wind, chop)    scrolls the wave layers (wrapped offsets; no precision drift)
 //   ocean.dispose()
 import * as THREE from 'three';
@@ -279,9 +280,12 @@ export function createOcean({ skyUniforms, waveTex, level = -0.5, detail = 1 }) 
       let ok = false;
       try {
         const sz = world && !world.isStub && world.size;
-        if (sz && typeof world.isWater === 'function' && typeof world.waterDepthAt === 'function'
+        // isSea / groundAt (when the world has them) ignore decks and the elevated bridge: the sea runs on under them
+        const isSea = typeof world.isSea === 'function' ? world.isSea : world.isWater;
+        const groundAt = typeof world.groundAt === 'function' ? world.groundAt : world.heightAt;
+        if (sz && typeof isSea === 'function' && typeof world.waterDepthAt === 'function'
           && Number.isFinite(sz.minX + sz.maxX + sz.minZ + sz.maxZ) && sz.maxX > sz.minX && sz.maxZ > sz.minZ) {
-          const hasHeight = typeof world.heightAt === 'function';
+          const hasHeight = typeof groundAt === 'function';
           const N = tier > 1 ? SHORE_SIZE_HIGH : SHORE_SIZE;
           const data = new Uint8Array(N * N);
           const w = sz.maxX - sz.minX, d = sz.maxZ - sz.minZ;
@@ -291,12 +295,13 @@ export function createOcean({ skyUniforms, waveTex, level = -0.5, detail = 1 }) 
             for (let i = 0; i < N; i++) {
               const x = sz.minX + ((i + 0.5) / N) * w;
               let depth;
-              if (world.isWater(x, z)) {
+              if (isSea.call(world, x, z)) {
                 depth = +world.waterDepthAt(x, z);
+                if (!(depth > 0) && hasHeight) { const g = +groundAt.call(world, x, z); if (Number.isFinite(g)) depth = level - g; }
                 if (!Number.isFinite(depth)) depth = SHORE_MAX;
                 depth = Math.max(0.02, depth); wet++;
               } else {
-                const hgt = hasHeight ? +world.heightAt(x, z) : 0;
+                const hgt = hasHeight ? +groundAt.call(world, x, z) : 0;
                 depth = Number.isFinite(hgt) ? -(hgt - level) : -0.5;
                 depth = Math.min(-0.02, depth); dry++;
               }
