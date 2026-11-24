@@ -49,12 +49,14 @@ export function placeProps(data, opts = {}) {
   const inReserved = (x, z) => { for (const a of reserved) if (inArea(a, x, z, 1)) return true; return false; };
   const roadClear = (x, z, pad) => { const r = nav.nearestRoad(x, z, 40); return !r || r.dist > r.edge.width * 0.5 + r.edge.sidewalk + pad; };
   const dry = (x, z) => !layout.isWater(x, z) && layout.heightAt(x, z) > -0.08;
+  // visible surface height (raised sidewalks +0.15) when terrain provides it
+  const gy = (x, z) => (typeof layout.surfaceY === 'function' ? layout.surfaceY(x, z) : layout.heightAt(x, z));
   const offRoad = (x, z) => dry(x, z) && !layout.isRoad(x, z);
 
   // ---- emit
   function put(kind, x, z, yaw = 0, s = 1, extra) {
     const list = items[kind] || (items[kind] = []);
-    const it = { x, y: layout.heightAt(x, z), z, yaw, sx: s, sy: s, sz: s };
+    const it = { x, y: gy(x, z), z, yaw, sx: s, sy: s, sz: s };
     if (extra) Object.assign(it, extra);
     list.push(it);
     return list.length - 1;
@@ -75,7 +77,7 @@ export function placeProps(data, opts = {}) {
     const sc = s * rng.range(0.82, 1.22);
     if (rng.next() >= vegDensity) return false;
     put(kind, x, z, rng.range(0, TAU), sc, { sy: sc * rng.range(0.92, 1.12), tint: rng.pick(LEAF_TINTS) });
-    put('shadow', x + 0.4, z + 0.3, 0, (kind === 'cypress' ? 2.6 : kind === 'palm' ? 5 : kind === 'shrub' ? 2 : kind === 'olive' ? 5 : 7.5) * sc, { y: layout.heightAt(x, z) + 0.04 });
+    put('shadow', x + 0.4, z + 0.3, 0, (kind === 'cypress' ? 2.6 : kind === 'palm' ? 5 : kind === 'shrub' ? 2 : kind === 'olive' ? 5 : 7.5) * sc, { y: gy(x, z) + 0.04 });
     return true;
   }
   const keep = (rng, p = 1) => rng.next() < p * density;
@@ -85,12 +87,12 @@ export function placeProps(data, opts = {}) {
     const n = rng.int(2, 3), a0 = rng.range(0, TAU);
     for (let i = 0; i < n; i++) { const a = a0 + (i * TAU) / n; put('chair', x + Math.sin(a) * 0.78, z + Math.cos(a) * 0.78, a + Math.PI); }
   }
-  function pot(x, z, rng) { const s = rng.range(2.2, 3); put('pot', x, z, rng.range(0, TAU), s); put('shrub', x, z, rng.range(0, TAU), 0.36 * s / 2.6, { y: layout.heightAt(x, z) + 0.2 * s, tint: rng.pick(LEAF_TINTS) }); }
+  function pot(x, z, rng) { const s = rng.range(2.2, 3); put('pot', x, z, rng.range(0, TAU), s); put('shrub', x, z, rng.range(0, TAU), 0.36 * s / 2.6, { y: gy(x, z) + 0.2 * s, tint: rng.pick(LEAF_TINTS) }); }
   function clutter(x, z, rng, set) {
     const kind = rng.pick(set);
-    if (kind === 'tyre') { const n = rng.int(1, 4), yaw = rng.range(0, TAU); for (let i = 0; i < n; i++) put('tyre', x + rng.range(-0.03, 0.03), z + rng.range(-0.03, 0.03), yaw + i, 1.25, { y: layout.heightAt(x, z) + i * 0.21 }); }
-    else if (kind === 'crate') { put('crate', x, z, rng.range(0, TAU), 1.5); if (rng.chance(0.4)) put('pcrate', x, z, rng.range(0, TAU), 1.3, { y: layout.heightAt(x, z) + 0.69 }); }
-    else if (kind === 'pcrate') { const n = rng.int(1, 3), yaw = rng.range(0, TAU); for (let i = 0; i < n; i++) put('pcrate', x, z, yaw, 1.3, { y: layout.heightAt(x, z) + i * 0.325 }); }
+    if (kind === 'tyre') { const n = rng.int(1, 4), yaw = rng.range(0, TAU); for (let i = 0; i < n; i++) put('tyre', x + rng.range(-0.03, 0.03), z + rng.range(-0.03, 0.03), yaw + i, 1.25, { y: gy(x, z) + i * 0.21 }); }
+    else if (kind === 'crate') { put('crate', x, z, rng.range(0, TAU), 1.5); if (rng.chance(0.4)) put('pcrate', x, z, rng.range(0, TAU), 1.3, { y: gy(x, z) + 0.69 }); }
+    else if (kind === 'pcrate') { const n = rng.int(1, 3), yaw = rng.range(0, TAU); for (let i = 0; i < n; i++) put('pcrate', x, z, yaw, 1.3, { y: gy(x, z) + i * 0.325 }); }
     else put(kind, x, z, rng.range(0, TAU), kind === 'bag' ? rng.range(0.9, 1.3) : 1);
   }
 

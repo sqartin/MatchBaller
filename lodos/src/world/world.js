@@ -27,6 +27,7 @@ export function createWorld(game) {
           const part = make(game, data);
           world[name] = part;
           if (part && part.init) await part.init();
+          if (name === 'terrain' && part && typeof part.surfaceY === 'function') { layout.surfaceY = (x, z) => part.surfaceY(x, z); world.surfaceY = layout.surfaceY; }
           if (part) parts.push(part);
         } catch (err) { game._report('world.' + name, 'init', err); }
         await new Promise((r) => setTimeout(r, 0));

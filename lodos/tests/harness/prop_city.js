@@ -50,5 +50,6 @@ view(...along(av, 45, 5, 5));
 out.updateMs = cost(300);
 // moving camera: includes window refills
 const t0 = performance.now(); for (let i = 0; i < 300; i++) { game.camera.position.x += 0.6; world.update(1 / 60); } out.updateMovingMs = +((performance.now() - t0) / 300).toFixed(4);
+try { const n0 = game.scene.children.length, b0 = game.physics.world.bodies.length; props.dispose(); out.dispose = { removedObjects: n0 - game.scene.children.length, removedBodies: b0 - game.physics.world.bodies.length }; } catch (err) { out.dispose = String(err && err.stack).slice(0, 300); }
 out.errors = game.errors.map((e) => String(e.error || e.message || JSON.stringify(e)).slice(0, 200));
 window.__harnessResult = out; window.__harnessDone = true;

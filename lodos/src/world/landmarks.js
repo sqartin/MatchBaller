@@ -52,7 +52,7 @@ void main() {
 
 export function createLandmarks(game, data) {
   const { layout, nav } = data;
-  const meshes = [], disposables = [], bodies = [], boats = [];
+  const meshes = [], disposables = [], bodies = [], boats = [], fleetMeshes = [];
   const stats = { meshes: 0, triangles: 0, colliders: 0, containers: 0, boats: 0 };
   const objects = {};
   let night = { value: 0 }, mat = null, beamMat = null, blinkMat = null, signMat = null, dialMat = null;
@@ -128,7 +128,7 @@ export function createLandmarks(game, data) {
     gondolas = new THREE.InstancedMesh(gg, mat, FERRIS.cabins);
     gondolas.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(FERRIS.cabins * 3), 3);
     for (let i = 0; i < FERRIS.cabins; i++) { _c.set(CABIN_COLORS[i % CABIN_COLORS.length]); gondolas.setColorAt(i, _c); }
-    gondolas.frustumCulled = false; gondolas.castShadow = !!game.quality.shadows;
+    gondolas.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, FERRIS.hubY, 0), FERRIS.radius + 5); gondolas.castShadow = !!game.quality.shadows;
     group.add(gondolas);
     objects.ferris = add(group); objects.wheel = wheel;
     for (const z of [-3.9, 3.9]) for (const x of [-10.5, 10.5]) box(l, x, z, 0.7, 2.2, 0.7);
@@ -265,8 +265,8 @@ export function createLandmarks(game, data) {
       const g = build(); disposables.push(g);
       const im = new THREE.InstancedMesh(g, mat, list.length);
       list.forEach((b, i) => { im.setColorAt(i, _c.set(b.tint)); b.im = im; b.i = i; b.roll = name === 'sail' ? 0.05 : 0.03; boats.push(b); });
-      im.frustumCulled = false; im.castShadow = q; im.receiveShadow = true;
-      add(im);
+      im.castShadow = q; im.receiveShadow = true;
+      add(im); fleetMeshes.push(im);
     }
     // the bay ferry, moored along the seaward edge of the pier head
     const head = layout.decks.find((d) => d.id === 'ferry_head');
@@ -280,18 +280,17 @@ export function createLandmarks(game, data) {
       }
     }
     stats.boats = boats.length;
-    bob(0);
+    bob();
+    for (const im of fleetMeshes) { im.computeBoundingSphere(); im.boundingSphere.radius += 2; }
   }
   function bob() {
-    let dirty = null;
     for (let i = 0; i < boats.length; i++) {
       const b = boats[i], y = SEA + Math.sin(t * 0.9 + b.ph) * (b.mesh ? 0.05 : 0.09);
       const roll = Math.sin(t * 0.7 + b.ph * 1.7) * b.roll, pitch = Math.sin(t * 0.55 + b.ph) * b.roll * 0.6;
       if (b.mesh) { b.mesh.position.y = y; b.mesh.rotation.set(pitch, b.yaw, roll, 'YXZ'); continue; }
       _e.set(pitch, b.yaw, roll, 'YXZ'); _m.compose(_p.set(b.x, y, b.z), _q.setFromEuler(_e), _s);
-      b.im.setMatrixAt(b.i, _m); b.im.instanceMatrix.needsUpdate = true; dirty = b.im;
+      b.im.setMatrixAt(b.i, _m); b.im.instanceMatrix.needsUpdate = true;
     }
-    return dirty;
   }
   function signMesh(signs) {
     if (!signs.triangles) return;

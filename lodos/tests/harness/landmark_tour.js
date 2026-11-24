@@ -24,5 +24,6 @@ const j = L.decks.find((d) => d.type === 'jetty'); view([j.x + 50, 9, j.z - 34],
 const fh = L.decks.find((d) => d.id === 'ferry_head'); view([fh.x + 70, 10, fh.z + 55], [fh.x - 12, 4, fh.z - 6]); await S('ferry', 10); await S('ferry_night', 22);
 view([-560, 30, 150], [-800, 10, 40]); await S('bay_overview', 18.8);
 out.updateMs = cost(300);
+try { const n0 = game.scene.children.length, b0 = game.physics.world.bodies.length; lm.dispose(); out.dispose = { removedObjects: n0 - game.scene.children.length, removedBodies: b0 - game.physics.world.bodies.length }; } catch (err) { out.dispose = String(err && err.stack).slice(0, 300); }
 out.errors = game.errors.map((e) => String(e.error && e.error.stack || e.message || JSON.stringify(e)).slice(0, 300));
 window.__harnessResult = out; window.__harnessDone = true;

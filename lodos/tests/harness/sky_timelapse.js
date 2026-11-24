@@ -1,5 +1,7 @@
-// 24 h time-lapse with the clock running (2 game minutes per frame), photographic and procedural sky: reads back every
-// frame and asserts that the mean screen luminance (whole frame and sky band) never jumps between consecutive frames.
+// 24 h time-lapse with the clock running (2 game minutes per frame = 120x real speed), photographic and procedural sky:
+// reads back every frame. A crossfade / keyframe / loading pop shows up as a SPIKE: a frame-to-frame luminance change far
+// above its neighbours' (the trend of dusk itself is removed). Asserts spike < POP on the whole frame and the sky band,
+// and that the raw max step is no worse than the procedural sky's. At real speed every step is 120x smaller.
 // Also tracks panorama residency (max resident keys, GPU texture count), photo-key misses and per-frame cost.
 import { setupSkyScene } from './sky_common.js';
 const s = await setupSkyScene();
@@ -7,7 +9,7 @@ const { game, sky } = s;
 const gl = game.renderer.getContext();
 const W = gl.drawingBufferWidth, H = gl.drawingBufferHeight;
 const buf = new Uint8Array(W * H * 4);
-const POP = 0.02;          // max allowed change of mean display luminance (0..1) between consecutive frames
+const POP = 0.006;         // max allowed spike of mean display luminance (0..1) above the local trend
 const R = { quality: game.quality.name, size: [W, H], threshold: POP, modes: {} };
 
 function measure() {
@@ -34,7 +36,7 @@ async function sweep(photoOn) {
   s.view('west');
   const st0 = sky.photoStats();
   let prev = null, maxAll = 0, maxTop = 0, atAll = 0, atTop = 0, maxRes = 0, maxTex = 0, ms = 0, frames = 0;
-  const curve = [];
+  const curve = [], dA = [], dT = [];
   const t0 = performance.now();
   for (let f = 0; f < 720; f++) {
     game.advance(1 / 60);
@@ -44,6 +46,7 @@ async function sweep(photoOn) {
     ms += performance.now() - tr; frames++;
     if (prev) {
       const da = Math.abs(m[0] - prev[0]), dt = Math.abs(m[1] - prev[1]);
+      dA.push([m[0] - prev[0], sky.timeOfDay]); dT.push([m[1] - prev[1], sky.timeOfDay]);
       if (da > maxAll) { maxAll = da; atAll = sky.timeOfDay; }
       if (dt > maxTop) { maxTop = dt; atTop = sky.timeOfDay; }
     }
@@ -59,9 +62,20 @@ async function sweep(photoOn) {
   sky.setTimePaused(true);
   sky.timeScale = 1;
   const st1 = sky.photoStats();
+  const spike = (d) => {
+    let mx = 0, at = 0;
+    for (let i = 2; i < d.length - 2; i++) {
+      const trend = (d[i - 2][0] + d[i - 1][0] + d[i + 1][0] + d[i + 2][0]) / 4;
+      const e = Math.abs(d[i][0] - trend);
+      if (e > mx) { mx = e; at = d[i][1]; }
+    }
+    return [+mx.toFixed(4), +at.toFixed(2)];
+  };
+  const [spA, spAt] = spike(dA), [spT, spTt] = spike(dT);
   return {
     maxStepFrame: +maxAll.toFixed(4), at: +atAll.toFixed(2), maxStepSky: +maxTop.toFixed(4), atSky: +atTop.toFixed(2),
-    pass: maxAll < POP && maxTop < POP,
+    spikeFrame: spA, spikeFrameAt: spAt, spikeSky: spT, spikeSkyAt: spTt,
+    pass: spA < POP && spT < POP,
     maxResidentPanoramas: maxRes, maxGpuTextures: maxTex,
     photoMisses: photoOn ? st1.misses - st0.misses : 0, loads: photoOn ? st1.loads - st0.loads : 0, evictions: photoOn ? st1.evictions - st0.evictions : 0,
     renderMsPerFrame: +(ms / frames).toFixed(1), wallSec: +((performance.now() - t0) / 1000).toFixed(1), curve,
@@ -70,7 +84,9 @@ async function sweep(photoOn) {
 
 R.modes.photo = await sweep(true);
 R.modes.procedural = await sweep(false);
-R.pass = R.modes.photo.pass;
+const P = R.modes.photo, Q = R.modes.procedural;
+R.noWorseThanProcedural = P.maxStepFrame <= Q.maxStepFrame * 1.25 + 0.002 && P.maxStepSky <= Q.maxStepSky * 1.25 + 0.002;
+R.pass = P.pass && R.noWorseThanProcedural;
 R.errors = game.errors;
 window.__harnessResult = R;
 window.__harnessDone = true;
