@@ -18,6 +18,7 @@
 //                                'none' | 'character' | 'vehicle' | 'orbit' | 'menu' | 'cinematic'
 //   distance                     current boom length (m) after collision
 //   position, forward            stable Vector3s of the rendered camera (after shake)
+//   aimRay()                     uses the un-shaken pose (recoil shake never deflects the next shot)
 //   speedFactor                  0..1 smoothed share of the followed vehicle's top speed
 //   cinematic({ lookAt })        lookAt may be a Vector3-like / [x,y,z] (copied) or an entity with .position (tracked)
 //   orbit(center)                center may be a live Vector3 / entity (tracked) or [x,y,z]
@@ -71,6 +72,7 @@ export function createCameraRig(game) {
 
   const out = makePose(), cur = makePose(), from = makePose();
   const position = cam.position.clone(), forward = new THREE.Vector3(0, 0, 1), forwardXZ = new THREE.Vector3(0, 0, 1);
+  const aimPos = cam.position.clone(), aimFwd = new THREE.Vector3(0, 0, 1);   // un-shaken view: shots never follow the shake
   const _up = new THREE.Vector3(0, 1, 0), _back = new THREE.Vector3(), _right = new THREE.Vector3();
   const _head = new THREE.Vector3(), _pivot = new THREE.Vector3(), _to = new THREE.Vector3(), _v = new THREE.Vector3();
   const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -346,8 +348,8 @@ export function createCameraRig(game) {
     },
 
     aimRay(outOrigin, outDir) {
-      if (outOrigin) outOrigin.copy(position);
-      if (outDir) outDir.copy(forward);
+      if (outOrigin) outOrigin.copy(aimPos);
+      if (outDir) outDir.copy(aimFwd);
       return outDir || null;
     },
 
@@ -423,6 +425,7 @@ export function createCameraRig(game) {
         // nobody drives the camera: leave it to whoever placed it, but keep the derived vectors and listeners fresh
         out.pos.copy(cam.position); out.quat.copy(cam.quaternion); out.fov = cam.fov; hasPose = false;
         position.copy(cam.position); forward.set(0, 0, -1).applyQuaternion(cam.quaternion);
+        aimPos.copy(position); aimFwd.copy(forward);
         focus.copy(cam.position);
       } else {
         if (source === 'cinematic') updateCinematic(cur);
@@ -473,6 +476,7 @@ export function createCameraRig(game) {
         if (Math.abs(fov - fovApplied) > 0.01 || Math.abs(cam.fov - fov) > 0.01) { cam.fov = fov; fovApplied = fov; cam.updateProjectionMatrix(); }
         position.copy(cam.position);
         forward.set(0, 0, -1).applyQuaternion(cam.quaternion);
+        aimPos.copy(o); aimFwd.set(0, 0, -1).applyQuaternion(q);
         cam.updateMatrixWorld();        // keeps matrixWorldInverse current for everyone who projects points (crosshair, HUD)
       }
 
