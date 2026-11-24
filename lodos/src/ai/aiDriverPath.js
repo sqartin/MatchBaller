@@ -7,7 +7,7 @@
 //
 //   junctionInset(nav, edge, nodeId) → m       laneStartS / laneEndS(nav, edge, dirSign) → s
 //   startNodeOf / endNodeOf(edge, dirSign) → node id
-//   lanePoint(nav, edge, dirSign, lane, s, out {x,z,yaw}) → out
+//   lanePoint(nav, edge, dirSign, lane, s, out {x,z,yaw}) → out      (includes laneShift(edge), see below)
 //   arcBetween(x0,z0,yaw0, x2,z2,yaw2, arc) / makeArc(nav, eA,dA,lA, eB,dB,lB, arc) → arc { x0,z0,x1,z1,x2,z2,len,angle }
 //   arcPoint(arc, u 0..1, out {x,z,yaw}) → out          angle: signed turn, + = right (as nav.nextEdges)
 //   PathBuf(capacity): n, x[], z[], lim[] (speed cap), v[] (planned speed), node[] (stop-line node id | −1),
@@ -29,9 +29,19 @@ export function junctionInset(nav, edge, nodeId) {
 export const laneStartS = (nav, edge, dirSign) => junctionInset(nav, edge, startNodeOf(edge, dirSign));
 export const laneEndS = (nav, edge, dirSign) => edge.length - junctionInset(nav, edge, endNodeOf(edge, dirSign));
 
+/**
+ * Roads with a parking strip on ONE side keep their lanes symmetric about the centre line in nav.laneCenter, which
+ * leaves the kerb-side lane overlapping the parked cars: both lanes move this far away from the strip (m, to the
+ * right of a→b; negative = left).
+ */
+export const laneShift = (edge) => (edge.oneWay ? 0 : edge.parking === 'right' ? -0.5 : edge.parking === 'left' ? 0.5 : 0);
+
 export function lanePoint(nav, edge, dirSign, lane, s, out) {
   const t = clamp(s / edge.length, 0, 1);
-  return nav.laneCenter(edge, dirSign, lane, dirSign > 0 ? t : 1 - t, out);
+  nav.laneCenter(edge, dirSign, lane, dirSign > 0 ? t : 1 - t, out);
+  const sh = laneShift(edge);
+  if (sh) { out.x -= edge.dirZ * sh; out.z += edge.dirX * sh; }
+  return out;
 }
 
 export function makeArcRecord() { return { x0: 0, z0: 0, x1: 0, z1: 0, x2: 0, z2: 0, len: 0, angle: 0 }; }

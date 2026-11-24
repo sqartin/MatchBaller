@@ -63,6 +63,7 @@ class Driver {
     this.holdNode = -1; this.holdT = 0; this.senseN = 0;
     // stuck
     this.stuckT = 0; this.revT = 0; this.revSteer = 0; this.revDir = -1; this.stuckCount = 0; this.reversing = false; this.lastSteer = 0;
+    this.lastStuck = -99; this.junctionBusy = false; this.waiting = false; this.lapStartIdx = 0;
   }
 
   get state() { return this.mode; }
@@ -646,8 +647,9 @@ class Driver {
     if (pushing && aspeed < 0.7) this.stuckT += dt; else if (aspeed > 1.5) this.stuckT = 0;
     if (this.stuckT > STUCK_TIME) {
       this.stuckT = 0; this.stuckCount++;
-      this.revDir = speed < -0.2 || (this.stuckCount & 1) === 0 && this.lastStuck !== undefined && sys.game.time.elapsed - this.lastStuck < 4 ? 1 : -1;
-      this.lastStuck = sys.game.time.elapsed;
+      const now = sys.game.time.elapsed;
+      this.revDir = this.revDir < 0 && now - this.lastStuck < 4 ? 1 : -1;      // stuck again right after backing up: push forward instead
+      this.lastStuck = now;
       this.revT = REVERSE_TIME + (this.stuckCount % 3) * 0.3;
       this.revSteer = this.revDir < 0 ? -(steer >= 0 ? 1 : -1) * 0.9 : steer;
       this.wallV = 99;
