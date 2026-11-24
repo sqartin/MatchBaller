@@ -1,0 +1,433 @@
+// Deterministic prop placement derived from the city layout. Pure data (no three.js): placeProps(data, opts) →
+//   { items: { kind: [{ x, y, z, yaw, sx, sy, sz, tint?, uv?, lit?, ok?, oi?, node?, edge? }] }, counts }
+// kind names match KINDS in props.js. `ok` / `oi` link a dependent instance (lamp glow, light pool) to its owner
+// (kind, index): it disappears while the owner is knocked over. Rules: kerb furniture sits on the sidewalk strip next
+// to the kerb (never on the carriageway, never inside a junction box), back-of-pavement items hug the building line,
+// free-standing greenery keeps clear of road corridors, buildings, landmarks and paths.
+// opts = { density (game.quality.propDensity), vegetation (game.quality.vegetation), seed }
+import { RNG, valueNoise2 } from '../core/rng.js';
+import { distSqToSeg, pointInRect } from './layoutGeom.js';
+import { inlandX, coastX, BEACH_WIDTH, KORDON_OFFSET, ISLAND } from './layoutCoast.js';
+import { LAMP_HEAD_Y, TALL_LAMP } from './propGeo.js';
+
+const TAU = Math.PI * 2;
+const PARASOL_TINTS = [0xd9412f, 0x2d6fb8, 0xf2c230, 0xf5f2ea, 0x2f9a78, 0xe8793a];
+const LEAF_TINTS = [0xffffff, 0xe6f0d8, 0xf4f0cc, 0xd8e8d0, 0xeef6e0];
+export const ROAD_LAMP_SCALE = 1.6;
+
+export function placeProps(data, opts = {}) {
+  const { layout, nav } = data;
+  const density = opts.density ?? 1, vegDensity = opts.vegetation ?? 1;
+  const root = new RNG((opts.seed ?? layout.seed) ^ 0x51ab3d);
+  const items = {};
+  const { nodes, edges, buildings, areas, landmarks, decks } = layout;
+
+  // ---- queries
+  const CELL = 40, bgrid = new Map();
+  for (const b of buildings) {
+    const r = Math.hypot(b.w, b.d) * 0.5 + 3;
+    for (let cx = Math.floor((b.x - r) / CELL); cx <= Math.floor((b.x + r) / CELL); cx++) for (let cz = Math.floor((b.z - r) / CELL); cz <= Math.floor((b.z + r) / CELL); cz++) {
+      const k = cx * 4096 + cz; let l = bgrid.get(k); if (!l) bgrid.set(k, l = []); l.push(b);
+    }
+  }
+  const inBuilding = (x, z, grow = 0.6) => {
+    const l = bgrid.get(Math.floor(x / CELL) * 4096 + Math.floor(z / CELL));
+    if (l) for (const b of l) if (pointInRect(x, z, b, grow)) return true;
+    return false;
+  };
+  const nearLandmark = (x, z, pad = 1.5) => {
+    for (const l of landmarks) {
+      if (l.w) { if (Math.abs(x - l.x) < l.w / 2 + pad && Math.abs(z - l.z) < l.d / 2 + pad) return true; }
+      else if ((x - l.x) * (x - l.x) + (z - l.z) * (z - l.z) < (l.radius + pad) * (l.radius + pad)) return true;
+    }
+    return false;
+  };
+  const paths = layout.walk.edges.filter((e) => e.kind === 'path' || e.kind === 'promenade');
+  const nearPath = (x, z, d) => { for (const p of paths) if (distSqToSeg(x, z, p.ax, p.az, p.bx, p.bz) < d * d) return true; return false; };
+  const inArea = (a, x, z, grow = 0) => (a.shape === 'rect' ? pointInRect(x, z, a, grow) : a.shape === 'circle' ? (x - a.x) * (x - a.x) + (z - a.z) * (z - a.z) < (a.radius + grow) * (a.radius + grow) : false);
+  const reserved = areas.filter((a) => a.reserved);
+  const inReserved = (x, z) => { for (const a of reserved) if (inArea(a, x, z, 1)) return true; return false; };
+  const roadClear = (x, z, pad) => { const r = nav.nearestRoad(x, z, 40); return !r || r.dist > r.edge.width * 0.5 + r.edge.sidewalk + pad; };
+  const dry = (x, z) => !layout.isWater(x, z) && layout.heightAt(x, z) > -0.08;
+  const offRoad = (x, z) => dry(x, z) && !layout.isRoad(x, z);
+
+  // ---- emit
+  function put(kind, x, z, yaw = 0, s = 1, extra) {
+    const list = items[kind] || (items[kind] = []);
+    const it = { x, y: layout.heightAt(x, z), z, yaw, sx: s, sy: s, sz: s };
+    if (extra) Object.assign(it, extra);
+    list.push(it);
+    return list.length - 1;
+  }
+  const local = (x, z, yaw, lx, lz) => [x + lx * Math.cos(yaw) + lz * Math.sin(yaw), z - lx * Math.sin(yaw) + lz * Math.cos(yaw)];
+  function lamp(x, z, yaw, old) {
+    const kind = old ? 'lampOld' : 'lamp', s = old ? 1 : ROAD_LAMP_SCALE;
+    const i = put(kind, x, z, yaw, s);
+    put('glow', x, z, yaw, 1, { y: items[kind][i].y + LAMP_HEAD_Y * s, sx: 0.25 * s, sy: 0.36 * s, sz: 0.25 * s, ok: kind, oi: i });
+    put('pool', x, z, 0, old ? 9 : 13, { y: items[kind][i].y + 0.05, ok: kind, oi: i });
+  }
+  function lampTall(x, z, yaw) {
+    const i = put('lampTall', x, z, yaw), y = items.lampTall[i].y;
+    for (const s of [-1, 1]) { const [gx, gz] = local(x, z, yaw, s * (TALL_LAMP.arm + 0.2), 0); put('glow', gx, gz, yaw, 1, { y: y + TALL_LAMP.height - 0.2, sx: 0.7, sy: 0.05, sz: 0.26, ok: 'lampTall', oi: i }); }
+    put('pool', x, z, 0, 30, { y: y + 0.05, ok: 'lampTall', oi: i });
+  }
+  function tree(kind, x, z, rng, s = 1) {
+    const sc = s * rng.range(0.82, 1.22);
+    if (rng.next() >= vegDensity) return false;
+    put(kind, x, z, rng.range(0, TAU), sc, { sy: sc * rng.range(0.92, 1.12), tint: rng.pick(LEAF_TINTS) });
+    put('shadow', x + 0.4, z + 0.3, 0, (kind === 'cypress' ? 2.6 : kind === 'palm' ? 5 : kind === 'shrub' ? 2 : kind === 'olive' ? 5 : 7.5) * sc, { y: layout.heightAt(x, z) + 0.04 });
+    return true;
+  }
+  const keep = (rng, p = 1) => rng.next() < p * density;
+  function cafeSet(x, z, yaw, rng) {
+    put('table', x, z, yaw);
+    put('parasol', x, z, yaw, rng.range(0.95, 1.1), { tint: rng.pick(PARASOL_TINTS) });
+    const n = rng.int(2, 3), a0 = rng.range(0, TAU);
+    for (let i = 0; i < n; i++) { const a = a0 + (i * TAU) / n; put('chair', x + Math.sin(a) * 0.78, z + Math.cos(a) * 0.78, a + Math.PI); }
+  }
+  function pot(x, z, rng) { const s = rng.range(2.2, 3); put('pot', x, z, rng.range(0, TAU), s); put('shrub', x, z, rng.range(0, TAU), 0.36 * s / 2.6, { y: layout.heightAt(x, z) + 0.2 * s, tint: rng.pick(LEAF_TINTS) }); }
+  function clutter(x, z, rng, set) {
+    const kind = rng.pick(set);
+    if (kind === 'tyre') { const n = rng.int(1, 4), yaw = rng.range(0, TAU); for (let i = 0; i < n; i++) put('tyre', x + rng.range(-0.03, 0.03), z + rng.range(-0.03, 0.03), yaw + i, 1.25, { y: layout.heightAt(x, z) + i * 0.21 }); }
+    else if (kind === 'crate') { put('crate', x, z, rng.range(0, TAU), 1.5); if (rng.chance(0.4)) put('pcrate', x, z, rng.range(0, TAU), 1.3, { y: layout.heightAt(x, z) + 0.69 }); }
+    else if (kind === 'pcrate') { const n = rng.int(1, 3), yaw = rng.range(0, TAU); for (let i = 0; i < n; i++) put('pcrate', x, z, yaw, 1.3, { y: layout.heightAt(x, z) + i * 0.325 }); }
+    else put(kind, x, z, rng.range(0, TAU), kind === 'bag' ? rng.range(0.9, 1.3) : 1);
+  }
+
+  // =============================================================================================== roads
+  const TREE_BY_DISTRICT = { merkez: ['plane'], eski_carsi: ['plane', 'olive'], kordon: ['palm'], yamaclar: ['pine', 'cypress', 'plane'], sanayi: ['pine'], liman: ['pine'] };
+  const roundabout = areas.find((a) => a.id === 'roundabout');
+  const maxRankAt = (n, except) => { let r = 0; for (const id of n.edges) if (id !== except) r = Math.max(r, edges[id].rank); return r; };
+
+  for (const e of edges) {
+    const rng = root.fork(e.id + 11);
+    const na = nodes[e.a], nb = nodes[e.b];
+    const s0 = na.radius + 3.5, s1 = e.length - nb.radius - 3.5, span = s1 - s0;
+    const rx = -e.dirZ, rz = e.dirX, hw = e.width * 0.5;
+    const nSlots = Math.max(1, Math.ceil(e.length / 2));
+    const occ = [new Uint8Array(nSlots), new Uint8Array(nSlots)];
+    const P = (d, side, off) => [e.ax + e.dirX * d + rx * side * off, e.az + e.dirZ * d + rz * side * off];
+    const free = (side, d, half, mark = true) => {
+      if (d - half < s0 || d + half > s1) return false;
+      const o = occ[side > 0 ? 0 : 1], a = Math.max(0, Math.floor((d - half) / 2)), b = Math.min(nSlots - 1, Math.floor((d + half) / 2));
+      for (let i = a; i <= b; i++) if (o[i]) return false;
+      if (mark) for (let i = a; i <= b; i++) o[i] = 1;
+      return true;
+    };
+    const faceRoad = (side) => Math.atan2(-rx * side, -rz * side);
+    const sides = [];
+    for (const side of [1, -1]) {
+      if (e.ring && roundabout) { const [x, z] = P(e.length / 2, side, hw + 1); if (Math.hypot(x - roundabout.x, z - roundabout.z) < roundabout.radius + 4) continue; }
+      sides.push(side);
+    }
+    const kerb = hw + (e.sidewalk > 0 ? 0.45 : 1.1), back = hw + e.sidewalk - 0.38, hasWalk = e.sidewalk > 0;
+    const ok = (x, z) => offRoad(x, z) && !nearLandmark(x, z, 0.5) && (hasWalk || !inBuilding(x, z, 1));
+    const okBack = (x, z) => offRoad(x, z) && !nearLandmark(x, z, 0.5) && !inBuilding(x, z, 0.15);
+
+    // traffic lights at signalled ends (one pole per arriving carriageway)
+    for (const [n, ux, uz, dirSign] of [[na, e.dirX, e.dirZ, -1], [nb, -e.dirX, -e.dirZ, 1]]) {
+      if (!n.signal || nav.laneCount(e, dirSign) === 0 || e.length < n.radius + 6) continue;
+      const d = n.radius + 1.3, off = hw + (hasWalk ? 0.6 : 1.0);
+      const x = n.x + ux * d + uz * off, z = n.z + uz * d - ux * off;
+      if (!dry(x, z)) continue;
+      put('tlPole', x, z, Math.atan2(ux, uz), 1, { node: n.id, edge: e.id });
+    }
+    if (span < 6) continue;
+
+    // signs for each travel direction
+    for (const side of sides) {
+      if (e.oneWay && side < 0) {
+        if (e.kind === 'alley' && !e.ring) { const [x, z] = P(s1 - 1, -1, kerb); if (ok(x, z) && free(-1, s1 - 1, 1)) put('sign', x, z, Math.atan2(e.dirX, e.dirZ), 1, { uv: 'noentry' }); }
+        continue;
+      }
+      const arrive = side > 0 ? nb : na, dEnd = side > 0 ? s1 - 1.2 : s0 + 1.2, dStart = side > 0 ? s0 + 5 : s1 - 5;
+      const yaw = Math.atan2(-e.dirX * side, -e.dirZ * side);
+      let endSign = null;
+      if (arrive.kind === 'roundabout' && !e.ring) endSign = 'roundabout';
+      else if (arrive.kind === 'junction' && !arrive.signal && !e.ring) { const other = maxRankAt(arrive, e.id); if (other > e.rank) endSign = other - e.rank >= 2 || e.kind === 'alley' ? 'stop' : 'yield'; }
+      else if (arrive.kind === 'end' && arrive.end === 'culdesac' && span > 40) endSign = null;
+      if (endSign) { const [x, z] = P(dEnd, side, kerb); if (ok(x, z) && free(side, dEnd, 1)) put('sign', x, z, yaw, 1, { uv: endSign }); }
+      let startSign = null;
+      const depart = side > 0 ? na : nb, r = rng.next();
+      if (e.ring) startSign = null;
+      else if (e.oneWay) startSign = 'oneway';
+      else if ((side > 0 ? nb : na).end === 'culdesac') startSign = 'deadend';
+      else if (e.kind === 'expressway') startSign = e.length > 80 ? 's90' : null;
+      else if (e.kind === 'avenue' || e.kind === 'boulevard') startSign = r < 0.4 ? 's50' : r < 0.55 ? 'crossing' : r < 0.65 ? 'noparking' : null;
+      else if (e.kind === 'street') startSign = r < 0.22 ? (e.district === 'eski_carsi' ? 's30' : 's50') : r < 0.45 && e.parking !== 'none' ? 'parking' : null;
+      else if (e.kind === 'bridge') startSign = 's30';
+      else if (e.kind === 'service') startSign = r < 0.3 ? 's30' : null;
+      if (startSign && depart.kind !== 'bend' && span > 24) { const [x, z] = P(dStart, side, kerb); if (ok(x, z) && free(side, dStart, 1)) put('sign', x, z, yaw, 1, { uv: startSign }); }
+    }
+
+    // lamps
+    const kind = e.kind;
+    if (kind === 'expressway') {
+      if (e.median >= 1.2) for (let d = s0 + 10; d < s1 - 4; d += 46) { const [x, z] = P(d, 1, 0); if (dry(x, z)) lampTall(x, z, e.yaw); }
+    } else if (!e.ring || sides.length) {
+      const L = kind === 'avenue' ? 30 : kind === 'boulevard' ? 26 : kind === 'street' ? 34 : kind === 'alley' ? 24 : kind === 'bridge' ? 22 : 44;
+      const both = kind === 'avenue' || kind === 'boulevard' || kind === 'bridge';
+      const old = kind === 'alley' || kind === 'bridge' || (kind === 'street' && e.district === 'eski_carsi');
+      const off = kind === 'bridge' ? back : kerb;
+      const n = Math.max(1, Math.round(span / L)), step = span / n;
+      for (let i = 0; i < n; i++) {
+        const d = s0 + step * (i + 0.5);
+        for (const side of sides) {
+          if (!both && sides.length > 1 && (kind === 'street' ? (i % 2 ? 1 : -1) : 1) !== side) continue;
+          const dd = both && side < 0 && kind !== 'bridge' ? d + step * 0.5 : d;
+          const [x, z] = P(dd, side, off);
+          if (ok(x, z) && free(side, dd, 1)) lamp(x, z, faceRoad(side), old);
+        }
+      }
+    }
+    if (kind === 'expressway' || kind === 'bridge' || e.ring) continue;
+
+    // bus stops on avenues
+    if (kind === 'avenue' && span > 70 && rng.chance(0.45)) {
+      for (const side of sides) {
+        const d = side > 0 ? s1 - 16 : s0 + 16;
+        const [x, z] = P(d, side, back - 0.45);
+        if (!okBack(x, z) || !free(side, d, 3.5)) continue;
+        const yaw = faceRoad(side);
+        put('busStop', x, z, yaw);
+        const [px, pz] = P(d + side * 2.6, side, kerb); put('sign', px, pz, Math.atan2(-e.dirX * side, -e.dirZ * side), 1, { uv: 'bus' });
+        const [ax, az] = local(x, z, yaw, 1.72, -0.05); put('poster', ax, az, yaw + Math.PI / 2, 0.88, { uv: rng.pick(['poster_dondurma', 'poster_taksi', 'poster_bank', 'poster_cay']), lit: 1 });
+      }
+    }
+    // boulevard median palms
+    if (kind === 'boulevard' && e.median >= 3) for (let d = s0 + 4; d < s1 - 2; d += 13) { const [x, z] = P(d, 1, 0); if (dry(x, z)) tree('palm', x, z, rng, 1.05); }
+    // street trees
+    const species = TREE_BY_DISTRICT[e.district] || ['plane'];
+    const treeP = kind === 'avenue' ? 0.9 : kind === 'boulevard' ? 0.9 : kind === 'street' ? (e.district === 'sanayi' || e.district === 'liman' ? 0.12 : e.district === 'yamaclar' ? 0.7 : 0.45) : 0;
+    if (treeP > 0 && e.sidewalk >= 2.4) {
+      const T = kind === 'street' ? 17 : 15, sp = rng.pick(species);
+      for (const side of sides) for (let d = s0 + 6 + (side > 0 ? 0 : T / 2); d < s1 - 3; d += T) {
+        if (!rng.chance(treeP)) continue;
+        const [x, z] = P(d, side, hw + 0.75);
+        if (ok(x, z) && free(side, d, 1.6)) tree(sp, x, z, rng, kind === 'street' ? 0.85 : 1);
+      }
+    }
+    // loose furniture
+    const dense = kind === 'avenue' || kind === 'boulevard';
+    for (const side of sides) {
+      const nTry = Math.floor(span / (dense ? 26 : 38));
+      for (let i = 0; i < nTry; i++) {
+        const d = rng.range(s0 + 3, s1 - 3), r = rng.next(), k2 = keep(rng);
+        if (!k2) continue;
+        const [x, z] = P(d, side, kerb), [bx, bz] = P(d, side, back), fr = faceRoad(side);
+        if (kind === 'alley') {
+          if (!okBack(bx, bz) || !free(side, d, 1)) continue;
+          if (r < 0.55) pot(bx, bz, rng); else if (r < 0.75) clutter(bx, bz, rng, ['bag', 'pcrate', 'wbarrel']); else put('bollard', x, z, 0);
+        } else if (kind === 'service') {
+          if (!okBack(bx, bz) || !free(side, d, 1.5)) continue;
+          clutter(bx, bz, rng, ['barrelA', 'barrelB', 'crate', 'tyre', 'pcrate', 'bag', 'ubox']);
+        } else if (r < 0.22) {
+          if (e.sidewalk >= 2.4 && okBack(bx, bz) && free(side, d, 2)) { put('bench', bx, bz, fr, 1.45); if (rng.chance(0.6)) { const [qx, qz] = P(d + 1.9, side, back); if (okBack(qx, qz)) put('bin', qx, qz, fr); } }
+        } else if (r < 0.4) { if (ok(x, z) && free(side, d, 1)) put('bin', x, z, fr); }
+        else if (r < 0.55) { if (ok(x, z) && free(side, d, 1)) put('hydrant', x, z, fr + Math.PI / 2); }
+        else if (r < 0.68) { if (okBack(bx, bz) && free(side, d, 1)) put('ubox', bx, bz, fr); }
+        else if (r < 0.76 && dense) { if (ok(x, z) && free(side, d, 1.5)) put('poster', x, z, e.yaw, 1, { uv: rng.pick(['poster_dondurma', 'poster_taksi', 'poster_bank', 'poster_cay']), lit: 1 }); }
+        else if (r < 0.86) { if (okBack(bx, bz) && free(side, d, 1)) { if (e.district === 'sanayi' || e.district === 'liman') clutter(bx, bz, rng, ['barrelA', 'tyre', 'crate', 'bag']); else if (e.district === 'eski_carsi' || e.district === 'kordon') pot(bx, bz, rng); else clutter(bx, bz, rng, ['bag', 'pcrate']); } }
+        else if (dense && e.sidewalk >= 3) { if (okBack(bx, bz) && free(side, d, 1.5)) put('planter', bx, bz, fr); }
+      }
+    }
+  }
+
+  // closed road ends: barriers + cones (tunnel / barrier), bollards at pier heads
+  for (const n of nodes) {
+    if (n.kind !== 'end' || !n.edges.length) continue;
+    const e = edges[n.edges[0]], inward = e.a === n.id ? 1 : -1, vx = e.dirX * inward, vz = e.dirZ * inward, rng = root.fork(9000 + n.id);
+    const yaw = Math.atan2(vx, vz), rx = -vz, rz = vx;
+    if (n.end === 'tunnel' || n.end === 'barrier') {
+      const cnt = Math.ceil((e.width + 2) / 2.1);
+      for (let i = 0; i < cnt; i++) { const o = (i - (cnt - 1) / 2) * 2.1; put('barrier', n.x + vx * 3 + rx * o, n.z + vz * 3 + rz * o, yaw + rng.range(-0.05, 0.05)); }
+      for (let i = 0; i < cnt; i++) { const o = (i - (cnt - 1) / 2) * 2.1 + 1; put('cone', n.x + vx * (6.5 + (i % 2) * 1.6) + rx * o, n.z + vz * (6.5 + (i % 2) * 1.6) + rz * o, rng.range(0, TAU)); }
+    } else if (n.end === 'pier') {
+      for (let o = -e.width / 2; o <= e.width / 2 + 0.01; o += 1.6) { const x = n.x - vx * 1.5 + rx * o, z = n.z - vz * 1.5 + rz * o; if (dry(x, z)) put('bollard', x, z, 0); }
+    } else if (n.end === 'culdesac') {
+      for (let i = 0; i < 3; i++) { const o = (i - 1) * 2.2; const x = n.x - vx * (n.radius + 0.8) + rx * o, z = n.z - vz * (n.radius + 0.8) + rz * o; if (offRoad(x, z) && !inBuilding(x, z, 0.5) && !nearLandmark(x, z)) put('bollard', x, z, 0); }
+    }
+  }
+
+  // =============================================================================================== shore
+  {
+    const rng = root.fork(501), kerbIn = KORDON_OFFSET - 12.6;
+    const onDeck = (x, z) => { for (const d of decks) if (pointInRect(x, z, d, 3.5)) return true; return false; };
+    const frame = (z) => { const sl = (coastX(z + 1) - coastX(z - 1)) * 0.5, l = Math.hypot(1, sl); return { nx: -1 / l, nz: sl / l, tx: sl / l, tz: 1 / l }; };
+    const okProm = (x, z) => layout.surfaceAt(x, z) === 'sidewalk' && !onDeck(x, z) && !inBuilding(x, z, 1) && !nearLandmark(x, z);
+    let k = 0;
+    for (let z = -332; z < 636; z += 6.5, k++) {
+      const f = frame(z), sea = Math.atan2(f.nx, f.nz);
+      const at = (dist, along = 0) => [inlandX(z, dist) + f.tx * along, z + f.tz * along];
+      const [x, zz] = at(BEACH_WIDTH + 1.3);
+      if (okProm(x, zz) && !nearPath(x, zz, 1.2)) {
+        if (k % 4 === 0) lamp(x, zz, sea, true);
+        else if (k % 2 === 0) tree('palm', x, zz, rng, 1);
+        else if (keep(rng, 0.5)) { const [bx, bz] = at(BEACH_WIDTH + 1.5); put('bench', bx, bz, sea, 1.45); if (rng.chance(0.4)) { const [cx, cz] = at(BEACH_WIDTH + 1.5, 1.8); put('bin', cx, cz, sea); } }
+      }
+      // café terraces on the boulevard side of the promenade
+      const cl = valueNoise2(z / 38, 3.3, 77);
+      if (cl > 0.56 && k % 1 === 0) {
+        const [cx, cz] = at(kerbIn - 2.1);
+        if (okProm(cx, cz) && !nearPath(cx, cz, 5.5) && keep(rng, 0.75)) cafeSet(cx, cz, sea, rng);
+      } else if (k % 3 === 1) {
+        const [cx, cz] = at(kerbIn - 1.1);
+        if (okProm(cx, cz) && !nearPath(cx, cz, 4) && keep(rng, 0.7)) { if (rng.chance(0.6)) put('planter', cx, cz, sea); else pot(cx, cz, rng); }
+      }
+      // beach: parasol + sunbed groups, a few palms on the sand
+      for (const dist of [18.5, 24]) {
+        const m = valueNoise2(z / 30, dist, 5);
+        const [sx, sz] = at(dist, rng.range(-1, 1));
+        if (m > 0.5 && layout.surfaceAt(sx, sz) === 'sand' && !onDeck(sx, sz) && keep(rng, 0.8)) put('beachSet', sx, sz, sea + rng.range(-0.15, 0.15), 1, { tint: PARASOL_TINTS[Math.floor(valueNoise2(z / 60, 1.5, 9) * PARASOL_TINTS.length) % PARASOL_TINTS.length] });
+      }
+      if (k % 5 === 2) { const [sx, sz] = at(27.5, rng.range(-2, 2)); if (layout.surfaceAt(sx, sz) === 'sand' && !onDeck(sx, sz)) tree('palm', sx, sz, rng, 0.9); }
+    }
+    // Fener Adası: pines, olives, shrubs
+    for (let i = 0; i < 90; i++) {
+      const a = rng.range(0, TAU), r = Math.sqrt(rng.next()) * 0.86, x = ISLAND.x + Math.cos(a) * ISLAND.rx * r, z = ISLAND.z + Math.sin(a) * ISLAND.rz * r;
+      if (!dry(x, z) || nearLandmark(x, z, 6) || !roadClear(x, z, 2.5) || onDeck(x, z)) continue;
+      tree(i % 3 === 0 ? 'shrub' : i % 3 === 1 ? 'pine' : 'olive', x, z, rng, 1);
+    }
+  }
+
+  // =============================================================================================== areas
+  for (const a of areas) {
+    const rng = root.fork(700 + areas.indexOf(a));
+    const lm = landmarks.find((l) => !l.w && inArea(a, l.x, l.z));
+    if (a.type === 'park' && a.shape === 'rect') {
+      const sp = a.id === 'park_palmiye' ? ['palm', 'palm', 'plane'] : a.id === 'park_zeytinlik' ? ['olive', 'olive', 'cypress'] : ['pine', 'plane', 'plane', 'cypress'];
+      for (let lx = -a.w / 2 + 4; lx < a.w / 2 - 3; lx += 8.5) for (let lz = -a.d / 2 + 4; lz < a.d / 2 - 3; lz += 8.5) {
+        const [x, z] = local(a.x, a.z, a.yaw, lx + rng.range(-2.6, 2.6), lz + rng.range(-2.6, 2.6));
+        if (rng.chance(0.3) || nearPath(x, z, 2.8) || !offRoad(x, z) || nearLandmark(x, z, 2)) continue;
+        tree(rng.pick(sp), x, z, rng, 1);
+      }
+      const per = [[a.w, a.d, 0], [a.d, a.w, Math.PI / 2]];
+      for (const [len, depth, rot] of per) for (const sgn of [-1, 1]) for (let t = -len / 2 + 1.2; t < len / 2 - 1; t += 2.3) {
+        const lx = rot ? sgn * (depth / 2 - 1) : t, lz = rot ? t : sgn * (depth / 2 - 1);
+        const [x, z] = local(a.x, a.z, a.yaw, lx, lz);
+        if (!nearPath(x, z, 3) && offRoad(x, z) && rng.chance(0.85)) tree('shrub', x, z, rng, 1);
+      }
+    } else if (a.type === 'park' && a.shape === 'circle') {
+      for (let i = 0; i < 8; i++) { const an = (i / 8) * TAU + 0.2; tree('palm', a.x + Math.cos(an) * (a.radius - 5), a.z + Math.sin(an) * (a.radius - 5), rng, 1); }
+      for (let i = 0; i < 26; i++) { const an = (i / 26) * TAU; tree('shrub', a.x + Math.cos(an) * (a.radius - 1.8), a.z + Math.sin(an) * (a.radius - 1.8), rng, 0.9); }
+    } else if (a.type === 'plaza' && a.shape === 'rect') {
+      const cx = lm ? lm.x : a.x, cz = lm ? lm.z : a.z, r0 = (lm ? lm.radius : 3) + 4.5;
+      for (let i = 0; i < 8; i++) {
+        const an = (i / 8) * TAU + Math.PI / 8, x = cx + Math.sin(an) * r0, z = cz + Math.cos(an) * r0;
+        if (i % 2 === 0) put('seat', x, z, an + Math.PI); else put('planter', x, z, an);
+        const lx = cx + Math.sin(an) * (r0 + 5.5), lz = cz + Math.cos(an) * (r0 + 5.5);
+        if (i % 2 && inArea(a, lx, lz, -1.5)) lamp(lx, lz, an + Math.PI, true);
+      }
+      for (const [len, depth, rot] of [[a.w, a.d, 0], [a.d, a.w, Math.PI / 2]]) for (const sgn of [-1, 1]) {
+        for (let t = -len / 2 + 1; t <= len / 2 - 1; t += 2.6) {
+          const [x, z] = local(a.x, a.z, a.yaw, rot ? sgn * (depth / 2 - 0.5) : t, rot ? t : sgn * (depth / 2 - 0.5));
+          const [ox, oz] = local(a.x, a.z, a.yaw, rot ? sgn * (depth / 2 + 3) : t, rot ? t : sgn * (depth / 2 + 3));
+          if (layout.isRoad(ox, oz) && offRoad(x, z) && !nearPath(x, z, 2.2)) put('bollard', x, z, 0);
+        }
+        if (a.w > 60) for (let t = -len / 2 + 7; t <= len / 2 - 7; t += 11) {
+          const [x, z] = local(a.x, a.z, a.yaw, rot ? sgn * (depth / 2 - 5) : t, rot ? t : sgn * (depth / 2 - 5));
+          if (offRoad(x, z) && !nearPath(x, z, 2.5) && !nearLandmark(x, z, 4)) tree('plane', x, z, rng, 0.95);
+        }
+      }
+      // corner café
+      for (const [sx, sz] of [[-1, -1], [1, 1], [1, -1], [-1, 1]].slice(0, a.w > 60 ? 4 : 2)) for (let i = 0; i < 4; i++) {
+        const [x, z] = local(a.x, a.z, a.yaw, sx * (a.w / 2 - 6 - (i % 2) * 3.4), sz * (a.d / 2 - 6 - Math.floor(i / 2) * 3.4));
+        if (offRoad(x, z) && !nearPath(x, z, 2.5) && !nearLandmark(x, z, 3) && keep(rng, 0.9)) cafeSet(x, z, rng.range(0, TAU), rng);
+      }
+      if (a.id === 'plaza_saat') for (let i = 0; i < 3; i++) { const [x, z] = local(a.x, a.z, 0, -a.w / 2 + 2 + i * 0.9, a.d / 2 - 1.5 - (i % 2) * 0.7); if (offRoad(x, z)) put('wbarrel', x, z, rng.range(0, TAU)); }
+    } else if (a.type === 'plaza' && a.shape === 'circle') {
+      const toCity = Math.atan2(-a.x, -a.z);
+      for (let i = -2; i <= 2; i++) { const an = toCity + i * 0.42; put('bench', a.x + Math.sin(an) * (a.radius - 2.2), a.z + Math.cos(an) * (a.radius - 2.2), an, 1.45); }
+      for (const i of [-1, 1]) { const an = toCity + i * 1.4; lamp(a.x + Math.sin(an) * (a.radius - 1.5), a.z + Math.cos(an) * (a.radius - 1.5), an + Math.PI, true); }
+      put('bin', a.x + Math.sin(toCity + 1.1) * (a.radius - 2), a.z + Math.cos(toCity + 1.1) * (a.radius - 2), 0);
+    } else if (a.type === 'parking' || a.type === 'truck_park') {
+      for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { const [x, z] = local(a.x, a.z, a.yaw, sx * (a.w / 2 - 1), sz * (a.d / 2 - 1)); if (offRoad(x, z) && !inBuilding(x, z, 1)) lampTall(x, z, a.yaw + Math.PI / 4 * sx * sz); }
+    }
+    if (a.type === 'scrapyard' || a.type === 'tank_farm' || a.type === 'garden') {
+      // perimeter fence, open where a road comes in
+      for (const [len, depth, rot] of [[a.w, a.d, 0], [a.d, a.w, Math.PI / 2]]) for (const sgn of [-1, 1]) {
+        const n = Math.floor(len / 3), st = len / n;
+        for (let i = 0; i < n; i++) {
+          const t = -len / 2 + (i + 0.5) * st;
+          const [x, z] = local(a.x, a.z, a.yaw, rot ? sgn * depth / 2 : t, rot ? t : sgn * depth / 2);
+          if (!dry(x, z) || !roadClear(x, z, 1.2) || inBuilding(x, z, 0.3)) continue;
+          put('fence', x, z, a.yaw + rot, 1, { sx: st / 3 });
+        }
+      }
+    }
+    if (a.type === 'scrapyard') {
+      for (let i = 0; i < 70; i++) {
+        const [x, z] = local(a.x, a.z, a.yaw, rng.range(-a.w / 2 + 4, a.w / 2 - 4), rng.range(-a.d / 2 + 4, a.d / 2 - 4));
+        if (!offRoad(x, z) || !roadClear(x, z, 2) || inBuilding(x, z, 1.5) || !keep(rng)) continue;
+        if (i % 7 === 0) put('covcar', x, z, rng.range(0, TAU)); else clutter(x, z, rng, ['tyre', 'tyre', 'barrelA', 'barrelB', 'crate', 'bag']);
+      }
+    }
+    if (a.type === 'garden') for (let i = 0; i < 46; i++) {
+      const [x, z] = local(a.x, a.z, a.yaw, rng.range(-a.w / 2 + 3, a.w / 2 - 3), rng.range(-a.d / 2 + 3, a.d / 2 - 3));
+      if (offRoad(x, z) && roadClear(x, z, 2) && !inBuilding(x, z, 2.5)) tree(rng.pick(['cypress', 'cypress', 'palm', 'olive', 'shrub']), x, z, rng, 1);
+    }
+    if (a.type === 'container_yard' || a.type === 'quay') {
+      const n = a.type === 'quay' ? 26 : 10;
+      for (let i = 0; i < n; i++) {
+        const along = rng.range(-0.46, 0.46), sgn = rng.sign();
+        const [x, z] = a.w > a.d ? local(a.x, a.z, a.yaw, along * a.w, sgn * (a.d / 2 - 1.2)) : local(a.x, a.z, a.yaw, sgn * (a.w / 2 - 1.6), along * a.d);
+        if (offRoad(x, z) && roadClear(x, z, 0.5) && !inBuilding(x, z, 1) && !nearLandmark(x, z, 2) && keep(rng)) clutter(x, z, rng, ['barrelA', 'barrelB', 'crate', 'crate', 'pcrate', 'tyre']);
+      }
+    }
+  }
+  // benches + lanterns along park paths
+  for (const p of paths) {
+    if (p.kind !== 'path' || p.length < 12) continue;
+    const mx = (p.ax + p.bx) / 2, mz = (p.az + p.bz) / 2;
+    if (!areas.some((a) => a.type === 'park' && a.shape === 'rect' && inArea(a, mx, mz))) continue;
+    const rng = root.fork(3000 + p.id), dx = (p.bx - p.ax) / p.length, dz = (p.bz - p.az) / p.length;
+    for (let d = 6, i = 0; d < p.length - 4; d += 9, i++) {
+      const side = i % 2 ? 1 : -1, x = p.ax + dx * d - dz * side * 2.1, z = p.az + dz * d + dx * side * 2.1;
+      if (!offRoad(x, z) || nearLandmark(x, z)) continue;
+      if (i % 2) lamp(x, z, Math.atan2(dz * side, -dx * side), true); else if (keep(rng, 0.9)) put('bench', x, z, Math.atan2(dz * side, -dx * side), 1.45);
+    }
+  }
+
+  // =============================================================================================== buildings
+  for (const b of buildings) {
+    const rng = root.fork(5000 + b.id);
+    const front = (lx, out) => local(b.x, b.z, b.yaw, lx, b.d / 2 + out), backF = (lx, out) => local(b.x, b.z, b.yaw, lx, -b.d / 2 - out);
+    if ((b.style === 'workshop' || b.style === 'warehouse') && rng.chance(0.55)) {
+      const n = rng.int(1, 3);
+      for (let i = 0; i < n; i++) {
+        const [x, z] = front(rng.range(-0.42, 0.42) * b.w, 0.7);
+        if (offRoad(x, z) && !inBuilding(x, z, 0.1) && roadClear(x, z, -1.2) && keep(rng)) clutter(x, z, rng, b.style === 'workshop' ? ['tyre', 'tyre', 'barrelA', 'pcrate', 'crate'] : ['crate', 'crate', 'barrelB', 'barrelA', 'pcrate']);
+      }
+    }
+    if (b.style === 'warehouse' || (b.style === 'workshop' && rng.chance(0.4))) {
+      const y = Math.min(b.height - 0.9, 4.6);
+      if (y > 2.4) for (const s of b.w > 22 ? [-0.3, 0.3] : [0]) { const [x, z] = front(s * b.w, 0.02); put('seclight', x, z, b.yaw, 1.6, { y }); put('glow', ...front(s * b.w, 0.2), b.yaw, 1, { y: y + 0.42, sx: 0.3, sy: 0.05, sz: 0.2, ok: 'seclight', oi: items.seclight.length - 1 }); }
+    }
+    if ((b.style === 'shop' || b.style === 'workshop' || b.style === 'apartment') && rng.chance(0.3) && keep(rng)) {
+      const [x, z] = backF(rng.range(-0.3, 0.3) * b.w, 0.2);
+      if (!inBuilding(x, z, 0) && dry(x, z)) put('aircon', x, z, b.yaw + Math.PI, 1, { y: Math.min(b.height - 1, 2.7) });
+    }
+  }
+
+  // =============================================================================================== free greenery
+  {
+    const rng = root.fork(8101), b = layout.bounds;
+    const DENS = { yamaclar: 1, kordon: 0.5, eski_carsi: 0.3, merkez: 0.25, sanayi: 0.12, liman: 0.06 };
+    const SP = { yamaclar: ['cypress', 'cypress', 'pine', 'olive', 'shrub'], kordon: ['palm', 'pine', 'shrub'], eski_carsi: ['olive', 'cypress', 'plane'], merkez: ['plane', 'shrub', 'cypress'], sanayi: ['pine', 'shrub'], liman: ['shrub'] };
+    for (let i = 0; i < 5200; i++) {
+      const x = rng.range(b.minX, b.maxX), z = rng.range(b.minZ, b.maxZ), r = rng.next();
+      const d = layout.districtAt(x, z); if (!d || r > (DENS[d.id] || 0)) continue;
+      if (!dry(x, z) || layout.surfaceAt(x, z) === 'sand' || inReserved(x, z) || nearLandmark(x, z, 3) || inBuilding(x, z, 2.2) || !roadClear(x, z, 1.6) || nearPath(x, z, 2)) continue;
+      if (layout.surfaceAt(x, z) === 'sidewalk' || layout.surfaceAt(x, z) === 'asphalt') continue;
+      tree(rng.pick(SP[d.id] || ['shrub']), x, z, rng, 1);
+    }
+  }
+
+  // billboards listed as landmarks
+  landmarks.filter((l) => l.type === 'billboard').forEach((l, i) => put('billboard', l.x, l.z, l.yaw, l.size / 14.3, { uv: ['bb_gazoz', 'bb_baron', 'bb_imbat', 'bb_poyraz'][i % 4], lit: 1 }));
+
+  const counts = {}; let total = 0;
+  for (const k in items) { counts[k] = items[k].length; total += items[k].length; }
+  counts.total = total;
+  return { items, counts };
+}

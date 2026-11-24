@@ -1,4 +1,4 @@
-// Shared scene for the sky harness entries: stub ground (its west edge at x = -300 acts as a quay over the sea),
+// Shared scene for the sky harness entries: the real city's Kordon beach (waterline x ≈ -600 at z ≈ 60, sea to the west),
 // a clearcoat car-paint sphere, chrome + matte spheres, a tall box and a 1.5 m car-sized box on wheels for shadows.
 import * as THREE from 'three';
 import { bootWith } from '../../src/debug/boot.js';
@@ -8,15 +8,15 @@ import { createSky } from '../../src/world/sky.js';
 
 export const VIEWS = {
   // from the quay, looking west over the sea
-  west: { position: [-262, 3.1, 7], lookAt: [-400, 5.5, -6] },
+  west: { position: [-562, 3.1, 64], lookAt: [-700, 5.5, 51] },
   // looking back east / inland across the test objects
-  east: { position: [-302, 3.4, 9], lookAt: [-260, 3.0, -4] },
+  east: { position: [-602, 3.4, 66], lookAt: [-560, 3, 53] },
   // high three-quarter view for shadow inspection
-  shadow: { position: [-266, 9, 16], lookAt: [-284, 0.8, -3] },
+  shadow: { position: [-566, 9, 73], lookAt: [-584, 0.8, 54] },
   // straight up-ish for clouds / stars
-  up: { position: [-262, 3, 7], lookAt: [-310, 60, -40] },
+  up: { position: [-562, 3, 64], lookAt: [-610, 60, 17] },
   // low over the water
-  sea: { position: [-312, 1.8, 0], lookAt: [-400, 1.2, 12] },
+  sea: { position: [-612, 1.8, 57], lookAt: [-700, 1.2, 69] },
 };
 
 export async function setupSkyScene(extra = {}) {
@@ -24,7 +24,9 @@ export async function setupSkyScene(extra = {}) {
   // the shell's #boot-screen has display:flex, which beats the [hidden] attribute boot.js sets
   const boot = document.getElementById('boot-screen'); if (boot) boot.style.display = 'none';
   const scene = game.scene;
-  const add = (mesh, x, y, z) => { mesh.position.set(x, y, z); mesh.castShadow = true; mesh.receiveShadow = true; scene.add(mesh); return mesh; };
+  const OX = -300, OZ = 57;
+  const gy = (x, z) => { const v = game.world.heightAt?.(x, z); return Number.isFinite(v) ? Math.max(v, 0) : 0; };
+  const add = (mesh, x, y, z) => { x += OX; z += OZ; mesh.position.set(x, y + gy(x, z), z); mesh.castShadow = true; mesh.receiveShadow = true; scene.add(mesh); return mesh; };
   const sph = new THREE.SphereGeometry(1.1, 48, 32);
   add(new THREE.Mesh(sph, new THREE.MeshPhysicalMaterial({ color: 0xb5121b, roughness: 0.42, metalness: 0.0, clearcoat: 1, clearcoatRoughness: 0.04 })), -278, 1.1, 1.5);
   add(new THREE.Mesh(sph, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.04, metalness: 1 })), -278, 1.1, 5);
@@ -40,7 +42,7 @@ export async function setupSkyScene(extra = {}) {
   const wg = new THREE.CylinderGeometry(0.33, 0.33, 0.24, 20); wg.rotateZ(Math.PI / 2);
   for (const [x, z] of [[-0.85, 1.4], [0.85, 1.4], [-0.85, -1.4], [0.85, -1.4]]) { const w = new THREE.Mesh(wg, tyre); w.position.set(x, 0.33, z); car.add(w); }
   car.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-  car.position.set(-284, 0, 3); car.rotation.y = 0.5; scene.add(car);
+  car.position.set(-284 + OX, gy(-284 + OX, 3 + OZ), 3 + OZ); car.rotation.y = 0.5; scene.add(car);
   // a few people-sized posts
   const post = new THREE.CylinderGeometry(0.22, 0.22, 1.8, 12);
   for (let i = 0; i < 4; i++) add(new THREE.Mesh(post, new THREE.MeshStandardMaterial({ color: 0x8c5a3c, roughness: 0.8 })), -272 - i * 3, 0.9, -3 - i * 0.6);
@@ -52,10 +54,11 @@ export async function setupSkyScene(extra = {}) {
     view(name) {
       const v = VIEWS[name];
       cam.position.fromArray(v.position); cam.lookAt(look.fromArray(v.lookAt)); cam.updateMatrixWorld(true);
-      game.sky.setShadowFocus(look.set(-282, 0, 2));
+      game.sky.setShadowFocus(look.set(-582, 0, 59));
     },
     /** Step one frame, refresh the probe (as if we had been here for a while), render, save. */
     async shot(label, { refresh = true } = {}) {
+      await game.sky.skyReady?.(8000);
       game.advance(1 / 60);
       if (refresh && game.quality.envMapUpdate) game.sky.refreshEnvironment();
       game.advance(1 / 60);

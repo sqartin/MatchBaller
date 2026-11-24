@@ -9,7 +9,10 @@
 //   createSkyDome(uniforms, { layers })   → { mesh, envMesh, setLayers(n), dispose() }
 //        mesh     main dome (renderOrder -1000, no depth test / write: drawn first, behind everything)
 //        envMesh  simplified variant for the sky-only reflection scene (no stars, tamed sun disc, ground below the horizon)
+//        setPhoto(bool)   switch both materials to the photographic base (skyPhoto.js: blended HDR panoramas instead of
+//                         the gradient + procedural clouds; sun disc / halo, moon, stars and lightning stay procedural)
 import * as THREE from 'three';
+import { PHOTO_GLSL, createPhotoUniforms } from './skyPhoto.js';
 
 export const SKY_GLSL = /* glsl */`
 uniform vec3 uZenith;
@@ -43,6 +46,7 @@ vec3 skyBase(vec3 d) {
   col += uMoonGlow * (m8 + m32 * 2.5 + m32 * m32 * m32 * m32 * 5.0);
   return col;
 }
+${PHOTO_GLSL}
 `;
 
 const VERT = /* glsl */`
@@ -92,9 +96,20 @@ vec3 starField(vec3 d) {
 void main() {
   vec3 d = normalize(vDir);
   float h = d.y;
-  vec3 col = skyBase(d);
-
   float sdot = dot(d, uSunDir);
+#ifdef SKY_PHOTO
+  vec3 col = photoSky(d);
+  float md0 = max(dot(d, uMoonDir), 0.0);
+  float mg2 = md0 * md0; float mg4 = mg2 * mg2; float mg8 = mg4 * mg4; float mg32 = mg8 * mg8 * mg8 * mg8;
+  col += uMoonGlow * (mg8 + mg32 * 2.5 + mg32 * mg32 * mg32 * mg32 * 5.0);
+  float fl0 = max(dot(d, uFlash.xyz), 0.0);
+  col += vec3(0.72, 0.80, 1.0) * (uFlash.w * (0.22 + 1.6 * fl0 * fl0 * fl0) * smoothstep(-0.05, 0.15, h));
+  float alpha = 0.0;
+  vec3 ccol = vec3(0.0);
+  float clear = uPhotoMisc.x;
+  float starGain = uPhotoMisc.y;
+#else
+  vec3 col = skyBase(d);
   float sd = max(sdot, 0.0);
   float s2 = sd * sd; float s4 = s2 * s2; float s8 = s4 * s4; float s16 = s8 * s8; float s64 = s16 * s16 * s16 * s16;
 
@@ -136,8 +151,11 @@ void main() {
     alpha = dens * cfade * uCloudA.z;
   }
 
-  // ---- sun, moon, stars (hidden by cloud)
   float clear = (1.0 - alpha) * (1.0 - alpha);
+  float starGain = 1.0;
+#endif
+
+  // ---- sun, moon, stars (hidden by cloud)
   float above = smoothstep(-0.006, 0.004, h);
 #ifdef ENV_PASS
   // keep the probe free of fireflies: a wider, capped sun
@@ -158,11 +176,11 @@ void main() {
     col += uMoonDisc * (mdisc * limb * (0.62 + 0.38 * smoothstep(0.3, 0.7, maria)) * clear * above);
   }
   if (uStars.x > 0.004 && h > -0.02) {
-    col += starField(d) * (uStars.x * clear * smoothstep(-0.01, 0.12, h));
+    col += starField(d) * (uStars.x * starGain * clear * smoothstep(-0.01, 0.12, h));
   }
 #endif
 
-#if CLOUD_LAYERS > 1
+#if CLOUD_LAYERS > 1 && !defined(SKY_PHOTO)
   // high cirrus veil: catches the last warm light at dusk
   if (cfade > 0.0 && uCloudA.w > 0.003) {
     vec2 qc = vec2(cp.x * 0.8 + cp.y * 0.6, cp.y * 0.8 - cp.x * 0.6) * vec2(0.011, 0.043) + uCloudOff.zw * 0.37;
@@ -205,6 +223,7 @@ export function createSkyUniforms(noiseTex) {
     uFlash: { value: new THREE.Vector4(0, 1, 0, 0) },
     uStars: { value: new THREE.Vector3(0, 0.14, 0.0215) },
     uEnvGround: col(),
+    ...createPhotoUniforms(),
   };
 }
 
@@ -243,6 +262,13 @@ export function createSkyDome(uniforms, opts = {}) {
       layers = n;
       material.defines.CLOUD_LAYERS = n;
       material.needsUpdate = true;
+    },
+    setPhoto(on) {
+      for (const m of [material, envMaterial]) {
+        const had = m.defines.SKY_PHOTO !== undefined;
+        if (on && !had) { m.defines.SKY_PHOTO = 1; m.needsUpdate = true; }
+        if (!on && had) { delete m.defines.SKY_PHOTO; m.needsUpdate = true; }
+      }
     },
     dispose() {
       geometry.dispose();

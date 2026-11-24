@@ -9,6 +9,7 @@
 //   ocean.uniforms                   own uniforms (uWaveOff1/2, uOcean, uWaterDeep, uWaterShallow, uFoamColor, uLightDir,
 //                                    uGlitter, uFogRange, uCloudRefl, uShoreRect, uWash)
 //   ocean.setDetail(0|1|2)           shader tier (game.quality.oceanDetail)
+//   ocean.setPhoto(bool)             reflect / fade into the photographic sky (skyPhoto.js) instead of the analytic one
 //   ocean.bakeShore(world)           builds the shore-depth map from world.isWater / waterDepthAt / heightAt; returns bool
 //   ocean.advance(dt, wind, chop)    scrolls the wave layers (wrapped offsets; no precision drift)
 //   ocean.dispose()
@@ -97,8 +98,12 @@ void main() {
   vec3 R = reflect(-V, N);
   R.y = abs(R.y) + 0.03;
   R = normalize(R);
+#ifdef SKY_PHOTO
+  vec3 refl = photoSky(R);
+#else
   vec3 refl = skyBase(R);
   refl = mix(refl, uCloudRefl.rgb, uCloudRefl.a * smoothstep(0.02, 0.35, R.y));
+#endif
 
   vec3 body = uWaterDeep;
 #ifdef USE_SHORE
@@ -143,7 +148,11 @@ void main() {
   float fogF = smoothstep(uFogRange.x, uFogRange.y, vDepth);
   vec3 hd = vec3(-V.x, 0.0, -V.z);
   hd *= inversesqrt(max(dot(hd, hd), 1e-5));
+#ifdef SKY_PHOTO
+  col = mix(col, photoHorizon(hd), fogF);
+#else
   col = mix(col, skyBase(hd), fogF);
+#endif
   col += glitter * (1.0 - 0.72 * fogF);
 
   gl_FragColor = vec4(col, 1.0);
@@ -232,6 +241,12 @@ export function createOcean({ skyUniforms, waveTex, level = -0.5, detail = 1 }) 
       tier = d;
       material.defines.OCEAN_DETAIL = d;
       material.needsUpdate = true;
+    },
+
+    setPhoto(on) {
+      const had = material.defines.SKY_PHOTO !== undefined;
+      if (on && !had) { material.defines.SKY_PHOTO = 1; material.needsUpdate = true; }
+      if (!on && had) { delete material.defines.SKY_PHOTO; material.needsUpdate = true; }
     },
 
     /**

@@ -1,15 +1,93 @@
-// PLACEHOLDER terrain — replaced by the real implementation (ground, roads, sidewalks, markings, beach, quays, bridge, boundary).
-// INTERFACE: createTerrain(game, data) → { init(): void|Promise, update(dt), dispose() }   (data = createWorldData())
+// terrain — the ground of Lodos Körfezi: blended district ground, beach + quay shore from the coast model, asphalt /
+// cobble roads with junction fills, lane markings, zebra crossings, raised sidewalks (y = 0.15) with kerbs, medians,
+// the roundabout, plazas / lots / parks, the seaside promenade, causeway + piers, tunnel portals, the mountain
+// backdrop, and every matching static collider. Everything is merged into ~200 m chunks that share ONE material
+// (terrainMaterial.js: photographic PBR texture arrays from game.assets, procedural fallback, wet-road shader).
+// Helpers: terrainMaterial.js (material), terrainBuild.js (mesh builder / colliders), terrainRoads.js, terrainLand.js.
+//
+// INTERFACE: createTerrain(game, data) → { init(): Promise, update(dt), dispose() }      (data = createWorldData())
+// Beyond the contract
+//   terrain.group                 THREE.Group holding the chunk meshes
+//   terrain.stats                 { chunks, triangles, bodies, initMs, photographic, textureSize }
+//   terrain.surfaceY(x, z)        height of the visible / collidable surface: layout.heightAt, +0.15 on road-side sidewalks
+//   terrain.SIDEWALK_Y            0.15
 import * as THREE from 'three';
+import { createTerrainMaterial } from './terrainMaterial.js';
+import { createBuilder, createColliders } from './terrainBuild.js';
+import { buildRoads, SIDEWALK_Y } from './terrainRoads.js';
+import { buildLand } from './terrainLand.js';
+
+const CHUNK = 200;
+
 export function createTerrain(game, data) {
-  return {
-    init() {
-      const s = data.size, w = s.maxX - s.minX + 400, d = s.maxZ - s.minZ + 400;
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshStandardMaterial({ color: 0x4a4d52, roughness: 0.95 }));
-      m.rotation.x = -Math.PI / 2; m.position.set((s.minX + s.maxX) / 2, 0, (s.minZ + s.maxZ) / 2); m.receiveShadow = true;
-      game.scene.add(m);
-      game.physics.addGroundPlane(0);
+  const layout = data.layout;
+  const group = new THREE.Group(); group.name = 'terrain';
+  let chunks = [], bodies = [], mat = null, timer = 0;
+  const terrain = {
+    group, SIDEWALK_Y,
+    stats: { chunks: 0, triangles: 0, bodies: 0, initMs: 0, photographic: false, textureSize: 0 },
+
+    async init() {
+      const t0 = performance.now();
+      const pending = createTerrainMaterial(game);
+      const b = createBuilder(CHUNK), col = createColliders();
+      buildRoads(layout, b, col);
+      buildLand(layout, b, col, { promenadeY: SIDEWALK_Y });
+      const tGeo = performance.now() - t0;
+      mat = await pending;
+      const triangles = b.triangles;
+      chunks = b.build(mat.material);
+      for (const c of chunks) group.add(c.mesh);
+      game.scene.add(group);
+
+      const physics = game.physics;
+      if (physics && !physics.isStub) {
+        bodies.push(physics.addGroundPlane(layout.coast.seaBed));
+        const m = new THREE.Matrix4(), q = new THREE.Quaternion();
+        for (const d of col.list()) {
+          const o = { position: [d.x, d.y, d.z], halfExtents: [d.hx, d.hy, d.hz], yaw: d.yaw || 0 };
+          if (d.basis) {
+            m.makeBasis(new THREE.Vector3(...d.basis[0]), new THREE.Vector3(...d.basis[1]), new THREE.Vector3(...d.basis[2]));
+            q.setFromRotationMatrix(m); o.quaternion = { x: q.x, y: q.y, z: q.z, w: q.w };
+          }
+          bodies.push(physics.addStaticBox(o));
+        }
+      }
+      Object.assign(terrain.stats, {
+        chunks: chunks.length, triangles, bodies: bodies.length, photographic: mat.photographic, textureSize: mat.textureSize,
+        geometryMs: Math.round(tGeo), initMs: Math.round(performance.now() - t0),
+      });
+      terrain.update(1);
     },
-    update() {}, dispose() {},
+
+    /** Chunk visibility by game.quality.drawDistance (a few times per second; frustum culling is three's). */
+    update(dt) {
+      timer -= dt;
+      if (timer > 0 || !chunks.length) return;
+      timer = 0.2;
+      const cam = game.camera.position, far = ((game.quality && game.quality.drawDistance) || 480) * 1.6 + 60;
+      for (let i = 0; i < chunks.length; i++) {
+        const c = chunks[i], dx = c.cx - cam.x, dy = c.cy - cam.y, dz = c.cz - cam.z, r = far + c.radius;
+        c.mesh.visible = c.radius > 420 || dx * dx + dy * dy + dz * dz < r * r;
+      }
+    },
+
+    surfaceY(x, z) {
+      const h = layout.heightAt(x, z);
+      if (h < 0 || layout.surfaceAt(x, z) !== 'sidewalk' || layout.isRoad(x, z)) return h;
+      const e = data.nav && data.nav.nearestRoad ? data.nav.nearestRoad(x, z, 16) : null;
+      return e && e.edge.sidewalk > 0 && e.dist <= e.edge.width * 0.5 + e.edge.sidewalk + 0.05 ? SIDEWALK_Y : h;
+    },
+
+    dispose() {
+      for (const c of chunks) { group.remove(c.mesh); c.mesh.geometry.dispose(); }
+      chunks = [];
+      if (group.parent) group.parent.remove(group);
+      const physics = game.physics;
+      if (physics && !physics.isStub) for (const body of bodies) physics.removeBody(body);
+      bodies = [];
+      if (mat) { mat.dispose(); mat = null; }
+    },
   };
+  return terrain;
 }

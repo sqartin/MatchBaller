@@ -2,7 +2,13 @@
 // (one directional sun/moon + hemisphere), shadows, fog, tone-mapping exposure, weather (rain, wetness, wind,
 // lightning), the ocean surface and the sky reflection probe (scene.environment).
 // Helpers: skyPalette.js (colour script), skyDome.js (dome shader), skyNoise.js (noise textures),
+//          skyPhoto.js (photographic HDR keyframes: blend, alignment, normalisation, CPU light tables),
 //          weather.js (weather state), weatherRain.js (rain streaks), ocean.js (sea surface).
+//
+// Photographic sky: when game.assets.available, the dome, the ocean reflections, the fog / horizon colour, the
+// hemisphere light chroma and the reflection probe all come from the Poly Haven panoramas (cross-faded by the clock,
+// blended to 'overcast' by cloud cover, normalised to this module's exposure). The art-directed procedural dome stays
+// as the fallback (no assets, or sky.setPhotoEnabled(false)).
 //
 // Contract (ARCHITECTURE.md "sky"): timeOfDay, setTime, timeScale, setTimePaused, sunDirection, nightFactor, isNight,
 //   weather, setWeather, rain, wetness, wind, sun, hemi, uniforms, setShadowFocus, events 'time:hour', 'weather:changed'.
@@ -22,6 +28,10 @@
 //   sky.envRefreshCount              number of probe refreshes so far (diagnostics)
 //   sky.rebakeShore()                re-read the world's water queries (call if the world changes after init)
 //   sky.dispose()
+//   sky.photoActive                  bool: the photographic sky is on screen right now
+//   sky.setPhotoEnabled(bool)        allow / forbid the photographic sky (A/B comparisons, debugging)
+//   sky.skyReady(timeoutMs) → Promise<bool>   resolves once the panoramas the current time / weather need are resident
+//   sky.photoStats()                 { resident keys, loads, evictions, misses, weights, ... } (diagnostics, allocates)
 //   uniforms.sunColor                = light colour × intensity (same convention as three's own light uniform)
 //   uniforms.ambient (Color)         hemisphere sky colour × intensity
 //   uniforms.lightning (float)       flash 0..1
@@ -33,6 +43,7 @@ import { createSkyUniforms, createSkyDome } from './skyDome.js';
 import { createOcean } from './ocean.js';
 import { createWeather, WEATHER_TYPES } from './weather.js';
 import { createRain } from './weatherRain.js';
+import { createSkyPhoto } from './skyPhoto.js';
 
 const SUNRISE = 5.8;                 // hours: the sun crosses the horizon due east
 const SUNSET = 19.7;                 // ... and due west, over the sea
@@ -46,6 +57,8 @@ const SEA_LEVEL = -0.5;
 const ENV_MIN_INTERVAL = 6;          // seconds (real time) between reflection-probe refreshes
 const ENV_ANGLE_COS = Math.cos(3.5 * DEG);
 const START_TIME = 17.5;
+const PHOTO_ON_LOW = true;           // the photographic dome is not more expensive than the procedural one (see tests)
+const PHOTO_STAR_GAIN = 0.75;        // the night photograph already carries a faint star field
 
 /** Sun orbit angle: 0 at sunrise (east), PI at sunset (west), PI..2PI below the horizon. */
 function sunAngle(h) {
@@ -94,6 +107,10 @@ export function createSky(game) {
   let envPhase = 0, envTime = -1e9, envLuma = 0.3, envHas = false, envForce = true;
   const envSun = new THREE.Vector3();
   let envCover = -1, envDark = -1, envFog = -1;
+  let photo = null, photoOn = false, photoEnabled = true;
+  let envPhotoA = '', envPhotoB = '', envPhotoT = 0, envPhotoO = 0;
+  const photoIn = { hour: 0, sunVector: null, moonVector: null, cover: 0, fog: 0, target: 0.3, prefetchOvercast: false };
+  const _pc = new THREE.Color();
   let built = false;
   const offs = [];
 
@@ -147,6 +164,23 @@ export function createSky(game) {
     const hl = Math.hypot(sunVector.x, sunVector.z);
     if (hl > 1e-3) { skyAzX = sunVector.x / hl; skyAzZ = sunVector.z / hl; }
 
+    // --- photographic sky: blend + normalise the keyframes for this moment
+    let usePhoto = false;
+    if (built && photo && photoEnabled && photo.available && (PHOTO_ON_LOW || game.quality.name !== 'low')) {
+      photoIn.hour = h; photoIn.sunVector = sunVector; photoIn.moonVector = moonVector;
+      photoIn.cover = wp.cover; photoIn.fog = wp.fog; photoIn.target = palette.luma;
+      photoIn.prefetchOvercast = weather.type !== 'clear';
+      photo.update(photoIn);
+      usePhoto = photo.active;
+    }
+    if (built && usePhoto !== photoOn) {
+      photoOn = usePhoto;
+      dome.setPhoto(usePhoto);
+      ocean.setPhoto(usePhoto);
+      envForce = true;
+    }
+    sky.photoActive = usePhoto;
+
     // --- directional light: sun by day, moon by night; both are exactly 0 at the hand-over
     const useSun = palette.elevation > SUN_SWITCH_ELEV;
     const src = useSun ? sunVector : moonVector;
@@ -161,6 +195,19 @@ export function createSky(game) {
     sun.intensity = (useSun ? palette.sunIntensity : palette.moonIntensity) + flash * 1.3;
     hemi.color.copy(palette.hemiSky);
     hemi.groundColor.copy(palette.hemiGround);
+    if (usePhoto) {
+      // ambient chroma from the photographed sky, at the luminance the light rig is tuned for
+      photo.irradiance(_pc);
+      const lp = _pc.r * 0.2126 + _pc.g * 0.7152 + _pc.b * 0.0722;
+      if (lp > 1e-6) {
+        const hs = hemi.color, hg = hemi.groundColor;
+        const ls = hs.r * 0.2126 + hs.g * 0.7152 + hs.b * 0.0722;
+        const lg = hg.r * 0.2126 + hg.g * 0.7152 + hg.b * 0.0722;
+        const ks = (0.85 - 0.45 * night) * (1 - flash), kg = 0.35 * (1 - night) * (1 - flash);
+        hs.r += (_pc.r * ls / lp - hs.r) * ks; hs.g += (_pc.g * ls / lp - hs.g) * ks; hs.b += (_pc.b * ls / lp - hs.b) * ks;
+        hg.r += (_pc.r * lg / lp - hg.r) * kg; hg.g += (_pc.g * lg / lp - hg.g) * kg; hg.b += (_pc.b * lg / lp - hg.b) * kg;
+      }
+    }
     hemi.intensity = palette.hemiIntensity;
     placeLight();
 
@@ -170,7 +217,8 @@ export function createSky(game) {
     const fx = -e[8], fz = -e[10];
     const fl = Math.hypot(fx, fz);
     if (fl > 0.05) _fwd.set(fx / fl, 0, fz / fl);
-    evalHorizon(_fwd.x, _fwd.z, fog.color);
+    if (usePhoto) photo.horizon(_fwd.x, _fwd.z, fog.color);
+    else evalHorizon(_fwd.x, _fwd.z, fog.color);
     const dd = Math.max(60, game.quality.drawDistance || 480);
     const far = wp.haze > 1e-6 ? Math.min(dd, 1 / wp.haze) : dd;
     const clear = 1 - clamp01(wp.fog);
@@ -215,6 +263,7 @@ export function createSky(game) {
     skyU.uCloudA.value.set(0.68 - 0.44 * wp.cover - 0.10 * wp.dark, lerp(0.10, 0.22, ov), (0.92 + 0.08 * ov) * (1 - 0.8 * wp.fog), wp.cirrus);
     skyU.uFlash.value.set(weather.flashDir.x, weather.flashDir.y, weather.flashDir.z, flash);
     skyU.uStars.value.x = palette.stars;
+    skyU.uPhotoMisc.value.y = PHOTO_STAR_GAIN;
     skyU.uStars.value.z = 0.0215 * (1 + 0.45 * (1 - smoothstep(0, 0.45, sunVector.y)));   // the low sun looks bigger
 
     const ou = ocean.uniforms;
@@ -324,6 +373,7 @@ export function createSky(game) {
     envHas = true;
     envSun.copy(sunVector);
     envCover = weather.p.cover; envDark = weather.p.dark; envFog = weather.p.fog;
+    if (photo) { const sg = photo.signature; envPhotoA = sg.a; envPhotoB = sg.b; envPhotoT = sg.t; envPhotoO = sg.o; }
     envTime = game.time.realElapsed;
     sky.envRefreshCount++;
   }
@@ -333,6 +383,10 @@ export function createSky(game) {
     if (envSun.dot(sunVector) < ENV_ANGLE_COS) return true;
     const p = weather.p;
     if (Math.abs(p.cover - envCover) > 0.07 || Math.abs(p.dark - envDark) > 0.07 || Math.abs(p.fog - envFog) > 0.08) return true;
+    if (photoOn) {
+      const sg = photo.signature;
+      if (sg.a !== envPhotoA || sg.b !== envPhotoB || Math.abs(sg.t - envPhotoT) > 0.2 || Math.abs(sg.o - envPhotoO) > 0.15) return true;
+    }
     const ratio = palette.luma / envLuma;
     return ratio > 1.3 || ratio < 0.77;
   }
@@ -353,6 +407,7 @@ export function createSky(game) {
     dome.setLayers(q.cloudLayers || 1);
     ocean.setDetail(q.oceanDetail || 0);
     rain.setCount(q.rainDrops || 300);
+    if (photo) photo.setBudget(q.name === 'low' || q.name === 'medium' ? 3 : 5);
     configureShadows();
     buildEnvTargets();
     onResize();
@@ -389,8 +444,9 @@ export function createSky(game) {
     seaLevel: SEA_LEVEL,
     ocean: null, dome: null,
     envRefreshCount: 0,
+    photoActive: false,
 
-    init() {
+    async init() {
       cloudTex = createCloudNoise(game.quality.name === 'low' ? 128 : 256);
       waveTex = createWaveNoise(128);
       const maxAniso = game.renderer.capabilities.getMaxAnisotropy();
@@ -409,6 +465,7 @@ export function createSky(game) {
       envScene = new THREE.Scene();
       envScene.add(dome.envMesh);
       pmrem = new THREE.PMREMGenerator(game.renderer);
+      photo = createSkyPhoto(game, skyU);
       built = true;
       applyQuality();
 
@@ -419,10 +476,19 @@ export function createSky(game) {
       );
 
       recompute();
+      // the panoramas for the start time (short timeout: the procedural sky covers a slow disk / network)
+      if (photo.available) { await photo.ready(4000); if (!built) return; recompute(); }
       // first probe right away so the very first frame has reflections
       envCapture(); envFilter(); envPhase = 0; envForce = false;
       recompute();
     },
+
+    setPhotoEnabled(on) { photoEnabled = !!on; recompute(); envForce = true; },
+    skyReady(timeoutMs = 8000) {
+      if (!built || !photo || !photoEnabled) return Promise.resolve(false);
+      return photo.ready(timeoutMs).then((ok) => { recompute(); return ok && photo.active; });
+    },
+    photoStats() { return photo ? { active: photoOn, ...photo.stats() } : { active: false }; },
 
     /** Set the clock (float hours, wraps). Everything derived is valid immediately. */
     setTime(h) {
@@ -508,6 +574,8 @@ export function createSky(game) {
       scene.remove(dome.mesh, ocean.mesh, rain.mesh);
       if (pmremRT && scene.environment === pmremRT.texture) { scene.environment = null; scene.environmentIntensity = 1; }
       dome.dispose(); ocean.dispose(); rain.dispose();
+      if (photo) { photo.dispose(); photo = null; }
+      photoOn = false; sky.photoActive = false;
       cloudTex.dispose(); waveTex.dispose();
       if (cubeRT) cubeRT.dispose();
       if (pmremRT) pmremRT.dispose();

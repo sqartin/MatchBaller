@@ -5,7 +5,11 @@
 //
 // API: TILES.<NAME> = { layer, bw }   bw = nominal bay width (facade tiles) or tile size in metres (surface tiles)
 //      SIGNS.shop[i] | .work[i] | .roof[i] | .poi[name] = { layer, v0, v1, aspect }   (u spans 0..1)
-//      LAYER_COUNT, createFacadeTexture(size = 256) → THREE.DataArrayTexture
+//      LAYER_COUNT, createFacadeTexture(size = 256, photo = false) → THREE.DataArrayTexture
+//        photo = true paints flat wall areas (no procedural grain / ribs): the photographic surface arrays supply the material.
+//      SLOTS / SLOT_SIZE: photographic surface slots (game.assets texture slots) and their real-world tile size in metres
+//      createSurfaceArrays(sets, size) → { albedo (rgb sRGB, a = roughness), normal } texture arrays, exposure-normalised
+//        so a per-building tint multiplies a ~white material (brick / clay tiles keep their own colour).
 import * as THREE from 'three';
 
 export const TILES = {};
@@ -43,7 +47,7 @@ const POI_SIGNS = {
 const EMERGENCY = ['ACİL', '#c8102e', '#ffffff'];
 
 // ---------------------------------------------------------------- painter
-function makePainter(S) {
+function makePainter(S, photo) {
   const mk = () => { const c = document.createElement('canvas'); c.width = c.height = S; return c; };
   const cv = mk(), mv = mk(), nz = mk(), bl = mk();
   const ctx = cv.getContext('2d', { willReadFrequently: true }), mctx = mv.getContext('2d', { willReadFrequently: true });
@@ -60,7 +64,7 @@ function makePainter(S) {
     const bctx = bl.getContext('2d'); bctx.imageSmoothingEnabled = true; bctx.imageSmoothingQuality = 'high'; bctx.drawImage(small, 0, 0, S, S); }
   const grey = (m) => { const v = Math.round(m * 255); return `rgb(${v},${v},${v})`; };
   const P = {
-    S, rnd, cv, mv, ctx, mctx,
+    S, rnd, cv, mv, ctx, mctx, photo,
     /** Filled rect. mask: 0..1 written to the glass/emissive channel; rgba() colours leave the mask alone. */
     r(x, y, w, h, col, mask = 0) {
       ctx.fillStyle = col; ctx.fillRect(x * S, y * S, w * S, h * S);
@@ -95,6 +99,7 @@ function makePainter(S) {
     clear(col, mask = 0) { P.r(0, 0, 1, 1, col, mask); },
     /** Multiply grain (fine) and blotches (coarse) over the albedo. */
     grain(fine = 0.25, coarse = 0.2) {
+      if (photo) return;                               // photographic surfaces supply the material texture
       ctx.save(); ctx.globalCompositeOperation = 'multiply';
       ctx.globalAlpha = fine; ctx.drawImage(nz, 0, 0);
       ctx.globalAlpha = coarse; ctx.drawImage(bl, 0, 0);
@@ -173,6 +178,7 @@ function accentArt(P, kind, x, y, s, fg, bg) {
 }
 
 // ---------------------------------------------------------------- surface tiles
+def('BLANK', 4, (P) => { P.clear('#ffffff', 0); });
 def('PLASTER', 4, (P) => { wall(P, PLASTER, 0.24, 0.22); });
 def('ROOFTILE', 3, (P) => {
   P.clear('#e6ded5');
@@ -394,19 +400,22 @@ def('VILLA_G', 3.6, (P) => {
   P.g(0.2, 0.2, 0.6, 0.05, 'rgba(0,0,0,0.4)', 'rgba(0,0,0,0)');
 });
 
-// ---------------------------------------------------------------- industry: one cell = bay × whole wall height
-def('WH', 6, (P) => { // corrugated wall with a clerestory strip
+function ribs(P) {
+  if (P.photo) { P.clear('#e9ebec'); return; }
   const n = 24;
   for (let i = 0; i < n; i++) { P.g(i / n, 0, 0.5 / n, 1, '#b4b8bb', '#eff1f2', 0, true); P.g((i + 0.5) / n, 0, 0.5 / n, 1, '#eff1f2', '#a6aaad', 0, true); }
+}
+// ---------------------------------------------------------------- industry: one cell = bay × whole wall height
+def('WH', 6, (P) => { // corrugated wall with a clerestory strip
+  ribs(P);
   P.r(0.06, 0.12, 0.88, 0.13, '#4a4f54'); P.g(0.07, 0.13, 0.86, 0.11, '#9fb6c2', '#6f8794', 1);
   for (let i = 1; i < 6; i++) P.r(0.07 + (i * 0.86) / 6 - 0.004, 0.13, 0.008, 0.11, '#4a4f54');
   P.r(0, 0.5, 1, 0.006, 'rgba(0,0,0,0.25)'); P.r(0, 0.86, 1, 0.14, '#9a968c'); P.r(0, 0.86, 1, 0.01, 'rgba(0,0,0,0.3)');
-  for (let i = 0; i < 6; i++) P.g(P.rnd(), 0.26 + P.rnd() * 0.2, 0.01 + P.rnd() * 0.012, 0.2 + P.rnd() * 0.25, 'rgba(110,58,26,0.4)', 'rgba(110,58,26,0)');
+  for (let i = 0; i < 6 && !P.photo; i++) P.g(P.rnd(), 0.26 + P.rnd() * 0.2, 0.01 + P.rnd() * 0.012, 0.2 + P.rnd() * 0.25, 'rgba(110,58,26,0.4)', 'rgba(110,58,26,0)');
   P.r(0, 0, 0.012, 1, 'rgba(0,0,0,0.18)'); P.grain(0.2, 0.3);
 });
 def('WH_DOOR', 6, (P) => { // big sliding door
-  const n = 24;
-  for (let i = 0; i < n; i++) { P.g(i / n, 0, 0.5 / n, 1, '#b4b8bb', '#eff1f2', 0, true); P.g((i + 0.5) / n, 0, 0.5 / n, 1, '#eff1f2', '#a6aaad', 0, true); }
+  ribs(P);
   P.r(0.1, 0.22, 0.8, 0.78, '#2f3338'); P.r(0.12, 0.25, 0.76, 0.75, '#46627a');
   for (let i = 0; i < 12; i++) P.r(0.12 + i * 0.0633, 0.25, 0.008, 0.75, '#33485a');
   P.r(0.495, 0.25, 0.012, 0.75, '#22303c'); P.r(0.06, 0.2, 0.88, 0.03, '#2f3338');
@@ -451,7 +460,7 @@ def('CIV_D', 4, (P) => {
   P.r(0.2, 0.36, 0.6, 0.02, '#2f3338'); P.r(0.49, 0.36, 0.02, 0.64, '#2f3338'); P.r(0.34, 0.36, 0.012, 0.64, '#2f3338'); P.r(0.65, 0.36, 0.012, 0.64, '#2f3338');
   P.g(0.22, 0.5, 0.56, 0.5, 'rgba(255,225,170,0.4)', 'rgba(255,225,170,0.1)'); P.r(0, 0.96, 1, 0.04, '#a8a08e');
 });
-function TILE_STONE(P) { PAINTERS[TILES.STONE.layer](P); }
+function TILE_STONE(P) { if (P.photo) P.clear('#ebe5d8'); else PAINTERS[TILES.STONE.layer](P); }
 
 // ---------------------------------------------------------------- signs
 function strip(list, bucket, start) {       // four 4:1 signs per layer
@@ -477,8 +486,8 @@ SIGNS.emergency = SIGNS.work.pop();
 export const LAYER_COUNT = PAINTERS.length;
 
 /** Paints every tile and packs them into one mip-mapped RGBA texture array. */
-export function createFacadeTexture(size = 256) {
-  const S = size, P = makePainter(S), row = S * 4;
+export function createFacadeTexture(size = 256, photo = false) {
+  const S = size, P = makePainter(S, photo), row = S * 4;
   const data = new Uint8Array(S * S * 4 * LAYER_COUNT);
   for (let l = 0; l < LAYER_COUNT; l++) {
     P.ctx.globalAlpha = 1; P.clear('#808080', 0);
@@ -495,4 +504,54 @@ export function createFacadeTexture(size = 256) {
   tex.minFilter = THREE.LinearMipmapLinearFilter; tex.magFilter = THREE.LinearFilter;
   tex.generateMipmaps = true; tex.needsUpdate = true;
   return tex;
+}
+
+// ---------------------------------------------------------------- photographic surfaces (Poly Haven sets from game.assets)
+export const SLOTS = ['plaster', 'plaster_old', 'brick', 'roof_tiles', 'metal_corrugated', 'concrete_wall', 'concrete'];
+export const SLOT_SIZE = [3, 4, 1.3, 2.6, 3, 1.8, 4];
+/** Linear max-channel level each slot is normalised to, and how much of its own contrast it keeps. */
+const SLOT_LEVEL = [1.0, 0.95, 0.4, 0.42, 0.95, 0.95, 0.95];
+const SLOT_CONTRAST = [1.8, 0.4, 0.8, 1, 0.9, 0.6, 0.7];
+const SLOT_BUMP = [1.4, 0.5, 0.9, 1, 1, 0.8, 0.7];
+
+/** sets[i] = { albedo, normal, arm } THREE textures (loaded images) in SLOTS order. */
+export function createSurfaceArrays(sets, size = 512) {
+  const S = size, n = sets.length, px = S * S;
+  const cv = document.createElement('canvas'); cv.width = cv.height = S;
+  const ctx = cv.getContext('2d', { willReadFrequently: true });
+  const read = (tex) => { ctx.drawImage(tex.image, 0, 0, S, S); return ctx.getImageData(0, 0, S, S).data; };
+  const toLin = new Float32Array(256), toS = new Uint8Array(4097);
+  for (let i = 0; i < 256; i++) { const c = i / 255; toLin[i] = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
+  for (let i = 0; i <= 4096; i++) { const c = i / 4096; toS[i] = Math.round(255 * (c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055)); }
+  const A = new Uint8Array(px * 4 * n), N = new Uint8Array(px * 4 * n);
+  for (let l = 0; l < n; l++) {
+    const base = l * px * 4, set = sets[l];
+    const al = read(set.albedo);
+    let ar = 0, ag = 0, ab = 0;
+    for (let i = 0; i < px * 4; i += 16) { ar += toLin[al[i]]; ag += toLin[al[i + 1]]; ab += toLin[al[i + 2]]; }
+    const k = 4 / px; ar *= k; ag *= k; ab *= k;
+    const gain = SLOT_LEVEL[l] / Math.max(ar, ag, ab, 1e-4), ct = SLOT_CONTRAST[l];
+    for (let i = 0; i < px * 4; i += 4) {
+      const r = (ar + (toLin[al[i]] - ar) * ct) * gain, g = (ag + (toLin[al[i + 1]] - ag) * ct) * gain, b = (ab + (toLin[al[i + 2]] - ab) * ct) * gain;
+      A[base + i] = toS[r <= 0 ? 0 : r >= 1 ? 4096 : (r * 4096) | 0]; A[base + i + 1] = toS[g <= 0 ? 0 : g >= 1 ? 4096 : (g * 4096) | 0]; A[base + i + 2] = toS[b <= 0 ? 0 : b >= 1 ? 4096 : (b * 4096) | 0];
+      A[base + i + 3] = 215;
+    }
+    if (set.arm) { const arm = read(set.arm); for (let i = 0; i < px * 4; i += 4) A[base + i + 3] = arm[i + 1]; }
+    if (set.normal) {
+      const nm = read(set.normal), bump = SLOT_BUMP[l];
+      for (let i = 0; i < px * 4; i += 4) {
+        const x = (nm[i] - 127.5) * bump, y = (nm[i + 1] - 127.5) * bump, z = nm[i + 2] - 127.5, k2 = 127.5 / Math.hypot(x, y, z);
+        N[base + i] = 127.5 + x * k2; N[base + i + 1] = 127.5 + y * k2; N[base + i + 2] = 127.5 + z * k2; N[base + i + 3] = 255;
+      }
+    }
+    else for (let i = 0; i < px * 4; i += 4) { N[base + i] = N[base + i + 1] = 128; N[base + i + 2] = 255; N[base + i + 3] = 255; }
+  }
+  const mk = (data, srgb) => {
+    const t = new THREE.DataArrayTexture(data, S, S, n);
+    t.format = THREE.RGBAFormat; t.type = THREE.UnsignedByteType; t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter;
+    t.generateMipmaps = true; t.needsUpdate = true;
+    return t;
+  };
+  return { albedo: mk(A, true), normal: mk(N, false) };
 }
