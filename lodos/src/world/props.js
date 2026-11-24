@@ -60,7 +60,7 @@ const KINDS = {
   parasol: K({ geo: 'parasol', tint: true }),
   beachSet: K({ geo: 'beachSet', tint: true, far: true }),
   fence: K({ geo: 'fence', col: [1.5, 1.0, 0.07] }),
-  barrier: K({ geo: 'barrier', col: [0.98, 0.52, 0.27], model: { id: 'concrete_road_barrier_02', parts: [0], s: 1.25, cap: 8 } }),
+  barrier: K({ geo: 'barrier', col: [0.98, 0.52, 0.27], model: { id: 'concrete_road_barrier_02', parts: [0], s: 1.25, cap: 14, r: 50 } }),
   cone: K({ geo: 'cone', col: [0.16, 0.35, 0.16], knock: { mass: 2.5, speed: 1.5 } }),
   ubox: K({ geo: 'ubox', col: [0.27, 0.58, 0.22], model: { id: 'utility_box_01', parts: [0], cap: 4 } }),
   barrelA: K({ geo: 'barrelA', col: [0.28, 0.44, 0.28], knock: { mass: 22, speed: 4, fx: 'sparks' }, model: { id: 'Barrel_01', parts: [0], cap: 6 } }),

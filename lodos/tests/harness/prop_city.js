@@ -1,6 +1,7 @@
 // Props in the real layout: boulevard day / night, signalled junction over time, promenade, parks, port; metrics.
 import { bootCity } from './prop_common.js';
-const { game, world, view, shot, cost } = await bootCity(['props']);
+const noAssets = new URLSearchParams(location.search).has('noassets') || window.__NO_ASSETS;
+const { game, world, view, shot, cost } = await bootCity(['props'], {}, { noAssets: !!noAssets });
 const props = world.props, L = world.layout, out = { initMs: props.initMs, timing: props.timing, usesModels: props.usesModels, counts: props.counts, shots: {} };
 const mid = (e) => [(e.ax + e.bx) / 2, (e.az + e.bz) / 2];
 const along = (e, back, up, side = 0) => { const [mx, mz] = mid(e); return [[mx - e.dirX * back - e.dirZ * side, up, mz - e.dirZ * back + e.dirX * side], [mx + e.dirX * 20, 1.5, mz + e.dirZ * 20]]; };
@@ -41,6 +42,10 @@ const ex = L.edges.filter((e) => e.kind === 'expressway').sort((a, b) => b.lengt
 view(...along(ex, 120, 9, 8)); await S('expressway_night', 23);
 const ya = L.edges.filter((e) => e.district === 'yamaclar' && e.kind === 'street' && e.length > 80)[2];
 view(...along(ya, 40, 12, 10)); await S('yamaclar', 8.5);
+// atlas props close up: billboard, bus stop + sign + poster, stop sign
+const bb = L.landmarks.find((q) => q.type === 'billboard'); view([bb.x + Math.sin(bb.yaw) * 30 + 6, 6, bb.z + Math.cos(bb.yaw) * 30], [bb.x, 10, bb.z]); await S('billboard_day', 12); await S('billboard_night', 22);
+const bs = props.find('busStop', -140, 10, 2000); if (bs) { const yw = bs.yaw; view([bs.x + Math.sin(yw) * 7 + Math.cos(yw) * 3, 2, bs.z + Math.cos(yw) * 7 - Math.sin(yw) * 3], [bs.x, 1.4, bs.z]); await S('bus_stop', 14); }
+const sg = props.find('sign', -300, 350, 2000); if (sg) { const yw = sg.yaw; view([sg.x + Math.sin(yw) * 5, 2, sg.z + Math.cos(yw) * 5], [sg.x, 2.2, sg.z]); await S('sign_front', 14); view([sg.x - Math.sin(yw) * 5, 2, sg.z - Math.cos(yw) * 5], [sg.x, 2.2, sg.z]); await S('sign_back', 14); }
 view(...along(av, 45, 5, 5));
 out.updateMs = cost(300);
 // moving camera: includes window refills

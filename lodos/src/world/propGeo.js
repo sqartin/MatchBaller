@@ -185,9 +185,9 @@ export function buildFurniture() {
   g.box(0.09, 2.0, 0.09, -1.5, 1.0, 0, 0x2d3236).box(3, 0.05, 0.04, 0, 1.75, 0, 0x2d3236).box(3, 0.05, 0.04, 0, 0.25, 0, 0x2d3236);
   for (let i = 0; i < 7; i++) g.box(0.03, 1.85, 0.03, -1.5 + (i + 0.5) * 3 / 7, 0.95, 0, 0x3a4045);
   out.fence = g.build();
-  // concrete road barrier 1.95 m (along X), red/white plastic variant by vertex colour stripes
+  // concrete road barrier 1.95 m (along X)
   g = new Geo();
-  g.box(1.95, 0.3, 0.55, 0, 0.15, 0, 0xb9b6ab).box(1.95, 0.75, 0.26, 0, 0.675, 0, 0xc4c1b6).box(0.5, 0.3, 0.27, -0.5, 0.8, 0, 0xc23a2b).box(0.5, 0.3, 0.27, 0.5, 0.8, 0, 0xc23a2b);
+  g.box(1.95, 0.3, 0.55, 0, 0.15, 0, 0xb9b6ab).box(1.95, 0.75, 0.26, 0, 0.675, 0, 0xc4c1b6);
   out.barrier = g.build();
   g = new Geo();
   g.box(0.36, 0.035, 0.36, 0, 0.018, 0, 0x1b1b1b).cyl(0.03, 0.14, 0.68, 8, 0, 0.035, 0, 0xf06a12).cyl(0.075, 0.1, 0.16, 8, 0, 0.3, 0, 0xf4f4f0);

@@ -43,6 +43,7 @@ export function makeWorld(parts = ['props', 'landmarks'], opts = {}) {
       heightAt: data.heightAt, isWater: data.isWater, waterDepthAt: data.waterDepthAt, surfaceAt: data.surfaceAt, isRoad: data.isRoad, districtAt: data.districtAt,
       poi: (n) => layout.poi(n), getMinimapData: data.getMinimapData, ambientAt: () => ({ sea: 0, city: 0.5, park: 0 }), findSpawn: () => null,
       async init() {
+        if (opts.noAssets) game.assets.available = false;
         const m = new THREE.Mesh(new THREE.PlaneGeometry(b.maxX - b.minX, b.maxZ - b.minZ), new THREE.MeshLambertMaterial({ map: paintGround(layout) }));
         m.rotation.x = -Math.PI / 2; m.position.set((b.minX + b.maxX) / 2, -0.02, (b.minZ + b.maxZ) / 2); m.receiveShadow = true; game.scene.add(m);
         game.physics.addGroundPlane(0);
