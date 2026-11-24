@@ -6,6 +6,9 @@
 // Beyond the contract:
 //   maxHealth, body, state (character state), canControl (input is being applied right now)
 //   aiming, lockTarget, reversing, enterCandidate          live read-only gameplay state for HUD / AI
+//                                  (lockTarget: auto-aim lock or the character under / near the crosshair)
+//   weaponDrawn                    the selected firearm is out (holstered by default, see playerFoot.js)
+//   drawWeapon() → bool, holsterWeapon()                    programmatic draw / holster (e.g. missions)
 //   serialize() → { money, health, armor, weapons: [{ id, mag, reserve }], current, position: [x, y, z], yaw }
 //   deserialize(data)                                       tolerant of missing / malformed fields
 //                                                           (replaces the loadout; rounds are kept, magazines come back full)
@@ -21,7 +24,8 @@
 // Without a flow system (stub) the player respawns itself 4 s after 'player:wasted' / 'player:busted'.
 // Without a characters system enterVehicle() still works: the player then simply drives the vehicle.
 // Dying inside a vehicle takes the player out of it ('player:exitVehicle' fires before 'player:wasted').
-// Damage feedback also fires for hits the armor soaked completely. The weapon is holstered while driving.
+// Damage feedback also fires for hits the armor soaked completely. The weapon is holstered while driving and after
+// leaving a vehicle (aim / fire / selecting a weapon draws it again).
 import * as THREE from 'three';
 import { clamp, clamp01 } from '../core/util.js';
 import { createFootControl } from './playerFoot.js';
@@ -233,6 +237,9 @@ export function createPlayer(game) {
     get busted() { return busted; },
     get aiming() { return foot ? foot.aiming : false; },
     get lockTarget() { return foot ? foot.lockTarget : null; },
+    get weaponDrawn() { return foot ? foot.drawn : false; },
+    drawWeapon() { return foot && !state.vehicle ? foot.draw() : false; },
+    holsterWeapon() { if (foot) foot.holster(); },
     get reversing() { return drive ? drive.reversing : false; },
     get enterCandidate() { return drive ? drive.candidate : null; },
 

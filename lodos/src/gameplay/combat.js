@@ -20,7 +20,7 @@
 // Rules worth knowing
 //   Event payloads of 'combat:shot' / 'combat:hit' and the damage `info` objects are pooled: copy what you keep.
 //   'combat:hit' also carries { headshot, weapon }.
-//   Head shot (×TUNING.headshotMul, no range falloff): a bullet that hits a standing character more than
+//   Head shot (×TUNING.headshotMul): a bullet that hits a standing character more than
 //   TUNING.headshotHeight (1.45 m) above its feet, or whose ray passes through the head sphere (character.head(),
 //   radius TUNING.headRadius) before anything else — the head is a real hit volume even above the collision capsule.
 //   fire() opts.spreadMul = 0 gives a perfectly accurate shot (the player's first aimed shot at a head).
@@ -508,7 +508,7 @@ export function createCombat(game) {
     if (canDamage && ((group & GROUPS.CHARACTER) !== 0 || entity.kind === 'ped' || entity.kind === 'npc' || entity.kind === 'cop' || entity.kind === 'player')) {
       let amount = dmg, head = false;
       if (entity.alive !== false && !entity.vehicle && entity.state !== 'ragdoll' && entity.position
-        && (headHit || _hp.y - entity.position.y > TUNING.headshotHeight)) { amount = baseDamage * TUNING.headshotMul; head = true; }
+        && (headHit || _hp.y - entity.position.y > TUNING.headshotHeight)) { amount *= TUNING.headshotMul; head = true; }
       emitFx('hit_puff', _hp, _hn, head ? 1.1 : 0.8, 0x8f1d1d);
       impactSound('bullet_flesh', _hp, 0.9);
       if (entity.alive !== false) {

@@ -29,6 +29,8 @@ export const TEAMS = Object.freeze({ PLAYER: 'player', CIVILIAN: 'civilian', POL
 /**
  * Quality presets. Every renderer / spawner budget must be read from game.quality, never hardcoded.
  * Budgets are tuned so "medium" holds 30+ fps on a mid-range 2021 phone.
+ * Post look (fx/postfx.js, composer tiers only): godRays = screen-space light shafts, ssao = screen-space ambient
+ * occlusion (needs a scene depth texture), lensFx = chromatic aberration. Cloud shadows (world/skyAtmo.js) are off on low.
  */
 export const QUALITY = Object.freeze({
   low: {
@@ -39,6 +41,7 @@ export const QUALITY = Object.freeze({
     trafficMax: 6, parkedMax: 6, pedsMax: 6, particlesMax: 350, skidMax: 120, decalsMax: 24,
     dynamicLights: 1, envMapSize: 64, envMapUpdate: false,
     cloudLayers: 1, oceanDetail: 0, rainDrops: 400, vegetation: 0.5, propDensity: 0.5, windowLights: true,
+    godRays: false, ssao: false, lensFx: false,
   },
   medium: {
     name: 'medium', pixelRatioMax: 1.5, renderScale: 0.9, antialias: false,
@@ -48,6 +51,7 @@ export const QUALITY = Object.freeze({
     trafficMax: 10, parkedMax: 10, pedsMax: 10, particlesMax: 700, skidMax: 240, decalsMax: 48,
     dynamicLights: 3, envMapSize: 128, envMapUpdate: true,
     cloudLayers: 1, oceanDetail: 1, rainDrops: 900, vegetation: 0.8, propDensity: 0.8, windowLights: true,
+    godRays: true, ssao: false, lensFx: false,
   },
   high: {
     name: 'high', pixelRatioMax: 2.0, renderScale: 1.0, antialias: true,
@@ -57,6 +61,7 @@ export const QUALITY = Object.freeze({
     trafficMax: 14, parkedMax: 16, pedsMax: 16, particlesMax: 1400, skidMax: 400, decalsMax: 96,
     dynamicLights: 5, envMapSize: 256, envMapUpdate: true,
     cloudLayers: 2, oceanDetail: 2, rainDrops: 1800, vegetation: 1, propDensity: 1, windowLights: true,
+    godRays: true, ssao: true, lensFx: true,
   },
   ultra: {
     name: 'ultra', pixelRatioMax: 2.0, renderScale: 1.0, antialias: true,
@@ -66,6 +71,7 @@ export const QUALITY = Object.freeze({
     trafficMax: 18, parkedMax: 22, pedsMax: 22, particlesMax: 2400, skidMax: 600, decalsMax: 160,
     dynamicLights: 8, envMapSize: 256, envMapUpdate: true,
     cloudLayers: 2, oceanDetail: 2, rainDrops: 3000, vegetation: 1, propDensity: 1, windowLights: true,
+    godRays: true, ssao: true, lensFx: true,
   },
 });
 export const QUALITY_ORDER = ['low', 'medium', 'high', 'ultra'];

@@ -8,9 +8,10 @@
 // Additions (wave 3): light shafts (RAYS: + tRays × uRays, exposed like bloom), per-time-of-day grade after ACES
 //   (uGain white balance, uLift shadow tint, uGradeSat, contrast offset folded into uContrast by postfx.js),
 //   contrast-limited sharpen in flat areas reusing the FXAA taps (uSharpen; for render scale < 1 on phones),
-//   lateral chromatic aberration toward the corners (CA define, high / ultra only, uCA).
+//   lateral chromatic aberration toward the corners (CA define, high / ultra only, uCA), screen-space ambient occlusion
+//   multiplied into the HDR scene (AO define + tAO / uAO, fx/postfxAO.js, high / ultra only).
 //
-// API: createFinalMaterial({ fxaa, bloom, speedTaps, rays, ca }) → THREE.ShaderMaterial (uniforms documented below).
+// API: createFinalMaterial({ fxaa, bloom, speedTaps, rays, ca, ao }) → THREE.ShaderMaterial (uniforms documented below).
 import * as THREE from 'three';
 
 const VERT = /* glsl */`
@@ -41,6 +42,8 @@ uniform vec3 uLift;
 uniform float uGradeSat;
 uniform float uSharpen;
 uniform float uCA;
+uniform sampler2D tAO;
+uniform float uAO;
 varying vec2 vUv;
 
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
@@ -136,6 +139,10 @@ void main() {
   vec3 col = scene(vUv);
 #endif
 
+#if AO
+  col *= mix(1.0, textureLod(tAO, vUv, 0.0).r, uAO);
+#endif
+
 #if CA
   {
     // lateral chromatic aberration: red pushed out, blue pulled in, only toward the corners
@@ -210,10 +217,10 @@ void main() {
  *           uDamage (0..1, already pulsed), uSpeed (0..1), uGrain, uSeed (vec2, changes every frame),
  *           tRays + uRays (light shafts), uGain / uLift (vec3) + uGradeSat (grade), uSharpen (0..1.5), uCA (uv units).
  */
-export function createFinalMaterial({ fxaa = true, bloom = true, speedTaps = 4, rays = false, ca = false } = {}) {
+export function createFinalMaterial({ fxaa = true, bloom = true, speedTaps = 4, rays = false, ca = false, ao = false } = {}) {
   return new THREE.ShaderMaterial({
     name: 'PostfxFinal',
-    defines: { FXAA: fxaa ? 1 : 0, BLOOM: bloom ? 1 : 0, SPEED_TAPS: Math.max(0, speedTaps | 0), RAYS: rays ? 1 : 0, CA: ca ? 1 : 0 },
+    defines: { FXAA: fxaa ? 1 : 0, BLOOM: bloom ? 1 : 0, SPEED_TAPS: Math.max(0, speedTaps | 0), RAYS: rays ? 1 : 0, CA: ca ? 1 : 0, AO: ao ? 1 : 0 },
     uniforms: {
       tDiffuse: { value: null },
       tBloom: { value: null },
@@ -235,6 +242,8 @@ export function createFinalMaterial({ fxaa = true, bloom = true, speedTaps = 4, 
       uGradeSat: { value: 1 },
       uSharpen: { value: 0 },
       uCA: { value: 0 },
+      tAO: { value: null },
+      uAO: { value: 0 },
     },
     vertexShader: VERT,
     fragmentShader: FRAG,

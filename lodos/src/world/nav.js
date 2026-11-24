@@ -12,12 +12,13 @@
 //       projection of `from` onto its road, last = projection of `to`; [] when unreachable. Allocates the result only.
 //   pathLength(path) → metres
 //   laneCount(edge, dirSign) → lanes available in that direction (0 against a one-way street)
-//   laneCenter(edge, dirSign, laneIndex, t, out) → out { x, z, yaw }      t is ALWAYS measured a→b (0..1), whatever dirSign;
-//       lane 0 = next to the centre line / median (one-way: leftmost); yaw = travel heading.
+//   laneCenter(edge, dirSign, laneIndex, t, out) → out { x, y, z, yaw }   t is ALWAYS measured a→b (0..1), whatever dirSign;
+//       lane 0 = next to the centre line / median (one-way: leftmost); yaw = travel heading; y = road surface height
+//       (edge.ya → edge.yb; > 0 on the elevated Boğaz Köprüsü and its ramps, equal to layout.heightAt there).
 //   nextEdges(nodeId, fromEdgeId) → REUSED array of REUSED records { edge, dirSign, node (far node id), turn, angle }
 //       legal exits when arriving at nodeId over fromEdgeId (pass −1 to list every exit). turn: 'straight'|'left'|'right'|'uturn'
 //       ('uturn' = back onto fromEdgeId, only listed for two-way roads); angle = signed turn in radians (+ = right).
-//   randomLanePoint(near {x,z}, minDist, maxDist, rng) → { edge, dirSign, lane, t, x, z, yaw } | null       REUSED object
+//   randomLanePoint(near {x,z}, minDist, maxDist, rng) → { edge, dirSign, lane, t, x, y, z, yaw } | null    REUSED object
 //   randomSidewalkPoint(near {x,z}, minDist, maxDist, rng) → { x, z, yaw, node (nearest walk node id) } | null     REUSED object
 //   walkNodes, walkEdges; nearestWalkNode(x, z) → walk node; walkNeighbors(walkNodeId) → REUSED array of walk node ids;
 //   walkPath(from {x,z}, to {x,z}) → [{ x, z }]       A* over the pedestrian graph (starts / ends at the nearest walk nodes)
@@ -140,6 +141,7 @@ export function createNav(layout) {
     out.x = edge.ax + (edge.bx - edge.ax) * t - edge.dirZ * s * off;
     out.z = edge.az + (edge.bz - edge.az) * t + edge.dirX * s * off;
     out.yaw = Math.atan2(edge.dirX * s, edge.dirZ * s);
+    out.y = (edge.ya || 0) + ((edge.yb || 0) - (edge.ya || 0)) * t;
     return out;
   }
 
@@ -256,7 +258,7 @@ export function createNav(layout) {
   }
 
   // ---- spawn helpers
-  const lanePoint = { edge: null, dirSign: 1, lane: 0, t: 0, x: 0, z: 0, yaw: 0 };
+  const lanePoint = { edge: null, dirSign: 1, lane: 0, t: 0, x: 0, y: 0, z: 0, yaw: 0 };
   function randomLanePoint(near, minDist, maxDist, rng) {
     for (let attempt = 0; attempt < 16; attempt++) {
       const ang = rng.next() * Math.PI * 2, r = Math.sqrt(minDist * minDist + (maxDist * maxDist - minDist * minDist) * rng.next());

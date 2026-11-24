@@ -2,6 +2,9 @@
 // wave coordinates, so nothing swims). All detail is per-pixel: layered scrolling slope maps, fresnel blend of deep teal
 // water and the analytic sky, sun / moon glitter path, foam flecks, optional shallow-water tint + shore foam baked
 // from the world's depth queries, and a fog fade that lands exactly on the sky dome's horizon colour.
+// Wave 3: depth-graded colour (dark channel → turquoise over sand → sandy bottom in the last half metre, so a strait
+// reads as a deep blue channel between bright shallows), breaker lines rolling in over the shelf (detail ≥ 1), night
+// city glow (skyDome.js cityGlow) in the reflection and the horizon fade, a 384² shore map on detail 2.
 //
 // API
 //   createOcean({ skyUniforms, waveTex, level = -0.5, detail }) → ocean

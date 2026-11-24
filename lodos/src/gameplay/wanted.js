@@ -14,7 +14,8 @@
 // API beyond the contract
 //   heat                      accumulated crime points (read-only);  THRESHOLDS, SEARCH_TIME, CRIME (exported tuning)
 //   add(points, reason, { position?, force? }) → bool    false when ignored (suppressed / locked / no points)
-//   crime(kind, { position?, victim?, always? }) → bool  a CRIME table entry with the witness test (missions may use it)
+//   crime(kind, { position?, victim?, always?, reporter? }) → bool  a CRIME table entry with the witness test (missions may
+//                             use it); reporter = a civilian who saw it and will phone it in (e.g. a carjacked driver)
 //   setLevel(n)               clamps to maxLevel; works while locked / suppressed (scripted levels)
 //   lock(bool) / locked       frozen: crimes are ignored AND the level never cools down
 //   lastKnownPosition         Vector3 (live): where the police last saw / heard of the player
@@ -151,19 +152,19 @@ export function createWanted(game) {
     events.emit('wanted:report', evReport);
     evReport.witness = null;
   }
-  function queueReport(kind, def, pts, who, position) {
+  function queueReport(kind, def, pts, who, position, minLvl) {
     // merge into a call that is already being made (same witness, or nearby)
     for (let i = 0; i < reports.length; i++) {
       const r = reports[i];
       if (r.witness === who || r.position.distanceToSquared(position) < REPORT_MERGE * REPORT_MERGE) {
-        r.points += pts; if (def.min > r.min) r.min = def.min; if (def.cap > r.cap) r.cap = def.cap;
+        r.points += pts; if (minLvl > r.min) r.min = minLvl; if (def.cap > r.cap) r.cap = def.cap;
         if (CRIME[kind].points > CRIME[r.kind].points) r.kind = kind;
         return true;
       }
     }
     const r = reportPool.pop();
     if (!r) return false;
-    r.witness = who; r.kind = kind; r.points = pts; r.min = def.min; r.cap = def.cap; r.t = 0;
+    r.witness = who; r.kind = kind; r.points = pts; r.min = minLvl; r.cap = def.cap; r.t = 0;
     r.delay = REPORT_DELAY[0] + game.rng.next() * (REPORT_DELAY[1] - REPORT_DELAY[0]);
     r.position.set(position.x, num(position.y), position.z);
     reports.push(r);
@@ -301,9 +302,11 @@ export function createWanted(game) {
     cooldowns[kind] = def.cooldown;
     const pts = def.points * (who === 'cop' ? 2 : 1);
     let ok;
-    if (who === 'civilian' && wch && !(level > 0 && state === 'pursuit')) ok = queueReport(kind, def, pts, wch, pos);
+    // a crime the police know about always means at least one star (they come looking), minor mischief excepted
+    const minLvl = Math.max(def.min, def.points >= 4 ? 1 : 0);
+    if (who === 'civilian' && wch && !(level > 0 && state === 'pursuit')) ok = queueReport(kind, def, pts, wch, pos, minLvl);
     else {
-      _opts.position = playerPos(); _opts.min = def.min; _opts.cap = def.cap; _opts.force = false;
+      _opts.position = playerPos(); _opts.min = minLvl; _opts.cap = def.cap; _opts.force = false;
       ok = add(pts, kind, _opts);
     }
     evCrime.reason = kind; evCrime.points = pts; evCrime.witnessed = who;

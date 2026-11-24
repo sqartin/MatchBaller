@@ -5,7 +5,10 @@ import { bootAi, r2 } from './ped_common.js';
 const { game, R, check, shot, look, errs } = await bootAi();
 const { npcs, peds, characters, player, physics } = game;
 try {
-  const e = game.world.layout.edges.find((x) => x.district === 'merkez' && x.sidewalk > 0 && x.length > 120);
+  const nav = game.world.nav;
+  const walkNear = (x) => { const mx = (x.ax + x.bx) / 2, mz = (x.az + x.bz) / 2; const lim = x.width / 2 + x.sidewalk + 2; return nav.walkEdges.some((e) => { if (e.kind === 'crossing') return false; const dx = e.bx - e.ax, dz = e.bz - e.az; let u = ((mx - e.ax) * dx + (mz - e.az) * dz) / (dx * dx + dz * dz || 1); u = Math.max(0, Math.min(1, u)); return Math.hypot(e.ax + dx * u - mx, e.az + dz * u - mz) < lim; }); };
+  const e = game.world.layout.edges.find((x) => x.district === 'merkez' && x.sidewalk > 0 && x.length > 120 && walkNear(x))
+    || game.world.layout.edges.find((x) => x.sidewalk > 0 && x.length > 100 && walkNear(x) && !game.world.isWater((x.ax + x.bx) / 2, (x.az + x.bz) / 2));
   const ox = (e.ax + e.bx) / 2 - e.dirZ * (e.width / 2 + 1), oz = (e.az + e.bz) / 2 + e.dirX * (e.width / 2 + 1);
   player.spawn({ x: ox, z: oz, yaw: 0 });
   player.character.invulnerable = true;

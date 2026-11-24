@@ -302,7 +302,7 @@ export function createNpcs(game) {
       if (along < -0.3 || along > L + 8) continue;
       const lat = rx * uz - rz * ux;
       const margin = 0.75 + Math.max(0, along) * (spread + 0.012);
-      if (Math.abs(lat) < margin) { n.lofSide = lat > 0 ? -1 : 1; return false; }
+      if (Math.abs(lat) < margin) { n.lofSide = lat > 0 ? 1 : -1; return false; }   // side-step away from the friend
     }
     return true;
   }
@@ -420,11 +420,13 @@ export function createNpcs(game) {
     const tp = tg.position;
     const dx = tp.x - p.x, dz = tp.z - p.z, d = Math.hypot(dx, dz);
     if (d > 130) { disengage(n); return; }
-    // line of sight (eyes → chest), vehicles the target sits in do not block
+    // line of fire (shoulder → the chest bone: a target crouching behind low cover is NOT in sight), vehicles the
+    // target sits in do not block
     const ph = game.physics;
     let los = true;
     if (ok(ph)) {
-      _a.set(p.x, p.y + 1.55, p.z); _b.set(tp.x, tp.y + 1.15, tp.z);
+      _a.set(p.x, p.y + 1.45, p.z);
+      if (tg.chest && !tg.vehicle) tg.chest(_b); else _b.set(tp.x, tp.y + 1.15, tp.z);
       _ray.ignoreBody = c.body || null;
       const hit = ph.raycast(_a, _b, _ray);
       _ray.ignoreBody = null;

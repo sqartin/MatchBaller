@@ -59,7 +59,7 @@ void main() {
     uv += stepv;
   }
   // longer beams for pixels close to the sun, fading with distance from it
-  float fall = 1.0 / (1.0 + len * len * 6.0);
+  float fall = 1.0 / (1.0 + len * len * 16.0);
   gl_FragColor = vec4(acc / wsum * fall, 1.0);
 }`;
 

@@ -27,8 +27,11 @@
 // Wave 3 look: light shafts toward the sun (fx/postfxRays.js, at bloom resolution, sky-masked through the dome's alpha),
 //   a filmic grade per time of day / weather (fx/postfxGrade.js), FXAA-tap sharpening when the internal resolution is
 //   below the display's (render scale < 1, phones), lateral chromatic aberration on high / ultra.
-//   tune() also takes { rays (0..3 shaft gain), raysThreshold, sharpen (0..1.5), ca (0..0.02) }.
-//   info gains { rays, raysWidth, raysHeight, ca }.
+//   tune() also takes { rays (0..3 shaft gain), raysThreshold, sharpen (-1 = automatic, 0..1.5), ca (0..0.02),
+//   grade (0 neutral .. 1 full time-of-day grade), ao (0..1 SSAO strength, high / ultra) }.
+//   Screen-space ambient occlusion (fx/postfxAO.js) on high / ultra (quality.ssao overrides): the scene target then
+//   carries a DepthTexture.
+//   info gains { rays, raysWidth, raysHeight, ca, ao }.
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -40,18 +43,19 @@ import { createFinalMaterial } from './postfxShader.js';
 import { createGovernor } from './postfxGovernor.js';
 import { RaysPass } from './postfxRays.js';
 import { createGrade } from './postfxGrade.js';
+import { AOPass } from './postfxAO.js';
 
 /** Chain detail per preset: nothing here is defined by config.QUALITY. */
 const TIERS = {
-  low: { bloomSize: 160, bloomMips: 3, speedTaps: 4, raysSize: 96, raysTaps: 8, ca: false, sharpen: 0.35 },
-  medium: { bloomSize: 224, bloomMips: 4, speedTaps: 5, raysSize: 120, raysTaps: 10, ca: false, sharpen: 0.3 },
-  high: { bloomSize: 320, bloomMips: 5, speedTaps: 7, raysSize: 200, raysTaps: 16, ca: true, sharpen: 0.12 },
-  ultra: { bloomSize: 432, bloomMips: 5, speedTaps: 9, raysSize: 270, raysTaps: 22, ca: true, sharpen: 0.08 },
+  low: { bloomSize: 160, bloomMips: 3, speedTaps: 4, raysSize: 96, raysTaps: 8, ca: false, sharpen: 0.35, aoTaps: 0 },
+  medium: { bloomSize: 224, bloomMips: 4, speedTaps: 5, raysSize: 120, raysTaps: 10, ca: false, sharpen: 0.3, aoTaps: 0 },
+  high: { bloomSize: 320, bloomMips: 5, speedTaps: 7, raysSize: 200, raysTaps: 16, ca: true, sharpen: 0.12, aoTaps: 8 },
+  ultra: { bloomSize: 432, bloomMips: 5, speedTaps: 9, raysSize: 270, raysTaps: 22, ca: true, sharpen: 0.08, aoTaps: 12 },
 };
 const LOOK_LIMITS = {
   bloom: [0, 3], bloomThreshold: [0.2, 8], bloomKnee: [0.01, 4], bloomRadius: [0, 1], nightBloom: [0, 2],
   vignette: [0, 1], contrast: [0, 0.6], tint: [0, 1], grain: [0, 0.08], saturation: [0, 1.5],
-  rays: [0, 3], raysThreshold: [0.1, 8], sharpen: [0, 1.5], ca: [0, 0.02],
+  rays: [0, 3], raysThreshold: [0.1, 8], sharpen: [-1, 1.5], ca: [0, 0.02], grade: [0, 1], ao: [0, 1],
 };
 const DAMAGE_HOLD = 0.3;       // s a damage level stays up without being re-asserted
 const LAYER_ID = 'postfx-layer';
@@ -70,16 +74,16 @@ export function createPostfx(game) {
   const look = {
     bloom: 0.85, bloomThreshold: 1.3, bloomKnee: 0.4, bloomRadius: 0.2, nightBloom: 0.5,
     vignette: 0.26, contrast: 0.1, tint: 1, grain: 0.009, saturation: 1.05,
-    rays: 0.55, raysThreshold: 1.6, sharpen: -1, ca: 0.0065,
+    rays: 0.35, raysThreshold: 2.4, sharpen: -1, ca: 0.002, grade: 1, ao: 0.7,
   };
   const grade = createGrade();
   let tierSharpen = 0;
   const target = { damage: 0, speed: 0, saturation: 1, exposure: 1 };
   const cur = { damage: 0, speed: 0, saturation: 1, exposure: 1 };
-  const info = { mode: 'direct', bloom: false, fxaa: false, msaa: 0, width: 0, height: 0, bloomWidth: 0, bloomHeight: 0, bloomMips: 0, rays: false, raysWidth: 0, raysHeight: 0, ca: false };
+  const info = { mode: 'direct', bloom: false, fxaa: false, msaa: 0, width: 0, height: 0, bloomWidth: 0, bloomHeight: 0, bloomMips: 0, rays: false, raysWidth: 0, raysHeight: 0, ca: false, ao: false };
   const governor = createGovernor(game);
 
-  let composer = null, renderPass = null, bloomPass = null, raysPass = null, finalPass = null, finalMat = null;
+  let composer = null, renderPass = null, bloomPass = null, raysPass = null, aoPass = null, finalPass = null, finalMat = null;
   let built = false, wired = false, sizeDirty = true;
   let damageHold = 0, time = 0, frame = 0;
   let calm = false;                 // prefers-reduced-motion: no pulsing
@@ -103,11 +107,14 @@ export function createPostfx(game) {
       finalMat.dispose();
       if (bloomPass) bloomPass.dispose();
       if (raysPass) raysPass.dispose();
+      if (aoPass) aoPass.dispose();
+      if (composer.renderTarget1.depthTexture) composer.renderTarget1.depthTexture.dispose();
+      if (composer.renderTarget2.depthTexture) composer.renderTarget2.depthTexture.dispose();
       composer.renderTarget1.dispose();
       composer.renderTarget2.dispose();
       composer.copyPass.material.dispose();
     }
-    composer = renderPass = bloomPass = raysPass = finalPass = finalMat = null;
+    composer = renderPass = bloomPass = raysPass = aoPass = finalPass = finalMat = null;
   }
 
   function build(abandon) {
@@ -116,7 +123,7 @@ export function createPostfx(game) {
     const r = game.renderer, q = game.quality || {};
     const hdr = r.extensions.has('EXT_color_buffer_float') || r.extensions.has('EXT_color_buffer_half_float');
     info.mode = 'direct'; info.bloom = false; info.fxaa = false; info.msaa = 0; info.bloomWidth = info.bloomHeight = info.bloomMips = 0;
-    info.rays = false; info.raysWidth = info.raysHeight = 0; info.ca = false;
+    info.rays = false; info.raysWidth = info.raysHeight = 0; info.ca = false; info.ao = false;
     if (q.postfx && hdr) {
       const tier = TIERS[q.name] || TIERS.medium;
       const webgl2 = typeof WebGL2RenderingContext !== 'undefined' && r.getContext() instanceof WebGL2RenderingContext;
@@ -127,6 +134,12 @@ export function createPostfx(game) {
         minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false,
       });
       rt.texture.name = 'Postfx.scene';
+      const aoTaps = q.ssao !== undefined ? (q.ssao ? tier.aoTaps || 8 : 0) : tier.aoTaps;
+      if (aoTaps > 0 && webgl2) {
+        rt.depthTexture = new THREE.DepthTexture(rt.width, rt.height);
+        rt.depthTexture.type = THREE.UnsignedIntType;
+        rt.depthTexture.name = 'Postfx.depth';
+      }
       composer = new EffectComposer(r, rt);
       composer.setPixelRatio(1);                    // sizes are handled in drawing-buffer pixels
       renderPass = new RenderPass(game.scene, game.camera);
@@ -135,18 +148,23 @@ export function createPostfx(game) {
         bloomPass = new BloomPass({ size: finite(q.bloomSize, tier.bloomSize), mips: finite(q.bloomMips, tier.bloomMips) });
         composer.addPass(bloomPass);
       }
+      if (rt.depthTexture) {
+        aoPass = new AOPass({ taps: aoTaps, radius: 1.3 });
+        composer.addPass(aoPass);
+      }
       if (q.godRays !== undefined ? !!q.godRays : true) {
         raysPass = new RaysPass({ size: tier.raysSize, taps: tier.raysTaps });
         composer.addPass(raysPass);
       }
       const ca = q.lensFx !== undefined ? !!q.lensFx : tier.ca;
       tierSharpen = finite(q.sharpen, tier.sharpen);
-      finalMat = createFinalMaterial({ fxaa: !!q.fxaa, bloom: !!bloomPass, speedTaps: tier.speedTaps, rays: !!raysPass, ca });
+      finalMat = createFinalMaterial({ fxaa: !!q.fxaa, bloom: !!bloomPass, speedTaps: tier.speedTaps, rays: !!raysPass, ca, ao: !!aoPass });
       finalPass = new ShaderPass(finalMat);
       composer.addPass(finalPass);
       if (bloomPass) finalMat.uniforms.tBloom.value = bloomPass.texture;
       if (raysPass) finalMat.uniforms.tRays.value = raysPass.texture;
-      info.rays = !!raysPass; info.ca = ca;
+      if (aoPass) finalMat.uniforms.tAO.value = aoPass.texture;
+      info.rays = !!raysPass; info.ca = ca; info.ao = !!aoPass;
       info.mode = 'composer'; info.bloom = !!bloomPass; info.fxaa = !!q.fxaa; info.msaa = samples;
       info.bloomMips = bloomPass ? bloomPass.mips : 0;
       hideFallback();
@@ -261,14 +279,20 @@ export function createPostfx(game) {
     u.uDamage.value = cur.damage * damagePulse();
     u.uSpeed.value = cur.speed;
     grade.update(game.sky, dt);
-    u.uContrast.value = clamp(look.contrast + grade.contrast, 0, 0.6);
-    u.uGain.value.copy(grade.gain);
-    u.uLift.value.copy(grade.lift);
-    u.uGradeSat.value = grade.saturation;
+    const gk = look.grade;
+    u.uContrast.value = clamp(look.contrast + grade.contrast * gk, 0, 0.6);
+    u.uGain.value.set(1, 1, 1).lerp(grade.gain, gk);
+    u.uLift.value.copy(grade.lift).multiplyScalar(gk);
+    u.uGradeSat.value = 1 + (grade.saturation - 1) * gk;
     // sharpen what the render scale (quality preset × adaptive governor) blurs away; never on a full-res desktop frame
     const scale = clamp(finite((game.quality && game.quality.renderScale) || 1, 1) * finite(game.renderScale, 1), 0.3, 1);
     u.uSharpen.value = look.sharpen >= 0 ? look.sharpen : Math.min(1.2, tierSharpen + (1 - scale) * 1.6);
     u.uCA.value = look.ca;
+    if (aoPass) {
+      aoPass.camera = game.camera;
+      aoPass.strength = look.ao;
+      u.uAO.value = look.ao;
+    }
     if (raysPass) {
       const k = look.rays * grade.rays * sunOnScreen(game.sky);
       raysPass.strength = k;

@@ -107,7 +107,7 @@ try {
     boss.takeDamage(5, { source: thug.character, type: 'bullet' });
     const t = until(() => !thug.alive, 20, 0.1);
     R.n.bodyguardKill = r2(t);
-    check('bodyguard kills the attacker of its principal', !thug.alive, t);
+    check('bodyguard kills the attacker of its principal', !thug.alive, [t, f.behavior, f.tactic, !!f.target, f.los, f.stats, f.cover.on, f.hiding, f.position.toArray().map(r2), boss.position.toArray().map(r2), thug.position.toArray().map(r2), thug.behavior, !!thug.target, f.inventory.isReloading]);
     // ride along
     const car = vehicles.spawn('muscle', { position: [boss.position.x + 4, 0.5, boss.position.z], yaw: 0 });
     adv(1); boss.enterVehicle(car, 0);

@@ -17,7 +17,7 @@
 // Flight: simple steering — desired velocity towards a point 24–34 m from the player (slow orbit, leading a fast car),
 // altitude 25–60 m above the ground, raised over buildings (one downward probe + one forward probe per 0.25 s),
 // max 34 m/s, 10 m/s²; body pitch / roll follow the acceleration. Rotor spins visually (blades + blur disc).
-// Gunner: rifle bursts of 4–6 rounds through combat.fire (spread ×3.5) every 2–3 s with a line of sight under 95 m.
+// Gunner: rifle bursts of 4–6 rounds through combat.fire (spread ×2.8) every 2–3 s with a line of sight under 95 m.
 // Night: searchlight cone + ground pool (+ the shared SpotLight on medium+ quality) aimed at the player / search point.
 // Audio: 'rotor' loop if the audio system has one, otherwise 'wind_rush' pitched down with a chopped volume.
 import * as THREE from 'three';
@@ -165,7 +165,7 @@ const _ray = { mask: GROUPS.STATIC, ignoreBody: null };
 const _los = { mask: GROUPS.STATIC | GROUPS.VEHICLE, ignoreBodies: [null, null] };
 const _fx = { position: new THREE.Vector3(), normal: new THREE.Vector3(0, 1, 0), velocity: new THREE.Vector3(), count: 1, scale: 1 };
 const _boom = { radius: 9, damage: 320, source: null };
-const _fire = { inventory: null, spreadMul: 3.5 };
+const _fire = { inventory: null, spreadMul: 2.8 };
 
 export function createHeli(game, o = {}) {
   const s = prewarmHeli();

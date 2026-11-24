@@ -1,75 +1,130 @@
-// City content of Lodos Körfezi on top of the road graph: districts, decks (piers / causeway), paved areas,
+// City content of the Istanbul map on top of the road graph: districts, decks (piers, the low bridges), paved areas,
 // landmarks, buildings and points of interest. Used only by world/layout.js (its header documents the schema).
 //
-// Everything here is authored in world metres against the street plan of layoutRoads.js; the generic buildings
-// are grown along road frontages and rejected wherever they would touch a road corridor, a reserved area,
-// a landmark, the shore or another building.
+// Everything here is authored in world metres against the street plan of layoutRoads.js / the sites of
+// layoutSites.js; the generic buildings are grown along road frontages and rejected wherever they would touch a road
+// corridor, a reserved area, a landmark, the shore strip or another building.
 import { obbOverlap, circleObbOverlap, pointInRect, rectCorners, segParam, round2 } from './layoutGeom.js';
 import {
-  coastX, inlandX, offshore, ISLAND, BEACH_WIDTH, KORDON_OFFSET, PALM_OFFSET, PORT_Z1,
+  coastX, inlandX, euroX, euroInlandX, offshore, marmaraZ, groundAt, SEA_LEVEL, ISLAND, BEACH_WIDTH, KORDON_OFFSET, EURO_OFFSET, BEACH_Z0, BEACH_Z1, HALIC, PORT_X,
 } from './layoutCoast.js';
-import { kordonX, palmiyeX, seaNormal, FERRY_Z, FERRIS_Z, ROUNDABOUT, CLOCK_SQUARE } from './layoutRoads.js';
+import { kordonX, euroRoadX } from './layoutRoads.js';
+import {
+  BRIDGE, PIERS, ROUNDABOUT, MOSQUES, GALATA, CLOCK_SQUARE, BAZAAR, ORTAKOY_PLAZA, GALATA_BRIDGE_X, KIZ_KULESI, CAUSEWAY_Z, LIGHTHOUSE_SITE,
+} from './layoutSites.js';
 
-export const DISTRICTS = Object.freeze({
-  merkez: Object.freeze({ id: 'merkez', name: 'Merkez' }),
-  eski_carsi: Object.freeze({ id: 'eski_carsi', name: 'Eski Çarşı' }),
-  kordon: Object.freeze({ id: 'kordon', name: 'Kordon' }),
-  liman: Object.freeze({ id: 'liman', name: 'Liman' }),
-  sanayi: Object.freeze({ id: 'sanayi', name: 'Sanayi' }),
-  yamaclar: Object.freeze({ id: 'yamaclar', name: 'Yamaçlar' }),
-});
+// ---------------------------------------------------------------------------------------------- districts
+// Each district has a unique key, a Turkish name, a side and a TYPE: one of the six legacy ids (merkez, eski_carsi,
+// kordon, liman, sanayi, yamaclar) that drive the look, traffic mix and pedestrians of other systems.
+const DLIST = [
+  ['levent', 'Levent', 'merkez', 'avrupa'], ['bebek', 'Bebek', 'kordon', 'avrupa'], ['sisli', 'Şişli', 'merkez', 'avrupa'],
+  ['besiktas', 'Beşiktaş', 'merkez', 'avrupa'], ['ortakoy', 'Ortaköy', 'kordon', 'avrupa'], ['beyoglu', 'Beyoğlu', 'eski_carsi', 'avrupa'],
+  ['kasimpasa', 'Kasımpaşa', 'sanayi', 'avrupa'], ['fatih', 'Fatih', 'eski_carsi', 'avrupa'], ['sultanahmet', 'Sultanahmet', 'eski_carsi', 'avrupa'],
+  ['beylerbeyi', 'Beylerbeyi', 'yamaclar', 'anadolu'], ['uskudar', 'Üsküdar', 'eski_carsi', 'anadolu'], ['altunizade', 'Altunizade', 'merkez', 'anadolu'],
+  ['haydarpasa', 'Haydarpaşa', 'liman', 'anadolu'], ['hasanpasa', 'Hasanpaşa', 'sanayi', 'anadolu'], ['kadikoy', 'Kadıköy', 'merkez', 'anadolu'],
+  ['moda', 'Moda', 'kordon', 'anadolu'],
+];
+/** key → frozen { id (TYPE), key, name, type, side } — districtAt returns these shared objects. */
+export const DISTRICTS = Object.freeze(Object.fromEntries(DLIST.map(([key, name, type, side]) => [key, Object.freeze({ id: type, key, name, type, side })])));
+export const DISTRICT_LIST = Object.freeze(DLIST.map(([key, name, type, side]) => Object.freeze({ id: key, name, type, side })));
 
-/** District of any world position (always one of DISTRICTS; the bay and the island belong to Kordon). */
+/** Haliç centre-line z at x (the boundary between Beyoğlu and the historic peninsula). */
+function halicZ(x) {
+  const P = HALIC.pts;
+  if (x >= P[0][0]) return P[0][1];
+  for (let i = 1; i < P.length; i++) if (x >= P[i][0]) { const t = (x - P[i - 1][0]) / (P[i][0] - P[i - 1][0]); return P[i - 1][1] + (P[i][1] - P[i - 1][1]) * t; }
+  return x > -800 ? P[P.length - 1][1] : 150;
+}
+/** District of any world position (always one of DISTRICTS; the water belongs to the nearer side). */
 export function districtAt(x, z) {
   const D = DISTRICTS;
-  if (z < -330) return x < -330 ? D.liman : D.sanayi;
-  if (x < -80) {
-    if (z > 690) return D.kordon;                       // marina
-    if (x < (z < 585 ? palmiyeX(z) : kordonX(z))) return D.kordon;
-    return z < 150 ? D.merkez : D.eski_carsi;
+  if (!(x === x) || !(z === z)) return D.besiktas;
+  const zc = z < -800 ? -800 : z > 800 ? 800 : z;
+  if (x < (euroX(zc) + coastX(zc)) * 0.5) {
+    if (z < -470) return x < -600 ? D.levent : D.bebek;
+    if (z > halicZ(x)) return x < -620 ? D.fatih : D.sultanahmet;
+    if (x < -880) return D.sisli;
+    if (z < -60) return x > -430 && z < -300 ? D.ortakoy : D.besiktas;
+    return x < -560 && z > -10 ? D.kasimpasa : D.beyoglu;
   }
-  if (x < 250) return D.merkez;
-  return z < -30 ? D.sanayi : D.yamaclar;
+  if (z < -470) return D.beylerbeyi;
+  if (z < 172) return x < 636 ? D.uskudar : D.altunizade;
+  if (z < 444) return x < 636 ? D.haydarpasa : D.hasanpasa;
+  if (x > 822) return z < 590 ? D.hasanpasa : D.moda;
+  return (z > 590 && x < 560) || z > 700 ? D.moda : D.kadikoy;
 }
 
-/** Bounds: `world` = playable extent incl. the bay (invisible walls), `land` = extent of the mainland. */
-export const BOUNDS = Object.freeze({ minX: -1150, maxX: 930, minZ: -770, maxZ: 770 });
-const BUILD_MAX_X = 918, BUILD_MAX_Z = 760;
+/** Bounds of the playable rectangle (invisible walls). */
+export const BOUNDS = Object.freeze({ minX: -1150, maxX: 1100, minZ: -800, maxZ: 800 });
+const BUILD_MIN_X = -1138, BUILD_MAX_X = 1088, BUILD_MAX_Z = 788;
 
-/** Rect on the shore strip: centre `inland` metres from the waterline at z, w along the coast, d across it (front faces inland). */
-function coastRect(z, inland, w, d) {
-  const m = (coastX(z + 1) - coastX(z - 1)) * 0.5;
-  return { x: inlandX(z, inland), z, w, d, yaw: Math.atan2(1, -m) };
+/** Minimum distance of a building from the waterline (promenades stay open, yalı shores may be built up). */
+function shoreClear(x, z) {
+  const asia = x > (euroX(Math.max(-800, Math.min(800, z))) + coastX(Math.max(-800, Math.min(800, z)))) * 0.5;
+  if (asia) {
+    if (z < -470) return 5;                                    // Beylerbeyi yalıları
+    if (z > PORT_Z0_ && z < 444) return 6;                     // Haydarpaşa quays
+    return KORDON_OFFSET - 10;                                 // Üsküdar / Kadıköy / Moda promenade
+  }
+  if (halicDist(x, z) < 140 && z > -80) return 10;             // Haliç shipyards / Eminönü
+  return EURO_OFFSET - 10;
 }
+const PORT_Z0_ = 172;
+function halicDist(x, z) {
+  const P = HALIC.pts; let best = Infinity;
+  for (let i = 0; i < P.length - 1; i++) {
+    const ax = P[i][0], az = P[i][1], dx = P[i + 1][0] - ax, dz = P[i + 1][1] - az, l2 = dx * dx + dz * dz;
+    let t = ((x - ax) * dx + (z - az) * dz) / l2; t = t < 0 ? 0 : t > 1 ? 1 : t;
+    best = Math.min(best, Math.hypot(ax + dx * t - x, az + dz * t - z));
+  }
+  return best;
+}
+
 /** Rect on a pier axis: starts at point p, runs along unit n; covers s0..s1 along n, `w` wide. */
 function axisRect(p, n, s0, s1, w) {
   const s = (s0 + s1) * 0.5;
   return { x: p[0] + n[0] * s, z: p[1] + n[1] * s, w, d: s1 - s0, yaw: Math.atan2(n[0], n[1]) };
 }
-const ferryBase = () => [kordonX(FERRY_Z), FERRY_Z];
-const ferrisBase = () => [coastX(FERRIS_Z), FERRIS_Z];
+
+/** z-range of open water along x = const between z0 and z1 (for the low bridges). */
+function waterSpanZ(x, z0, z1) {
+  let a = null, b = null;
+  for (let z = z0; z <= z1; z += 1) if (groundAt(x, z) < SEA_LEVEL) { if (a === null) a = z; b = z; }
+  return [a, b];
+}
+function waterSpanX(z, x0, x1) {
+  let a = null, b = null;
+  for (let x = x0; x <= x1; x += 1) if (groundAt(x, z) < SEA_LEVEL) { if (a === null) a = x; b = x; }
+  return [a, b];
+}
 
 /** Decks: flat platforms at y = 0 over the water (heightAt returns 0 on them). */
 export function authorDecks() {
-  const fn = seaNormal(FERRY_Z), wn = seaNormal(FERRIS_Z);
-  const D = (id, type, name, r) => ({ id, type, name, x: round2(r.x), z: round2(r.z), w: r.w, d: r.d, yaw: Math.round(r.yaw * 10000) / 10000 });
-  return [
-    D('causeway', 'bridge', 'Fener Köprüsü', { x: -714, z: 60, w: 268, d: 13, yaw: 0 }),
-    D('ferry_pier', 'pier', 'Vapur İskelesi', axisRect(ferryBase(), fn, 40, 176, 18)),
-    D('ferry_head', 'pier', 'Vapur İskelesi', axisRect(ferryBase(), fn, 160, 194, 46)),
-    D('fun_pier', 'pier', 'Lunapark İskelesi', axisRect(ferrisBase(), wn, -22, 100, 16)),
-    D('fun_head', 'pier', 'Lunapark İskelesi', axisRect(ferrisBase(), wn, 92, 142, 50)),
-    D('jetty_1', 'jetty', 'Marina', { x: -813, z: 712, w: 62, d: 5, yaw: 0 }),
-    D('jetty_2', 'jetty', 'Marina', { x: -813, z: 742, w: 62, d: 5, yaw: 0 }),
-  ];
+  const D = (id, type, name, r) => ({ id, type, name, x: round2(r.x), z: round2(r.z), w: round2(r.w), d: round2(r.d), yaw: Math.round(r.yaw * 10000) / 10000 });
+  const out = [];
+  const [g0, g1] = waterSpanZ(GALATA_BRIDGE_X, 60, 320);
+  out.push(D('galata_bridge', 'bridge', 'Galata Köprüsü', { x: GALATA_BRIDGE_X, z: (g0 + g1) / 2, w: 22, d: g1 - g0 + 24, yaw: 0 }));
+  const [c0, c1] = waterSpanX(CAUSEWAY_Z, ISLAND.x + 4, coastX(CAUSEWAY_Z) + 20);
+  out.push(D('causeway', 'bridge', 'Kız Kulesi Yolu', { x: (c0 + c1) / 2, z: CAUSEWAY_Z, w: c1 - c0 + 10, d: 15, yaw: 0 }));
+  for (const [key, p] of Object.entries(PIERS)) {
+    const s0 = p.inland - 18, id = key === 'uskudar' ? 'ferry' : key;
+    out.push(D(`${id}_pier`, 'pier', p.name, axisRect(p.base, p.n, s0, p.inland + 118, key === 'uskudar' ? 18 : 12)));
+    out.push(D(`${id}_head`, 'pier', p.name, axisRect(p.base, p.n, p.inland + 102, p.inland + 136, key === 'uskudar' ? 46 : 36)));
+  }
+  out.push(D('jetty_1', 'jetty', 'Kalamış Marina', { x: 378, z: 742, w: 68, d: 5, yaw: 0 }));
+  out.push(D('jetty_2', 'jetty', 'Kalamış Marina', { x: 418, z: 776, w: 76, d: 5, yaw: 0 }));
+  return out;
 }
 
-function stripPoly(z0, z1, in0, in1) {
-  const pts = [];
-  for (let z = z0; z <= z1 + 1e-6; z += 20) pts.push([round2(inlandX(z, in0)), z]);
-  for (let z = z1; z >= z0 - 1e-6; z -= 20) pts.push([round2(inlandX(z, in1)), z]);
+/** Shore strip polygon between `in0` and `in1` metres inland of a bank (side 'an' | 'eu'), z0 → z1. */
+function stripPoly(side, z0, z1, in0, in1) {
+  const X = side === 'an' ? inlandX : euroInlandX, pts = [];
+  for (let z = z0; z <= z1 + 1e-6; z += 20) pts.push([round2(X(z, in0)), z]);
+  for (let z = z1; z >= z0 - 1e-6; z -= 20) pts.push([round2(X(z, in1)), z]);
   return pts;
 }
+/** Promenade runs: [side, z0, z1, width]. */
+export const PROMENADES = Object.freeze([['an', -380, 150, KORDON_OFFSET - 12.6], ['an', 456, 690, KORDON_OFFSET - 12.6], ['eu', -780, -540, EURO_OFFSET - 12.6], ['eu', -350, 60, EURO_OFFSET - 12.6], ['eu', 300, 460, EURO_OFFSET - 12.6]]);
 
 /**
  * Areas. shape 'rect' { x, z, w, d, yaw } | 'circle' { x, z, radius } | 'poly' { points, x, z (centroid) }.
@@ -83,128 +138,150 @@ export function authorAreas() {
     let sx = 0, sz = 0; for (const p of points) { sx += p[0]; sz += p[1]; }
     return { points, x: round2(sx / points.length), z: round2(sz / points.length) };
   };
-  const kerb = KORDON_OFFSET - 12.6;       // seaward edge of the boulevard's sidewalk
-  add('beach', 'beach', 'Lodos Plajı', 'sand', 'poly', poly(stripPoly(PORT_Z1, 600, 0, BEACH_WIDTH)), false);
-  add('promenade', 'promenade', 'Kordon Yürüyüş Yolu', 'sidewalk', 'poly', poly(stripPoly(PORT_Z1, 640, BEACH_WIDTH, kerb)), false);
+  PROMENADES.forEach(([side, z0, z1, w], i) => {
+    const beach = side === 'an' && z1 > BEACH_Z0;
+    add(i ? `promenade_${i + 1}` : 'promenade', 'promenade', side === 'an' ? (z0 < 0 ? 'Üsküdar Sahili' : 'Moda Sahili') : (z0 < -500 ? 'Bebek Sahili' : z0 < 0 ? 'Beşiktaş Sahili' : 'Sarayburnu Sahili'),
+      'sidewalk', 'poly', poly(stripPoly(side, z0, z1, beach ? 0 : 0, w)), false);
+  });
+  add('beach', 'beach', 'Moda Plajı', 'sand', 'poly', poly(stripPoly('an', BEACH_Z0, BEACH_Z1, 0, BEACH_WIDTH)), false);
   const isl = [];
-  for (let i = 0; i < 28; i++) { const a = (i / 28) * Math.PI * 2; isl.push([round2(ISLAND.x + Math.cos(a) * ISLAND.rx), round2(ISLAND.z + Math.sin(a) * ISLAND.rz)]); }
-  add('island', 'island', 'Fener Adası', 'grass', 'poly', poly(isl), false);
-  // Liman
-  add('quay_port', 'quay', 'Liman Rıhtımı', 'sidewalk', 'rect', rect(-694.5, -582.5, 51, 365));
-  add('yard_a', 'container_yard', 'Konteyner Sahası A', 'asphalt', 'rect', rect(-580, -650, 136, 78));
-  add('yard_b', 'container_yard', 'Konteyner Sahası B', 'asphalt', 'rect', rect(-580, -540, 136, 96));
-  add('yard_c', 'container_yard', 'Konteyner Sahası C', 'asphalt', 'rect', rect(-415, -650, 140, 78));
-  add('lot_port', 'truck_park', 'Tır Parkı', 'asphalt', 'rect', rect(-415, -540, 130, 90));
-  // Merkez
-  add('plaza_merkez', 'plaza', 'Cumhuriyet Meydanı', 'sidewalk', 'rect', rect(-142, 10, 96, 72));
-  add('park_korfez', 'park', 'Körfez Parkı', 'grass', 'rect', rect(100, 105, 100, 70));
-  add('park_imbat', 'park', 'İmbat Parkı', 'grass', 'rect', rect(202, 255, 60, 150));
-  add('lot_merkez', 'parking', 'Merkez Otoparkı', 'asphalt', 'rect', rect(205, -182, 56, 70));
+  for (let i = 0; i < 20; i++) { const a = (i / 20) * Math.PI * 2; isl.push([round2(ISLAND.x + Math.cos(a) * ISLAND.rx), round2(ISLAND.z + Math.sin(a) * ISLAND.rz)]); }
+  add('island', 'island', 'Kız Kulesi Adacığı', 'sidewalk', 'poly', poly(isl), false);
+  // squares, courtyards, parks
+  const sq = (s) => rect(s.x, s.z, s.w, s.d);
+  add('plaza_ortakoy', 'plaza', ORTAKOY_PLAZA.name, 'sidewalk', 'rect', sq(ORTAKOY_PLAZA));
+  add('plaza_saat', 'plaza', CLOCK_SQUARE.name, 'sidewalk', 'rect', sq(CLOCK_SQUARE));
+  add('plaza_galata', 'plaza', 'Galata Meydanı', 'sidewalk', 'circle', { x: GALATA.x, z: GALATA.z, radius: 20 });
+  for (const m of MOSQUES) {
+    const rot = Math.abs(Math.sin(m.yaw)) > 0.5;
+    if (m.id === 'ortakoy') continue;
+    add(`court_${m.id}`, 'plaza', `${m.name} Avlusu`, 'sidewalk', 'rect', rect(m.x, m.z, rot ? m.court[1] : m.court[0], rot ? m.court[0] : m.court[1]));
+  }
+  add('plaza_bazaar', 'plaza', BAZAAR.name, 'sidewalk', 'rect', sq(BAZAAR));
+  add('plaza_uskudar', 'plaza', 'Üsküdar Meydanı', 'sidewalk', 'rect', rect(330, -212, 56, 20));
+  add('park_gulhane', 'park', 'Gülhane Parkı', 'grass', 'rect', rect(-248, 410, 70, 60));
+  add('park_yildiz', 'park', 'Yıldız Parkı', 'grass', 'rect', rect(-440, -255, 60, 70));
+  add('park_macka', 'park', 'Maçka Parkı', 'grass', 'rect', rect(-760, -160, 60, 60));
+  add('park_moda', 'park', 'Moda Parkı', 'grass', 'rect', rect(inlandX(655, 130), 655, 56, 44));
+  add('park_fethipasa', 'park', 'Fethi Paşa Korusu', 'grass', 'rect', rect(490, -360, 70, 40));
+  add('park_levent', 'park', 'Levent Parkı', 'grass', 'rect', rect(-680, -680, 60, 70));
   add('roundabout', 'park', ROUNDABOUT.name, 'grass', 'circle', { x: ROUNDABOUT.x, z: ROUNDABOUT.z, radius: ROUNDABOUT.radius - 5 });
-  add('stadium', 'stadium', 'Körfez Stadyumu', 'sidewalk', 'rect', rect(35, 480, 142, 112));
-  add('lot_stadium', 'parking', 'Stadyum Otoparkı', 'asphalt', 'rect', rect(198, 530, 60, 70));
-  // Eski Çarşı
-  const sq = CLOCK_SQUARE;
-  add('plaza_saat', 'plaza', 'Saat Meydanı', 'sidewalk', 'rect', rect((sq.x0 + sq.x1) * 0.5, (sq.z0 + sq.z1) * 0.5 - 0.5, sq.x1 - sq.x0 - 14, sq.z1 - sq.z0 - 13));
-  // Kordon
-  add('park_palmiye', 'park', 'Palmiye Parkı', 'grass', 'rect', coastRect(-85, 113, 56, 60));
-  add('lot_kordon', 'parking', 'Plaj Otoparkı', 'asphalt', 'rect', coastRect(322, 113, 60, 50));
-  add('quay_marina', 'quay', 'Marina', 'sidewalk', 'rect', rect(-703, 723, 166, 66));
-  // Sanayi
-  add('scrapyard', 'scrapyard', 'Hurdalık', 'dirt', 'rect', rect(150, -685, 200, 130));
-  add('tank_farm', 'tank_farm', 'Akaryakıt Tankları', 'dirt', 'rect', rect(720, -690, 220, 120));
-  add('lot_sanayi', 'parking', 'Sanayi Otoparkı', 'asphalt', 'rect', rect(480, -535, 64, 60));
-  // Yamaçlar
-  add('park_zeytinlik', 'park', 'Zeytinlik Parkı', 'grass', 'rect', rect(655, 445, 64, 64));
-  add('estate', 'garden', 'Baron Malikânesi', 'grass', 'rect', rect(872, 428, 92, 110));
-  add('viewpoint', 'plaza', 'Seyir Terası', 'sidewalk', 'circle', { x: 863, z: 703, radius: 12 });
+  // Haydarpaşa port
+  add('quay_port', 'quay', 'Haydarpaşa Rıhtımı', 'asphalt', 'rect', rect(336, 302, 36, 268));
+  add('yard_a', 'container_yard', 'Konteyner Sahası A', 'asphalt', 'rect', rect(500, 238, 236, 84));
+  add('yard_b', 'container_yard', 'Konteyner Sahası B', 'asphalt', 'rect', rect(500, 342, 236, 64));
+  add('lot_port', 'truck_park', 'Tır Parkı', 'asphalt', 'rect', rect(500, 414, 236, 38));
+  // lots
+  add('lot_levent', 'parking', 'Levent Otoparkı', 'asphalt', 'rect', rect(-1000, -680, 56, 64));
+  add('lot_besiktas', 'parking', 'Beşiktaş Otoparkı', 'asphalt', 'rect', rect(-600, -160, 56, 60));
+  add('lot_stadium', 'parking', 'Stadyum Otoparkı', 'asphalt', 'rect', rect(1046, 655, 60, 90));
+  add('stadium', 'stadium', 'Kadıköy Stadyumu', 'sidewalk', 'rect', rect(930, 655, 142, 112));
+  // industry
+  add('scrapyard', 'scrapyard', 'Hurdalık', 'dirt', 'rect', rect(950, 300, 150, 70));
+  add('tank_farm', 'tank_farm', 'Gazhane Tankları', 'dirt', 'rect', rect(950, 400, 150, 76));
+  add('quay_marina', 'quay', 'Kalamış Marina', 'sidewalk', 'rect', rect(486, 788, 44, 20));
+  // Beylerbeyi
+  add('estate', 'garden', 'Baron Yalısı', 'grass', 'rect', rect(inlandX(-650, 28), -650, 40, 60));
+  add('viewpoint', 'plaza', 'Boğaz Seyir Terası', 'sidewalk', 'circle', { x: 1010, z: 752, radius: 0 });
+  out[out.length - 1].x = 1012; out[out.length - 1].z = -756; out[out.length - 1].radius = 12;
   for (const a of out) { for (const k of ['x', 'z', 'yaw']) if (a[k] !== undefined) a[k] = Math.round(a[k] * 1000) / 1000; }
   return out;
 }
 
-/** Landmarks: { id, type, name, x, z, yaw, size (height, m), radius (footprint clearance, m), w?, d? }. */
-export function authorLandmarks(decks) {
+/**
+ * Landmarks: { id, type, name, x, z, yaw, size (height, m), radius (footprint clearance, m), w?, d?, y? (base height),
+ * minarets?, dome? }. Types: mosque, galata_tower, maiden_tower, bridge_tower, tv_tower, lighthouse, clock_tower, crane,
+ * oil_tank, stadium, fountain, gate, billboard, bazaar.
+ */
+export function authorLandmarks(decks, bounds = BOUNDS) {
   const out = [];
   const L = (type, name, x, z, yaw, size, radius, extra) => { out.push({ id: `${type}_${out.filter((l) => l.type === type).length + 1}`, type, name, x: round2(x), z: round2(z), yaw: Math.round(yaw * 1000) / 1000, size, radius, ...extra }); };
-  const head = decks.find((d) => d.id === 'fun_head');
-  L('lighthouse', 'Fener', -915, 60, Math.PI / 2, 32, 6);
-  L('clock_tower', 'Saat Kulesi', (CLOCK_SQUARE.x0 + CLOCK_SQUARE.x1) * 0.5, (CLOCK_SQUARE.z0 + CLOCK_SQUARE.z1) * 0.5 - 0.5, 0, 28, 4);
-  L('ferris_wheel', 'Dönme Dolap', head.x, head.z, head.yaw, 46, 20);
-  for (const z of [-450, -540, -630, -715]) L('crane', 'Rıhtım Vinci', -703, z, -Math.PI / 2, 55, 14);
-  L('radio_tower', 'Verici Kulesi', 880, -430, 0, 90, 8);
-  for (const [x, z] of [[655, -660], [655, -718], [785, -660], [785, -718]]) L('oil_tank', 'Akaryakıt Tankı', x, z, 0, 16, 13);
-  L('stadium', 'Körfez Stadyumu', 35, 480, 0, 28, 72, { w: 130, d: 100 });
-  L('fountain', 'Cumhuriyet Havuzu', -142, 10, 0, 5, 7);
-  L('fountain', 'Lodos Havuzu', ROUNDABOUT.x, ROUNDABOUT.z, 0, 6, 8);
-  L('gate', 'Liman Kapısı', -372, -480, Math.PI / 2, 8, 2);
-  for (const [x, z, yaw] of [[232, 660, Math.PI], [270, 300, 0], [232, 20, Math.PI], [270, -80, 0]]) L('billboard', 'Reklam Panosu', x, z, yaw, 14, 3);
+  for (const m of MOSQUES) L('mosque', m.name, m.x, m.z, m.yaw, Math.round(m.dome * 2.3 + (m.minarets > 2 ? 30 : 22)), m.dome * 1.6 + 4, { minarets: m.minarets, dome: m.dome, key: m.id });
+  L('galata_tower', GALATA.name, GALATA.x, GALATA.z, 0, 63, 9);
+  L('maiden_tower', 'Kız Kulesi', KIZ_KULESI.x, KIZ_KULESI.z, Math.PI / 2, 27, 12);
+  for (const [x, s] of [[BRIDGE.towerW, -1], [BRIDGE.towerE, 1]]) L('bridge_tower', 'Boğaz Köprüsü Kulesi', x, BRIDGE.z, s > 0 ? -Math.PI / 2 : Math.PI / 2, BRIDGE.towerHeight, 24);
+  L('tv_tower', 'Çamlıca Kulesi', bounds.maxX + 230, -150, 0, 220, 14, { y: 0 });
+  L('lighthouse', LIGHTHOUSE_SITE.name, LIGHTHOUSE_SITE.x, LIGHTHOUSE_SITE.z, Math.PI, 32, 6);
+  L('clock_tower', 'Dolmabahçe Saat Kulesi', CLOCK_SQUARE.x, CLOCK_SQUARE.z, -Math.PI / 2, 28, 4);
+  for (const z of [215, 285, 355, 420]) L('crane', 'Rıhtım Vinci', 336, z, Math.PI / 2, 55, 14);
+  for (const [x, z] of [[905, 400], [990, 400]]) L('oil_tank', 'Gazhane Tankı', x, z, 0, 16, 13);
+  L('stadium', 'Kadıköy Stadyumu', 930, 655, 0, 28, 72, { w: 130, d: 100 });
+  L('fountain', 'Altıyol Çeşmesi', ROUNDABOUT.x, ROUNDABOUT.z, 0, 6, 8);
+  L('fountain', 'Alman Çeşmesi', -300, 418, 0, 5, 6);
+  L('gate', 'Liman Kapısı', 606, 300, Math.PI / 2, 8, 2);
+  L('bazaar', BAZAAR.name, BAZAAR.x, BAZAAR.z, 0, 12, 34, { w: BAZAAR.w - 12, d: BAZAAR.d - 12 });
+  for (const [x, z, yaw] of [[-866, -300, Math.PI / 2], [806, -260, -Math.PI / 2], [-866, 250, Math.PI / 2], [834, 120, -Math.PI / 2]]) L('billboard', 'Reklam Panosu', x, z, yaw, 14, 3);
   return out;
 }
 
 // ---------------------------------------------------------------------------------------------- buildings
 
+const H = Math.PI / 2;
 const AUTHORED = [
   // name (POI), style, roof, x, z, w, d, yaw, height, floors
-  ['hospital', 'civic', 'flat', -142, -90, 70, 40, Math.PI, 24, 6],
-  ['police_station', 'civic', 'flat', 100, -170, 50, 36, Math.PI, 16, 4],
-  ['garage', 'workshop', 'gable', 445, -440, 36, 24, Math.PI, 7, 1],
-  ['respray', 'workshop', 'flat', 680, -60, 30, 22, 0, 6.5, 1],
-  ['warehouse_13', 'warehouse', 'gable', -580, -420, 90, 50, Math.PI, 12, 1],
-  ['marina_workshop', 'workshop', 'gable', -585, 701, 34, 20, Math.PI, 8, 1],
-  ['baron_villa', 'villa', 'hip', 872, 434, 32, 22, Math.PI, 11, 3],
+  ['hospital', 'civic', 'flat', -600, -252, 56, 32, 0, 24, 6],
+  ['police_station', 'civic', 'flat', -760, -257, 46, 30, 0, 16, 4],
+  ['garage', 'workshop', 'gable', -668, 21, 28, 20, Math.PI, 7, 1],
+  ['respray', 'workshop', 'flat', 861, 300, 36, 22, Math.PI, 6.5, 1],
+  ['warehouse_13', 'warehouse', 'gable', 568, 412, 88, 38, Math.PI, 12, 1],
+  ['marina_workshop', 'workshop', 'gable', 600, 750, 20, 30, -H, 8, 1],
+  ['baron_villa', 'villa', 'hip', 236, -650, 32, 20, H, 11, 3],
+  ['hospital_2', 'civic', 'flat', 770, 589, 62, 28, Math.PI, 22, 5],
 ];
-{ // the beach club sits in the middle of the shore strip and faces the sea
-  const r = coastRect(205, (KORDON_OFFSET + PALM_OFFSET) * 0.5 - 8, 46, 24);
-  AUTHORED.push(['beach_club', 'hotel', 'flat', r.x, r.z, r.w, r.d, r.yaw + Math.PI, 9, 2]);
-}
 
-const YARD_CHANCE = { sanayi: 0.5, yamaclar: 0.45, liman: 0.2, merkez_south: 0.25 };
+const CAP = { besiktas: 78, altunizade: 60, uskudar: 96, fatih: 86, sultanahmet: 56, beyoglu: 58, beylerbeyi: 55, bebek: 40, sisli: 40, levent: 44, kadikoy: 62, hasanpasa: 40, moda: 30, kasimpasa: 12, ortakoy: 12, haydarpasa: 8 };
+const THIN = { beyoglu: 0.3, fatih: 0.3, sultanahmet: 0.3, uskudar: 0.3, kadikoy: 0.2, sisli: 0.3, besiktas: 0.3, altunizade: 0.3, bebek: 0.3 };
+const YARD_CHANCE = { hasanpasa: 0.45, kasimpasa: 0.35, beylerbeyi: 0.4, haydarpasa: 0.2, sisli: 0.2, altunizade: 0.3, besiktas: 0.2 };
 
-function zoneOf(x, z) {
-  const id = districtAt(x, z).id;
-  return id === 'merkez' && z >= 150 ? 'merkez_south' : id;
-}
+function zoneOf(x, z) { return districtAt(x, z).key; }
 
-/** Size / spacing recipe for the next building of a zone. */
+/** Size / spacing recipe for the next building of a zone (district key). */
 function recipe(zone, rng, x, z, edge) {
   const R = (a, b) => rng.range(a, b);
   switch (zone) {
-    case 'merkez': {
-      const dist = Math.hypot(x + 100, z + 110), f = Math.exp(-(dist / 270) * (dist / 270));
-      if (rng.chance(0.2 + 0.55 * f)) {
-        const h = Math.min(140, 40 + 100 * f * R(0.45, 1.05) + R(0, 12));
+    case 'levent': {
+      const dist = Math.hypot(x + 860, z + 650), f = Math.exp(-(dist / 260) * (dist / 260));
+      if (rng.chance(0.25 + 0.6 * f)) {
+        const h = Math.min(140, 40 + 100 * f * R(0.5, 1.05) + R(0, 14));
         return { style: 'tower', roof: 'flat', w: R(28, 38), d: R(24, 32), setback: R(4, 7), gap: R(10, 16), height: h, floors: Math.round(h / 3.7), clear: 3 };
       }
-      const floors = rng.int(4, 10);
+      const floors = rng.int(5, 11);
       return { style: 'office', roof: 'flat', w: R(28, 44), d: R(20, 30), setback: R(2.5, 5), gap: R(7, 13), height: floors * 3.6, floors, clear: 3 };
     }
-    case 'merkez_south': {
-      const floors = rng.int(5, 9);
-      return { style: 'apartment', roof: rng.chance(0.7) ? 'flat' : 'hip', w: R(20, 30), d: R(14, 18), setback: R(3, 5), gap: R(8, 14), height: floors * 3.1, floors, clear: 3 };
+    case 'sisli': case 'besiktas': case 'altunizade': {
+      if (rng.chance(zone === 'sisli' ? 0.25 : 0.12)) { const floors = rng.int(5, 9); return { style: 'office', roof: 'flat', w: R(24, 36), d: R(18, 24), setback: R(3, 5), gap: R(8, 14), height: floors * 3.5, floors, clear: 3 }; }
+      const floors = rng.int(4, 8);
+      return { style: 'apartment', roof: rng.chance(0.75) ? 'flat' : 'hip', w: R(18, 28), d: R(13, 18), setback: R(2.5, 4.5), gap: R(5, 11), height: floors * 3.1, floors, clear: 3 };
     }
-    case 'eski_carsi': {
+    case 'kadikoy': {
+      const main = edge.kind !== 'alley' && edge.rank >= 2;
+      if (rng.chance(main ? 0.45 : 0.2)) { const floors = rng.int(2, 4); return { style: 'shop', roof: rng.chance(0.5) ? 'flat' : 'hip', w: R(14, 22), d: R(11, 15), setback: R(1, 2), gap: rng.chance(0.5) ? 0 : R(4, 9), height: floors * 3.3, floors, clear: 0 }; }
+      const floors = rng.int(4, 7);
+      return { style: 'apartment', roof: 'flat', w: R(16, 24), d: R(12, 16), setback: R(1.5, 3), gap: rng.chance(0.4) ? 0 : R(4, 8), height: floors * 3.1, floors, clear: 0 };
+    }
+    case 'beyoglu': case 'fatih': case 'sultanahmet': case 'uskudar': {
       const floors = rng.int(2, 4), main = edge.kind !== 'alley' && edge.sidewalk > 2;
-      return { style: rng.chance(main ? 0.6 : 0.18) ? 'shop' : 'oldtown', roof: rng.chance(0.6) ? 'gable' : 'hip', w: R(15, 24), d: R(10, 13.5), setback: R(0.8, 1.4), gap: rng.chance(0.6) ? 0 : R(6, 14), height: floors * 3.2, floors, clear: 0 };
+      return { style: rng.chance(main ? 0.55 : 0.18) ? 'shop' : 'oldtown', roof: rng.chance(0.6) ? 'gable' : 'hip', w: R(16, 25), d: R(10, 13.5), setback: R(0.8, 1.4), gap: rng.chance(0.62) ? 0 : R(5, 12), height: floors * 3.2, floors, clear: 0 };
     }
-    case 'kordon': {
+    case 'bebek': case 'ortakoy': case 'moda': {
       const k = rng.next();
-      if (k < 0.62) { const floors = rng.int(5, 10); return { style: 'hotel', roof: 'flat', w: R(28, 44), d: R(18, 24), setback: R(4, 7), gap: R(8, 14), height: floors * 3.3, floors, clear: 4 }; }
-      if (k < 0.88) { const floors = rng.int(4, 6); return { style: 'apartment', roof: 'hip', w: R(18, 26), d: R(14, 18), setback: R(3, 5), gap: R(6, 10), height: floors * 3.1, floors, clear: 3 }; }
+      if (k < 0.45) { const floors = rng.int(4, 8); return { style: 'hotel', roof: 'flat', w: R(26, 40), d: R(16, 22), setback: R(3, 6), gap: R(8, 14), height: floors * 3.3, floors, clear: 4 }; }
+      if (k < 0.85) { const floors = rng.int(3, 6); return { style: 'apartment', roof: 'hip', w: R(16, 24), d: R(13, 17), setback: R(3, 5), gap: R(5, 10), height: floors * 3.1, floors, clear: 3 }; }
       const floors = rng.int(1, 2);
       return { style: 'shop', roof: 'hip', w: R(12, 18), d: R(10, 14), setback: R(2, 4), gap: R(5, 9), height: floors * 3.6, floors, clear: 3 };
     }
-    case 'liman':
+    case 'haydarpasa':
       return { style: 'warehouse', roof: 'gable', w: R(40, 60), d: R(24, 34), setback: R(5, 8), gap: R(8, 14), height: R(9, 13), floors: 1, clear: 4 };
-    case 'sanayi': {
+    case 'kasimpasa': case 'hasanpasa': {
       const k = rng.next();
-      if (k < 0.58) return { style: 'workshop', roof: rng.chance(0.5) ? 'flat' : 'gable', w: R(22, 36), d: R(16, 24), setback: R(3, 6), gap: R(13, 24), height: R(5, 8), floors: 1, clear: 2 };
-      if (k < 0.9) return { style: 'warehouse', roof: 'gable', w: R(36, 54), d: R(22, 30), setback: R(4, 7), gap: R(14, 26), height: R(8, 12), floors: 1, clear: 3 };
-      const floors = rng.int(3, 4);
-      return { style: 'office', roof: 'flat', w: R(20, 28), d: R(14, 18), setback: R(3, 5), gap: R(9, 16), height: floors * 3.4, floors, clear: 3 };
+      if (k < 0.55) return { style: 'workshop', roof: rng.chance(0.5) ? 'flat' : 'gable', w: R(22, 34), d: R(16, 22), setback: R(3, 6), gap: R(12, 22), height: R(5, 8), floors: 1, clear: 2 };
+      if (k < 0.85) return { style: 'warehouse', roof: 'gable', w: R(34, 50), d: R(20, 28), setback: R(4, 7), gap: R(14, 24), height: R(8, 12), floors: 1, clear: 3 };
+      const floors = rng.int(3, 5);
+      return { style: 'apartment', roof: 'flat', w: R(18, 26), d: R(13, 17), setback: R(3, 5), gap: R(9, 16), height: floors * 3.1, floors, clear: 3 };
     }
-    default: { // yamaclar
+    default: { // beylerbeyi: villas and wooden yalı houses
       const floors = rng.int(2, 3);
-      return { style: 'villa', roof: rng.chance(0.65) ? 'hip' : 'gable', w: R(12, 18), d: R(10, 14), setback: R(6, 10), gap: R(26, 42), height: floors * 3.2, floors, clear: 5 };
+      return { style: 'villa', roof: rng.chance(0.65) ? 'hip' : 'gable', w: R(12, 18), d: R(10, 14), setback: R(5, 9), gap: R(32, 52), height: floors * 3.2, floors, clear: 5 };
     }
   }
 }
@@ -225,11 +302,14 @@ export function generateBuildings(ctx) {
 
   const free = (b, clear, authored) => {
     const ux = Math.cos(b.yaw), uz = -Math.sin(b.yaw), hx = b.w * 0.5, hz = b.d * 0.5, r = Math.hypot(hx, hz);
-    const cs = rectCorners(b);
-    for (let i = 0; i < 5; i++) {
-      const px = i < 4 ? cs[i][0] : b.x, pz = i < 4 ? cs[i][1] : b.z;
-      if (px > BUILD_MAX_X || pz > BUILD_MAX_Z || pz < -BUILD_MAX_Z) return false;
-      if (offshore(px, pz) > (pz < -370 || pz > 655 ? -6 : -48)) return false;      // quays may be built up, the beach strip not
+    const sc = shoreClear(b.x, b.z), uc = offshore(b.x, b.z);
+    if (uc > -sc) return false;
+    const deep = uc < -(r + sc + 2);                   // offshore is a distance: the corners cannot reach the shore strip
+    for (let i = 0; i < 4; i++) {
+      const sx = i === 1 || i === 2 ? 1 : -1, sz = i >= 2 ? 1 : -1;
+      const px = b.x + ux * hx * sx - uz * hz * sz, pz = b.z + uz * hx * sx + ux * hz * sz;
+      if (px > BUILD_MAX_X || px < BUILD_MIN_X || pz > BUILD_MAX_Z || pz < -BUILD_MAX_Z) return false;
+      if (!deep && offshore(px, pz) > -shoreClear(px, pz)) return false;      // promenades stay open, quays / yalı shores may be built up
     }
     // road corridors and junction discs
     tick++;
@@ -283,6 +363,7 @@ export function generateBuildings(ctx) {
     commit(b, 3);
   }
 
+  const zoneCount = new Map();
   const order = edges.filter((e) => e.kind !== 'expressway' && e.kind !== 'bridge' && !e.ring && e.name !== 'İskele Yolu')
     .sort((p, q) => q.rank - p.rank || p.id - q.id);
   for (const e of order) {
@@ -292,21 +373,36 @@ export function generateBuildings(ctx) {
       let s = 5, tries = 0;
       while (s < e.length - 9 && tries++ < 200) {
         const px = e.ax + e.dirX * s + rx * (half + 16), pz = e.az + e.dirZ * s + rz * (half + 16);
-        const zone = zoneOf(px, pz), q = recipe(zone, rng, px, pz, e);
+        const zone = zoneOf(px, pz);
+        if ((zoneCount.get(zone) || 0) >= (CAP[zone] || 60) * 1.5) { s += 12; continue; }
+        const q = recipe(zone, rng, px, pz, e);
         const off = half + q.setback + q.d * 0.5;
         const cx = e.ax + e.dirX * (s + q.w * 0.5) + rx * off, cz = e.az + e.dirZ * (s + q.w * 0.5) + rz * off;
         if (s + q.w > e.length - 3 || zoneOf(cx, cz) !== zone) { s += 6; continue; }
         const b = make(cx, cz, q.w, q.d, Math.atan2(-rx, -rz), q.height, q.floors, q.style, q.roof, null);
         if (!free(b, q.clear)) { s += 5; continue; }
-        commit(b, q.clear);
+        commit(b, q.clear); zoneCount.set(zone, (zoneCount.get(zone) || 0) + 1);
         s += q.w + q.gap;
         if (rng.chance(YARD_CHANCE[zone] || 0)) s += rng.range(24, 48);       // open yards / gardens between plots
+        else if (rng.chance(THIN[zone] || 0)) s += rng.range(14, 30);        // courtyards / small gardens (mobile budget)
       }
     }
   }
-  buildings.forEach((b, i) => { b.id = i; delete b.clear; });
-  return buildings;
+  // mobile budget: thin over-full districts at random (never a POI building), keeping the street walls mostly intact
+  const byZone = new Map();
+  for (const b of buildings) { const z = zoneOf(b.x, b.z); if (!byZone.has(z)) byZone.set(z, []); byZone.get(z).push(b); }
+  const drop = new Set();
+  for (const [zone, list] of byZone) {
+    const cap = CAP[zone] || 60, free = list.filter((b) => !b.poi);
+    if (list.length <= cap) continue;
+    rng.shuffle(free);
+    for (let i = 0; i < list.length - cap && i < free.length; i++) drop.add(free[i]);
+  }
+  const kept = buildings.filter((b) => !drop.has(b));
+  kept.forEach((b, i) => { b.id = i; delete b.clear; });
+  return kept;
 }
+
 
 // ---------------------------------------------------------------------------------------------- POIs
 
@@ -316,51 +412,58 @@ export function generateBuildings(ctx) {
  */
 export function resolvePois(ctx) {
   const { edges, buildings, decks, queries, warnings } = ctx;
-  const fn = seaNormal(FERRY_Z);
-  const ferry = [kordonX(FERRY_Z) + fn[0] * 150, FERRY_Z + fn[1] * 150];
-  const funHead = decks.find((d) => d.id === 'fun_head');
-  const beachClub = buildings.find((b) => b.poi === 'beach_club');
+  const up = PIERS.uskudar, ferry = [up.base[0] + up.n[0] * 150, up.base[1] + up.n[1] * 150];
+  const head = decks.find((d) => d.id === 'ferry_head');
+  const bld = (name) => buildings.find((b) => b.poi === name) || { x: 0, z: 0 };
+  const P = (name) => [bld(name).x, bld(name).z];
   const specs = [
-    ['ferry_pier', 'Vapur İskelesi', 'start', ferry[0], ferry[1], 'lane', { road: 'İskele Yolu', reverse: true }],
-    ['garage', 'Rıza Usta Oto Tamir', 'garage', 445, -440, 'kerb', { road: 'Kalıpçılar Sokağı' }],
-    ['safehouse', 'Deniz\'in Evi', 'safehouse', -52, 290, 'kerb', { road: 'Poyraz Caddesi', claim: 'apartment' }],
-    ['hospital', 'Lodos Devlet Hastanesi', 'hospital', -142, -90, 'kerb', { road: 'Körfez Caddesi' }],
-    ['police_station', 'Emniyet Müdürlüğü', 'police', 100, -170, 'kerb', { road: 'Körfez Caddesi' }],
-    ['gun_shop', 'Nişan Av Bayii', 'shop', -236, 300, 'kerb', { claim: 'shop' }],
-    ['respray', 'Gökkuşağı Oto Boya', 'respray', 680, -60, 'kerb', { road: 'Marangozlar Sokağı' }],
-    ['marina_workshop', 'Selin Tekne Atölyesi', 'workshop', -585, 701, 'kerb', { road: 'Marina Yolu' }],
-    ['baron_villa', 'Baron\'un Villası', 'villa', 872, 434, 'kerb', { road: 'Baron Yolu' }],
-    ['port_gate', 'Liman Kapısı', 'gate', -372, -476, 'kerb', { road: 'Liman Yolu' }],
-    ['warehouse_13', '13 Numaralı Depo', 'warehouse', -580, -420, 'kerb', { road: 'Liman Yolu' }],
-    ['container_yard', 'Konteyner Sahası', 'yard', -580, -604, 'kerb', { road: 'Konteyner Yolu' }],
-    ['lighthouse', 'Fener Adası', 'landmark', -852, 62, 'kerb', { road: 'Fener Köprüsü' }],
-    ['clock_square', 'Saat Meydanı', 'landmark', -296, 376, 'kerb', { road: 'İskele Caddesi' }],
-    ['scrapyard', 'Hurdalık', 'yard', 164, -680, 'kerb', { road: 'Hurdalık Yolu' }],
-    ['stadium_or_terminal', 'Körfez Stadyumu', 'landmark', 140, 480, 'kerb', { road: 'Stadyum Sokağı' }],
-    ['beach_club', 'Mavi Plaj Kulübü', 'club', beachClub ? beachClub.x : inlandX(205, 100), beachClub ? beachClub.z : 205, 'kerb', { road: 'Kordon Bulvarı' }],
-    ['viewpoint', 'Seyir Terası', 'landmark', 848, 692, 'kerb', { road: 'Seyir Yolu' }],
-    ['expressway_start', 'Çevre Yolu Güney Girişi', 'road', 250, 700, 'lane', { road: 'Çevre Yolu' }],
-    ['expressway_end', 'Çevre Yolu Liman Çıkışı', 'road', -250, -480, 'lane', { road: 'Çevre Yolu' }],
+    ['ferry_pier', 'Üsküdar İskelesi', 'start', ferry[0], ferry[1], 'lane', { road: 'İskele Yolu', reverse: true }],
+    ['garage', 'Rıza Usta Oto Tamir', 'garage', ...P('garage'), 'kerb', {}],
+    ['safehouse', 'Deniz\'in Evi', 'safehouse', 470, -70, 'kerb', { claim: 'apartment' }],
+    ['hospital', 'Beşiktaş Devlet Hastanesi', 'hospital', ...P('hospital'), 'kerb', { road: 'Barbaros Bulvarı' }],
+    ['hospital_2', 'Kadıköy Devlet Hastanesi', 'hospital', ...P('hospital_2'), 'kerb', {}],
+    ['police_station', 'Emniyet Müdürlüğü', 'police', ...P('police_station'), 'kerb', {}],
+    ['gun_shop', 'Nişan Av Bayii', 'shop', -330, 10, 'kerb', { claim: 'shop' }],
+    ['gun_shop_2', 'Kadıköy Av Bayii', 'shop', 530, 540, 'kerb', { claim: 'shop' }],
+    ['burger_shop_1', 'Beşiktaş Burgercisi', 'food', -480, -160, 'kerb', { claim: 'shop' }],
+    ['burger_shop_2', 'Kadıköy Burgercisi', 'food', 690, 640, 'kerb', { claim: 'shop' }],
+    ['burger_shop_3', 'Levent Burgercisi', 'food', -760, -600, 'kerb', { claim: 'shop' }],
+    ['clothing_store_1', 'Galata Butik', 'clothes', -560, -30, 'kerb', { claim: 'shop' }],
+    ['clothing_store_2', 'Bağdat Butik', 'clothes', 740, 680, 'kerb', { claim: 'shop' }],
+    ['respray', 'Gökkuşağı Oto Boya', 'respray', ...P('respray'), 'kerb', {}],
+    ['marina_workshop', 'Selin Tekne Atölyesi', 'workshop', ...P('marina_workshop'), 'kerb', { road: 'Marina Yolu' }],
+    ['baron_villa', 'Baron\'un Yalısı', 'villa', ...P('baron_villa'), 'kerb', { road: 'Beylerbeyi Caddesi' }],
+    ['port_gate', 'Haydarpaşa Liman Kapısı', 'gate', 600, 304, 'kerb', { road: 'Liman Yolu' }],
+    ['warehouse_13', '13 Numaralı Depo', 'warehouse', ...P('warehouse_13'), 'kerb', { road: 'Konteyner Yolu' }],
+    ['container_yard', 'Konteyner Sahası', 'yard', 470, 380, 'kerb', { road: 'Konteyner Yolu' }],
+    ['lighthouse', 'Kız Kulesi', 'landmark', ISLAND.x + 40, CAUSEWAY_Z + 2, 'kerb', { road: 'Kız Kulesi Yolu' }],
+    ['clock_square', 'Dolmabahçe Meydanı', 'landmark', CLOCK_SQUARE.x + 20, CLOCK_SQUARE.z, 'kerb', { road: 'Dolmabahçe Caddesi' }],
+    ['scrapyard', 'Hurdalık', 'yard', 1048, 302, 'kerb', {}],
+    ['stadium_or_terminal', 'Kadıköy Stadyumu', 'landmark', 860, 600, 'kerb', {}],
+    ['beach_club', 'Moda Plaj Kulübü', 'club', inlandX(628, 92), 628, 'kerb', { claim: 'hotel' }],
+    ['viewpoint', 'Boğaz Seyir Terası', 'landmark', 1004, -742, 'kerb', { road: 'Seyir Yolu' }],
+    ['expressway_start', 'Çevre Yolu Anadolu Girişi', 'road', 1000, BRIDGE.z, 'lane', { road: 'Çevre Yolu', reverse: true }],
+    ['expressway_end', 'Çevre Yolu Avrupa Çıkışı', 'road', -1030, BRIDGE.z, 'lane', { road: 'Çevre Yolu', reverse: true }],
     // hidden packages
-    ['package_1', 'Gizli Paket', 'package', -928, 78, 'point'],
-    ['package_2', 'Gizli Paket', 'package', funHead.x - 18, funHead.z + 18, 'point'],
-    ['package_3', 'Gizli Paket', 'package', 222, -738, 'point'],
-    ['package_4', 'Gizli Paket', 'package', 815, -738, 'point'],
-    ['package_5', 'Gizli Paket', 'package', -640, -682, 'point'],
-    ['package_6', 'Gizli Paket', 'package', -712, -590, 'point'],
-    ['package_7', 'Gizli Paket', 'package', -318, 331, 'point'],
-    ['package_8', 'Gizli Paket', 'package', -28, 541, 'point'],
-    ['package_9', 'Gizli Paket', 'package', 143, 76, 'point'],
-    ['package_10', 'Gizli Paket', 'package', 868, 708, 'point'],
-    ['package_11', 'Gizli Paket', 'package', -840, 742, 'point'],
-    ['package_12', 'Gizli Paket', 'package', 906, 470, 'point'],
+    ['package_1', 'Gizli Paket', 'package', ISLAND.x - 12, ISLAND.z + 11, 'point'],
+    ['package_2', 'Gizli Paket', 'package', head.x + Math.cos(head.yaw) * 16, head.z - Math.sin(head.yaw) * 16, 'point'],
+    ['package_3', 'Gizli Paket', 'package', -1110, -772, 'point'],
+    ['package_4', 'Gizli Paket', 'package', 1072, -772, 'point'],
+    ['package_5', 'Gizli Paket', 'package', 330, 436, 'point'],
+    ['package_6', 'Gizli Paket', 'package', -404, 546, 'point'],
+    ['package_7', 'Gizli Paket', 'package', -262, -372, 'point'],
+    ['package_8', 'Gizli Paket', 'package', inlandX(650, 12), 650, 'point'],
+    ['package_9', 'Gizli Paket', 'package', -248, 410, 'point'],
+    ['package_10', 'Gizli Paket', 'package', 1072, 772, 'point'],
+    ['package_11', 'Gizli Paket', 'package', euroInlandX(-700, 8), -700, 'point'],
+    ['package_12', 'Gizli Paket', 'package', -720, 40, 'point'],
     // street-race start grids
-    ['race_1', 'Yarış: Çevre Yolu Sprinti', 'race', 250, 640, 'lane', { road: 'Çevre Yolu' }],
-    ['race_2', 'Yarış: Kordon Turu', 'race', kordonX(-100), -100, 'lane', { road: 'Kordon Bulvarı' }],
-    ['race_3', 'Yarış: Körfez Düzlüğü', 'race', 300, -130, 'lane', { road: 'Körfez Caddesi' }],
-    ['race_4', 'Yarış: Sanayi Drag', 'race', 560, -300, 'lane', { road: 'Sanayi Caddesi', reverse: true }],
-    ['race_5', 'Yarış: Yamaç Virajları', 'race', 345, 601, 'lane', { road: 'Zeytinlik Yolu' }],
-    ['race_6', 'Yarış: Otogar Koşusu', 'race', 0, -600, 'lane', { road: 'Otogar Caddesi' }],
+    ['race_1', 'Yarış: Köprü Koşusu', 'race', -1000, BRIDGE.z, 'lane', { road: 'Çevre Yolu' }],
+    ['race_2', 'Yarış: Sahil Turu', 'race', euroRoadX(-280), -280, 'lane', { road: 'Çırağan Caddesi' }],
+    ['race_3', 'Yarış: Büyükdere Düzlüğü', 'race', -880, -700, 'lane', { road: 'Büyükdere Caddesi' }],
+    ['race_4', 'Yarış: Bağdat Caddesi', 'race', 900, 724, 'lane', { road: 'Bağdat Caddesi' }],
+    ['race_5', 'Yarış: Üsküdar Sahili', 'race', kordonX(-300), -300, 'lane', { road: 'Üsküdar Sahil Yolu' }],
+    ['race_6', 'Yarış: Kennedy Caddesi', 'race', -760, marmaraZ(-760) - 34, 'lane', { road: 'Kennedy Caddesi', reverse: true }],
   ];
   const pois = [];
   for (const [name, label, type, hx, hz, mode, opt = {}] of specs) {

@@ -1,11 +1,16 @@
-// Road network of Lodos Körfezi: the authored street plan (named polylines) and the planar-graph builder that
-// turns it into nodes + straight edges. Used only by world/layout.js (see its header for the resulting schema).
+// Road network of the Istanbul map: the authored street plan (named polylines + generated district grids) and the
+// planar-graph builder that turns it into nodes + straight edges. Used only by world/layout.js (see its header).
 //
-// Authoring model: every road is a polyline with a class. The builder cuts all polylines at their mutual
-// intersections, trims overshooting tails (trim0 / trim1), then cleans up generated "local" grids: no acute
-// junctions, no stubby edges, random block merges in the old town, dangling ends pruned.
+// Authoring model: every road is a polyline with a class; a vertex may carry a third value y (elevated expressway:
+// the Boğaz Köprüsü and its ramps). The builder cuts all polylines at their mutual intersections, trims overshooting
+// tails (trim0 / trim1), then cleans up generated "local" grids: no acute junctions, no stubby edges, random block
+// merges in the old towns, dangling ends pruned. District grids are clipped to dry land (offshore < −margin) and kept
+// out of reserved sites (mosque courtyards, squares, the bridge corridor).
 import { segIntersect, round2 } from './layoutGeom.js';
-import { coastX, inlandX, KORDON_OFFSET, PALM_OFFSET } from './layoutCoast.js';
+import { coastX, inlandX, euroInlandX, offshore, marmaraZ, HALIC, KORDON_OFFSET, EURO_OFFSET } from './layoutCoast.js';
+import { BRIDGE, PIERS, ROUNDABOUT, MOSQUES, GALATA, CLOCK_SQUARE, BAZAAR, ORTAKOY_PLAZA, GALATA_BRIDGE_X, KIZ_KULESI, CAUSEWAY_Z, LIGHTHOUSE_SITE } from './layoutSites.js';
+
+export { ROUNDABOUT };
 
 /** Defaults per road kind. width is kerb to kerb and always equals 2·lanes·laneWidth + median + parking strips + 2·shoulder (one-way: lanes·laneWidth). */
 export const ROAD_KINDS = Object.freeze({
@@ -19,130 +24,184 @@ export const ROAD_KINDS = Object.freeze({
 });
 export const PARKING_WIDTH = 2.2;
 
-const OLD = { laneWidth: 3.1, parking: 'none', sidewalk: 1.8, speedLimit: 8.3, local: true, old: true };
+const OLD = { laneWidth: 3.1, parking: 'none', sidewalk: 1.8, speedLimit: 8.3, old: true };
 const HILL = { laneWidth: 3.3, parking: 'none', sidewalk: 1.5, speedLimit: 13.9 };
 const TRUCK = { lanes: 2, laneWidth: 3.75, speedLimit: 13.9 };
 
-/** z stations shared by Kordon Bulvarı and Palmiye Sokağı: every cross street meets both exactly at a vertex. */
-function shoreStations(zMax) {
-  const key = [-330, -230, -130, -40, 60, 150, 265, 380, 480, 580, 650].filter((z) => z <= zMax);
-  const out = [];
-  for (let i = 0; i < key.length - 1; i++) {
-    const n = Math.ceil((key[i + 1] - key[i]) / 50);
-    for (let k = 0; k < n; k++) out.push(key[i] + ((key[i + 1] - key[i]) * k) / n);
-  }
-  out.push(key[key.length - 1]);
-  return out;
-}
 export const kordonX = (z) => inlandX(z, KORDON_OFFSET);
-export const palmiyeX = (z) => inlandX(z, PALM_OFFSET);
+export const euroRoadX = (z) => euroInlandX(z, EURO_OFFSET);
 
-/** Seaward unit normal of the coast at z. */
+/** Seaward unit normal of the Anatolian coast at z. */
 export function seaNormal(z) {
   const m = (coastX(z + 1) - coastX(z - 1)) * 0.5;
   const l = Math.sqrt(1 + m * m);
   return [-1 / l, m / l];
 }
 
-export const FERRY_Z = 380;
-export const FERRIS_Z = -180;
-export const ROUNDABOUT = Object.freeze({ x: -80, z: 150, radius: 24, name: 'Lodos Meydanı' });
-export const CLOCK_SQUARE = Object.freeze({ x0: -330, x1: -262, z0: 320, z1: 380 });
+/** Point on the Haliç centre line at arc length s (clamped) → [x, z, dirX, dirZ, halfWidth]. */
+function halicAt(s) {
+  const P = HALIC.pts; let acc = 0, total = 0;
+  for (let i = 1; i < P.length; i++) total += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]);
+  s = Math.max(0, Math.min(total, s));
+  for (let i = 1; i < P.length; i++) {
+    const l = Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]);
+    if (acc + l >= s - 1e-9 || i === P.length - 1) {
+      const t = (s - acc) / l, dx = (P[i][0] - P[i - 1][0]) / l, dz = (P[i][1] - P[i - 1][1]) / l, f = s / total;
+      return [P[i - 1][0] + dx * l * t, P[i - 1][1] + dz * l * t, dx, dz, HALIC.hw0 + (HALIC.hw1 - HALIC.hw0) * f * f, total];
+    }
+    acc += l;
+  }
+  return null;
+}
+/** The European shore ring: Ortaköy → Beşiktaş → Karaköy → around the Haliç → Eminönü → Sarayburnu → Marmara coast. */
+function europeanRing() {
+  const out = [];
+  for (let z = -362; z <= 60; z += 38) out.push([euroRoadX(z), z]);
+  const total = halicAt(0)[5], off = 34;
+  for (let s = 150; s < total; s += 45) { const [x, z, dx, dz, hw] = halicAt(s); out.push([x - dz * (hw + off), z + dx * (hw + off)]); }
+  const [hx, hz, hdx, hdz] = halicAt(total), R = HALIC.hw1 + off + 8, an = Math.atan2(hdx, -hdz);
+  for (let k = 0; k <= 6; k++) { const a = an - (k / 6) * Math.PI; out.push([hx + Math.cos(a) * R, hz + Math.sin(a) * R]); }
+  for (let s = total - 40; s >= 120; s -= 45) { const [x, z, dx, dz, hw] = halicAt(s); out.push([x + dz * (hw + off), z - dx * (hw + off)]); }
+  for (let z = 300; z <= 460; z += 32) out.push([euroRoadX(z), z]);
+  for (let x = -244; x >= -1120; x -= 46) out.push([x, marmaraZ(x) - 34]);
+  // drop points that double back (the joins between the parts)
+  const pts = [out[0]];
+  for (let i = 1; i < out.length; i++) {
+    const p = pts[pts.length - 1], q = out[i];
+    if (Math.hypot(q[0] - p[0], q[1] - p[1]) < 18) continue;
+    if (pts.length >= 2) { const o = pts[pts.length - 2], ax = p[0] - o[0], az = p[1] - o[1], bx = q[0] - p[0], bz = q[1] - p[1]; if ((ax * bx + az * bz) / (Math.hypot(ax, az) * Math.hypot(bx, bz)) < 0.2) { pts.pop(); i--; continue; } }
+    pts.push(q);
+  }
+  return pts;
+}
 
-/** The authored plan. rng adds the small irregularities of the old town. */
+const NAMES = {
+  levent: ['Ebulula', 'Gonca', 'Lale', 'Karanfil', 'Zambak', 'Menekşe', 'Çiçek', 'Yasemin', 'Aytar', 'Akasya', 'Manolya', 'Leylak'],
+  besiktas: ['Ihlamur', 'Akaretler', 'Spor', 'Yıldız', 'Serencebey', 'Nüzhetiye', 'Mumcu', 'Şair Nedim', 'Abbasağa', 'Sinanpaşa', 'Ortabahçe', 'Hasfırın', 'Köybaşı', 'Vişnezade', 'Türkali', 'Dikilitaş'],
+  galata: ['Galip Dede', 'Serdar-ı Ekrem', 'Kumbaracı', 'Hacı Ali', 'Bankalar', 'Yüksek Kaldırım', 'Necatibey', 'Mumhane', 'Kılıç Ali Paşa', 'Boğazkesen', 'Lüleci Hendek', 'Şahkulu', 'Camekan', 'Tersane'],
+  fatih: ['Alemdar', 'Soğukçeşme', 'Kabasakal', 'Akbıyık', 'Mahmutpaşa', 'Çakmakçılar', 'Uzunçarşı', 'Tahtakale', 'Vezneciler', 'Fevziye', 'Şehzadebaşı', 'Kalpakçılar', 'Kuyumcular', 'Nuruosmaniye', 'Mercan', 'Kadırga', 'Nakilbent', 'Piyerloti', 'Fırın', 'Yerebatan'],
+  uskudar: ['Selmanağa', 'Kuzguncuk', 'Paşalimanı', 'Doğancılar', 'Toptaşı', 'Gündoğumu', 'Valide-i Atik', 'Tavaşi Çeşme', 'Atlas', 'Mimar Sinan', 'Hüdayi', 'İnadiye', 'Sultantepe'],
+  kadikoy: ['Bahariye', 'Moda', 'Kuşdili', 'Mühürdar', 'Serasker', 'Güneşli Bahçe', 'Yasa', 'Kadife', 'Caferağa', 'Pavlonya', 'Neşet Ömer', 'Halitağa'],
+  north: ['Çengelköy', 'Kandilli', 'Vaniköy', 'Beylerbeyi', 'Yalıboyu', 'Burhaniye', 'Kısıklı', 'Bulgurlu', 'Libadiye', 'Ferah', 'Ünalan', 'Kuleli'],
+  sanayi: ['Hasanpaşa', 'Gazhane', 'Fikirtepe', 'Dumlupınar', 'Kurbağalıdere', 'Uzunçayır', 'Eğitim', 'Rasimpaşa'],
+};
+
+/**
+ * District street grid clipped to dry land and kept out of `keep` shapes. Lines along x (zs) and along z (xs);
+ * jitter tilts / shifts every line a little; alleys = every third line becomes a one-way "… Geçidi".
+ */
+function grid(R, rng, g) {
+  const { box: [x0, z0, x1, z1], xs = [], zs = [], names, margin = 12, jitter = 0, alleys = false, opts = {}, keep = [] } = g;
+  const pool = rng.shuffle(names.slice()); let ni = 0;
+  const bad = (x, z) => {
+    if (x < x0 || x > x1 || z < z0 || z > z1) return true;
+    if (offshore(x, z) > -margin) return true;
+    if (Math.abs(z - BRIDGE.z) < 46 && x > BRIDGE.footW - 30 && x < BRIDGE.footE + 30) return true;
+    for (const k of keep) {
+      if (k.r !== undefined) { if (Math.hypot(x - k.x, z - k.z) < k.r) return true; }
+      else if (Math.abs(x - k.x) < k.w / 2 && Math.abs(z - k.z) < k.d / 2) return true;
+    }
+    return false;
+  };
+  const emit = (ax, az, bx, bz, i) => {
+    const L = Math.hypot(bx - ax, bz - az), n = Math.ceil(L / 4), runs = [];
+    let start = -1;
+    for (let k = 0; k <= n; k++) {
+      const t = k / n, x = ax + (bx - ax) * t, z = az + (bz - az) * t, ok = !bad(x, z);
+      if (ok && start < 0) start = t;
+      if ((!ok || k === n) && start >= 0) { const end = ok ? t : (k - 1) / n; if ((end - start) * L > 36) runs.push([start, end]); start = -1; }
+    }
+    const alley = alleys && i % 3 === 1, base = pool[ni++ % pool.length];
+    for (const [s, e] of runs) {
+      let p = [[ax + (bx - ax) * s, az + (bz - az) * s], [ax + (bx - ax) * e, az + (bz - az) * e]];
+      if (alley && i % 2) p = p.reverse();
+      R(base + (alley ? ' Geçidi' : ' Sokağı'), alley ? 'alley' : 'street', p, { local: true, trim0: true, trim1: true, optional: true, ...opts });
+    }
+  };
+  xs.forEach((x, i) => { const j0 = jitter ? rng.range(-jitter, jitter) : 0, j1 = jitter ? rng.range(-jitter, jitter) : 0; emit(x + j0, z0 - 30, x + j1, z1 + 30, i); });
+  zs.forEach((z, i) => { const j0 = jitter ? rng.range(-jitter, jitter) : 0, j1 = jitter ? rng.range(-jitter, jitter) : 0; emit(x0 - 30, z + j0, x1 + 30, z + j1, i + 1); });
+}
+
+const site = (s, pad = 6) => ({ x: s.x, z: s.z, w: (s.w || (s.court ? s.court[0] : 20)) + pad * 2, d: (s.d || (s.court ? s.court[1] : 20)) + pad * 2 });
+const mosqueKeep = (id, pad = 8) => { const m = MOSQUES.find((q) => q.id === id); const rot = Math.abs(Math.sin(m.yaw)) > 0.5; return { x: m.x, z: m.z, w: (rot ? m.court[1] : m.court[0]) + pad * 2, d: (rot ? m.court[0] : m.court[1]) + pad * 2 }; };
+
+/** The authored plan. rng adds the small irregularities of the old towns. */
 function authorRoads(rng) {
   const roads = [];
   const R = (name, kind, pts, opts = {}) => { roads.push({ name, kind, pts, ...opts }); };
-  const K = kordonX, P = palmiyeX;
+  const B = BRIDGE, EU = euroRoadX, AN = kordonX;
 
-  // ---- expressway: southern tunnel → 1 km straight → sweeping curve west → port
-  const ring = [[250, 756], [250, -250]];
-  for (let i = 1; i <= 8; i++) { const a = (i / 8) * Math.PI * 0.5; ring.push([20 + 230 * Math.cos(a), -250 - 230 * Math.sin(a)]); }
-  ring.push([-330, -480]);
-  R('Çevre Yolu', 'expressway', ring, { end0: 'tunnel' });
+  // ---- Çevre Yolu: west tunnel → Avrupa ramp → Boğaz Köprüsü → Anadolu ramp → east tunnel
+  const xw = -1128, xe = 1078, ring = [[xw, B.z, 0], [-880, B.z, 0]];
+  for (const [x, y] of B.stations) ring.push([x, B.z, y]);
+  ring.push([820, B.z, 0], [xe, B.z, 0]);
+  R('Çevre Yolu', 'expressway', ring, { end0: 'tunnel', end1: 'tunnel', sections: [{ when: (x) => Math.abs(x - B.xm) < B.Dm + 0.5, name: 'Boğaz Köprüsü' }] });
 
-  // ---- shore
-  R('Kordon Bulvarı', 'boulevard', shoreStations(650).map((z) => [K(z), z]));
-  R('Palmiye Sokağı', 'street', shoreStations(580).map((z) => [P(z), z]), { parking: 'right' });
-  R('Fener Köprüsü', 'bridge', [[K(60), 60], [-858, 60]], { end1: 'culdesac' });
-  const fn = seaNormal(FERRY_Z);
-  R('İskele Yolu', 'service', [[K(FERRY_Z), FERRY_Z], [K(FERRY_Z) + fn[0] * 168, FERRY_Z + fn[1] * 168]], { sidewalk: 2.5, end1: 'pier', speedLimit: 8.3 });
-
-  // ---- avenues
-  R('İstasyon Caddesi', 'avenue', [[K(-330), -330], [820, -330]], {
-    sections: [{ when: (x) => x > 236, name: 'Demirciler Caddesi', kind: 'street' }],
+  // =========================================================================================== AVRUPA YAKASI
+  R('Büyükdere Caddesi', 'avenue', [[-880, -788], [-880, 660]], {
+    end0: 'tunnel', trim1: true, sections: [{ when: (x, z) => z > -440 && z <= 130, name: 'Halaskargazi Caddesi' }, { when: (x, z) => z > 130, name: 'Vatan Caddesi' }],
   });
-  R('Körfez Caddesi', 'avenue', [[K(-130), -130], [904, -130]], { end1: 'tunnel' });
-  R('Çarşı Caddesi', 'avenue', [[K(150), 150], [-80, 150]]);
-  R('Park Caddesi', 'street', [[-80, 150], [160, 150]], { parking: 'right' });
-  R('Fener Caddesi', 'avenue', [[K(580), 580], [250, 580]]);
-  R('Poyraz Caddesi', 'avenue', [[-80, -600], [-80, 680]]);
-  R('Meltem Caddesi', 'avenue', [[-330, -330], [-330, 150]]);
-  R('Gümrük Caddesi', 'avenue', [[-330, -330], [-330, -700]]);
-  R('İmbat Caddesi', 'avenue', [[-80, 150], [250, 480]]);
-  R('Sanayi Caddesi', 'avenue', [[560, -756], [560, 30]], { end0: 'tunnel' });
+  R('Bebek Caddesi', 'avenue', [[EU(-788), -788], ...[-740, -690, -640, -590].map((z) => [EU(z), z]), [EU(-532), -532]], { end0: 'culdesac' });
+  R('Nispetiye Caddesi', 'avenue', [[-1110, -630], [EU(-630), -630]], { end0: 'culdesac' });
+  grid(R, rng.fork(11), { box: [-1112, -782, -270, -505], xs: [-1040, -960, -800, -720, -640, -560, -480, -400, -330], zs: [-730, -530], names: NAMES.levent, margin: 30 });
+  R('Sahil Yolu', 'boulevard', europeanRing(), {
+    end1: 'tunnel',
+    sections: [
+      { when: (x, z) => z < -150 && x > -400, name: 'Çırağan Caddesi' }, { when: (x, z) => z < 70 && x > -260, name: 'Dolmabahçe Caddesi' },
+      { when: (x, z) => z < 150 && x > -800, name: 'Tersane Caddesi' }, { when: (x, z) => x <= -760 && z < 260, name: 'Haliç Yolu' },
+      { when: (x, z) => z < 300 && x > -760, name: 'Abdülezel Paşa Caddesi' }, { when: () => true, name: 'Kennedy Caddesi' },
+    ],
+  });
+  R('Ortaköy Caddesi', 'street', [[EU(-362), -362], [-340, -362], [-340, -395], [-1112, -395]], { trim1: true });
+  R('Barbaros Bulvarı', 'avenue', [[-1110, -210], [EU(-210) + 20, -210]], { end0: 'culdesac', trim1: true });
+  const ortak = { ...ORTAKOY_PLAZA, w: ORTAKOY_PLAZA.w + 10, d: ORTAKOY_PLAZA.d + 10 };
+  grid(R, rng.fork(12), { box: [-1112, -400, -150, -60], xs: [-1040, -960, -800, -720, -640, -560, -480, -400, -320], zs: [-300, -120], names: NAMES.besiktas, keep: [ortak, site(CLOCK_SQUARE)] });
+  grid(R, rng.fork(13), { box: [-836, -125, -150, 140], xs: [-720, -640, -560, -480, -350, -300], zs: [-55, -2], names: NAMES.galata, jitter: 0, alleys: true, opts: OLD, keep: [{ x: GALATA.x, z: GALATA.z, r: 26 }], margin: 16 });
+  R('Galata Köprüsü', 'bridge', [[GALATA_BRIDGE_X, 60], [GALATA_BRIDGE_X, 320]], { lanes: 2, trim0: true, trim1: true });
+  // the historic peninsula
+  R('Divanyolu Caddesi', 'avenue', [[-1112, 395], [EU(395) + 20, 395]], { end0: 'culdesac', trim1: true });
+  R('Atatürk Bulvarı', 'avenue', [[-640, 150], [-640, 640]], { trim0: true, trim1: true });
+  grid(R, rng.fork(14), {
+    box: [-1112, 150, -150, 640], xs: [-1040, -960, -820, -720, -580, -500, -420, -300], zs: [235, 290, 345, 450, 505], names: NAMES.fatih, jitter: 5, alleys: true, opts: OLD, margin: 16,
+    keep: [mosqueKeep('sultanahmet'), mosqueKeep('suleymaniye'), mosqueKeep('yenicami'), mosqueKeep('fatih'), site(BAZAAR), { x: GALATA_BRIDGE_X, z: 300, w: 50, d: 50 }, { x: LIGHTHOUSE_SITE.x, z: LIGHTHOUSE_SITE.z, r: 20 }],
+  });
 
-  // ---- Liman (port): wide truck roads
-  R('Liman Yolu', 'service', [[-330, -480], [-660, -480]], TRUCK);
-  R('Rıhtım Yolu', 'service', [[K(-330), -330], [-660, -400], [-660, -722]], { ...TRUCK, end1: 'barrier' });
-  R('Ambar Yolu', 'service', [[-660, -700], [-330, -700]]);
-  R('Konteyner Yolu', 'service', [[-660, -600], [-330, -600]]);
-  R('Depo Yolu', 'service', [[-500, -330], [-500, -700]]);
-
-  // ---- Merkez (downtown grid)
-  const M = { local: true };
-  R('Akasya Sokağı', 'street', [[-440, -330], [-440, -130]], M);
-  R('Çınar Sokağı', 'street', [[-205, -330], [-205, 150]], M);
-  R('Ihlamur Sokağı', 'street', [[40, -330], [40, 150]], M);
-  R('Defne Sokağı', 'street', [[160, -330], [160, 150]], { ...M, parking: 'right' });
-  R('Banka Sokağı', 'street', [[K(-230), -230], [160, -230]], M);
-  R('Borsa Sokağı', 'street', [[K(-40), -40], [160, -40]], M);
-  R('Köprü Sokağı', 'street', [[K(60), 60], [160, 60]], M);
-  R('Stadyum Sokağı', 'street', [[150, 380], [150, 580]]);
-  R('Marina Yolu', 'street', [[K(650), 650], [-650, 682], [-80, 680]], { parking: 'right' });
-
-  // ---- Eski Çarşı (old town): tight, slightly crooked grid; three lines are one-way alleys
-  const tilt = () => rng.range(-5, 5);
-  const ALLEY = { local: true, old: true };
-  R('İskele Caddesi', 'street', [[K(380), 380], [-80, 380]], { laneWidth: 3.2, parking: 'none', sidewalk: 2.4, speedLimit: 11.1 });
-  R('Kumsal Sokağı', 'street', [[K(265), 265], [P(265), 265], [-70, 265 + tilt()]], { ...OLD, trim1: true });
-  R('Yakamoz Sokağı', 'street', [[K(480), 480], [P(480), 480], [-70, 480 + tilt()]], { ...OLD, trim1: true });
-  R('Bakırcılar Sokağı', 'street', [[-452, 208 + tilt()], [-132, 208 + tilt()]], { ...OLD, trim0: true, trim1: true });
-  R('Saat Sokağı', 'street', [[-452, 320], [-132, 320]], { ...OLD, trim0: true, trim1: true });
-  R('Kalaycı Geçidi', 'alley', [[-515, 430 + tilt()], [-132, 430 + tilt()]], { ...ALLEY, trim0: true, trim1: true });
-  R('Sabuncu Sokağı', 'street', [[-515, 530 + tilt()], [-132, 530 + tilt()]], { ...OLD, trim0: true, trim1: true });
-  R('Hancı Sokağı', 'street', [[-505 + tilt(), 370], [-505 + tilt(), 590]], { ...OLD, trim0: true, trim1: true });
-  R('Zeytin Sokağı', 'street', [[-442 + tilt(), 198], [-442 + tilt(), 540]], { ...OLD, trim0: true, trim1: true });
-  R('Çömlekçi Geçidi', 'alley', [[-386 + tilt(), 198], [-386 + tilt(), 690]], { ...ALLEY, trim0: true, trim1: true });
-  R('Kule Sokağı', 'street', [[-330, 150], [-330, 540]], { ...OLD, trim1: true });
-  R('Meydan Sokağı', 'street', [[-262, 198], [-262, 590]], { ...OLD, trim0: true, trim1: true });
-  R('Sahaf Sokağı', 'street', [[-205, 150], [-205, 540]], { ...OLD, trim1: true });
-  R('Bedesten Geçidi', 'alley', [[-142 + tilt(), 690], [-142 + tilt(), 198]], { ...ALLEY, trim0: true, trim1: true });
-
-  // ---- Sanayi (industry)
-  R('Otogar Caddesi', 'street', [[-330, -600], [820, -600]], { parking: 'right' });
-  R('Dökümcüler Sokağı', 'street', [[400, -600], [400, -130]]);
-  R('Tornacılar Sokağı', 'street', [[720, -600], [720, -30]]);
-  R('Kaynakçılar Sokağı', 'street', [[820, -600], [820, -130]], { parking: 'right' });
-  R('Kalıpçılar Sokağı', 'street', [[400, -470], [820, -470]]);
-  R('Marangozlar Sokağı', 'street', [[340, -30], [720, -30]]);
-  R('Hurdalık Yolu', 'service', [[160, -600], [160, -705]], { end1: 'culdesac' });
-  R('Tank Yolu', 'service', [[720, -600], [720, -705]], { end1: 'culdesac' });
-
-  // ---- Yamaçlar (hillside): curvy two-lane roads
-  R('Yamaç Yolu', 'street', [[250, 480], [330, 470], [405, 435], [465, 380], [510, 310], [545, 235], [565, 150], [560, 30]], HILL);
-  R('Zeytinlik Yolu', 'street', [[250, 580], [340, 600], [430, 640], [520, 650], [610, 620], [680, 560], [730, 480], [760, 400], [770, 310], [740, 230], [670, 170], [565, 150]], HILL);
-  R('Fıstık Sokağı', 'street', [[510, 310], [430, 270], [360, 200], [340, 120], [340, -130]], HILL);
-  R('Begonvil Sokağı', 'street', [[465, 380], [540, 440], [600, 520], [610, 620]], HILL);
-  R('Mimoza Sokağı', 'street', [[545, 235], [640, 290], [700, 350], [760, 400]], HILL);
-  R('Seyir Yolu', 'street', [[680, 560], [750, 600], [810, 650], [852, 692]], { ...HILL, end1: 'culdesac' });
-  R('Baron Yolu', 'service', [[770, 310], [830, 330], [862, 384]], { end1: 'culdesac', speedLimit: 8.3 });
+  // =========================================================================================== ANADOLU YAKASI
+  R('Çamlıca Caddesi', 'avenue', [[820, -788], [820, 745]], { end0: 'culdesac', trim1: true });
+  R('Beylerbeyi Caddesi', 'street', [...[-788, -740, -690, -640, -590, -540].map((z) => [inlandX(z, 74), z]), [inlandX(-500, 74), -500], [1090, -500]], { ...HILL, end0: 'culdesac', trim1: true });
+  grid(R, rng.fork(21), { box: [240, -782, 1090, -505], xs: [420, 560, 700, 960, 1040], zs: [-720, -620], names: NAMES.north, opts: HILL, margin: 60 });
+  R('Seyir Yolu', 'service', [[960, -620], [985, -690], [1004, -742]], { end1: 'culdesac', speedLimit: 8.3 });
+  R('Üsküdar Sahil Yolu', 'boulevard', [[AN(-392), -392], ...[-350, -300, -250, -200, -150, -100, -50, 0, 50, 100, 140].map((z) => [AN(z), z]), [AN(166) + 14, 172], [640, 172]], {
+    sections: [{ when: (x, z) => z > 150, name: 'Harem Caddesi' }],
+  });
+  R('Kuleli Caddesi', 'street', [[AN(-392), -392], [1090, -392]], { trim1: true });
+  R('Hakimiyeti Milliye Caddesi', 'avenue', [[AN(-190), -190], [1092, -190]], { end1: 'culdesac' });
+  R('Tıbbiye Caddesi', 'avenue', [[640, -392], [640, 745]], { trim1: true });
+  const usq = { x: 330, z: -212, w: 64, d: 26 };
+  grid(R, rng.fork(22), { box: [240, -400, 636, 166], xs: [340, 400, 460, 520, 580], zs: [-330, -265, -110, -40, 30, 100], names: NAMES.uskudar, jitter: 4, alleys: true, opts: OLD, keep: [mosqueKeep('mihrimah', 6), usq] });
+  grid(R, rng.fork(23), { box: [644, -400, 1092, 166], xs: [720, 900, 1000], zs: [-300, -100, 0, 100], names: NAMES.north });
+  R('Kız Kulesi Yolu', 'bridge', [[AN(CAUSEWAY_Z) + 10, CAUSEWAY_Z], [KIZ_KULESI.x + 9, CAUSEWAY_Z]], { trim0: true, end1: 'culdesac', speedLimit: 8.3 });
+  const up = PIERS.uskudar;
+  R('İskele Yolu', 'service', [[up.base[0] - up.n[0] * 10, up.base[1] - up.n[1] * 10], [up.base[0] + up.n[0] * 150, up.base[1] + up.n[1] * 150]], { sidewalk: 2.5, trim0: true, end1: 'pier', speedLimit: 8.3 });
+  // Haydarpaşa port
+  R('Liman Yolu', 'service', [[640, 300], [360, 300]], TRUCK);
+  R('Rıhtım Yolu', 'service', [[360, 172], [360, 432]], { ...TRUCK, trim0: true, end1: 'barrier' });
+  R('Konteyner Yolu', 'service', [[360, 384], [640, 384]]);
+  grid(R, rng.fork(24), { box: [644, 176, 1092, 600], xs: [720, 900, 1000], zs: [255, 350, 450, 530], names: NAMES.sanayi, keep: [{ x: 930, z: 660, w: 160, d: 130 }] });
+  // Kadıköy / Moda
+  R('Rıhtım Caddesi', 'boulevard', [[AN(484) + 2, 446], ...[484, 520, 560, 600, 640, 680].map((z) => [AN(z), z]), [AN(708) + 20, 724], [1090, 724]], {
+    end1: 'tunnel', sections: [{ when: (x, z) => z > 600 && x < AN(650) + 30, name: 'Moda Caddesi' }, { when: (x, z) => z > 700, name: 'Bağdat Caddesi' }],
+  });
+  R('Söğütlüçeşme Caddesi', 'avenue', [[AN(560), 560], [1092, 560]], { end1: 'culdesac' });
+  R('Kadıköy Caddesi', 'avenue', [[AN(484) + 2, 446], [640, 446]]);
+  grid(R, rng.fork(25), { box: [AN(500) + 10, 450, 818, 712], xs: [500, 560, 720], zs: [505, 615, 670], names: NAMES.kadikoy, jitter: 0, opts: { parking: 'none' }, keep: [{ x: ROUNDABOUT.x, z: ROUNDABOUT.z, r: 40 }] });
+  R('Marina Yolu', 'street', [[560, 724], [560, 768], [470, 768]], { trim0: true, end1: 'culdesac', parking: 'right' });
   return roads;
 }
 
 function resolveProps(road, mx, mz) {
   let name = road.name, kind = road.kind, over = road;
-  if (road.sections) for (const s of road.sections) if (s.when(mx, mz)) { name = s.name || name; kind = s.kind || kind; over = { ...road, ...s, lanes: s.lanes, laneWidth: s.laneWidth, median: s.median, sidewalk: s.sidewalk, parking: s.parking, speedLimit: s.speedLimit }; }
+  if (road.sections) for (const s of road.sections) if (s.when(mx, mz)) { name = s.name || name; kind = s.kind || kind; over = { ...road, ...s, lanes: s.lanes, laneWidth: s.laneWidth, median: s.median, sidewalk: s.sidewalk, parking: s.parking, speedLimit: s.speedLimit }; break; }
   const d = ROAD_KINDS[kind];
   const pick = (k) => (over[k] !== undefined ? over[k] : d[k]);
   const lanes = pick('lanes'), laneWidth = pick('laneWidth'), median = pick('median'), oneWay = pick('oneWay'), parking = pick('parking');
@@ -160,24 +219,39 @@ export function buildRoadGraph(rng) {
   const roads = authorRoads(rng);
   const warnings = [];
   const nodes = [];
+  const hash = new Map(), HC = 8, hk = (cx, cz) => cx * 65536 + cz;
   const findNode = (x, z, r) => {
     let best = -1, bd = r * r;
-    for (let i = 0; i < nodes.length; i++) { const dx = nodes[i].x - x, dz = nodes[i].z - z, d = dx * dx + dz * dz; if (d < bd) { bd = d; best = i; } }
+    const cx0 = Math.floor((x - r) / HC), cx1 = Math.floor((x + r) / HC), cz0 = Math.floor((z - r) / HC), cz1 = Math.floor((z + r) / HC);
+    for (let cx = cx0; cx <= cx1; cx++) for (let cz = cz0; cz <= cz1; cz++) {
+      const list = hash.get(hk(cx, cz)); if (!list) continue;
+      for (const i of list) { const dx = nodes[i].x - x, dz = nodes[i].z - z, d = dx * dx + dz * dz; if (d < bd || (d === bd && i < best)) { bd = d; best = i; } }
+    }
     return best;
   };
-  const nodeAt = (x, z, r) => {
+  const nodeAt = (x, z, r, y = 0) => {
     let i = findNode(x, z, r);
-    if (i < 0) { i = nodes.length; nodes.push({ x, z, edges: [], end: null, uses: 0 }); }
+    if (i < 0) {
+      i = nodes.length; nodes.push({ x, z, y: y || 0, edges: [], end: null, uses: 0 });
+      const k = hk(Math.floor(x / HC), Math.floor(z / HC)); let list = hash.get(k); if (!list) hash.set(k, (list = [])); list.push(i);
+    } else if (y) nodes[i].y = y;
     return i;
   };
 
   // 1. vertices become nodes; 2. pairwise intersections become cuts
-  const cuts = roads.map((road) => road.pts.map((p, i) => ({ p: i, node: nodeAt(p[0], p[1], 2.5) })));
+  const cuts = roads.map((road) => road.pts.map((p, i) => ({ p: i, node: nodeAt(p[0], p[1], 2.5, p[2] || 0) })));
   const segs = [];
   roads.forEach((road, r) => { for (let i = 0; i < road.pts.length - 1; i++) segs.push({ r, i, ax: road.pts[i][0], az: road.pts[i][1], bx: road.pts[i + 1][0], bz: road.pts[i + 1][1] }); });
+  // candidate pairs through a coarse grid (each pair is tested once, in index order)
+  const GC = 120, cellsOf = (g) => { const out = []; for (let cx = Math.floor((Math.min(g.ax, g.bx) - 2) / GC); cx <= Math.floor((Math.max(g.ax, g.bx) + 2) / GC); cx++) for (let cz = Math.floor((Math.min(g.az, g.bz) - 2) / GC); cz <= Math.floor((Math.max(g.az, g.bz) + 2) / GC); cz++) out.push(cx * 4096 + cz); return out; };
+  const sgrid = new Map();
+  segs.forEach((g, i) => { g.cells = cellsOf(g); for (const c of g.cells) { let l = sgrid.get(c); if (!l) sgrid.set(c, (l = [])); l.push(i); } });
+  const seenPair = new Set();
   for (let i = 0; i < segs.length; i++) {
-    const s = segs[i];
-    for (let j = i + 1; j < segs.length; j++) {
+    const s = segs[i], cand = [];
+    for (const c of s.cells) for (const j of sgrid.get(c)) if (j > i && !seenPair.has(i * 100000 + j)) { seenPair.add(i * 100000 + j); cand.push(j); }
+    cand.sort((p, q) => p - q);
+    for (const j of cand) {
       const q = segs[j];
       if (s.r === q.r) continue;
       if (Math.max(s.ax, s.bx) < Math.min(q.ax, q.bx) - 2 || Math.max(q.ax, q.bx) < Math.min(s.ax, s.bx) - 2) continue;
@@ -205,7 +279,7 @@ export function buildRoadGraph(rng) {
     let i0 = 0, i1 = seq.length - 1;
     if (road.trim0) { while (i0 < i1 && !crossNodes.has(seq[i0].node)) i0++; }
     if (road.trim1) { while (i1 > i0 && !crossNodes.has(seq[i1].node)) i1--; }
-    if ((road.trim0 || road.trim1) && i1 - i0 < 1) { warnings.push(`road "${road.name}" trimmed away`); return; }
+    if ((road.trim0 || road.trim1) && i1 - i0 < 1) { if (!road.optional) warnings.push(`road "${road.name}" trimmed away`); return; }
     const ids = [];
     for (let i = i0; i <= i1; i++) ids.push(seq[i].node);
     for (let i = 0; i < ids.length - 1; i++) {
@@ -266,11 +340,7 @@ export function buildRoadGraph(rng) {
   }
 
   // 5. old town: merge a few blocks at random (keeps every node at degree ≥ 2 and the graph connected)
-  const sq = CLOCK_SQUARE;
-  const nearSquare = (e) => {
-    const a = nodes[edges[e].a], b = nodes[edges[e].b], mx = (a.x + b.x) * 0.5, mz = (a.z + b.z) * 0.5;
-    return mx > sq.x0 - 8 && mx < sq.x1 + 8 && mz > sq.z0 - 8 && mz < sq.z1 + 8;
-  };
+  const nearSquare = () => false;
   const candidates = [];
   for (let e = 0; e < edges.length; e++) if (edges[e].alive && edges[e].road.old && !nearSquare(e)) candidates.push(e);
   rng.shuffle(candidates);
@@ -298,14 +368,16 @@ export function buildRoadGraph(rng) {
   for (let again = true; again;) {
     again = false;
     for (let n = 0; n < nodes.length; n++) {
-      if (deg(n) !== 2 || nodes[n].end) continue;
+      if (deg(n) !== 2 || nodes[n].end || nodes[n].y) continue;
       const [e1, e2] = nodes[n].edges;
       if (!sameRoad(e1, e2)) continue;
       const d1 = dirFrom(e1, n), d2 = dirFrom(e2, n);
       const cos = -(d1[0] * d2[0] + d1[1] * d2[1]);            // 1 = perfectly straight
       const o1 = other(e1, n), o2 = other(e2, n);
+      if (nodes[o1].y || nodes[o2].y) continue;
       const nearJunction = (deg(o1) >= 3 && len(e1) < 20) || (deg(o2) >= 3 && len(e2) < 20);
-      if (!(cos > 0.9995 || (nearJunction && cos > 0.96))) continue;
+      const stub = len(e1) < 8 || len(e2) < 8;
+      if (!(cos > 0.9995 || (nearJunction && cos > 0.96) || (stub && cos > 0.7))) continue;
       if (o1 === o2 || nodes[o1].edges.some((e) => other(e, o1) === o2)) continue;
       // keep the authored direction: first = the edge that ends at n
       const first = edges[e1].b === n ? e1 : e2, second = first === e1 ? e2 : e1;
@@ -315,6 +387,27 @@ export function buildRoadGraph(rng) {
       const e = { a: from, b: to, road: edges[first].road, props: edges[first].props, alive: true };
       nodes[from].edges.push(edges.length); nodes[to].edges.push(edges.length); edges.push(e);
       again = true;
+    }
+  }
+  // 8. a last pass: merged edges may have created new acute corners with local streets
+  for (let n = 0; n < nodes.length; n++) {
+    const list = nodes[n].edges;
+    if (list.length < 3 || isRoundabout(n)) continue;
+    for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+      const d1 = dirFrom(list[i], n), d2 = dirFrom(list[j], n);
+      if (d1[0] * d2[0] + d1[1] * d2[1] < 0.82) continue;
+      const li = isLocal(list[i]), lj = isLocal(list[j]);
+      if (!li && !lj) continue;
+      const hit = li && lj ? (len(list[i]) < len(list[j]) ? list[i] : list[j]) : (li ? list[i] : list[j]);
+      removeEdge(hit); i = list.length; break;
+    }
+  }
+  for (let again = true; again;) {
+    again = false;
+    for (let n = 0; n < nodes.length; n++) {
+      if (deg(n) !== 1 || nodes[n].end) continue;
+      const e = nodes[n].edges[0];
+      if (isLocal(e) || len(e) < 12) { removeEdge(e); again = true; }
     }
   }
   if (!connected()) warnings.push('road graph is not connected');

@@ -11,12 +11,31 @@ const game = await boot({ start: false });
 const bootEl = document.getElementById('boot-screen'); if (bootEl) bootEl.hidden = true;
 const mc = new MessageChannel();
 const yieldNow = () => new Promise((r) => { mc.port1.onmessage = r; mc.port2.postMessage(0); });
-async function run(sec) { for (let t = 0; t < sec; t += 0.1) { game.advance(0.1); await yieldNow(); } }
+async function run(sec) { for (let t = 0; t < sec; t += 0.1) { applyCam && applyCam(); game.advance(0.1); await yieldNow(); } }
 const R = { quality: game.quality.name, views: [], fails: [] };
 const gl = game.renderer.getContext();
 const px = new Uint8Array(4);
 const sync = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
 
+// the harness owns the camera (missions / menus would otherwise move it)
+const cam = game.camera;
+let camView = null;
+if (game.cameraRig && !game.cameraRig.isStub) game.cameraRig.lateUpdate = () => {};
+function placeCam(v) { camView = v; applyCam(); }
+function applyCam() {
+  if (!camView) return;
+  cam.position.fromArray(camView.position); cam.fov = 60; cam.updateProjectionMatrix();
+  cam.lookAt(camView.lookAt[0], camView.lookAt[1], camView.lookAt[2]); cam.updateMatrixWorld(true);
+  const f = camView.lookAt; game.sky.setShadowFocus({ x: cam.position.x + (f[0] - cam.position.x) * 0.25, y: 0, z: cam.position.z + (f[2] - cam.position.z) * 0.25 });
+}
+const _tick = game.tick.bind(game);
+game.tick = (dt, r) => { applyCam(); return _tick(dt, r); };
+// A/B: wave-3 atmosphere + post look off (three's linear fog, no shafts / grade / sharpen / CA) vs on
+function legacy(on) {
+  game.sky.setAtmosphereEnabled(!on);
+  if (on) game.postfx.tune({ rays: 0, grade: 0, sharpen: 0, ca: 0, ao: 0 });
+  else game.postfx.tune({ rays: 0.35, grade: 1, sharpen: -1, ca: 0.002, ao: 0.7 });
+}
 async function shot(label) {
   for (let i = 0; i < 3; i++) game.tick(1 / 30, true);
   if (game.sky.refreshEnvironment) game.sky.refreshEnvironment();
@@ -78,12 +97,14 @@ try {
     game.sky.setTime(hour);
     await run(0.5);
     for (const v of (window.__gfxViews || ['street', 'city', 'high'])) {
-      game.cameraRig.cinematic({ position: VIEWS[v].position, lookAt: VIEWS[v].lookAt, fov: 60, blend: 0 });
+      placeCam(VIEWS[v]);
       await run(0.3);
+      if (window.__gfxAB) {
+        legacy(true); await shot(`${name}_${v}_legacy`); legacy(false);
+      }
       await shot(`${name}_${v}`);
     }
   }
-  game.cameraRig.endCinematic(0);
 } catch (err) { R.fails.push('exception: ' + (err && err.stack || err)); }
 const sum = R.views.reduce((a, v) => ({ calls: a.calls + v.calls, ms: a.ms + v.ms }), { calls: 0, ms: 0 });
 R.mean = { calls: Math.round(sum.calls / Math.max(1, R.views.length)), ms: Math.round(sum.ms / Math.max(1, R.views.length)) };

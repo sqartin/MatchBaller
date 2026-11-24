@@ -30,8 +30,9 @@
 //   ambient          bool (default true): occasional patrol cars / foot patrols at level 0
 //   heli, tank       the active helicopter / tank unit (or null);  swatPreset  'swat' | 'cop' (what special forces wear)
 //   stats { spawnedCars, spawnedOfficers, roadblocks, arrests, despawned, thinkMs, ambientCars, ambientFoot, swatVans,
-//           helis, tanks, helisDown, tanksDown, stuckRespawns, friendlyBlocked }
+//           helis, tanks, helisDown, tanksDown, stuckRespawns }
 //   clear()          remove every unit right now;  dispose()
+//   force(kind)      tests / missions: spawn 'patrol' | 'patrolSwat' | 'car' | 'swat' | 'roadblock' | 'heli' | 'tank' now → bool
 //   Event 'police:spawned' { unit } (reused payload), 'police:roadblock' { x, z }, 'police:heliDown' { heli, byPlayer },
 //   'police:armorDown' { vehicle, byPlayer }.
 // Needs real vehicles + aiDrivers for cars and real npcs for officers; whatever is missing is simply not spawned.
@@ -46,7 +47,7 @@ const SPAWN_GAP = [0, 4.5, 3.5, 2.8, 2.2, 1.6];
 const AGGRESSION = [0, 0.3, 0.45, 0.65, 0.8, 1];
 const CHASE_SPEED = [12, 24, 28, 32, 36, 40];
 const ACCURACY = [0.3, 0.3, 0.35, 0.45, 0.55, 0.65];
-const SUV_SHARE = [0, 0, 0, 0, 0.35, 0.4];      // 'police_suv'
+const SUV_SHARE = [0, 0, 0, 0, 0.55, 0.5];      // 'police_suv'
 const SWAT_SHARE = [0, 0, 0, 0.4, 0.45, 0.4];    // 'swat' armoured van with 4 special-forces officers
 const SWAT_VANS = [0, 0, 0, 1, 2, 2];
 const AMBIENT_CAR_GAP = [35, 75], AMBIENT_FOOT_GAP = [30, 70];
@@ -71,7 +72,7 @@ export function createPolice(game) {
   const SWAT_PRESET = PRESETS.indexOf('swat') >= 0 ? 'swat' : 'cop';
   const evHeli = { heli: null, byPlayer: false };
   const evArmor = { vehicle: null, byPlayer: false };
-  let heliLight = null, heliT = HELI_DELAY, tankT = TANK_DELAY, ambientFootT = 20;
+  let heliLight = null, heliT = HELI_DELAY, tankT = TANK_DELAY, ambientFootT = 20, forcedSwat = -1, forcedType = '';
   const caps = { cars: 0, officers: 0, hard: 0 };   // hard: absolute car limit incl. a roadblock
   const evSpawn = { unit: null };
   const evBlock = { x: 0, z: 0 };
@@ -220,7 +221,7 @@ export function createPolice(game) {
     const u = {
       id: nextId++, kind, mode, vehicle, officers: [], position: new THREE.Vector3(),
       driver: null, pending: 0, t: 0, thinkT: rnd() * 0.25, order: '', orderT: 0, stance: '', age: 0, leaving: false,
-      heli: null, rig: null, swat: false, stuckT: 0, goalT: 0,
+      heli: null, rig: null, swat: false, stuckT: 0, goalT: 0, retired: false,
     };
     units.push(u);
     return u;
@@ -235,9 +236,11 @@ export function createPolice(game) {
   function countType(type) { let n = 0; for (let i = 0; i < units.length; i++) if (units[i].vehicle && units[i].vehicle.type === type && units[i].mode !== 'leave') n++; return n; }
   function pickType(lvl, mode) {
     if (mode === 'tank') return 'tank';
+    if (forcedType) return forcedType;
     if (mode === 'ambient') return 'police';
-    const r = rnd();
-    if (mode !== 'block' && r < SWAT_SHARE[lvl] && countType('swat') < SWAT_VANS[lvl]) return 'swat';
+    const r = rnd(), vans = countType('swat');
+    // from level 3 the first reinforcement is (almost always) the special-forces van
+    if (mode !== 'block' && vans < SWAT_VANS[lvl] && (vans === 0 ? r < 0.85 : r < SWAT_SHARE[lvl])) return 'swat';
     if (rnd() < SUV_SHARE[lvl]) return 'police_suv';
     return 'police';
   }
@@ -263,7 +266,7 @@ export function createPolice(game) {
     u.swat = swat || tank;
     // the crew arrives over the next frames (one character build per frame keeps the spawn hitch small)
     const crew = tank ? 1 : swat ? Math.min(4, vehicle.seatCount || 2) : 2;
-    const want = canOfficers() ? Math.min(crew, Math.max(tank ? 1 : 0, refreshCaps().officers - officerCount())) : 0;
+    const want = canOfficers() ? Math.min(crew, Math.max(0, refreshCaps().officers - officerCount())) : 0;
     for (let i = 0; i < want; i++) {
       const side = i % 2 ? -1 : 1, row = i >> 1;
       jobs.push(mode === 'block'
@@ -326,6 +329,7 @@ export function createPolice(game) {
     if (u.rig) { u.rig.dispose(); u.rig = null; }
     wrecks.push({ vehicle: v, t: 0 });
     u.vehicle = null; u.driver = null; u.kind = 'foot';
+    if (u.mode === 'chase' || u.mode === 'stopping' || u.mode === 'remount' || u.mode === 'armor') { u.mode = 'onfoot'; u.t = 0; u.stance = ''; }
   }
 
   // ------------------------------------------------------------------ orders (deduplicated)
@@ -552,13 +556,21 @@ export function createPolice(game) {
     const rig = u.rig;
     if (rig) { rig.target = p; rig.engage = wstate() === 'pursuit'; }
     if (wstate() === 'search') orderSearch(u);
-    else if (d < 9) orderStop(u);           // parked on top of the player: let the gun / crew work
-    else { if (drive(u, 'tank')) { _chase.aggression = 1; _chase.speed = 15; u.driver.chase(p, _chase); } }
+    else if (p.inVehicle) { if (drive(u, 'tank')) { _chase.aggression = 1; _chase.speed = 15; u.driver.chase(p, _chase); } }   // ram
+    else if (d < 15) {
+      // too close for the gun: back off to a firing position
+      if (u.order !== 'tankBack' || u.orderT > 6) {
+        u.order = 'tankBack'; u.orderT = 0;
+        const dx = u.position.x - pp.x, dz = u.position.z - pp.z, l = Math.hypot(dx, dz) || 1;
+        _goto.set(u.position.x + dx / l * 30, 0, u.position.z + dz / l * 30);
+        _gotoOpts.speed = 8; u.driver.goto(_goto, _gotoOpts);
+      }
+    } else if (d < 34 && u.rig && u.rig.los) orderStop(u);      // firing position
+    else if (u.order !== 'tankBack' || u.orderT > 4 || d > 34) { if (drive(u, 'tank')) { _chase.aggression = 0.7; _chase.speed = 13; u.driver.chase(p, _chase); } }
     if (d > 300 && outOfView(u.position.x, u.position.z, 200, false)) removeUnit(u);
   }
   function ambientFoot(u, pp, d) {
     // walk the sidewalks in the player's part of town; the squad follows the leader
-    const nav = game.world && game.world.nav;
     const lead = u.officers[0];
     if (!lead || !onFoot(lead)) return;
     const lp = lead.character.position;
@@ -566,7 +578,7 @@ export function createPolice(game) {
     if (u.goalT <= 0) {
       u.goalT = 18 + rnd() * 14;
       let sp = null;
-      if (nav && typeof nav.randomSidewalkPoint === 'function') sp = nav.randomSidewalkPoint(d > 90 ? pp : lp, 20, 60, game.rng);
+      sp = footPoint(d > 90 ? pp : lp, 20, 60);
       if (sp) {
         _goto.set(sp.x, groundY(sp.x, sp.z), sp.z);
         u.stance = 'walk';
@@ -609,7 +621,7 @@ export function createPolice(game) {
       return;
     }
     if (lvl === 0 && u.mode !== 'ambient' && u.mode !== 'leave') { u.mode = 'leave'; u.leaving = true; u.t = 0; u.stance = ''; siren(u, false); }
-    if (lvl > 0 && (u.mode === 'ambient' || u.mode === 'leave')) {
+    if (lvl > 0 && (u.mode === 'ambient' || (u.mode === 'leave' && !u.retired))) {
       u.leaving = false; u.t = 0; u.order = ''; u.stance = '';
       u.mode = u.vehicle ? (hasDriver(u) ? 'chase' : 'remount') : 'onfoot';
       if (u.vehicle) siren(u, true);
@@ -637,6 +649,7 @@ export function createPolice(game) {
         break;
       }
       case 'stopping':
+        if (!u.vehicle) { u.mode = 'onfoot'; break; }
         orderStop(u);
         if (Math.abs(num(u.vehicle.speed)) < 2.2 || u.t > 2.5) { dismount(u); u.mode = 'onfoot'; u.t = 0; }
         else if (!catchable && d > 30) { u.mode = 'chase'; u.order = ''; }
@@ -672,7 +685,7 @@ export function createPolice(game) {
 
   // ------------------------------------------------------------------ spawning
   function trySpawnCar(lvl, mode) {
-    const nav = game.world.nav, pp = playerPos();
+    const nav = game.world.nav, pp = spawnCentre();
     if (!nav || !pp || typeof nav.randomLanePoint !== 'function') return false;
     const lenient = failStreak >= 5;
     for (let i = 0; i < 3; i++) {
@@ -692,10 +705,28 @@ export function createPolice(game) {
     return false;
   }
 
+  /** Where reinforcements gather: the player, or the last known position while they are searching. */
+  function spawnCentre() {
+    const pp = playerPos();
+    if (!pp || wstate() !== 'search' || !real(game.wanted)) return pp;
+    return game.wanted.lastKnownPosition || pp;
+  }
+  /** A walkable point minDist..maxDist from `near`: a sidewalk point, else the kerb beside a random lane. Reused object. */
+  const _foot = { x: 0, z: 0, yaw: 0 };
+  function footPoint(near, minDist, maxDist) {
+    const nav = game.world && game.world.nav;
+    if (!nav || !near) return null;
+    let p = typeof nav.randomSidewalkPoint === 'function' ? nav.randomSidewalkPoint(near, minDist, maxDist, game.rng) : null;
+    if (p) { _foot.x = p.x; _foot.z = p.z; _foot.yaw = num(p.yaw); return _foot; }
+    p = typeof nav.randomLanePoint === 'function' ? nav.randomLanePoint(near, minDist, maxDist, game.rng) : null;
+    if (!p) return null;
+    const yaw = num(p.yaw);
+    _foot.x = p.x - Math.cos(yaw) * 4.5; _foot.z = p.z + Math.sin(yaw) * 4.5; _foot.yaw = yaw;      // right-hand kerb
+    return _foot;
+  }
   function trySpawnFoot(lvl) {
-    const nav = game.world && game.world.nav, pp = playerPos();
-    if (!nav || !pp || typeof nav.randomSidewalkPoint !== 'function') return false;
-    const sp = nav.randomSidewalkPoint(pp, 40, 85, game.rng);
+    const pp = playerPos();
+    const sp = footPoint(pp, 40, 85);
     if (!sp || !outOfView(sp.x, sp.z, 38, false)) return false;
     const swat = lvl >= 4 && rnd() < 0.6;
     const npc = spawnOfficer(sp.x, sp.z, num(sp.yaw), lvl, swat);
@@ -707,13 +738,13 @@ export function createPolice(game) {
   }
   /** Level 0: a pair of cops, or (30 %) a 3-man special-forces squad, walking the sidewalks. */
   function trySpawnPatrol() {
-    const nav = game.world && game.world.nav, pp = playerPos();
-    if (!nav || !pp || typeof nav.randomSidewalkPoint !== 'function') return false;
+    const pp = playerPos();
+    if (!pp) return false;
     for (let k = 0; k < 3; k++) {
-      const sp = nav.randomSidewalkPoint(pp, 55, 110, game.rng);
+      const sp = footPoint(pp, 55, 110);
       if (!sp || !outOfView(sp.x, sp.z, 50, false)) continue;
       if (real(game.world) && typeof game.world.isWater === 'function' && game.world.isWater(sp.x, sp.z)) continue;
-      const swat = rnd() < 0.3;
+      const swat = forcedSwat >= 0 ? forcedSwat === 1 : rnd() < 0.3;
       const n = swat ? 3 : 2;
       if (officerCount() + n > caps.officers) return false;
       const u = makeUnit('foot', 'ambient', null);
@@ -737,7 +768,7 @@ export function createPolice(game) {
   function findKind(kind) { for (let i = 0; i < units.length; i++) if (units[i].kind === kind && units[i].mode !== 'leave') return units[i]; return null; }
 
   const edgeOf = (nav, e) => (typeof e === 'number' ? (typeof nav.edge === 'function' ? nav.edge(e) : nav.edges[e]) : e);
-  function tryRoadblock(lvl) {
+  function tryRoadblock(lvl, flip) {
     const nav = game.world.nav, p = game.player, pp = playerPos();
     if (!nav || !pp || typeof nav.nearestRoad !== 'function' || typeof nav.nextEdges !== 'function') return false;
     const r = nav.nearestRoad(pp.x, pp.z, 14);
@@ -746,6 +777,7 @@ export function createPolice(game) {
     if (!edge) return false;
     const vel = p.velocity;
     let sign = num(vel.x) * edge.dirX + num(vel.z) * edge.dirZ >= 0 ? 1 : -1;
+    if (flip) sign = -sign;
     let left = sign > 0 ? (1 - r.t) * edge.length : r.t * edge.length;
     let want = 115 + rnd() * 45, t = -1;
     for (let hop = 0; hop < 7; hop++) {
@@ -820,6 +852,18 @@ export function createPolice(game) {
     if (lvl >= 5) {
       heliT -= dt; tankT -= dt;
       const pp = playerPos();
+      // heli + tank count toward the cap: retire the farthest patrol car to make room for them
+      const wantAir = heliT <= 0 && !findKind('heli'), wantArmor = tankT <= 0 && canCars() && !findKind('tank');
+      if ((wantAir || wantArmor) && cars >= caps.cars && pp) {
+        let far = null, fd = -1;
+        for (let i = 0; i < units.length; i++) {
+          const u = units[i];
+          if (u.kind !== 'car' || !u.vehicle || u.mode === 'leave' || u.mode === 'block' || u.mode === 'ambient') continue;
+          const d = dist2(u.position, pp);
+          if (d > fd) { fd = d; far = u; }
+        }
+        if (far) { far.mode = 'leave'; far.leaving = true; far.retired = true; far.t = 0; far.stance = ''; siren(far, false); cars = carCount(); }
+      }
       if (pp && heliT <= 0 && !findKind('heli') && cars < caps.cars) {
         heliT = spawnHeli(pp) ? 5 : 3;
         return;
@@ -829,14 +873,15 @@ export function createPolice(game) {
         return;
       }
     } else { if (heliT < HELI_DELAY) heliT = Math.max(heliT, HELI_DELAY * 0.5); if (tankT < TANK_DELAY) tankT = Math.max(tankT, TANK_DELAY * 0.5); }
-    if (lvl >= 3 && blockT <= 0 && canCars() && p.inVehicle && playerSpeed() > 9 && wstate() === 'pursuit' && !hasBlock() && cars + 2 <= caps.hard) {
+    if (lvl >= 3 && blockT <= 0 && canCars() && p.inVehicle && playerSpeed() > 6 && wstate() === 'pursuit' && !hasBlock() && cars + 2 <= caps.hard) {
       blockT = tryRoadblock(lvl) ? 26 - lvl * 2 : 3;
       return;
     }
     if (spawnT > 0) return;
     spawnT = 0.6;
     const off = officerCount();
-    if (cars < caps.cars && canCars() && (off < caps.officers || !canOfficers())) {
+    const reserve = lvl >= 5 ? (findKind('heli') ? 0 : 1) + (findKind('tank') ? 0 : 1) : 0;
+    if (cars < caps.cars - reserve && canCars() && (off < caps.officers || !canOfficers())) {
       if (trySpawnCar(lvl, 'chase')) spawnT = SPAWN_GAP[lvl] * (cars === 0 ? 0.5 : 1);
     } else if (!p.inVehicle && canOfficers() && footUnits() < FOOT_CAP[lvl] && off + 2 * Math.max(0, caps.cars - cars) < caps.officers && wstate() === 'pursuit') {
       if (trySpawnFoot(lvl)) spawnT = SPAWN_GAP[lvl] * 2;
@@ -897,6 +942,27 @@ export function createPolice(game) {
     get officerCount() { return officerCount(); },
     get caps() { return refreshCaps(); },
     get arrestProgress() { return Math.min(1, arrestT / ARREST_TIME); },
+    /** Tests / missions: spawn one thing now (out of view rules apply where they can). kind: 'patrol' | 'patrolSwat' |
+     *  'car' | 'swat' | 'roadblock' | 'heli' | 'tank'. Returns true when something was spawned. */
+    force(kind) {
+      const pp = playerPos(), lvl = Math.max(1, level());
+      if (!pp) return false;
+      refreshCaps();
+      switch (kind) {
+        case 'patrol': case 'patrolSwat': { forcedSwat = kind === 'patrolSwat' ? 1 : 0; const ok = trySpawnPatrol(); forcedSwat = -1; return ok; }
+        case 'car': case 'swat': case 'tank': {
+          if (!canCars()) return false;
+          forcedType = kind === 'swat' ? 'swat' : '';
+          let ok = false;
+          for (let k = 0; k < 8 && !ok; k++) ok = trySpawnCar(kind === 'tank' ? 5 : kind === 'swat' ? Math.max(3, lvl) : lvl, kind === 'tank' ? 'tank' : 'chase');
+          forcedType = '';
+          return ok;
+        }
+        case 'roadblock': return canCars() && (tryRoadblock(Math.max(3, lvl), false) || tryRoadblock(Math.max(3, lvl), true));
+        case 'heli': return spawnHeli(pp);
+        default: return false;
+      }
+    },
     get heli() { return findKind('heli'); },
     get tank() { return findKind('tank'); },
     swatPreset: SWAT_PRESET,
@@ -919,6 +985,15 @@ export function createPolice(game) {
         }
       }
       try { prewarmHeli(); } catch (err) { game._report && game._report('police', 'prewarmHeli', err); }
+      // build the officer / special-forces looks once during loading (first-use geometry builds cause hitches)
+      if (real(game.characters) && typeof game.characters.create === 'function') {
+        for (const preset of SWAT_PRESET === 'cop' ? ['cop'] : ['cop', SWAT_PRESET]) {
+          try {
+            const c = game.characters.create({ preset, team: 'police', kind: 'cop', position: [0, -60, 0], physics: false });
+            if (c) game.characters.remove(c);
+          } catch (err) { game._report && game._report('police', 'prewarmChars', err); }
+        }
+      }
       if (num(game.quality && game.quality.dynamicLights, 1) >= 3) {
         try { heliLight = createHeliLight(game); } catch (err) { heliLight = null; }
       }

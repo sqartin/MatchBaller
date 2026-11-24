@@ -59,7 +59,7 @@ export const CAUSEWAY_Z = 40;
 export const MOSQUES = Object.freeze([
   { id: 'sultanahmet', name: 'Sultanahmet Camii', x: -360, z: 488, dome: 17, minarets: 6, court: [92, 112], yaw: 0 },
   { id: 'suleymaniye', name: 'Süleymaniye Camii', x: -540, z: 318, dome: 16, minarets: 4, court: [84, 104], yaw: 0 },
-  { id: 'yenicami', name: 'Yeni Cami', x: -268, z: 300, dome: 11, minarets: 2, court: [54, 62], yaw: Math.PI / 2 },
+  { id: 'yenicami', name: 'Yeni Cami', x: -335, z: 322, dome: 11, minarets: 2, court: [54, 62], yaw: Math.PI / 2 },
   { id: 'fatih', name: 'Fatih Camii', x: -760, z: 420, dome: 13, minarets: 2, court: [66, 80], yaw: 0 },
   { id: 'ortakoy', name: 'Ortaköy Camii', x: -282, z: -386, dome: 7, minarets: 2, court: [30, 26], yaw: -Math.PI / 2 },
   { id: 'mihrimah', name: 'Mihrimah Sultan Camii', x: 345, z: -150, dome: 10, minarets: 2, court: [50, 56], yaw: -Math.PI / 2 },
@@ -71,4 +71,4 @@ export const LIGHTHOUSE_SITE = Object.freeze({ x: -420, z: r2(marmaraZ(-420) - 9
 export const ORTAKOY_PLAZA = Object.freeze({ x: -282, z: -386, w: 64, d: 44, name: 'Ortaköy Meydanı' });
 
 /** Haliç bridge (low, at sea level): x of its axis. */
-export const GALATA_BRIDGE_X = -232;
+export const GALATA_BRIDGE_X = -262;

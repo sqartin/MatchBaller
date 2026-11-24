@@ -1,6 +1,6 @@
-// LODOS KÖRFEZİ — city layout data. generateLayout(seed = WORLD_SEED) → layout: pure, deterministic, JSON-able data plus a
-// few pure query functions. No three.js, no DOM. Renderer, traffic, pedestrians, minimap, police and missions all read
-// this object (navigation helpers live in world/nav.js: createNav(layout)).
+// İSTANBUL (Boğaz) — city layout data. generateLayout(seed = WORLD_SEED) → layout: pure, deterministic, JSON-able data
+// plus a few pure query functions. No three.js, no DOM. Renderer, traffic, pedestrians, minimap, police and missions all
+// read this object (navigation helpers live in world/nav.js: createNav(layout)).
 //
 // CONVENTIONS
 //   Metres. North = −Z, East = +X, South = +Z, West = −X. Ground y = 0, sea level y = −0.5 (SEA_LEVEL), sea bed −4.
@@ -10,31 +10,50 @@
 //   Right-hand traffic: for travel direction d the right side is (−d.z, d.x).
 //   Ids are array indices: layout.nodes[id].id === id (same for edges, buildings, walk.nodes, walk.edges, parkingSpots, blocks).
 //
-// GEOGRAPHY (≈ 1700 × 1540 m of land)
-//   The bay is in the WEST; the waterline is x = coastX(z) (layoutCoast.js). Beach + promenade + "Kordon Bulvarı" follow it.
-//   Liman (port, NW, straight quay x = −720) · Merkez (downtown grid, towers) · Eski Çarşı (old town, SW, Saat Meydanı) ·
-//   Kordon (shore strip, piers, marina in the far SW, Fener Adası island) · Sanayi (industry, N and NE) · Yamaçlar (hill
-//   villas, SE). "Çevre Yolu" expressway: southern tunnel (250, 756) → 1 km straight north along x = 250 → sweeping curve
-//   west → port gate. North / east / south edges are hills (layout.boundary).
+// GEOGRAPHY (≈ 2250 × 1600 m)
+//   The Boğaz (strait, 440–480 m wide) runs north → south through the middle and opens into the Marmara in the south.
+//   WEST = Avrupa Yakası: Levent (business towers, NW) · Bebek · Şişli · Beşiktaş / Ortaköy (Ortaköy Camii by the bridge,
+//   Dolmabahçe clock tower) · Beyoğlu (Galata Kulesi, old streets) · Kasımpaşa shipyards on the Haliç inlet · the
+//   historic peninsula (Sultanahmet / Fatih: domed mosques with minarets, Kapalıçarşı, Ahırkapı Feneri). The low
+//   Galata Köprüsü crosses the Haliç. EAST = Anadolu Yakası: Beylerbeyi yalıları · Üsküdar (ferry pier = game start,
+//   Mihrimah Camii, Kız Kulesi on an islet reached by a causeway) · Altunizade · Haydarpaşa container port · Hasanpaşa
+//   industry · Kadıköy (ferry pier, Altıyol roundabout, stadium) · Moda (beach, seaside park, Kalamış marina).
+//   "Çevre Yolu" expressway: west tunnel → Avrupa ramp → BOĞAZ KÖPRÜSÜ (suspension bridge, deck 24.5–27 m above the
+//   ground, ramps ≤ 5.6 % grade) → Anadolu ramp → east tunnel, all along z = −440. The bridge is the only fixed link
+//   between the two sides. The Çamlıca TV tower stands on the eastern hills outside the playable rectangle.
 //
 // LAYOUT FIELDS
 //   seed, name
-//   bounds { minX, maxX, minZ, maxZ }      playable extent incl. the bay; invisible walls go on this rectangle
-//   districts [{ id, name }]               ids: merkez, eski_carsi, kordon, liman, sanayi, yamaclar
-//   nodes [{ id, x, z, kind: 'junction'|'bend'|'end'|'roundabout', signal: bool, edges: [edge ids], radius, end }]
+//   bounds { minX, maxX, minZ, maxZ }      playable extent incl. the water; invisible walls go on this rectangle
+//   districts [{ id, name, type, side }]  id = unique district KEY (levent, bebek, sisli, besiktas, ortakoy, beyoglu,
+//       kasimpasa, fatih, sultanahmet, beylerbeyi, uskudar, altunizade, haydarpasa, hasanpasa, kadikoy, moda);
+//       type = one of the six legacy district TYPES merkez | eski_carsi | kordon | liman | sanayi | yamaclar that drive
+//       look, traffic mix and pedestrians; side 'avrupa' | 'anadolu'.
+//       NOTE: the `district` field of edges / buildings / blocks / pois and districtAt(x, z).id are the TYPE;
+//       districtAt(x, z).key is the unique key (getMinimapData().blocks carry the key so district labels stay apart).
+//   nodes [{ id, x, z, y, kind: 'junction'|'bend'|'end'|'roundabout', signal: bool, edges: [edge ids], radius, end }]
+//       y = road surface height (0 at grade; > 0 on the elevated Boğaz Köprüsü and its ramps, which only have bends).
 //       radius = half width of the widest road here (+2 at junctions): the junction box for AI and paving.
-//       'roundabout' = node on the ring of Lodos Meydanı. end: null | 'tunnel' | 'barrier' | 'culdesac' | 'pier' (kind 'end' only).
-//   edges [{ id, a, b, ax, az, bx, bz, length, dirX, dirZ, yaw, kind, name, width, lanes, laneWidth, oneWay, median, sidewalk,
-//            parking, speedLimit, district, rank, ring }]
-//       Straight segment from node a to node b; (dirX, dirZ) unit a→b. kind: 'expressway'|'avenue'|'boulevard'|'street'|'alley'|
+//       'roundabout' = node on the ring of Altıyol Meydanı. end: null | 'tunnel' | 'barrier' | 'culdesac' | 'pier' (kind 'end' only).
+//   edges [{ id, a, b, ax, az, bx, bz, ya, yb, length, dirX, dirZ, yaw, kind, name, width, lanes, laneWidth, oneWay, median,
+//            sidewalk, parking, speedLimit, district, rank, ring }]
+//       Straight segment from node a to node b; (dirX, dirZ) unit a→b; ya / yb = surface height at a / b (linear in
+//       between; length is the HORIZONTAL length). kind: 'expressway'|'avenue'|'boulevard'|'street'|'alley'|
 //       'bridge'|'service'. width = kerb to kerb (m). lanes = lanes PER DIRECTION (one-way: total, travel a→b only).
 //       median (m, 0 = none), sidewalk (m each side, 0 = none), parking: 'none'|'left'|'right'|'both' relative to a→b (a 2.2 m
-//       strip at the kerb, inside width). speedLimit m/s. district = id at the mid point. rank 1..5 (alley..expressway).
+//       strip at the kerb, inside width). speedLimit m/s. district = TYPE at the mid point. rank 1..5 (alley..expressway).
 //       ring = true on the one-way roundabout carriageway (its pavement exists on the outer side only).
+//       'bridge' = the low decks at sea level (Galata Köprüsü, Kız Kulesi Yolu); the suspension bridge is kind
+//       'expressway' named "Boğaz Köprüsü" (ramps: "Çevre Yolu") with ya / yb > 0.
 //       One-way roads are the old-town alleys ("… Geçidi") and the ring; an alley segment that would trap traffic is two-way.
 //       Lane centre lines (see nav.laneCenter): two-way: lane i (0 = next to the centre line / median) lies
 //       median/2 + (i + 0.5)·laneWidth to the right of the travel direction; one-way: (i + 0.5 − lanes/2)·laneWidth, 0 = leftmost.
 //       Road corridor (never touched by buildings) = width/2 + sidewalk on both sides.
+//   bridges [{ id, name, type: 'suspension', ax, az, bx, bz, dirX, dirZ, length, width, half, z, xm, towers: [{ x, z }],
+//            towerHeight, legOffset, mainSpan: [x0, x1], anchors: [x0, x1], profile: [[s, y]] }]
+//       The elevated corridor from the west ramp foot (a) to the east one (b): s = metres from a along (dirX, dirZ);
+//       profile = piecewise-linear deck height (same stations as the road nodes). half = corridor half width where
+//       heightAt returns the deck. Terrain builds deck / ramps / railings / piers, landmarks the towers and cables.
 //   buildings [{ id, x, z, w, d, yaw, height, floors, style, roof, district, seed, poi }]   (500–800)
 //       style: 'tower'|'office'|'apartment'|'oldtown'|'hotel'|'villa'|'warehouse'|'workshop'|'shop'|'civic';
 //       roof: 'flat'|'gable'|'hip' (ridge along local X); height = eaves height (m); seed = per-building int for variation;
@@ -43,33 +62,41 @@
 //   areas [{ id, type, name, surface, shape, reserved, ... }]   type: 'beach'|'promenade'|'island'|'quay'|'container_yard'|
 //       'parking'|'truck_park'|'plaza'|'park'|'stadium'|'scrapyard'|'tank_farm'|'garden'. shape 'rect' { x, z, w, d, yaw } | 'circle'
 //       { x, z, radius } | 'poly' { points: [[x, z]], x, z }. surface = what surfaceAt returns there. Roads override areas.
+//       Mosque courtyards are plazas named "… Avlusu".
 //   decks [{ id, type: 'bridge'|'pier'|'jetty', name, x, z, w, d, yaw }]   flat platforms at y = 0 above the water
-//   landmarks [{ id, type, name, x, z, yaw, size, radius, w?, d? }]   type: 'lighthouse'|'clock_tower'|'ferris_wheel'|'crane'|
-//       'radio_tower'|'oil_tank'|'stadium'|'fountain'|'gate'|'billboard'; size = height (m), radius = footprint clearance (m).
-//   coast { seaLevel, seaBed, coastline: [[x, z]] (mainland waterline, north → south), island: [[x, z]], water: [polygon] }
-//   boundary { walls: [[x, z]] (closed), hills: [[x, z]] (polyline N → E → S for the mountain backdrop),
-//              portals: [{ node, type: 'tunnel'|'barrier', name, x, z, yaw (pointing out of the city) }] }
+//       (galata_bridge, causeway, ferry_pier / ferry_head (Üsküdar), kadikoy_*, besiktas_*, eminonu_*, jetty_*)
+//   landmarks [{ id, type, name, x, z, yaw, size, radius, w?, d?, y?, minarets?, dome? }]   type: 'mosque' (dome radius,
+//       minaret count) | 'galata_tower' | 'maiden_tower' | 'bridge_tower' | 'tv_tower' (outside the bounds, on the hills)
+//       | 'lighthouse' | 'clock_tower' | 'crane' | 'oil_tank' | 'stadium' | 'fountain' | 'gate' | 'billboard' | 'bazaar';
+//       size = height (m), radius = footprint clearance (m), y = base height when not 0.
+//   coast { seaLevel, seaBed, coastline: [[x, z]] (ANATOLIAN waterline, north → south), euroCoastline: [[x, z]] (European
+//           waterline incl. the Haliç and the Marmara coast), island: [[x, z]] (Kız Kulesi islet), water: [polygon] }
+//   boundary { walls: [[x, z]] (closed), hills: [[x, z]], portals: [{ node, type: 'tunnel'|'barrier', name, x, z, yaw (out of the city) }] }
 //   pois [{ name, label (Turkish), type, x, z, yaw, district, edge, building }]   edge = road edge id the POI sits on (−1 for
 //       hidden packages), building = id or −1. Driving POIs sit at the kerb (or in the lane for race grids / expressway
-//       markers / the ferry pier) with yaw along the traffic. Names: ferry_pier (game start), garage, safehouse, hospital,
-//       police_station, gun_shop, respray, marina_workshop, baron_villa, port_gate, warehouse_13, container_yard, lighthouse,
-//       clock_square, scrapyard, stadium_or_terminal, beach_club, viewpoint, expressway_start, expressway_end,
-//       package_1..12 (type 'package'), race_1..6 (type 'race').
+//       markers / the ferry pier) with yaw along the traffic. Names: ferry_pier (game start, Üsküdar), garage, safehouse,
+//       hospital, hospital_2, police_station, gun_shop, gun_shop_2, burger_shop_1..3 (type 'food'), clothing_store_1..2
+//       (type 'clothes'), respray, marina_workshop, baron_villa, port_gate, warehouse_13, container_yard, lighthouse
+//       (Kız Kulesi), clock_square, scrapyard, stadium_or_terminal, beach_club, viewpoint, expressway_start,
+//       expressway_end, package_1..12 (type 'package'), race_1..6 (type 'race'). Both sides have POIs; many missions cross the bridge.
 //   parkingSpots [{ id, x, z, yaw, kind: 'kerb'|'lot', edge (id | −1), area (id | null) }]   5.6 × 2.2 m kerb slots, 2.7 × 5.2 m bays
 //   signals [{ node, cycle, offset, green: [g0, g1], yellow, allRed, groups: { edgeId: 0|1 } }]   two-phase plans, seconds;
 //       timeline of (time + offset) mod cycle: group 0 green g0 · yellow · all red · group 1 green g1 · yellow · all red.
 //       Evaluate with nav.signalState(nodeId, edgeId, time) (or signalStateOf(signal, edgeId, time) from this file).
 //   walk { nodes: [{ id, x, z, kind: 'corner'|'promenade'|'pier'|'plaza'|'park', road (road node id | −1), edges: [walk edge ids] }],
 //          edges: [{ id, a, b, ax, az, bx, bz, length, kind: 'sidewalk'|'crossing'|'promenade'|'path', road (road edge id | −1), width }] }
-//       One connected pedestrian graph: sidewalk centre lines, zebra crossings over junction arms, promenade, piers, squares.
+//       One connected pedestrian graph: sidewalk centre lines, zebra crossings over junction arms, promenades, piers, squares.
+//       Nothing walkable passes under the elevated bridge / ramps.
 //   stats { nodes, edges, buildings, parkingSpots, signals, walkNodes, walkEdges, roadLength, generationMs }, warnings [string]
 //       (self-validation; empty when the layout is sound)
 //   FUNCTIONS (pure, allocation-free unless noted)
-//   heightAt(x, z)       ground / deck height: 0 inland, beach slopes to −3 at 45 m offshore, sea bed −4, decks 0
-//   isWater(x, z), waterDepthAt(x, z)      water = sea surface above the ground and no deck; depth in m (0 on land)
+//   heightAt(x, z)       ground / deck height: 0 inland, quay walls down to the sea bed −4, Moda beach slopes, decks 0,
+//                        and the DECK height on the Boğaz Köprüsü and its ramps (whole corridor, incl. where it is over water)
+//   isWater(x, z), waterDepthAt(x, z)      water = sea surface above the ground and no deck / bridge; depth in m (0 on land)
+//   groundAt(x, z)       terrain height ignoring decks and the bridge;  isSea(x, z)  sea surface present, ignoring decks / bridge
 //   surfaceAt(x, z) → 'asphalt'|'sidewalk'|'grass'|'sand'|'dirt'|'water'
 //   isRoad(x, z) → bool                    inside a carriageway (kerb to kerb)
-//   districtAt(x, z) → { id, name }        shared frozen objects
+//   districtAt(x, z) → { id (TYPE), key, name, type, side }        shared frozen objects
 //   poi(name) → POI | null;   getMinimapData() → { bounds, roads, blocks, water, landmarks, islands, areas } (cached)
 //
 // Extra exports: getMinimapData(layout), signalStateOf(signal, edgeId, time), corridorHalf(edge), DISTRICTS, SEA_LEVEL.
@@ -77,10 +104,11 @@ import { WORLD_SEED } from '../core/config.js';
 import { RNG } from '../core/rng.js';
 import { buildSegmentGrid, distSqToSeg, round2, hashString } from './layoutGeom.js';
 import {
-  createCoastQueries, coastX, offshore, quayFactor, onIsland, SEA_LEVEL, SEA_BED, BEACH_WIDTH, KORDON_OFFSET,
+  createCoastQueries, coastX, euroX, marmaraZ, offshore, quayFactor, onIsland, halicSdf, HALIC, SEA_LEVEL, SEA_BED, BEACH_WIDTH, BEACH_Z0, BEACH_Z1, ISLAND,
 } from './layoutCoast.js';
 import { buildRoadGraph, ROAD_KINDS, ROUNDABOUT } from './layoutRoads.js';
-import { DISTRICTS, BOUNDS, districtAt, authorDecks, authorAreas, authorLandmarks, generateBuildings, resolvePois, areaSurfaceAt } from './layoutCity.js';
+import { DISTRICTS, DISTRICT_LIST, BOUNDS, PROMENADES, districtAt, authorDecks, authorAreas, authorLandmarks, generateBuildings, resolvePois, areaSurfaceAt } from './layoutCity.js';
+import { BRIDGE } from './layoutSites.js';
 import { buildWalkGraph, buildParking, buildSignals, traceBlocks } from './layoutWalk.js';
 
 export { DISTRICTS, SEA_LEVEL };
@@ -90,7 +118,7 @@ export const corridorHalf = (edge) => edge.width * 0.5 + edge.sidewalk;
 
 const REQUIRED_POIS = ['ferry_pier', 'garage', 'safehouse', 'hospital', 'police_station', 'gun_shop', 'respray', 'marina_workshop', 'baron_villa',
   'port_gate', 'warehouse_13', 'container_yard', 'lighthouse', 'clock_square', 'scrapyard', 'stadium_or_terminal', 'beach_club', 'viewpoint',
-  'expressway_start', 'expressway_end'];
+  'expressway_start', 'expressway_end', 'hospital_2', 'gun_shop_2', 'burger_shop_1', 'burger_shop_2', 'burger_shop_3', 'clothing_store_1', 'clothing_store_2'];
 
 /** Replaces the single centre node of Lodos Meydanı by a one-way ring (traffic keeps the island on its left). */
 function expandRoundabout(graph) {
@@ -99,7 +127,7 @@ function expandRoundabout(graph) {
   if (c < 0) { graph.warnings.push('roundabout centre not found'); return; }
   const R = ROUNDABOUT.radius, lanes = 2, laneWidth = 3.6;
   const props = { name: ROUNDABOUT.name, kind: 'avenue', lanes, laneWidth, median: 0, oneWay: true, parking: 'none', sidewalk: 3, speedLimit: 8.3, width: lanes * laneWidth, rank: ROAD_KINDS.avenue.rank };
-  const ringNode = (ang) => { nodes.push({ x: ROUNDABOUT.x + R * Math.cos(ang), z: ROUNDABOUT.z + R * Math.sin(ang), edges: [], end: null, ring: true }); return nodes.length - 1; };
+  const ringNode = (ang) => { nodes.push({ x: ROUNDABOUT.x + R * Math.cos(ang), z: ROUNDABOUT.z + R * Math.sin(ang), y: 0, edges: [], end: null, ring: true }); return nodes.length - 1; };
   const arms = nodes[c].edges.map((ei) => {
     const e = edges[ei], o = nodes[e.a === c ? e.b : e.a];
     return { ei, ang: Math.atan2(o.z - ROUNDABOUT.z, o.x - ROUNDABOUT.x) };
@@ -128,14 +156,14 @@ function finalizeRoads(graph) {
   graph.nodes.forEach((n, i) => {
     if (!n.edges.length) return;
     idOf[i] = nodes.length;
-    nodes.push({ id: nodes.length, x: round2(n.x), z: round2(n.z), kind: n.ring ? 'roundabout' : 'junction', signal: false, edges: [], radius: 0, end: n.end || null });
+    nodes.push({ id: nodes.length, x: round2(n.x), z: round2(n.z), y: round2(n.y || 0), kind: n.ring ? 'roundabout' : 'junction', signal: false, edges: [], radius: 0, end: n.end || null });
   });
   for (const g of graph.edges) {
     if (!g.alive) continue;
     const a = nodes[idOf[g.a]], b = nodes[idOf[g.b]], p = g.props;
     const length = Math.hypot(b.x - a.x, b.z - a.z), dirX = (b.x - a.x) / length, dirZ = (b.z - a.z) / length;
     const e = {
-      id: edges.length, a: a.id, b: b.id, ax: a.x, az: a.z, bx: b.x, bz: b.z, length, dirX, dirZ, yaw: Math.atan2(dirX, dirZ),
+      id: edges.length, a: a.id, b: b.id, ax: a.x, az: a.z, bx: b.x, bz: b.z, ya: a.y, yb: b.y, length, dirX, dirZ, yaw: Math.atan2(dirX, dirZ),
       kind: p.kind, name: p.name, width: p.width, lanes: p.lanes, laneWidth: p.laneWidth, oneWay: p.oneWay, median: p.median, sidewalk: p.sidewalk,
       parking: p.parking, speedLimit: p.speedLimit, district: districtAt((a.x + b.x) * 0.5, (a.z + b.z) * 0.5).id, rank: p.rank, ring: !!g.ring,
     };
@@ -167,12 +195,24 @@ function findTraps(nodes, edges) {
 
 /** Opens such traps by turning the blocking one-way alley segment into a narrow two-way old-town street. */
 function openTraps(nodes, edges) {
+  const twoWay = (alley) => Object.assign(alley, { kind: 'street', oneWay: false, lanes: 1, laneWidth: 3.1, width: 6.2, sidewalk: 1.8, speedLimit: 8.3, rank: ROAD_KINDS.street.rank });
+  // nodes that one-way alleys only leave (or only enter): one of them becomes two-way
+  for (const n of nodes) {
+    const list = n.edges.map((id) => edges[id]);
+    if (list.length < 2) continue;
+    const ins = list.filter((e) => !e.oneWay || e.b === n.id).length, outs = list.filter((e) => !e.oneWay || e.a === n.id).length;
+    if (!ins || !outs) twoWay(list.find((e) => e.oneWay));
+  }
   for (let guard = 0; guard < 64; guard++) {
     const traps = findTraps(nodes, edges);
     if (!traps.length) return;
-    const { node, edge } = traps[0];
-    const alley = edges[node.edges.find((id) => id !== edge.id && edges[id].oneWay)];
-    Object.assign(alley, { kind: 'street', oneWay: false, lanes: 1, laneWidth: 3.1, width: 6.2, sidewalk: 1.8, speedLimit: 8.3, rank: ROAD_KINDS.street.rank });
+    const fixed = new Set();
+    for (const { node, edge } of traps) {
+      if (fixed.has(node.id)) continue;
+      fixed.add(node.id);
+      const id = node.edges.find((k) => k !== edge.id && edges[k].oneWay);
+      if (id !== undefined) twoWay(edges[id]);
+    }
   }
 }
 
@@ -209,6 +249,44 @@ export function getMinimapData(layout) {
   return layout.getMinimapData();
 }
 
+/** The suspension bridge record (see the header) for the expressway edges with y > 0. */
+function buildBridges(edges) {
+  const B = BRIDGE, ax = B.footW, bx = B.footE, half = 0;
+  const wide = edges.filter((e) => e.kind === 'expressway' && (e.ya > 0 || e.yb > 0));
+  const width = wide.length ? wide[0].width : 26;
+  return [{
+    id: 'bogaz', name: 'Boğaz Köprüsü', type: 'suspension', ax: round2(ax), az: B.z, bx: round2(bx), bz: B.z, dirX: 1, dirZ: 0, length: round2(bx - ax),
+    width, half: round2(width * 0.5 + 2.2 + half), z: B.z, xm: round2(B.xm),
+    towers: [{ x: round2(B.towerW), z: B.z }, { x: round2(B.towerE), z: B.z }], towerHeight: B.towerHeight, legOffset: B.legOffset,
+    mainSpan: [round2(B.towerW), round2(B.towerE)], anchors: [round2(B.anchorW), round2(B.anchorE)],
+    profile: B.stations.map(([x, y]) => [round2(x - ax), y]),
+  }];
+}
+
+/** Water polygon (strait + Haliç + Marmara, as one simple loop slightly larger than the bounds) and the European waterline. */
+function traceWater() {
+  const M = 60, b = { minX: BOUNDS.minX - M, maxX: BOUNDS.maxX + M, minZ: BOUNDS.minZ - M, maxZ: BOUNDS.maxZ + M };
+  const P = HALIC.pts; let total = 0; const acc = [0];
+  for (let i = 1; i < P.length; i++) { total += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]); acc.push(total); }
+  const at = (s) => { let i = 1; while (i < P.length - 1 && acc[i] < s) i++; const l = acc[i] - acc[i - 1], t = (s - acc[i - 1]) / l, dx = (P[i][0] - P[i - 1][0]) / l, dz = (P[i][1] - P[i - 1][1]) / l, f = s / total; return [P[i - 1][0] + dx * l * t, P[i - 1][1] + dz * l * t, dx, dz, HALIC.hw0 + (HALIC.hw1 - HALIC.hw0) * f * f]; };
+  const euro = [];
+  const inStrait = (x, z) => x > euroX(z) - 0.5;
+  // European bank down to the Haliç
+  for (let z = b.minZ; z < 240; z += 10) { const x = euroX(z); if (halicSdf(x, z) > 0) euro.push([x, z]); else break; }
+  for (let s = 0; s <= total; s += 12) { const [x, z, dx, dz, hw] = at(s), q = [x - dz * hw, z + dx * hw]; if (!inStrait(q[0], q[1])) euro.push(q); }
+  { const [x, z, dx, dz] = at(total), a0 = Math.atan2(dx, -dz); for (let k = 1; k < 12; k++) { const a = a0 - (k / 12) * Math.PI; euro.push([x + Math.cos(a) * HALIC.hw1, z + Math.sin(a) * HALIC.hw1]); } }
+  for (let s = total; s >= 0; s -= 12) { const [x, z, dx, dz, hw] = at(s), q = [x + dz * hw, z - dx * hw]; if (!inStrait(q[0], q[1])) euro.push(q); }
+  let zc = 300; for (; zc < 700; zc += 1) if (zc >= marmaraZ(euroX(zc))) break;
+  for (let z = euro[euro.length - 1][1] + 6; z < zc; z += 10) { const x = euroX(z); if (halicSdf(x, z) > 0) euro.push([x, z]); }
+  const xc = euroX(zc);
+  for (let x = xc; x >= b.minX; x -= 20) euro.push([x, marmaraZ(x)]);
+  euro.push([b.minX, marmaraZ(b.minX)]);
+  const an = [];
+  for (let z = b.maxZ; z >= b.minZ; z -= 10) an.push([coastX(z), z]);
+  const water = [...euro, [b.minX, b.maxZ], ...an].map(([x, z]) => [round2(x), round2(z)]);
+  return { water, euro: euro.map(([x, z]) => [round2(x), round2(z)]) };
+}
+
 export function generateLayout(seed = WORLD_SEED) {
   const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
   const rng = new RNG(seed);
@@ -224,7 +302,8 @@ export function generateLayout(seed = WORLD_SEED) {
 
   // ---- terrain queries
   const decks = authorDecks();
-  const coastQ = createCoastQueries(decks);
+  const bridges = buildBridges(edges);
+  const coastQ = createCoastQueries(decks, bridges);
   const edgeGrid = buildSegmentGrid(edges, 40, (e) => e.width * 0.5 + e.sidewalk + 7);
   const roadClass = (x, z) => {            // 2 = carriageway, 1 = sidewalk, 0 = neither
     if (!(x >= edgeGrid.minX && x < edgeGrid.maxX && z >= edgeGrid.minZ && z < edgeGrid.maxZ)) return 0;
@@ -246,39 +325,40 @@ export function generateLayout(seed = WORLD_SEED) {
   const pois = resolvePois({ edges, buildings, decks, queries: coastQ, warnings });
   const parkingSpots = buildParking({ edges, nodes, areas, rng: rng.fork(3) });
   const signals = buildSignals({ nodes, edges });
-  const walkGraph = buildWalkGraph({ nodes, edges, areas, decks });
+  const walkGraph = buildWalkGraph({ nodes, edges, areas, decks, buildings });
   const blocks = traceBlocks({ nodes, edges, districtAt });
 
-  const promenadeEdge = KORDON_OFFSET - 12.6;
+  // ---- surfaces
   const DEFAULT_SURFACE = { merkez: 'sidewalk', eski_carsi: 'sidewalk', liman: 'asphalt', sanayi: 'dirt', yamaclar: 'grass', kordon: 'grass' };
+  const promRuns = PROMENADES.map(([side, z0, z1, w]) => ({ an: side === 'an', z0, z1, w }));
   const surfaceAt = (x, z) => {
     if (coastQ.isWater(x, z)) return 'water';
     const rc = roadClass(x, z);
     if (rc === 2) return 'asphalt';
     if (rc === 1 || coastQ.onDeck(x, z)) return 'sidewalk';
-    if (x < -480) {                        // shore strip: sand, then the paved promenade; the island is grass
-      if (onIsland(x, z)) return 'grass';
-      const u = offshore(x, z);
-      if (u > -promenadeEdge && quayFactor(z) < 0.5) return u > -BEACH_WIDTH ? 'sand' : 'sidewalk';
+    const u = offshore(x, z);
+    if (u > -60) {                          // shore strip: promenades, the Moda beach, paved quays, the islet
+      if (onIsland(x, z)) return 'sidewalk';
+      if (u > -BEACH_WIDTH && quayFactor(z, x) < 0.5) return 'sand';
+      for (const r of promRuns) if (z >= r.z0 && z <= r.z1 && u > -r.w && (x > 0) === r.an) return 'sidewalk';
+      if (u > -14) return 'sidewalk';
     }
-    return areaSurfaceAt(areas, x, z) || (z > 700 ? 'grass' : DEFAULT_SURFACE[districtAt(x, z).id]);     // the southern fringe is hillside
+    return areaSurfaceAt(areas, x, z) || DEFAULT_SURFACE[districtAt(x, z).id];
   };
 
   // ---- coast + boundary
   const coastline = [];
   for (let z = BOUNDS.minZ; z <= BOUNDS.maxZ; z += 10) coastline.push([round2(coastX(z)), z]);
   const island = areas.find((a) => a.id === 'island').points;
-  const coast = {
-    seaLevel: SEA_LEVEL, seaBed: SEA_BED, coastline, island,
-    water: [[[BOUNDS.minX, BOUNDS.minZ], ...coastline, [BOUNDS.minX, BOUNDS.maxZ]]],
-  };
+  const traced = traceWater();
+  const coast = { seaLevel: SEA_LEVEL, seaBed: SEA_BED, coastline, euroCoastline: traced.euro, island, water: [traced.water] };
   const portals = nodes.filter((n) => n.end === 'tunnel' || n.end === 'barrier').map((n) => {
     const e = edges[n.edges[0]], out = e.a === n.id ? -1 : 1;
     return { node: n.id, type: n.end, name: e.name, x: n.x, z: n.z, yaw: Math.round(Math.atan2(e.dirX * out, e.dirZ * out) * 10000) / 10000 };
   });
   const boundary = {
     walls: [[BOUNDS.minX, BOUNDS.minZ], [BOUNDS.maxX, BOUNDS.minZ], [BOUNDS.maxX, BOUNDS.maxZ], [BOUNDS.minX, BOUNDS.maxZ]],
-    hills: [[round2(coastX(BOUNDS.minZ)), BOUNDS.minZ], [BOUNDS.maxX, BOUNDS.minZ], [BOUNDS.maxX, BOUNDS.maxZ], [round2(coastX(BOUNDS.maxZ)), BOUNDS.maxZ]],
+    hills: [[BOUNDS.minX, BOUNDS.minZ], [BOUNDS.maxX, BOUNDS.minZ], [BOUNDS.maxX, BOUNDS.maxZ], [BOUNDS.minX, BOUNDS.maxZ]],
     portals,
   };
 
@@ -299,19 +379,31 @@ export function generateLayout(seed = WORLD_SEED) {
   if (parkingSpots.length < 150) warnings.push(`only ${parkingSpots.length} parking spots`);
   if (walkGraph.dropped > 0) warnings.push(`${walkGraph.dropped} sidewalk nodes were not connected`);
   for (const e of edges) {
-    if (e.kind === 'bridge' || e.name === 'İskele Yolu') continue;
+    if (e.kind === 'bridge' || e.name === 'İskele Yolu' || e.ya > 0 || e.yb > 0) continue;
     if (coastQ.isWater((e.ax + e.bx) * 0.5, (e.az + e.bz) * 0.5)) warnings.push(`road "${e.name}" runs into the water`);
+  }
+  for (const e of edges) {                 // elevated roads: only bends, nothing crosses underneath
+    if (!(e.ya > 0 || e.yb > 0)) continue;
+    for (const id of [e.a, e.b]) if (nodes[id].y > 0 && nodes[id].edges.length !== 2) warnings.push(`elevated node ${id} is a junction`);
+    if (Math.abs(e.yb - e.ya) / e.length > 0.0601) warnings.push(`ramp edge ${e.id} is steeper than 6 %`);
+  }
+  {
+    const br = bridges[0];
+    for (const e of edges) {
+      if (e.kind === 'expressway') continue;
+      for (let k = 0; k <= 8; k++) { const x = e.ax + (e.bx - e.ax) * k / 8, z = e.az + (e.bz - e.az) * k / 8; if (x > br.ax && x < br.bx && Math.abs(z - br.z) < br.half + e.width * 0.5 + e.sidewalk) { warnings.push(`road "${e.name}" passes under the bridge`); k = 9; } }
+    }
   }
 
   let minimap = null;
   const layout = {
-    seed, name: 'Lodos Körfezi',
+    seed, name: 'İstanbul',
     bounds: { ...BOUNDS },
-    districts: Object.values(DISTRICTS),
-    nodes, edges, buildings, blocks, areas, decks, landmarks, coast, boundary, pois, parkingSpots, signals,
+    districts: DISTRICT_LIST.map((d) => ({ ...d })),
+    nodes, edges, bridges, buildings, blocks, areas, decks, landmarks, coast, boundary, pois, parkingSpots, signals,
     walk: { nodes: walkGraph.nodes, edges: walkGraph.edges },
     stats: null, warnings,
-    heightAt: coastQ.heightAt, isWater: coastQ.isWater, waterDepthAt: coastQ.waterDepthAt,
+    heightAt: coastQ.heightAt, isWater: coastQ.isWater, waterDepthAt: coastQ.waterDepthAt, groundAt: coastQ.groundAt, isSea: coastQ.isSea,
     surfaceAt, isRoad, districtAt,
     poi: (name) => poiByName.get(name) || null,
     getMinimapData() {
@@ -319,7 +411,7 @@ export function generateLayout(seed = WORLD_SEED) {
         minimap = {
           bounds: { ...BOUNDS },
           roads: edges.map((e) => ({ ax: e.ax, az: e.az, bx: e.bx, bz: e.bz, width: e.width, kind: e.kind })),
-          blocks: buildings.map((b) => ({ x: b.x, z: b.z, w: b.w, d: b.d, yaw: b.yaw, district: b.district })),
+          blocks: buildings.map((b) => ({ x: b.x, z: b.z, w: b.w, d: b.d, yaw: b.yaw, district: districtAt(b.x, b.z).key })),
           water: coast.water,
           landmarks: landmarks.map((l) => ({ type: l.type, name: l.name, x: l.x, z: l.z, yaw: l.yaw, size: l.size })),
           islands: [island],

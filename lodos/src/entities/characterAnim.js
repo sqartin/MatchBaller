@@ -428,7 +428,7 @@ export class Animator {
     this.drawK = clamp(this.drawK + (this.holstering ? -dt : dt) / g.draw, 0, 1);
     const blocked = limp || I.seated || I.getup >= 0 || this.punchT >= 0 || (this.w.pose > 0.5 && !!this.poseName);
     this.holdW += ((blocked ? 0 : 1) - this.holdW) * dampK(blocked ? 14 : 10, dt);
-    this.holdIn = Math.min(1, this.holdIn + dt / 0.12);
+    this.holdIn = Math.min(1, this.holdIn + dt / 0.05);
     const w = this.holdW * this.holdIn;
     if (w < 0.01) return;
 

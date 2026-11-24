@@ -21,13 +21,19 @@
 //   burning vehicle / explosion → flee;  panic spreads to calm people nearby within a second (2 hops)
 // Reporting: a witness of a crime by the player (murder, gunfire, assault, aiming at them) may phone the police
 //   (pose 'phone') 3–7 s later once a safe distance away — unless the player threatens them (aims at them, comes
-//   close with a gun, shoots) which aborts the call. A finished call reports once per incident to game.wanted
-//   (wanted.crime(kind, { position, always: true }) when the level is 0, otherwise wanted.add(half the points) +
-//   wanted.reportSighting(position)) and emits 'peds:report' { character, kind, position }.
+//   close with a gun, shoots) which aborts the call. Only crimes game.wanted does not know about yet are called in
+//   (a silent killing, a body found later, a threat) — once per incident.
+//   With the call queue of game.wanted (wanted.reports / 'wanted:report'): the caller is registered through
+//   wanted.crime(kind, { position, reporter: character }) and wanted times the call; every call wanted queues for
+//   one of our pedestrians (its own witnesses included) is acted out by that pedestrian, a threatened caller drops it
+//   (wanted.cancelReport(character) when that API exists). Older wanted (no queue): the finished call reports itself
+//   (wanted.crime(kind, { position, always: true }) at level 0, otherwise wanted.add(half the points) +
+//   wanted.reportSighting(position)). Either way 'peds:report' { character, kind, position } is emitted when one of
+//   our pedestrians completed a call.
 //
 // API beyond the contract
 //   count                     living pedestrians right now;  target → current budget
-//   stats { live, corpses, parked, spawned, recycled, thinkMs, reports, bodies }
+//   stats { live, corpses, parked, spawned, recycled, thinkMs, reports, bodies, cowered, trapped (cornered → cower) }
 //   stateOf(character) → 'walk'|'pause'|'talk'|'wait'|'flee'|'cower'|'dodge'|'look'|'film'|'phone'|'handsup'|
 //                        'backaway'|'sit'|'shop'|'down'|'dead'|null     (debug / tests)
 //   onCrossing(character) → bool    currently walking a zebra crossing;  edgeOf(character) → walk edge|null
@@ -76,6 +82,7 @@ const _repPos = new THREE.Vector3();
 const _repEvt = { character: null, kind: '', position: _repPos };
 const _crimeOpts = { position: null, always: true };
 const _addOpts = { position: null, min: 0 };
+const _callOpts = { position: null, reporter: null, always: false };
 const now = () => (typeof performance !== 'undefined' ? performance.now() : 0);
 const num = (v, d = 0) => (typeof v === 'number' && v === v ? v : d);
 
@@ -92,7 +99,7 @@ export function createPeds(game) {
   const peds = [];            // every record (active + parked)
   const list = [];            // active Characters (contract)
   const offs = [];
-  const stats = { live: 0, corpses: 0, parked: 0, spawned: 0, recycled: 0, thinkMs: 0, reports: 0, bodies: 0 };
+  const stats = { live: 0, corpses: 0, parked: 0, spawned: 0, recycled: 0, thinkMs: 0, reports: 0, bodies: 0, cowered: 0, trapped: 0 };
   let px = 0, pz = 0, lastPx = NaN, lastPz = NaN;
   let nextSpawn = 0, fillUntil = -1, lastScream = -10, lastBlast = -10, combatUntil = -1, trimAt = 0, lastCrash = -10;
   let lastShotT = -10, lastShotX = 0, lastShotZ = 0, shotRun = 0, rays = 0;
@@ -114,8 +121,8 @@ export function createPeds(game) {
       c, state: S_PARKED, from: -1, to: -1, edge: null, tx: 0, tz: 0, lat: 0.4, pace: WALK, run: RUN,
       until: 0, next: 0, last: 0, farT: 0, phys: false, physHold: 0, nerve: 0.3, dodgeAt: 0, frozen: false,
       hx: 0, hz: 0, ax: 0, az: 0, ux: 0, uz: 0, len: 0, lookT: 0, look: false, waitT: 0, stuck: 0, stuckN: 0, lastD: 0, vis: false,
-      thr: null, gen: 0, panicT: -10, shaken: -10, nervous: -10, aimedT: -10, threatT: -10, inc: null, reportAt: 0,
-      after: 0, gx: 0, gz: 0, gd: 0, bench: -1, bodySeen: null, nextBody: 0, lookPt: new THREE.Vector3(),
+      thr: null, gen: 0, panicT: -10, shaken: -10, nervous: -10, aimedT: -10, threatT: -10, inc: null, reportAt: 0, wcall: false,
+      after: 0, gx: 0, gz: 0, gd: 0, hurry: 1, bench: -1, bodySeen: null, nextBody: 0, lookPt: new THREE.Vector3(),
     };
     peds.push(p);
     return p;
@@ -136,7 +143,7 @@ export function createPeds(game) {
     resetChar(c);
     if (p.phys) { c.setPhysics(false); p.phys = false; }
     c.setVisible(false);
-    p.state = S_PARKED; p.inc = null; p.thr = null;
+    p.state = S_PARKED; p.inc = null; p.thr = null; p.wcall = false;
   }
   function destroy(p) {
     const i = peds.indexOf(p);
@@ -175,6 +182,14 @@ export function createPeds(game) {
       rx = -dz / l; rz = dx / l;                                   // right-hand side of the travel direction
       const room = num(p.edge.width, 2) * 0.5 - 0.45;
       lat = Math.max(0, Math.min(latOverride !== undefined ? latOverride : p.lat, p.edge.kind === 'crossing' ? 0.25 : room));
+      // a path / sidewalk that borders the carriageway: keep to the side away from the traffic
+      const w = game.world;
+      if (lat > 0 && p.edge.kind !== 'crossing' && w.isRoad) {
+        const mx = (A.x + B.x) * 0.5, mz = (A.z + B.z) * 0.5;
+        if (w.isRoad(mx + rx * (lat + 0.4), mz + rz * (lat + 0.4))) {
+          if (!w.isRoad(mx - rx * (lat + 0.4), mz - rz * (lat + 0.4))) { rx = -rx; rz = -rz; } else lat = 0;
+        }
+      }
     }
     p.tx = B.x + rx * lat; p.tz = B.z + rz * lat;
     // offset centre line to follow (narrow sidewalks: never cut across the kerb towards the far end)
@@ -251,9 +266,9 @@ export function createPeds(game) {
       }
       if (w > bestW) { bestW = w; best = e; bestOther = o; }
     }
-    if (flee && best && bestW < -0.45 && al < 12) {
+    if (flee && best && bestW < -0.45 && al < 7) {
       // every way leads back towards the threat: hide where we are
-      p.state = S_COWER; p.until = Math.max(p.until, t + rng.range(4, 8));
+      p.state = S_COWER; p.until = Math.max(p.until, t + rng.range(4, 8)); stats.trapped++;
       resetChar(p.c); p.c.setPose('cower');
       return;
     }
@@ -284,7 +299,7 @@ export function createPeds(game) {
     if (rainy() || t < p.nervous) return;
     const nf = night();
     const r = rng.next();
-    if (r < 0.06) { pause(p, t, rng.range(2, 7)); return; }
+    if (r < 0.09) { pause(p, t, rng.range(2, 7)); return; }
     const pos = p.c.position, w = game.world;
     // bench
     if (r < 0.14 && nf < 0.6) {
@@ -323,10 +338,13 @@ export function createPeds(game) {
           if (!(w.isRoad && w.isRoad(sx, sz)) && !(w.isWater && w.isWater(sx, sz))) {
             p.gx = sx; p.gz = sz; p.hx = ox; p.hz = oz;       // hx/hz reused: window direction
             p.state = S_SHOP; p.after = 0; p.until = t + 6;
+            return;
           }
         }
       }
     }
+    // no bench / shop front here: sometimes just stop for a moment
+    if (r < 0.26 && rng.chance(0.25)) pause(p, t, rng.range(1.5, 5));
   }
 
   function resume(p) {
@@ -350,7 +368,8 @@ export function createPeds(game) {
     const c = p.c, pos = c.position;
     let dx = p.tx - pos.x, dz = p.tz - pos.z;
     const d = Math.hypot(dx, dz);
-    if (d < Math.max(0.45, speed * dtT * 0.7 + 0.2)) { arrive(p, nav, t, false); return; }
+    // running: take the corner early (inside line) instead of overshooting towards the kerb
+    if (d < Math.max(0.45, speed * dtT * 0.7 + 0.2, speed > 3 && p.edge && p.edge.kind !== 'crossing' ? 1.1 : 0)) { arrive(p, nav, t, false); return; }
     if (p.len > 0 && d > 2.5) {
       const along = Math.min(p.len, (pos.x - p.ax) * p.ux + (pos.z - p.az) * p.uz + 2.5);
       dx = p.ax + p.ux * along - pos.x; dz = p.az + p.uz * along - pos.z;
@@ -359,6 +378,7 @@ export function createPeds(game) {
     } else { dx /= d; dz /= d; }
     let slow = 1;
     if (p.edge && p.edge.kind === 'crossing') slow = 1.25;
+    else if (speed > 3 && d < 3.4) slow = Math.max(0.35, d / 3.4);   // running: brake for the corner (no overshoot into the street)
     // a slow vehicle crossing the way (driveway, parking manoeuvre): let it pass
     if (_thr.slow && p.state === S_WALK) {
       const vx = _thr.slowX - pos.x, vz = _thr.slowZ - pos.z, vl = Math.hypot(vx, vz) || 1;
@@ -408,6 +428,17 @@ export function createPeds(game) {
         if (Math.abs(lat) > room) { const k = Math.min(1.5, (Math.abs(lat) - room) * 3) * (lat >= 0 ? 1 : -1); dx -= nx * k; dz -= nz * k; }
       }
     }
+    // about to step onto the carriageway (corner of a wide path / plaza, crowd push): back to the centre line
+    if (e && e.kind !== 'crossing') {
+      const w = game.world;
+      if (w.isRoad && w.isRoad(pos.x + dx * 0.7, pos.z + dz * 0.7) && !w.isRoad(pos.x, pos.z)) {
+        const ex = e.bx - e.ax, ez = e.bz - e.az, l2 = ex * ex + ez * ez || 1;
+        let u = ((pos.x - e.ax) * ex + (pos.z - e.az) * ez) / l2;
+        u = Math.max(0, Math.min(1, u + (p.to === e.b ? 1.5 : -1.5) / Math.sqrt(l2)));
+        const cx = e.ax + ex * u - pos.x, cz = e.az + ez * u - pos.z, cl = Math.hypot(cx, cz);
+        if (cl > 0.05) { dx = cx / cl; dz = cz / cl; }
+      }
+    }
     if (nervous && slow > 0) slow *= 1.25;
     c.move(dx, dz, speed * slow);
     // progress watchdog (blocked by a parked car, a prop, a crowd)
@@ -450,6 +481,7 @@ export function createPeds(game) {
     freeBench(p);
     p.dodgeAt = 0; p.gen = gen; p.panicT = t;
     if (!noCower && rng.chance(cowerChance)) {
+      stats.cowered++;
       p.state = S_COWER; p.until = t + seconds * rng.range(0.6, 1);
       c.setPose('cower');
       scream(c, t, 0.4);
@@ -459,9 +491,14 @@ export function createPeds(game) {
     p.run = RUN * rng.range(0.82, 1.06);
     p.next = Math.min(p.next, t + rng.range(0.03, 0.3));           // staggered start
     scream(c, t, gen === 0 ? 0.55 : 0.25);
+    turnAway(p, hx, hz);
+  }
+
+  /** Head for whichever end of the current edge leads away from (hx, hz). */
+  function turnAway(p, hx, hz) {
     const nav = navOf();
     if (!nav) return;
-    const A = nav.walkNodes[p.from], B = nav.walkNodes[p.to], pos = c.position, w = game.world;
+    const A = nav.walkNodes[p.from], B = nav.walkNodes[p.to], pos = p.c.position, w = game.world;
     if (A && B) {
       const ax = pos.x - hx, az = pos.z - hz;
       let toA = (A.x - pos.x) * ax + (A.z - pos.z) * az > (B.x - pos.x) * ax + (B.z - pos.z) * az;
@@ -472,11 +509,14 @@ export function createPeds(game) {
     setTarget(p, nav);
   }
 
-  /** Walk away hurriedly (no scream) — after filming, finding a body, a crash. */
-  function leave(p, t, hx, hz, seconds) {
-    flee(p, t, hx, hz, seconds, true, 2, 0);
-    if (p.state === S_FLEE) p.run = WALK * rng.range(1.5, 2.2);
-    p.shaken = t + 25;
+  /** Walk away briskly (no scream, no running) — after filming, finding a body, a crash, a scare. */
+  function leave(p, t, hx, hz, mul = 1.35) {
+    const c = p.c;
+    if (p.state >= S_DOWN || !c.alive) return;
+    resetChar(c); freeBench(p);
+    p.hx = hx; p.hz = hz; p.shaken = t + 20; p.hurry = mul;
+    p.state = S_WALK; p.thr = null;
+    turnAway(p, hx, hz);
   }
 
   function panic(position, radius, seconds = 10) {
@@ -521,6 +561,59 @@ export function createPeds(game) {
     if (!inc || inc.reported || p.inc === inc || !rng.chance(chance)) return;
     p.inc = inc; p.reportAt = t + rng.range(3, 7);
   }
+  /** game.wanted runs its own civilian call queue (reports + 'wanted:report'): pedestrians act the calls out. */
+  function queueing() { const w = game.wanted; return ok(w) && Array.isArray(w.reports) && typeof w.crime === 'function'; }
+  function startCall(p, inc) {
+    const w = game.wanted;
+    _repPos.set(inc.x, 0, inc.z);
+    _callOpts.position = _repPos; _callOpts.reporter = p.c;
+    let okc = false;
+    try { okc = !!w.crime(inc.kind, _callOpts); } catch (err) { game._report && game._report('peds', 'call', err); }
+    _callOpts.reporter = null;
+    inc.reported = true;
+    if (okc) { p.wcall = true; p.gx = inc.x; p.gz = inc.z; }
+    return okc;
+  }
+  function cancelCall(p) {
+    p.wcall = false;
+    const w = game.wanted;
+    if (ok(w) && typeof w.cancelReport === 'function') { try { w.cancelReport(p.c); } catch (err) { /* optional API */ } }
+  }
+  function onWantedReport(e) {
+    if (!e || !e.witness) return;
+    const p = recOf(e.witness);
+    if (!p || p.state >= S_DOWN) return;
+    const t = game.time.elapsed, wp = e.witness.position;
+    if (e.state === 'calling') {
+      // wanted picked this pedestrian as the caller: act it out as soon as it is safe
+      p.wcall = true;
+      if (!p.inc) { const pl = P.char; p.inc = incident(e.kind || 'assault', pl ? pl.position.x : wp.x, pl ? pl.position.z : wp.z, t); }
+      p.inc.reported = true;
+      p.reportAt = Math.min(p.reportAt, t + 0.3);
+      if (p.state === S_PHONE) p.until = t + 1;
+      p.next = Math.min(p.next, t + 0.1);
+    } else {
+      const was = p.wcall;
+      p.wcall = false;
+      if (e.state === 'reported' && was) {
+        stats.reports++;
+        _repEvt.character = p.c; _repEvt.kind = e.kind || (p.inc && p.inc.kind) || ''; _repPos.set(p.gx, 0, p.gz);
+        game.events.emit('peds:report', _repEvt);
+      }
+      if (p.state === S_PHONE) { const gx = p.inc ? p.inc.x : wp.x, gz = p.inc ? p.inc.z : wp.z; p.inc = null; leave(p, t, gx, gz, 1.4); }
+      else p.inc = null;
+    }
+  }
+  /** wanted registered a crime (a cop saw it, or a call is queued): local incidents of that kind there are known. */
+  function onWantedCrime(e) {
+    const pl = P.char || (ok(game.player) ? game.player.character : null);
+    if (!e || !pl) return;
+    for (let i = 0; i < incidents.length; i++) {
+      const q = incidents[i];
+      if ((q.x - pl.position.x) ** 2 + (q.z - pl.position.z) ** 2 < 2500) q.reported = true;
+    }
+  }
+
   function report(p, inc) {
     if (!inc || inc.reported) return;
     inc.reported = true;
@@ -660,7 +753,7 @@ export function createPeds(game) {
     if (t - p.aimedT < 0.35 && p.state !== S_HANDS && p.state !== S_BACK && p.state !== S_FLEE && p.state !== S_COWER && p.state !== S_DODGE && P.char) {
       const pp = P.char.position, dd = Math.hypot(pp.x - pos.x, pp.z - pos.z);
       p.threatT = t; p.thr = P.char;
-      if (p.state === S_PHONE) p.inc = null;                        // caught on the phone: the call is off
+      if (p.state === S_PHONE || p.wcall) { p.inc = null; if (p.wcall) cancelCall(p); }   // caught on the phone: the call is off
       else if (!p.inc && dd < 20 && rng.chance(0.35)) { p.inc = incident('assault', pp.x, pp.z, t); p.reportAt = t + rng.range(4, 8); }
       resetChar(c); freeBench(p);
       const r = rng.next() * (0.6 + p.nerve);
@@ -694,7 +787,7 @@ export function createPeds(game) {
           p.bodySeen = b;
           if (b.byPlayer) witnessOf(p, incident(b.kind, b.x, b.z, t), 0.35, t);
           const r = rng.next();
-          if (r < 0.5) { scream(c, t, 0.6); leave(p, t, b.x, b.z, 7); if (p.state === S_FLEE) p.run = RUN * 0.8; }
+          if (r < 0.5) { scream(c, t, 0.6); leave(p, t, b.x, b.z, 2.2); }
           else if (r < 0.8) startFilm(p, t, b.x, b.z, rng.range(3, 6));
           else { startLook(p, t, b.x, b.z, rng.range(2, 4), 0, 2); }
           return;
@@ -704,25 +797,28 @@ export function createPeds(game) {
       for (let i = 0; i < peds.length; i++) {
         const q = peds[i];
         if (q === p || q.state !== S_FLEE || q.gen >= 2 || t - q.panicT < 0.3 || t - q.panicT > 6) continue;
-        const qx = q.c.position.x - pos.x, qz = q.c.position.z - pos.z;
-        if (qx * qx + qz * qz > 81) continue;
-        flee(p, t, q.hx, q.hz, Math.max(4, (q.until - t) * 0.7), false, q.gen + 1, 0.08, q.thr);
+        const qx = q.c.position.x - pos.x, qz = q.c.position.z - pos.z, q2 = qx * qx + qz * qz;
+        // people running past (9 m) or the first ones screaming (16 m)
+        if (q2 > (q.gen === 0 && t - q.panicT < 3 ? 256 : 81)) continue;
+        flee(p, t, q.hx, q.hz, Math.max(4, (q.until - t) * 0.7), false, q.gen + 1, 0.04, q.thr);
         return;
       }
     }
 
     // a pending police call
     if (p.inc && t >= p.reportAt && p.state !== S_PHONE && p.state !== S_HANDS && p.state !== S_BACK && p.state !== S_DODGE) {
-      if (p.inc.reported || t - p.inc.t > 40) p.inc = null;
+      if (!p.wcall && (p.inc.reported || t - p.inc.t > 40)) p.inc = null;
       else if (threatened(p, t) || t - p.threatT < 3) p.reportAt = t + 2;
       else {
         const thx = p.inc.x - pos.x, thz = p.inc.z - pos.z, pl = P.char;
         const plD2 = pl ? (pl.position.x - pos.x) ** 2 + (pl.position.z - pos.z) ** 2 : 1e9;
-        if ((thx * thx + thz * thz > 400 || p.state === S_FILM || p.state === S_COWER) && plD2 > 144) {
+        if ((thx * thx + thz * thz > 400 || p.state === S_FILM || p.state === S_COWER || p.wcall) && plD2 > 144) {
           resetChar(c); freeBench(p);
           p.state = S_PHONE; p.until = t + rng.range(3, 5);
           c.face(Math.atan2(-thx, -thz));
           c.setPose('phone');
+          // with the call queue of game.wanted: this pedestrian becomes the caller (wanted times the call)
+          if (!p.wcall && queueing()) { if (!startCall(p, p.inc)) { p.inc = null; leave(p, t, thx + pos.x, thz + pos.z, 1.4); } }
           return;
         }
         p.reportAt = t + 1;
@@ -731,7 +827,7 @@ export function createPeds(game) {
 
     switch (p.state) {
       case S_WALK: {
-        const hurry = rainy() ? 1.3 : t < p.shaken ? 1.15 : 1;
+        const hurry = Math.max(rainy() ? 1.3 : 1, t < p.shaken ? p.hurry : 1);
         steer(p, nav, t, p.pace * hurry, dtT, near);
         break;
       }
@@ -740,7 +836,7 @@ export function createPeds(game) {
           const tp = p.thr.position, tx = tp.x - pos.x, tz = tp.z - pos.z;
           if (tx * tx + tz * tz < 3600) { p.hx = tp.x; p.hz = tp.z; if (tx * tx + tz * tz < 625 && p.gen === 0) p.until = Math.max(p.until, t + 1); }
         }
-        if (t > p.until) { p.state = S_WALK; p.shaken = t + 20; p.thr = null; if (c.lookAt) c.lookAt(null); steer(p, nav, t, p.pace * 1.15, dtT, near); }
+        if (t > p.until) { p.state = S_WALK; p.shaken = t + 20; p.hurry = 1.25; p.thr = null; if (c.lookAt) c.lookAt(null); steer(p, nav, t, p.pace * 1.25, dtT, near); }
         else steer(p, nav, t, p.run, dtT, near);
         break;
       case S_WAIT:
@@ -761,7 +857,7 @@ export function createPeds(game) {
       case S_COWER:
         if (t > p.until) {
           if (P.char && t - p.aimedT < 1) { p.until = t + 1; break; }
-          resume(p); leave(p, t, p.hx, p.hz, 6);
+          leave(p, t, p.hx, p.hz, 1.5);
         }
         break;
       case S_DODGE:
@@ -783,7 +879,7 @@ export function createPeds(game) {
           resetChar(c);
           if (after === 1) flee(p, t, p.gx, p.gz, 9, false, 0, 0.1);
           else if (after === 3) startFilm(p, t, p.gx, p.gz, rng.range(4, 8));
-          else if (after === 2) leave(p, t, p.gx, p.gz, 5);
+          else if (after === 2) leave(p, t, p.gx, p.gz, 1.4);
           else { p.state = S_WALK; p.lastD = Infinity; }
         }
         break;
@@ -793,20 +889,22 @@ export function createPeds(game) {
         const pl = P.char;
         const close = pl && P.armed && (pl.position.x - pos.x) ** 2 + (pl.position.z - pos.z) ** 2 < 196;
         if (close) { scream(c, t, 0.4); flee(p, t, pl.position.x, pl.position.z, 8, true, 0, 0, pl); }
-        else if (t > p.until) { resetChar(c); leave(p, t, p.gx, p.gz, 8); }
+        else if (t > p.until) leave(p, t, p.gx, p.gz, 1.4);
         break;
       }
       case S_PHONE:
         c.move(0, 0, 0);
-        if (threatened(p, t) || !p.inc) {
+        if (threatened(p, t) || (!p.inc && !p.wcall)) {
+          if (p.wcall) cancelCall(p);
           p.inc = null; resetChar(c);
           const pl = P.char;
           if (pl) flee(p, t, pl.position.x, pl.position.z, 8, false, 0, 0.3, pl); else resume(p);
+        } else if (p.wcall) {
+          if (t > p.until + 12) { p.wcall = false; p.inc = null; leave(p, t, p.gx, p.gz, 1.4); }   // wanted never answered
         } else if (t > p.until) {
           const inc = p.inc; p.inc = null;
           report(p, inc);
-          resetChar(c);
-          leave(p, t, inc.x, inc.z, 6);
+          leave(p, t, inc.x, inc.z, 1.4);
         }
         break;
       case S_HANDS: {
@@ -1003,9 +1101,9 @@ export function createPeds(game) {
       if (p.state >= S_DOWN) continue;
       const dx = p.c.position.x - sx, dz = p.c.position.z - sz, d2 = dx * dx + dz * dz;
       if (d2 > r2 * r2) continue;
-      if (byPlayer) { p.threatT = t; if (p.state === S_PHONE) p.inc = null; }
+      if (byPlayer) { p.threatT = t; if (p.state === S_PHONE) { p.inc = null; if (p.wcall) cancelCall(p); } }
       if (d2 <= r1 * r1) {
-        flee(p, t, sx, sz, 9 + rng.next() * 5, false, 0, d2 < 100 ? 0.12 : 0.05, thr);
+        flee(p, t, sx, sz, 9 + rng.next() * 5, false, 0, d2 < 100 ? 0.05 : 0.02, thr);
         if (inc && p.state !== S_PHONE) witnessOf(p, inc, 0.2, t);
       } else if (CALM[p.state] === 1) {
         const r = rng.next();
@@ -1036,10 +1134,10 @@ export function createPeds(game) {
       const pos = p.c.position;
       const dx = pos.x - vx, dz = pos.z - vz, d2 = dx * dx + dz * dz;
       if (d2 > 2025) continue;
-      if (!perceives(p, vx, vz, 14, 45)) continue;
+      if (!perceives(p, vx, vz, 20, 45)) continue;                // the scream / the shot carries ~20 m all round
       p.bodySeen = corpses[corpses.length - 1];
       if (d2 < 900 || !CALM[p.state]) {
-        flee(p, t, hx, hz, 11 + rng.next() * 5, false, 0, 0.04, killer);
+        flee(p, t, hx, hz, 11 + rng.next() * 5, false, 0, 0.03, killer);
         if (inc) witnessOf(p, inc, d2 < 625 ? 0.45 : 0.3, t);
       } else if (rng.chance(0.45)) {
         startFilm(p, t, vx, vz, rng.range(4, 9));
@@ -1067,7 +1165,7 @@ export function createPeds(game) {
       if (q === p || q.state >= S_DOWN) continue;
       const dx = q.c.position.x - c.position.x, dz = q.c.position.z - c.position.z;
       if (dx * dx + dz * dz > 400 || !perceives(q, c.position.x, c.position.z, 8, 20)) continue;
-      flee(q, t, src.x, src.z, 8, false, 1, 0.12, s);
+      flee(q, t, src.x, src.z, 8, false, 1, 0.03, s);
     }
   }
 
@@ -1156,6 +1254,8 @@ export function createPeds(game) {
         if (p) { const i = peds.indexOf(p); if (i >= 0) peds.splice(i, 1); unlist(p.c); freeBench(p); }
       }));
       offs.push(ev.on('flow:newGame', () => { corpses.length = 0; incidents.length = 0; }));
+      offs.push(ev.on('wanted:report', onWantedReport));
+      offs.push(ev.on('wanted:crime', onWantedCrime));
     },
 
     update(dt) {

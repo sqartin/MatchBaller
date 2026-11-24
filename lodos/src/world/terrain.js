@@ -1,9 +1,10 @@
-// terrain — the ground of Lodos Körfezi: blended district ground, beach + quay shore from the coast model, asphalt /
-// cobble roads with junction fills, lane markings, zebra crossings, raised sidewalks (y = 0.15) with kerbs, medians,
-// the roundabout, plazas / lots / parks, the seaside promenade, causeway + piers, tunnel portals, the mountain
+// terrain — the ground of İstanbul: blended district ground, stone quay walls / the Moda beach / the Kız Kulesi islet
+// from the coast model, asphalt / cobble roads with junction fills, lane markings, zebra crossings, raised sidewalks
+// (y = 0.15) with kerbs, medians, the roundabout, plazas / courtyards / lots / parks, the seaside promenades, the low
+// bridges + piers, the elevated Boğaz Köprüsü deck and ramps (terrainBridge.js), tunnel portals, the mountain
 // backdrop, and every matching static collider. Everything is merged into ~200 m chunks that share ONE material
 // (terrainMaterial.js: photographic PBR texture arrays from game.assets, procedural fallback, wet-road shader).
-// Helpers: terrainMaterial.js (material), terrainBuild.js (mesh builder / colliders), terrainRoads.js, terrainLand.js.
+// Helpers: terrainMaterial.js (material), terrainBuild.js (mesh builder / colliders), terrainRoads.js, terrainLand.js, terrainBridge.js.
 //
 // INTERFACE: createTerrain(game, data) → { init(): Promise, update(dt), dispose() }      (data = createWorldData())
 // Beyond the contract
@@ -16,6 +17,7 @@ import { createTerrainMaterial } from './terrainMaterial.js';
 import { createBuilder, createColliders } from './terrainBuild.js';
 import { buildRoads, SIDEWALK_Y } from './terrainRoads.js';
 import { buildLand } from './terrainLand.js';
+import { buildBridge } from './terrainBridge.js';
 
 const CHUNK = 200;
 
@@ -33,6 +35,7 @@ export function createTerrain(game, data) {
       const b = createBuilder(CHUNK), col = createColliders();
       buildRoads(layout, b, col);
       buildLand(layout, b, col, { promenadeY: SIDEWALK_Y });
+      buildBridge(layout, b, col);
       const tGeo = performance.now() - t0;
       mat = await pending;
       const triangles = b.triangles;

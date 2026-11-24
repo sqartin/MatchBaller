@@ -1,17 +1,19 @@
-// Land generation for terrain.js: blended ground grid (district surfaces), beach / quay shore mesh from the coast
-// model, Fener Adası, sea bed, crisp area surfaces (plazas, lots, quays, parks), the raised seaside promenade, decks
-// (causeway, piers, jetties) with piles and railings, tunnel portals / the port barrier, the mountain backdrop and
-// all non-road colliders (land slab, beach slope, island, decks, railings, portals, world walls).
+// Land generation for terrain.js: the ground of both shores (coarse merged grid inland, a 5 m marching-squares band
+// along every waterline with vertical stone quay walls, or a smooth heightfield on the Moda beach and the Kız Kulesi
+// islet), the sea bed, crisp area surfaces (plazas, courtyards, lots, quays, parks), the raised seaside promenades,
+// decks (piers, Galata Köprüsü, the Kız Kulesi causeway, jetties) with piles and railings, tunnel portals / the port
+// barrier, the mountain backdrop on all four sides and all non-road colliders (land slabs, shore slabs along the
+// traced waterlines, beach slope, islet, decks, railings, portals, world walls).
 //
 // API: buildLand(layout, b /* builder */, col /* colliders */, { promenadeY })
 import { M } from './terrainBuild.js';
 import { LAYER as L, tintOf } from './terrainMaterial.js';
-import { createCoastQueries, coastX, offshore, inlandX, quayFactor, ISLAND, BEACH_WIDTH, BEACH_TOP, SEA_BED } from './layoutCoast.js';
+import { offshore, groundAt, quayFactor, coastX, hillHeight, ISLAND, BEACH_WIDTH, BEACH_TOP, SEA_BED, BEACH_Z0, BEACH_Z1 } from './layoutCoast.js';
 import { distSqToSeg } from './layoutGeom.js';
 
 const UP = [0, 1, 0];
-const SEAM_X = -500;                 // shore mesh west of this line, regular grid east of it
-const CELL = 20;
+const CELL = 20, SUB = 4;               // inland grid cell; shore band cells are cut into SUB × SUB pieces (5 m)
+const WALL_BOTTOM = SEA_BED - 0.25;
 const sm = (t) => { t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); };
 
 const GROUND_TINT = { [L.grass]: tintOf(L.grass, 104, 124, 62), [L.dirt]: tintOf(L.dirt, 136, 116, 94), [L.sand]: tintOf(L.sand, 216, 194, 152), [L.sidewalk]: tintOf(L.sidewalk, 128, 124, 118), [L.asphalt]: [1.3, 1.3, 1.28], [L.concrete]: tintOf(L.concrete, 150, 148, 142), [L.rock]: tintOf(L.rock, 124, 118, 104) };
@@ -25,10 +27,16 @@ function gm(la, lb) {
 
 export function buildLand(layout, b, col, opts) {
   const B = layout.bounds, Y = opts.promenadeY;
-  const pure = createCoastQueries([]);               // ground without decks
-  const H = (x, z) => pure.heightAt(x, z);
+  const H = (x, z) => groundAt(x, z);                    // ground without decks / bridge
   const DEFAULT = { merkez: L.sidewalk, eski_carsi: L.sidewalk, liman: L.asphalt, sanayi: L.dirt, yamaclar: L.grass, kordon: L.grass };
-  const gType = (x, z) => (z > 700 && x > -620 ? L.grass : DEFAULT[layout.districtAt(x, z).id]);
+  const isletD = (x, z) => Math.hypot(x - ISLAND.x, z - ISLAND.z);
+  const gType = (x, z, u) => {
+    if (u > -BEACH_WIDTH - 0.01 && quayFactor(z, x) < 0.5 && isletD(x, z) > 60) return L.sand;
+    if (isletD(x, z) < ISLAND.rx + 30) return u > -3 ? L.rock : L.sidewalk;
+    if (u > -2.2) return L.concrete;                       // stone coping along the quay walls
+    return DEFAULT[layout.districtAt(x, z).id];
+  };
+  const smoothAt = (x, z) => quayFactor(z, x) < 0.99 || isletD(x, z) < 60;
   const normalAt = (x, z, h) => {
     if (h > -0.02) return UP;
     const e = 1.5, dx = (H(x + e, z) - H(x - e, z)) / (2 * e), dz = (H(x, z + e) - H(x, z - e)) / (2 * e), l = Math.hypot(dx, 1, dz);
@@ -39,89 +47,85 @@ export function buildLand(layout, b, col, opts) {
     const fl = (q) => (q[1] > -0.05 ? 3 : 1);          // ground below the beach top is not layered under anything
     b.tri(p[i], p[j], p[k], gm(la, lb), UP, lb === la ? null : [0, t[j] === la ? 0 : 255, t[k] === la ? 0 : 255], n ? [n[i], n[j], n[k]] : null, [fl(p[i]), fl(p[j]), fl(p[k])]);
   };
+  const wallM = M(L.rock, { tint: tintOf(L.rock, 132, 124, 108), wet: 0.6 });
 
-  // ------------------------------------------------------------ inland ground grid
+  // ------------------------------------------------------------ ground: inland grid + shore band
+  const NX = Math.ceil((B.maxX - B.minX) / CELL), NZ = Math.ceil((B.maxZ - B.minZ) / CELL);
+  const landCell = new Uint8Array(NX * NZ);            // 1 = solid land (collider rectangles), 2 = band
+  const HD = CELL * 0.7072;
   {
     const xs = [], zs = [];
-    for (let x = SEAM_X; x < B.maxX - 0.01; x += CELL) xs.push(x); xs.push(B.maxX);
-    for (let z = B.minZ; z < B.maxZ - 0.01; z += CELL) zs.push(z); zs.push(B.maxZ);
-    const types = zs.map((z) => xs.map((x) => gType(x, z)));
-    for (let j = 0; j + 1 < zs.length; j++) {
+    for (let i = 0; i <= NX; i++) xs.push(Math.min(B.maxX, B.minX + i * CELL));
+    for (let j = 0; j <= NZ; j++) zs.push(Math.min(B.maxZ, B.minZ + j * CELL));
+    const kind = new Uint8Array(NX * NZ);               // 0 water, 1 land, 2 band
+    for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
+      const u = offshore((xs[i] + xs[i + 1]) * 0.5, (zs[j] + zs[j + 1]) * 0.5);
+      kind[j * NX + i] = u < -(HD + BEACH_TOP + 1) ? 1 : u > HD + 82 ? 0 : 2;
+    }
+    const types = zs.map((z) => xs.map((x) => gType(x, z, -100)));
+    for (let j = 0; j < NZ; j++) {
       let run = -1;
-      for (let i = 0; i + 1 < xs.length; i++) {
+      for (let i = 0; i < NX; i++) {
+        const k = kind[j * NX + i];
+        landCell[j * NX + i] = k;
+        if (k !== 1) { run = -1; continue; }
         const t = [types[j][i], types[j][i + 1], types[j + 1][i + 1], types[j + 1][i]];
         const same = t[0] === t[1] && t[1] === t[2] && t[2] === t[3];
-        const nextSame = same && i + 2 < xs.length && types[j][i + 2] === t[0] && types[j + 1][i + 2] === t[0] && Math.floor(xs[i + 1] / 200) === Math.floor(xs[i] / 200);
+        const nextSame = same && i + 1 < NX && kind[j * NX + i + 1] === 1 && types[j][i + 2] === t[0] && types[j + 1][i + 2] === t[0] && Math.floor(xs[i + 1] / 200) === Math.floor(xs[i] / 200);
         if (same) {
           if (run < 0) run = i;
           if (!nextSame) { b.quad([xs[run], 0, zs[j]], [xs[i + 1], 0, zs[j]], [xs[i + 1], 0, zs[j + 1]], [xs[run], 0, zs[j + 1]], gm(t[0], t[0])); run = -1; }
           continue;
         }
+        run = -1;
         const p = [[xs[i], 0, zs[j]], [xs[i + 1], 0, zs[j]], [xs[i + 1], 0, zs[j + 1]], [xs[i], 0, zs[j + 1]]];
         gtri(p, t, null, 0, 1, 2); gtri(p, t, null, 0, 2, 3);
       }
     }
-  }
-
-  // ------------------------------------------------------------ shore (beach, quay walls, shallow sea bed)
-  {
-    const US = [-46, -30, -22, -14, -7, -2, -0.05, 0.05, 3, 8, 14, 22, 32, 45, 62];
-    const rows = [];
-    for (let z = B.minZ; z <= B.maxZ + 0.01; z += 10) {
-      const q = quayFactor(z), xe = inlandX(z, 46), row = [];
-      const steps = Math.max(1, Math.ceil((SEAM_X - xe) / 45));
-      for (let s = 0; s < steps; s++) row.push(SEAM_X + ((xe - SEAM_X) * s) / steps);
-      for (const u of US) row.push(inlandX(z, -u));
-      rows.push(row.map((x, idx) => {
-        const h = H(x, z), u = idx >= steps ? US[idx - steps] : -100;
-        let t;
-        if (q >= 0.5) t = u > -0.2 ? L.concrete : gType(x, z);
-        else t = u > -BEACH_WIDTH - 0.01 ? L.sand : gType(x, z);
-        return { p: [x, h, z], t, n: normalAt(x, z, h) };
-      }));
-    }
-    for (let j = 0; j + 1 < rows.length; j++) {
-      const r0 = rows[j], r1 = rows[j + 1];
-      // rows may have a different number of inland columns: zip from the seaward end
-      const n0 = r0.length, n1 = r1.length, n = Math.min(n0, n1);
-      for (let k = 1; k < n; k++) {
-        const a = r0[n0 - k], bb = r0[n0 - k - 1], c = r1[n1 - k - 1], d = r1[n1 - k];
-        const p = [bb.p, a.p, d.p, c.p], t = [bb.t, a.t, d.t, c.t], nn = [bb.n, a.n, d.n, c.n];
-        gtri(p, t, nn, 0, 1, 2); gtri(p, t, nn, 0, 2, 3);
+    // shore band: 5 m pieces — marching squares + vertical walls on quays, a heightfield on the beach / islet
+    const N1 = SUB + 1, PU = new Float64Array(N1 * N1), PH = new Float64Array(N1 * N1), PT = new Uint8Array(N1 * N1), PP = [];
+    for (let k = 0; k < N1 * N1; k++) PP.push(null);
+    for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
+      if (kind[j * NX + i] !== 2) continue;
+      const x0 = xs[i], z0 = zs[j], sx = (xs[i + 1] - x0) / SUB, sz = (zs[j + 1] - z0) / SUB;
+      for (let c = 0; c < N1; c++) for (let r = 0; r < N1; r++) {
+        const x = x0 + r * sx, z = z0 + c * sz, k = c * N1 + r, u = offshore(x, z);
+        PU[k] = u; PH[k] = H(x, z); PT[k] = gType(x, z, u); PP[k] = [x, 0, z];
       }
-      // leftover inland columns of the longer row fan onto the first vertex of the shorter one
-      const long = n0 > n1 ? r0 : r1, short = n0 > n1 ? r1 : r0;
-      for (let k = 0; k + 1 <= long.length - n; k++) {
-        const p = [long[k].p, long[k + 1].p, short[0].p], t = [long[k].t, long[k + 1].t, short[0].t];
-        gtri(p, t, null, 0, 1, 2);
+      for (let c = 0; c < SUB; c++) for (let r = 0; r < SUB; r++) {
+        const K = [c * N1 + r, c * N1 + r + 1, (c + 1) * N1 + r + 1, (c + 1) * N1 + r];
+        const cx = x0 + (r + 0.5) * sx, cz = z0 + (c + 0.5) * sz;
+        if (smoothAt(cx, cz)) {
+          if (K.every((k) => PH[k] <= SEA_BED + 0.01)) continue;
+          const p = K.map((k) => [PP[k][0], PH[k], PP[k][2]]), t = K.map((k) => PT[k]), n = K.map((k, q) => normalAt(p[q][0], p[q][2], PH[k]));
+          gtri(p, t, n, 0, 1, 2); gtri(p, t, n, 0, 2, 3);
+          continue;
+        }
+        const ins = K.map((k) => PU[k] < 0);
+        const cnt = ins.filter(Boolean).length;
+        if (!cnt) continue;
+        if (cnt === 4) { const p = K.map((k) => PP[k]), t = K.map((k) => PT[k]); gtri(p, t, null, 0, 1, 2); gtri(p, t, null, 0, 2, 3); continue; }
+        const poly = [], pt = [], cross = [];
+        for (let e = 0; e < 4; e++) {
+          const ka = K[e], kb = K[(e + 1) % 4];
+          if (ins[e]) { poly.push(PP[ka]); pt.push(PT[ka]); }
+          if (ins[e] !== ins[(e + 1) % 4]) {
+            const f = PU[ka] / (PU[ka] - PU[kb]), q = [PP[ka][0] + (PP[kb][0] - PP[ka][0]) * f, 0, PP[ka][2] + (PP[kb][2] - PP[ka][2]) * f];
+            poly.push(q); pt.push(L.concrete); cross.push(q);
+          }
+        }
+        for (let q = 1; q + 1 < poly.length; q++) { const p = [poly[0], poly[q], poly[q + 1]], t = [pt[0], pt[q], pt[q + 1]]; gtri(p, t, null, 0, 1, 2); }
+        const gx = PU[K[1]] + PU[K[2]] - PU[K[0]] - PU[K[3]], gz = PU[K[2]] + PU[K[3]] - PU[K[0]] - PU[K[1]], gl = Math.hypot(gx, gz) || 1;
+        const hint = [gx / gl, 0, gz / gl];
+        for (let q = 0; q + 1 < cross.length; q += 2) {
+          const a = cross[q], c2 = cross[q + 1];
+          b.quad([a[0], 0, a[2]], [c2[0], 0, c2[2]], [c2[0], WALL_BOTTOM, c2[2]], [a[0], WALL_BOTTOM, a[2]], wallM, hint);
+        }
       }
     }
     b.group = 'seabed';
-    b.quad([B.minX - 900, SEA_BED - 0.02, B.minZ - 700], [SEAM_X + 60, SEA_BED - 0.02, B.minZ - 700], [SEAM_X + 60, SEA_BED - 0.02, B.maxZ + 700], [B.minX - 900, SEA_BED - 0.02, B.maxZ + 700], gm(L.sand, L.sand));
+    b.quad([B.minX - 900, SEA_BED - 0.02, B.minZ - 700], [B.maxX + 900, SEA_BED - 0.02, B.minZ - 700], [B.maxX + 900, SEA_BED - 0.02, B.maxZ + 700], [B.minX - 900, SEA_BED - 0.02, B.maxZ + 700], gm(L.sand, L.sand));
     b.group = null;
-  }
-
-  // ------------------------------------------------------------ Fener Adası
-  {
-    const E = [0, 0.45, 0.8, 0.9, 1.0, 1.1, 1.26, 1.52], N = 32;
-    const ring = (e) => { const o = []; for (let i = 0; i < N; i++) { const a = (i / N) * Math.PI * 2, x = ISLAND.x + Math.cos(a) * ISLAND.rx * e, z = ISLAND.z + Math.sin(a) * ISLAND.rz * e, h = H(x, z); o.push({ p: [x, h, z], t: e < 0.86 ? L.grass : e < 0.95 ? L.sand : L.rock, n: normalAt(x, z, h) }); } return o; };
-    let prev = ring(E[1]);
-    b.fan([ISLAND.x, 0, ISLAND.z], prev.map((v) => v.p), gm(L.grass, L.grass), true);
-    for (let r = 2; r < E.length; r++) {
-      const cur = ring(E[r]);
-      for (let i = 0; i < N; i++) {
-        const i1 = (i + 1) % N, v = [prev[i], prev[i1], cur[i1], cur[i]];
-        const p = v.map((q) => q.p), t = v.map((q) => q.t), n = v.map((q) => q.n);
-        gtri(p, t, n, 0, 1, 2); gtri(p, t, n, 0, 2, 3);
-      }
-      prev = cur;
-    }
-    const rz = ISLAND.rz * 0.9, rx = ISLAND.rx * 0.9, bands = 7;
-    for (let i = 0; i < bands; i++) {
-      const zc = -rz + ((i + 0.5) * 2 * rz) / bands, hx = rx * Math.sqrt(Math.max(0.02, 1 - (zc / rz) * (zc / rz)));
-      col.box({ x: ISLAND.x, y: -1, z: ISLAND.z + zc, hx, hy: 1, hz: rz / bands + 0.2 });
-      col.box({ x: ISLAND.x, y: -1.45, z: ISLAND.z + zc * 1.12, hx: hx * 1.12 + 1, hy: 1, hz: (rz * 1.12) / bands + 0.2 });
-    }
   }
 
   // ------------------------------------------------------------ areas (crisp underlay surfaces)
@@ -164,16 +168,20 @@ export function buildLand(layout, b, col, opts) {
     }
   }
 
-  // ------------------------------------------------------------ promenade (raised, cut where roads cross it)
-  const prom = layout.areas.find((a) => a.id === 'promenade');
-  if (prom) {
+  // ------------------------------------------------------------ promenades (raised, cut where roads cross them)
+  for (const prom of layout.areas.filter((a) => a.type === 'promenade')) {
     const pts = prom.points, n = pts.length, half = n >> 1;
-    const near = layout.edges.filter((e) => Math.min(e.ax, e.bx) < -430 && e.kind !== 'boulevard');
+    let px0 = Infinity, px1 = -Infinity, pz0 = Infinity, pz1 = -Infinity;
+    for (const p of pts) { px0 = Math.min(px0, p[0]); px1 = Math.max(px1, p[0]); pz0 = Math.min(pz0, p[1]); pz1 = Math.max(pz1, p[1]); }
+    const near = layout.edges.filter((e) => e.kind !== 'boulevard' && Math.max(e.ax, e.bx) > px0 - 30 && Math.min(e.ax, e.bx) < px1 + 30 && Math.max(e.az, e.bz) > pz0 - 30 && Math.min(e.az, e.bz) < pz1 + 30);
+    const decks = layout.decks.filter((d) => d.type === 'pier');
     const blocked = (x, z) => {
       for (const e of near) { const r = e.width * 0.5 + e.sidewalk + 0.4; if (distSqToSeg(x, z, e.ax, e.az, e.bx, e.bz) < r * r) return true; }
+      for (const d of decks) { const c = Math.cos(d.yaw), s = Math.sin(d.yaw), dx = x - d.x, dz = z - d.z; if (Math.abs(dx * c - dz * s) < d.w * 0.5 + 1 && Math.abs(dx * s + dz * c) < d.d * 0.5 + 1) return true; }
       return false;
     };
     const deck = M(L.plaza, { tint: tintOf(L.plaza, 180, 166, 146), wet: 0.6 }), kerb = M(L.concrete, { tint: tintOf(L.concrete, 176, 174, 168), wet: 0.5 });
+    const seaSide = [pts[0][0] - pts[n - 1][0], 0, pts[0][1] - pts[n - 1][1]];
     const slices = [];
     for (let i = 0; i + 1 < half; i++) {
       const s0 = pts[i], s1 = pts[i + 1], l0 = pts[n - 1 - i], l1 = pts[n - 2 - i];
@@ -191,11 +199,11 @@ export function buildLand(layout, b, col, opts) {
       if (s) {
         const { a, c, d, e } = s;
         const lx = e[0] - a[0], lz = e[1] - a[1], ll = Math.hypot(lx, lz), ux = lx / ll, uz = lz / ll;
-        b.quad([a[0], 0, a[1]], [c[0], 0, c[1]], [c[0], Y, c[1]], [a[0], Y, a[1]], kerb, [-1, 0, 0]);
+        b.quad([a[0], 0, a[1]], [c[0], 0, c[1]], [c[0], Y, c[1]], [a[0], Y, a[1]], kerb, seaSide);
         b.quad([a[0], Y, a[1]], [c[0], Y, c[1]], [c[0] + ux * 0.3, Y, c[1] + uz * 0.3], [a[0] + ux * 0.3, Y, a[1] + uz * 0.3], kerb);
         b.quad([a[0] + ux * 0.3, Y, a[1] + uz * 0.3], [c[0] + ux * 0.3, Y, c[1] + uz * 0.3], [d[0] + ux * 0.6, Y - 0.01, d[1] + uz * 0.6], [e[0] + ux * 0.6, Y - 0.01, e[1] + uz * 0.6], deck);
-        if (!slices[i - 1]) b.quad([a[0], 0, a[1]], [e[0], 0, e[1]], [e[0], Y, e[1]], [a[0], Y, a[1]], kerb, [0, 0, -1]);
-        if (!slices[i + 1]) b.quad([c[0], 0, c[1]], [d[0], 0, d[1]], [d[0], Y, d[1]], [c[0], Y, c[1]], kerb, [0, 0, 1]);
+        if (!slices[i - 1]) b.quad([a[0], 0, a[1]], [e[0], 0, e[1]], [e[0], Y, e[1]], [a[0], Y, a[1]], kerb, [a[0] - c[0], 0, a[1] - c[1]]);
+        if (!slices[i + 1]) b.quad([c[0], 0, c[1]], [d[0], 0, d[1]], [d[0], Y, d[1]], [c[0], Y, c[1]], kerb, [c[0] - a[0], 0, c[1] - a[1]]);
         if (runStart < 0) runStart = i;
       }
       if (runStart >= 0 && (!s || i - runStart >= 6 || i === slices.length - 1)) {
@@ -208,7 +216,7 @@ export function buildLand(layout, b, col, opts) {
     }
   }
 
-  // ------------------------------------------------------------ decks: causeway, piers, jetties
+  // ------------------------------------------------------------ decks: Galata Köprüsü, the causeway, piers, jetties
   {
     const CONC = tintOf(L.concrete, 152, 152, 148), WOOD = tintOf(L.concrete, 142, 112, 82);
     const conc = M(L.concrete, { tint: CONC, wet: 0.6 }), wood = M(L.concrete, { tint: WOOD, wet: 0.4 });
@@ -296,20 +304,11 @@ export function buildLand(layout, b, col, opts) {
     col.box({ x: p.x + ox * 9, y: 4, z: p.z + oz * 9, hx: a, hy: 4, hz: 1, yaw: p.yaw });
   }
 
-  // ------------------------------------------------------------ mountain backdrop
+  // ------------------------------------------------------------ mountain backdrop (all four sides; sinks where the water leaves the map)
   {
-    const n1 = (x, z) => Math.sin(x * 0.0061 + 1.3) * Math.cos(z * 0.0053 - 0.4) * 0.5 + Math.sin((x + z) * 0.0127) * 0.3 + Math.sin(x * 0.021 - z * 0.017) * 0.2;
     const n2 = (x, z) => Math.sin(x * 0.043 + z * 0.031) * 0.5 + Math.sin(x * 0.071 - z * 0.083 + 2) * 0.3 + Math.sin(x * 0.13 + z * 0.11) * 0.2;
-    const height = (x, z) => {
-      const dx = Math.max(x - B.maxX, 0), dz = Math.max(B.minZ - z, z - B.maxZ, 0), d = Math.hypot(dx, dz);
-      if (d <= 0) return 0;
-      let h = 7 * sm(d / 16) + (100 + 60 * n1(x, z)) * Math.pow(sm((d - 6) / 430), 1.15) + 16 * sm(d / 140) * n2(x, z);
-      const zc = z < 0 ? B.minZ : B.maxZ, cxw = coastX(zc);
-      const tp = sm((x - (cxw - 330)) / 300);
-      h = h * tp - (1 - tp) * 6;
-      return h;
-    };
-    const hm = [M(L.grass, { lb: L.rock, bias: 1, tint: tintOf(L.grass, 124, 128, 76), wet: 0.2 }), M(L.dirt, { lb: L.rock, bias: 1, tint: [1.05, 1.0, 0.9], wet: 0.2 })];
+    const height = (x, z) => hillHeight(x, z, B);
+    const hm = M(L.grass, { lb: L.rock, bias: 1, tint: tintOf(L.grass, 124, 128, 76), wet: 0.2 });
     const strip = (x0, x1, z0, z1, name) => {
       const nx = Math.max(1, Math.round((x1 - x0) / 40)), nz = Math.max(1, Math.round((z1 - z0) / 40));
       const V = [];
@@ -328,36 +327,80 @@ export function buildLand(layout, b, col, opts) {
         const v = [V[j][i], V[j][i + 1], V[j + 1][i + 1], V[j + 1][i]];
         if (v[0].p[1] < -5.5 && v[1].p[1] < -5.5 && v[2].p[1] < -5.5 && v[3].p[1] < -5.5) continue;
         b.group = name + Math.floor(((i / nx) * (x1 - x0) + (j / nz) * (z1 - z0)) / 520);
-        const m = hm[0];
-        b.tri(v[0].p, v[1].p, v[2].p, m, UP, [v[0].mix, v[1].mix, v[2].mix], [v[0].n, v[1].n, v[2].n]);
-        b.tri(v[0].p, v[2].p, v[3].p, m, UP, [v[0].mix, v[2].mix, v[3].mix], [v[0].n, v[2].n, v[3].n]);
+        b.tri(v[0].p, v[1].p, v[2].p, hm, UP, [v[0].mix, v[1].mix, v[2].mix], [v[0].n, v[1].n, v[2].n]);
+        b.tri(v[0].p, v[2].p, v[3].p, hm, UP, [v[0].mix, v[2].mix, v[3].mix], [v[0].n, v[2].n, v[3].n]);
       }
       b.group = null;
     };
-    const xwN = coastX(B.minZ) - 340, xwS = coastX(B.maxZ) - 340;
-    strip(xwN, B.maxX + 440, B.minZ - 440, B.minZ, 'hillN');
-    strip(xwS, B.maxX + 440, B.maxZ, B.maxZ + 440, 'hillS');
-    strip(B.maxX, B.maxX + 440, B.minZ, B.maxZ, 'hillE');
+    const R = 440;
+    strip(B.minX - R, B.maxX + R, B.minZ - R, B.minZ, 'hillN');
+    strip(B.minX - R, B.maxX + R, B.maxZ, B.maxZ + R, 'hillS');
+    strip(B.maxX, B.maxX + R, B.minZ, B.maxZ, 'hillE');
+    strip(B.minX - R, B.minX, B.minZ, B.maxZ, 'hillW');
   }
 
-  // ------------------------------------------------------------ colliders: land slab, shore, world walls
+  // ------------------------------------------------------------ colliders: land slabs, shore slabs, beach, islet, world walls
   {
-    col.box({ x: 9710, y: -50, z: 0, hx: 10290, hy: 50, hz: 20000 });          // everything east of x = -580
-    const SL = 30;
-    for (let z0 = B.minZ - SL; z0 < B.maxZ + SL; z0 += SL) {
-      const zc = z0 + SL * 0.5, slope = (coastX(zc + 1) - coastX(zc - 1)) * 0.5, nrm = Math.sqrt(1 + slope * slope);
+    // solid land: rectangles of inland grid cells (merged per row, then rows with the same span)
+    const xs = (i) => B.minX + i * CELL, zs = (j) => B.minZ + j * CELL;
+    const open = new Map();                               // "i0:i1" → { j0, j1 }
+    const flush = (key, r) => { const [i0, i1] = key.split(':').map(Number); const x0 = xs(i0), x1 = Math.min(B.maxX, xs(i1)), z0 = zs(r.j0), z1 = Math.min(B.maxZ, zs(r.j1)); col.box({ x: (x0 + x1) * 0.5, y: -3, z: (z0 + z1) * 0.5, hx: (x1 - x0) * 0.5 + 0.5, hy: 3, hz: (z1 - z0) * 0.5 + 0.5 }); };
+    for (let j = 0; j <= NZ; j++) {
+      const runs = new Set();
+      if (j < NZ) for (let i = 0; i < NX;) {
+        if (landCell[j * NX + i] !== 1) { i++; continue; }
+        let k = i; while (k < NX && landCell[j * NX + k] === 1 && k - i < 10) k++;
+        runs.add(i + ':' + k); i = k;
+      }
+      for (const [key, r] of [...open]) if (!runs.has(key)) { flush(key, r); open.delete(key); }
+      for (const key of runs) { const r = open.get(key); if (r && j + 1 - r.j0 > 10) { flush(key, r); open.delete(key); } if (open.has(key)) open.get(key).j1 = j + 1; else open.set(key, { j0: j, j1: j + 1 }); }
+    }
+    // shore slabs: oriented boxes whose seaward face follows the traced waterlines (land on the given side)
+    const quayLine = (raw, landRight) => {
+      const pts = [raw[0]];                                // resample: ~30 m chords
+      for (let i = 1; i < raw.length; i++) { const p = pts[pts.length - 1]; if (Math.hypot(raw[i][0] - p[0], raw[i][1] - p[1]) >= 28 || i === raw.length - 1) pts.push(raw[i]); }
+      for (let i = 0; i + 1 < pts.length; i++) {
+        let [ax, az] = pts[i]; const [bx, bz] = pts[i + 1];
+        let len = Math.hypot(bx - ax, bz - az);
+        if (len < 0.5) continue;
+        const steps = Math.ceil(len / 32);
+        for (let s = 0; s < steps; s++) {
+          const x0 = ax + (bx - ax) * s / steps, z0 = az + (bz - az) * s / steps, x1 = ax + (bx - ax) * (s + 1) / steps, z1 = az + (bz - az) * (s + 1) / steps;
+          const l = Math.hypot(x1 - x0, z1 - z0), dx = (x1 - x0) / l, dz = (z1 - z0) / l;
+          const nx = landRight ? -dz : dz, nz = landRight ? dx : -dx;        // towards the land
+          const mx = (x0 + x1) * 0.5, mz = (z0 + z1) * 0.5;
+          if (smoothAt(mx, mz) || mx < B.minX - 5 || mx > B.maxX + 5 || mz < B.minZ - 5 || mz > B.maxZ + 5) continue;
+          if (offshore(mx + nx * 6, mz + nz * 6) > -2 || offshore(mx - nx * 2, mz - nz * 2) < 0.5) continue;    // not a real waterline here
+          const T = 17;
+          col.box({ x: mx + nx * T, y: -2.5, z: mz + nz * T, hx: T, hy: 2.5, hz: l * 0.5 + 0.8, yaw: Math.atan2(dx, dz) });
+        }
+      }
+    };
+    quayLine(layout.coast.coastline, false);
+    quayLine(layout.coast.euroCoastline, true);
+    // the Moda beach: sloped slabs along the Anatolian waterline
+    const SL = 20;
+    for (let zc = BEACH_Z0 - 20; zc < BEACH_Z1 + 20; zc += SL) {
+      const slope = (coastX(zc + 1) - coastX(zc - 1)) * 0.5, nrm = Math.sqrt(1 + slope * slope);
       const tx = slope / nrm, tz = 1 / nrm, ox = -1 / nrm, oz = slope / nrm;      // tangent, offshore normal
-      const cx0 = coastX(zc), q = quayFactor(zc);
+      const cx0 = coastX(zc);
+      const prof = (u) => H(cx0 + ox * u, zc + oz * u);
       const piece = (u0, h0, u1, h1) => {
         const du = u1 - u0, dh = h1 - h0, ln = Math.hypot(du, dh);
         const ex = [(ox * du) / ln, dh / ln, (oz * du) / ln], ez = [-tx, 0, -tz];
         const ey = [ez[1] * ex[2] - ez[2] * ex[1], ez[2] * ex[0] - ez[0] * ex[2], ez[0] * ex[1] - ez[1] * ex[0]];
-        const um = (u0 + u1) * 0.5, hm = (h0 + h1) * 0.5, th = 1.5;
-        col.box({ x: cx0 + ox * um - ey[0] * th, y: hm - ey[1] * th, z: zc + oz * um - ey[2] * th, hx: ln * 0.5, hy: th, hz: SL * 0.5 + 2.5, basis: [ex, ey, ez] });
+        const um = (u0 + u1) * 0.5, hmid = (h0 + h1) * 0.5, th = 1.5;
+        col.box({ x: cx0 + ox * um - ey[0] * th, y: hmid - ey[1] * th, z: zc + oz * um - ey[2] * th, hx: ln * 0.5, hy: th, hz: SL * 0.5 + 2.5, basis: [ex, ey, ez] });
       };
-      const prof = (u) => H(cx0 + ox * u, zc + oz * u);
-      if (q >= 0.5) piece(-300, 0, 0, 0);
-      else { piece(-300, 0, -BEACH_TOP, 0); piece(-BEACH_TOP, 0, 8, prof(8)); piece(8, prof(8), 58, prof(8) + (prof(45) - prof(8)) * (50 / 37)); }
+      if (quayFactor(zc, 1) >= 0.5) continue;
+      piece(-40, 0, -BEACH_TOP, 0); piece(-BEACH_TOP, 0, 8, prof(8)); piece(8, prof(8), 58, prof(8) + (prof(45) - prof(8)) * (50 / 37));
+    }
+    // Kız Kulesi islet: stacked discs
+    const rz = ISLAND.rz * 0.92, rx = ISLAND.rx * 0.92, bands = 5;
+    for (let i = 0; i < bands; i++) {
+      const zc = -rz + ((i + 0.5) * 2 * rz) / bands, hx = rx * Math.sqrt(Math.max(0.02, 1 - (zc / rz) * (zc / rz)));
+      col.box({ x: ISLAND.x, y: -1, z: ISLAND.z + zc, hx, hy: 1, hz: rz / bands + 0.2 });
+      col.box({ x: ISLAND.x, y: -1.45, z: ISLAND.z + zc * 1.15, hx: hx * 1.15 + 1, hy: 1, hz: (rz * 1.15) / bands + 0.2 });
     }
     const T = 10, HW = 60, mx = (B.minX + B.maxX) * 0.5, mz = (B.minZ + B.maxZ) * 0.5, hx = (B.maxX - B.minX) * 0.5 + T, hz = (B.maxZ - B.minZ) * 0.5 + T;
     col.box({ x: B.minX - T, y: HW - 10, z: mz, hx: T, hy: HW, hz });

@@ -9,17 +9,17 @@
 //   isPoliceSource(src) → bool
 //   createTankRig(game, vehicle, gunner) → rig — turret aiming + main gun for a 'tank' vehicle:
 //       rig.target (entity|null), rig.engage (bool), rig.update(dt) each frame, rig.dispose().
-//       rig.stats { shots, hits }, rig.reload (s), rig.aimError (rad). Shells are pooled (3 per rig): a lit slug flies
+//       rig.stats { shots, hits }, rig.reload (s), rig.aimError (rad), rig.los (clear line to the target). Shells are pooled (3 per rig): a lit slug flies
 //       at SHELL_SPEED with a little drop, ray-cast per frame; impact → combat.explode (radius 6.5, damage 210, source =
 //       gunner, so the police are never blamed on the player and other police units ignore it).
-//       Fires only with the barrel on target, a clear line from the muzzle, 16–125 m away, every RELOAD s.
+//       Fires only with the barrel on target, no building between muzzle and target, 12–125 m away, every RELOAD s.
 //       Feedback: muzzle flash / smoke, 'explosion' one-shot pitched down as the gun report, camera shake nearby,
 //       hull recoil impulse, barrel recoil animation.
 import * as THREE from 'three';
 import { GROUPS } from '../core/config.js';
 
 const SHELL_SPEED = 85, SHELL_DROP = 4, SHELL_LIFE = 2.4, RELOAD = 4.6;
-const TRAVERSE = 0.75, ELEVATE = 0.5, AIM_TOL = 0.05, MIN_RANGE = 16, MAX_RANGE = 125;
+const TRAVERSE = 1.1, ELEVATE = 0.6, AIM_TOL = 0.09, MIN_RANGE = 12, MAX_RANGE = 125;
 const num = (v, d = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const real = (s) => !!s && !s.isStub;
 const wrap = (a) => { a = (a + Math.PI) % (Math.PI * 2); if (a < 0) a += Math.PI * 2; return a - Math.PI; };
@@ -72,7 +72,7 @@ let shellGeo = null, shellMat = null;
 const _m = new THREE.Vector3(), _d = new THREE.Vector3(), _t = new THREE.Vector3(), _n = new THREE.Vector3(), _q = new THREE.Quaternion();
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _imp = { x: 0, y: 0, z: 0 };
 const _ray = { mask: GROUPS.STATIC | GROUPS.VEHICLE | GROUPS.CHARACTER, ignoreBody: null };
-const _los = { mask: GROUPS.STATIC | GROUPS.VEHICLE, ignoreBodies: [null, null] };
+const _los = { mask: GROUPS.STATIC, ignoreBodies: [null, null] };
 const _fx = { position: new THREE.Vector3(), normal: new THREE.Vector3(), velocity: new THREE.Vector3(), count: 1, scale: 1 };
 const _snd = { position: new THREE.Vector3(), volume: 1, pitch: 0.6 };
 const _boom = { radius: 6.5, damage: 210, source: null };
@@ -94,7 +94,7 @@ export function createTankRig(game, vehicle, gunner) {
   }
   let reload = 2.5, losT = 0, los = false, kick = 0, disposed = false;
   const rig = {
-    vehicle, gunner, target: null, engage: false, reload: 0, aimError: 0, stats: { shots: 0, hits: 0 },
+    vehicle, gunner, target: null, engage: false, reload: 0, aimError: 0, los: false, stats: { shots: 0, hits: 0 },
     update(dt) {
       if (disposed) return;
       updateShells(dt);
@@ -123,7 +123,7 @@ export function createTankRig(game, vehicle, gunner) {
       rig.aimError = Math.abs(wrap(yawGoal - turret.rotation.y)) + Math.abs(pitchGoal + gun.rotation.x);
       if (!rig.engage || !tg) return;
       losT -= dt;
-      if (losT <= 0) { losT = 0.3; los = clearShot(tg); }
+      if (losT <= 0) { losT = 0.3; los = clearShot(tg); rig.los = los; }
       if (reload <= 0 && los && rig.aimError < AIM_TOL && dist > MIN_RANGE && dist < MAX_RANGE) fire();
     },
     dispose() {
@@ -147,7 +147,7 @@ export function createTankRig(game, vehicle, gunner) {
     muzzleWorld(_a, null);
     _b.set(tg.position.x, num(tg.position.y) + 1.0, tg.position.z);
     _los.ignoreBodies[0] = vehicle.body || null;
-    _los.ignoreBodies[1] = (tg.vehicle && tg.vehicle.body) || (tg.body) || null;
+    _los.ignoreBodies[1] = (tg.vehicle && tg.vehicle.body) || null;
     const hit = ph.raycast(_a, _b, _los);
     _los.ignoreBodies[0] = null; _los.ignoreBodies[1] = null;
     return !hit;

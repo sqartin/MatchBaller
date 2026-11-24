@@ -3,7 +3,6 @@
 //   node tools/harness.mjs tests/harness/ped_ai.js --seconds 400 --quality high
 import { bootAi, createPlot, r2, THREE } from './ped_common.js';
 import { createWanted } from '../../src/gameplay/wanted.js';
-window.__ONLY1 = true;
 
 const { game, R, check, look, shot, errs } = await bootAi({ wanted: createWanted });
 const { peds, player, combat, wanted, events } = game;
@@ -19,16 +18,19 @@ const dist = (a, b) => Math.hypot(a.position.x - b.x, a.position.z - b.z);
 const reports = [];
 events.on('peds:report', (e) => reports.push({ kind: e.kind, t: r2(game.time.elapsed), level: wanted.level }));
 try {
-  let best = null;
-  for (const e of layout.edges) if (e.district === 'merkez' && e.sidewalk > 0 && Math.abs(e.dirX) > 0.95 && (!best || e.length > best.length)) best = e;
-  const side = best.width / 2 + best.sidewalk / 2;
-  const base = { x: Math.min(best.ax, best.bx) + 20, z: best.az + side };
+  // the densest parts of the pedestrian graph (the city layout is data: works whatever the street plan)
+  const dens = nav.walkNodes.map((n) => ({ n, k: nav.walkEdges.reduce((a, e) => a + (e.kind !== 'crossing' && Math.hypot((e.ax + e.bx) / 2 - n.x, (e.az + e.bz) / 2 - n.z) < 60 ? e.length : 0), 0) }));
+  dens.sort((a, b) => b.k - a.k);
+  const bases = [];
+  for (const d of dens) { if (bases.every((b) => Math.hypot(b.x - d.n.x, b.z - d.n.z) > 200) && !layout.isRoad(d.n.x, d.n.z)) bases.push({ x: d.n.x, z: d.n.z }); if (bases.length >= 6) break; }
+  const base = bases[0], best = null;
   player.spawn({ x: base.x, z: base.z, yaw: Math.PI / 2 });
   player.character.invulnerable = true;
   peds.setDensity(2);
   R.n.target = peds.target;
   adv(25);
-  const plot = createPlot(game);
+  R.n.fill = { live: peds.count, list: peds.list.length, states: peds.list.map((c) => peds.stateOf(c)).join(','), pos: [r2(base.x), r2(base.z)], edge: best && [best.name, best.district, r2(best.length)], walkNodes: nav.walkNodes.length, errs: errs() };
+  const plot = createPlot(game); plot.hide();
 
   /** The pedestrian with the most neighbours within 25 m (a crowd), not too far from the player. */
   function crowdVictim() {
@@ -58,6 +60,8 @@ try {
     const V = v.position.clone();
     const wit0 = peds.list.filter((o) => o !== v && o.alive && dist(o, V) < 25);
     const wit = wit0;
+    const init = new Map(wit.map((c) => { const e = peds.edgeOf(c); return [c, [peds.stateOf(c), e && e.kind, r2(c.position.x), r2(c.position.z)]]; }));
+    const hist = new Map(), last = new Map(), gone = new Set();   // gone: recycled (pooled character re-spawned elsewhere)
     const d0 = wit.map((o) => dist(o, V));
     v.chest(new THREE.Vector3());
     const o = new THREE.Vector3(player.position.x, 1.45, player.position.z), tgt = v.chest(new THREE.Vector3());
@@ -67,26 +71,27 @@ try {
     adv(2);
     let fled = 0, cower = 0;
     for (const c of wit) { const s = peds.stateOf(c); if (s === 'dead' || !c.alive) { agg.shotDead = (agg.shotDead || 0) + 1; continue; } if (s === 'flee') fled++; else if (s === 'cower') cower++; else agg.other.push(s); }
-    if (k === 0) { look([V.x + 12, 9, V.z + 12], [V.x, 1, V.z]); await shot('kill_crowd'); plot.draw(V.x, V.z, 120, 'kill +2 s'); await shot('kill_plot'); plot.hide(); }
+    if (k === 0) { look([V.x + 12, 9, V.z + 12], [V.x, 1, V.z]); await shot('kill_crowd'); plot.show(); plot.draw(V.x, V.z, 120, 'kill +2 s'); await shot('kill_plot'); plot.hide(); }
     // they stay off the traffic lanes while running for 8 s
     for (let i = 0; i < 32; i++) {
       adv(0.25);
-      for (const c of wit) if (c.alive && peds.list.includes(c) && inLane(c) && ['flee', 'cower', 'dodge'].includes(peds.stateOf(c))) { agg.lane++; if (agg.laneWho.length < 6) { const e = peds.edgeOf(c); agg.laneWho.push([r2(c.position.x), r2(c.position.z), peds.stateOf(c), k, i, e && [e.kind, r2(e.ax), r2(e.az), r2(e.bx), r2(e.bz), e.width, layout.isRoad(e.ax, e.az), layout.isRoad(e.bx, e.bz)]]); } }
+      for (const c of wit) { const lp = last.get(c); if (lp && Math.hypot(lp[0] - c.position.x, lp[1] - c.position.z) > 6) gone.add(c); last.set(c, [c.position.x, c.position.z]); }
+      for (const c of wit) if (!gone.has(c) && c.alive && peds.list.includes(c) && inLane(c) && ['flee', 'cower', 'dodge'].includes(peds.stateOf(c))) { agg.lane++; if (agg.laneWho.length < 6) { const e = peds.edgeOf(c); agg.laneWho.push([r2(c.position.x), r2(c.position.z), peds.stateOf(c), k, i, e && [e.kind, r2(e.ax), r2(e.az), r2(e.bx), r2(e.bz), e.width, layout.isRoad(e.ax, e.az), layout.isRoad(e.bx, e.bz)], init.get(c), hist.get(c)]); } }
+      for (const c of wit) { const e = peds.edgeOf(c); const h = hist.get(c) || []; const tag = peds.stateOf(c) + ':' + (e && e.kind) + '@' + r2(c.position.x) + ',' + r2(c.position.z); if (h[h.length - 1] !== tag) h.push(tag); if (h.length > 8) h.shift(); hist.set(c, h); }
     }
-    const still = wit.filter((c) => peds.list.includes(c));
+    const still = wit.filter((c) => peds.list.includes(c) && !gone.has(c));
     agg.awayBefore += still.reduce((a, c) => a + d0[wit.indexOf(c)], 0); agg.awayAfter += still.reduce((a, c) => a + dist(c, V), 0);
     agg.witnesses += wit.filter((c) => c.alive).length; agg.fled += fled; agg.cower += cower;
     if (k === 0) { plot.show(); plot.draw(V.x, V.z, 160, 'kill +10 s'); await shot('kill_plot_10s'); plot.hide(); }
     adv(20);
-    player.teleport(player.position.x + 160, 0, base.z, Math.PI / 2); adv(15);
+    { const b = bases[(k + 1) % bases.length]; player.teleport(b.x, 0, b.z, 0); } adv(15);
   }
-  R.n.killCrowd = { ...agg, fleeShare: r2(agg.fled / Math.max(1, agg.witnesses)), reactShare: r2((agg.fled + agg.cower) / Math.max(1, agg.witnesses)), meanDistBefore: r2(agg.awayBefore / Math.max(1, agg.witnesses)), meanDistAfter: r2(agg.awayAfter / Math.max(1, agg.witnesses)), other: agg.other.slice(0, 8) };
+  R.n.killCrowd = { cowered: peds.stats.cowered, trapped: peds.stats.trapped, ...agg, fleeShare: r2(agg.fled / Math.max(1, agg.witnesses)), reactShare: r2((agg.fled + agg.cower) / Math.max(1, agg.witnesses)), meanDistBefore: r2(agg.awayBefore / Math.max(1, agg.witnesses)), meanDistAfter: r2(agg.awayAfter / Math.max(1, agg.witnesses)), other: agg.other.slice(0, 8) };
   check('crowd kill: enough witnesses', agg.witnesses >= 10, agg.witnesses);
   check('crowd kill: ≥ 90 % of witnesses within 25 m flee', agg.fled >= agg.witnesses * 0.9, R.n.killCrowd);
   check('crowd kill: nobody runs into the traffic lanes', agg.lane === 0, agg.laneWho);
   check('crowd kill: they get away', agg.awayAfter > agg.awayBefore + agg.witnesses * 10, [agg.awayBefore, agg.awayAfter]);
 
-  if (window.__ONLY1) throw new Error('stop');
   // ---- 2) silent kill (fists) → perception + contagion, then a phone call raises the wanted level
   player.inventory.select('fist');
   wanted.clear(); adv(1);
@@ -118,12 +123,12 @@ try {
   player.inventory.select('pistol');
   Object.defineProperty(player, 'aiming', { configurable: true, get: () => game.__aim === true });
   {
-    const res = {}; let n = 0, side = 0, bodies = 0, farTried = 0;
-    for (let k = 0; k < 8; k++) {
+    const farMiss = []; const res = {}; let n = 0, side = 0, bodies = 0, farTried = 0;
+    for (let k = 0; k < 14 && n < 8; k++) {
       adv(3);
       const P = player.position;
-      const c = peds.list.find((o) => o.alive && dist(o, P) > 5 && dist(o, P) < 14 && ['walk', 'pause', 'talk', 'wait', 'shop'].includes(peds.stateOf(o)));
-      if (!c) { player.teleport(P.x + 60, 0, P.z, Math.PI / 2); adv(8); continue; }
+      const c = peds.list.find((o) => o.alive && dist(o, P) > 4 && dist(o, P) < 18 && ['walk', 'pause', 'talk', 'wait', 'shop'].includes(peds.stateOf(o)));
+      if (!c) { const b = bases[(k + 3) % bases.length]; player.teleport(b.x, 0, b.z, 0); adv(8); continue; }
       const yaw = Math.atan2(c.position.x - P.x, c.position.z - P.z);
       player.teleport(P.x, 0, P.z, yaw); player.character.face(yaw);
       const others = peds.list.filter((o) => o !== c && o.alive && dist(o, P) < 14 && Math.abs(Math.atan2(o.position.x - P.x, o.position.z - P.z) - yaw) > 0.8 && ['walk', 'pause', 'talk', 'wait', 'shop'].includes(peds.stateOf(o)));
@@ -137,23 +142,24 @@ try {
       if (far) {
         farTried++;
         const fy = Math.atan2(far.position.x - P.x, far.position.z - P.z);
-        player.teleport(P.x, 0, P.z, fy); player.character.face(fy);
+        player.teleport(P.x, 0, P.z, fy); player.character.face(fy); player.inventory.give('rifle', 60); player.inventory.select('rifle');
         game.__aim = true; adv(1 / 30);
-        if (far.body) bodies++;
-        game.__aim = false; adv(1);
+        if (far.body) bodies++; else farMiss.push([r2(dist(far, P)), peds.stateOf(far)]);
+        game.__aim = false; player.inventory.select('pistol'); adv(1);
       }
       adv(6);
-      player.teleport(player.position.x + 40, 0, base.z, Math.PI / 2); adv(6);
+      { const b = bases[(k + 2) % bases.length]; player.teleport(b.x, 0, b.z, 0); } adv(8);
     }
     const reacted = (res.handsup || 0) + (res.backaway || 0) + (res.flee || 0);
-    R.n.aim = { aimedAt: n, states: res, bystandersHandsUp: side, farBodies: bodies + '/' + farTried };
+    R.n.aim = { aimedAt: n, states: res, bystandersHandsUp: side, farBodies: bodies + '/' + farTried, farMiss };
     check('aim: the one aimed at reacts (hands up / back away / run)', n >= 4 && reacted >= n - 1, R.n.aim);
     check('aim: bystanders out of the cone do not raise hands', side === 0, side);
     check('aim: far pedestrians in the aim cone get a body at once', farTried === 0 || bodies === farTried, R.n.aim);
   }
 
-  // ---- 4) armed player walking through: nervous, nobody touches him; ambient states seen over a minute
+  // ---- 4) ambient states seen over a minute (weapon holstered: an armed player makes people break off and move on)
   {
+    player.inventory.select('fist'); game.__aim = false;
     const seen = {};
     for (let i = 0; i < 120; i++) { adv(0.5); for (const c of peds.list) { const s = peds.stateOf(c); seen[s] = (seen[s] || 0) + 1; } }
     R.n.ambientStates = seen;

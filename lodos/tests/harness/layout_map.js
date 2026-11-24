@@ -66,7 +66,7 @@ function draw(view, title) {
   // sample routes
   const route = nav.findPath(layout.poi('ferry_pier'), layout.poi('baron_villa'));
   g.strokeStyle = '#00e5ff'; g.lineWidth = 3; g.beginPath(); route.forEach((p, i) => (i ? g.lineTo(X(p.x), Z(p.z)) : g.moveTo(X(p.x), Z(p.z)))); g.stroke();
-  const walk = nav.walkPath(layout.poi('clock_square'), layout.poi('stadium_or_terminal'));
+  const walk = layout.poi('clock_square') && layout.poi('hospital') ? nav.walkPath(layout.poi('clock_square'), layout.poi('hospital')) : [];
   g.strokeStyle = '#ff00c8'; g.lineWidth = 3; g.setLineDash([6, 5]); g.beginPath(); walk.forEach((p, i) => (i ? g.lineTo(X(p.x), Z(p.z)) : g.moveTo(X(p.x), Z(p.z)))); g.stroke(); g.setLineDash([]);
   // labels
   g.font = `600 ${detail ? 13 : 11}px sans-serif`; g.textBaseline = 'middle';
@@ -93,19 +93,17 @@ function draw(view, title) {
 }
 
 const VIEWS = {
-  city: { minX: -1000, maxX: 940, minZ: -780, maxZ: 780 },
-  merkez: { minX: -580, maxX: 280, minZ: -360, maxZ: 190 },
-  eski_carsi: { minX: -620, maxX: -40, minZ: 130, maxZ: 720 },
-  kordon_north: { minX: -960, maxX: -380, minZ: -350, maxZ: 160 },
-  kordon_south: { minX: -960, maxX: -380, minZ: 160, maxZ: 780 },
-  liman: { minX: -760, maxX: -280, minZ: -780, maxZ: -300 },
-  sanayi: { minX: -340, maxX: 940, minZ: -780, maxZ: 10 },
-  yamaclar: { minX: 220, maxX: 940, minZ: -60, maxZ: 780 },
-  south_centre: { minX: -120, maxX: 300, minZ: 120, maxZ: 720 },
+  city: { minX: -1160, maxX: 1110, minZ: -810, maxZ: 810 },
+  levent_bebek: { minX: -1140, maxX: -180, minZ: -800, maxZ: -380 },
+  besiktas_galata: { minX: -1000, maxX: -120, minZ: -420, maxZ: 160 },
+  peninsula: { minX: -1140, maxX: -100, minZ: 100, maxZ: 680 },
+  bridge: { minX: -820, maxX: 740, minZ: -560, maxZ: -320 },
+  beylerbeyi_uskudar: { minX: 120, maxX: 1100, minZ: -800, maxZ: 180 },
+  port_kadikoy_moda: { minX: 220, maxX: 1100, minZ: 150, maxZ: 800 },
 };
 let lengths = null;
 for (const [name, view] of Object.entries(VIEWS)) {
-  lengths = draw(view, `Lodos Körfezi — ${name}`);
+  lengths = draw(view, `İstanbul — ${name}`);
   await window.__shot(name);
 }
 window.__harnessResult = { stats: layout.stats, warnings: layout.warnings, hash: layoutHash(layout), sampleRouteM: lengths.route, sampleWalkM: lengths.walk };

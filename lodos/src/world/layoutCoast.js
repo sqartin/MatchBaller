@@ -9,7 +9,8 @@
 //   `offshore(x, z)` is an approximate signed distance to the nearest waterline (+ = out at sea, − = inland),
 //   built as a CSG of the single curves (exact away from corners).
 //   Shore profiles by offshore distance u:
-//     quay (rıhtım, almost everywhere)  0 on land, vertical stone wall, −4 in the water
+//     quay (rıhtım, almost everywhere)  0 on land, vertical stone wall, −4 at its foot
+//     open water                        deepens from −4 (50 m offshore) to −10 (130 m offshore) in the strait
 //     beach (Moda, Anatolian south)     u ≤ −14 → 0 · smooth slope through −0.5 at u = 0 to −3 at u = 45 · −4 from u = 80
 //     islet                             short rocky slope
 //   Decks (piers, the low Galata bridge, the Kız Kulesi causeway) are flat at y = 0 over the water.
@@ -21,7 +22,8 @@
 import { pointInRect } from './layoutGeom.js';
 
 export const SEA_LEVEL = -0.5;
-export const SEA_BED = -4;
+export const SEA_BED = -4;           // at the foot of the quay walls / the physics floor
+export const DEEP = 6;               // extra depth in the middle of the strait (visual: groundAt / waterDepthAt only)
 export const BEACH_TOP = 14;        // m inland of the waterline where the sand starts to fall
 export const BEACH_WIDTH = 30;      // m of sand inland of the waterline (Moda beach) / promenade lawn elsewhere
 export const KORDON_OFFSET = 58;    // Anatolian shore boulevard centre line, m inland of the waterline
@@ -131,10 +133,10 @@ export function groundAt(x, z) {
   if (u <= -BEACH_TOP) return 0;
   const dx = x - ISLAND.x, dz = z - ISLAND.z;
   if (dx * dx + dz * dz < 60 * 60) return islandHeight(x, z);
-  const q = quayFactor(z, x);
-  if (q >= 1) return u < 0 ? 0 : SEA_BED;
+  const q = quayFactor(z, x), deep = u > 50 ? DEEP * sstep(50, 130, u) : 0;   // the strait deepens away from the walls
+  if (q >= 1) return u < 0 ? 0 : SEA_BED - deep;
   const b = beachProfile(u);
-  return b + ((u < 0 ? 0 : SEA_BED) - b) * q;
+  return b + ((u < 0 ? 0 : SEA_BED) - b) * q - deep;
 }
 
 /**

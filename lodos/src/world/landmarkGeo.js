@@ -291,3 +291,183 @@ export function buildBridge(len, width) {
   }
   return g.build();
 }
+
+// ================================================================================================ İstanbul landmarks
+const LIMESTONE = 0xd8cfb8, LEAD = 0x66737c, GOLD = 0xd7b14a, WARM = 0xffd9a0;
+/** Hemisphere (dome) of radius r sitting at height y, `seg` around; open bottom. */
+function dome(g, r, x, y, z, color, o = {}) {
+  const geo = new THREE.SphereGeometry(r, o.seg || 18, o.rings || 6, 0, TAU, 0, (o.theta || 0.5) * Math.PI);
+  return g.add(geo, x, y, z, color, o);
+}
+/** Slender minaret of total height h (cone tip included) with `balconies` (şerefe) rings; base at y = 0. */
+function minaret(g, x, z, h, r, balconies, night) {
+  const shaft = h * 0.82, cone = h - shaft;
+  g.box(r * 2.6, h * 0.08, r * 2.6, x, h * 0.04, z, LIMESTONE);
+  g.cyl(r * 0.95, r * 1.05, shaft - h * 0.08, 10, x, h * 0.08, z, LIMESTONE, { aux: night * 0.25 });
+  for (let i = 0; i < balconies; i++) {
+    const y = shaft * (0.55 + (0.4 * (i + 1)) / (balconies + 0.5));
+    g.cyl(r * 1.7, r * 1.25, 0.7, 10, x, y - 0.7, z, 0xcdc4ac).cyl(r * 1.75, r * 1.75, 0.9, 10, x, y, z, 0xe9e2cf, { open: true, aux: night });
+  }
+  g.cyl(0.05, r * 1.15, cone, 10, x, shaft, z, LEAD).cyl(0.06, 0.09, 1.6, 4, x, h, z, GOLD);
+}
+export const MOSQUE = { hallK: 2.3, bodyK: 0.85 };
+/**
+ * Domed mosque in its local frame (front / courtyard towards local +Z): square prayer hall, drum + central dome,
+ * semi-domes on big mosques, corner turrets and small domes, 2–6 minarets, an arcaded courtyard with small domes,
+ * a low wall with gates. Stone faces glow faintly at night (floodlit), the minaret balconies brightly.
+ */
+export function buildMosque(domeR, minarets, court) {
+  const g = new Geo(), S = domeR * MOSQUE.hallK, Hb = domeR * MOSQUE.bodyK, big = domeR >= 13;
+  const cw = court ? court[0] : S * 1.6, cd = court ? court[1] : S * 2.2, hallZ = -cd / 2 + S / 2 + 4, flood = 0.3;
+  // prayer hall
+  g.box(S + 1.2, 1.2, S + 1.2, 0, 0.6, hallZ, 0xc9bfa5);
+  g.box(S, Hb, S, 0, 1.2 + Hb / 2, hallZ, LIMESTONE, { aux: flood });
+  for (let s = 0; s < 4; s++) {                                   // arched window rows
+    const a = (s * Math.PI) / 2, sx = Math.sin(a), sz = Math.cos(a);
+    for (let i = -2; i <= 2; i++) for (const y of [Hb * 0.35, Hb * 0.72]) g.box(S * 0.07, Hb * 0.18, 0.3, sx * (S / 2 + 0.05) + sz * i * S * 0.17, 1.2 + y, hallZ + sz * (S / 2 + 0.05) - sx * i * S * 0.17, 0x2a2e33, { ry: a, aux: 0.55 });
+  }
+  const top = 1.2 + Hb;
+  // semi-domes and corner domes / turrets
+  if (big) for (let s = 0; s < 4; s++) {
+    const a = (s * Math.PI) / 2, sx = Math.sin(a), sz = Math.cos(a);
+    g.cyl(domeR * 0.62, domeR * 0.62, domeR * 0.3, 12, sx * S * 0.3, top, hallZ + sz * S * 0.3, LIMESTONE, { aux: flood });
+    dome(g, domeR * 0.62, sx * S * 0.3, top + domeR * 0.3, hallZ + sz * S * 0.3, LEAD, { seg: 14, rings: 4 });
+  }
+  for (const [cx, cz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+    const x = cx * S * 0.4, z = hallZ + cz * S * 0.4;
+    g.cyl(domeR * 0.2, domeR * 0.24, domeR * 0.55, 8, x, top, z, LIMESTONE, { aux: flood });
+    dome(g, domeR * 0.21, x, top + domeR * 0.55, z, LEAD, { seg: 8, rings: 3 });
+    g.cyl(0.04, 0.07, 1.4, 4, x, top + domeR * 0.76, z, GOLD);
+  }
+  // drum with windows + the main dome + finial
+  const drumH = domeR * 0.32, dy = top + (big ? domeR * 0.35 : 0);
+  g.cyl(domeR * 1.02, domeR * 1.06, drumH + (big ? domeR * 0.35 : 0), 20, 0, top, hallZ, LIMESTONE, { aux: flood });
+  for (let i = 0; i < 16; i++) { const a = (i / 16) * TAU; g.box(domeR * 0.12, drumH * 0.6, 0.3, Math.sin(a) * domeR * 1.05, dy + drumH * 0.5, hallZ + Math.cos(a) * domeR * 1.05, 0x2a2e33, { ry: a, aux: 0.8 }); }
+  dome(g, domeR, 0, dy + drumH, hallZ, LEAD, { seg: 20, rings: 7 });
+  g.cyl(0.12, 0.3, domeR * 0.25, 6, 0, dy + drumH + domeR - 0.2, hallZ, GOLD).cyl(0.03, 0.05, domeR * 0.15, 4, 0, dy + drumH + domeR * 1.2, hallZ, GOLD);
+  // courtyard: arcades on three sides with small domes, fountain (şadırvan) in the middle, wall + gates
+  const c0 = hallZ + S / 2, c1 = cd / 2 - 1.5, cmz = (c0 + c1) / 2, aw = Math.min(cw - 4, S + 6), arc = 5;
+  for (const [x0, z0, x1, z1] of [[-aw / 2, c0 + 2, aw / 2, c0 + 2], [-aw / 2, c1 - 2, aw / 2, c1 - 2], [-aw / 2, c0 + 2, -aw / 2, c1 - 2], [aw / 2, c0 + 2, aw / 2, c1 - 2]]) {
+    if (z0 === c0 + 2 && z1 === c0 + 2) continue;                // the hall wall closes that side
+    const len = Math.hypot(x1 - x0, z1 - z0), n = Math.max(1, Math.round(len / arc)), ux = (x1 - x0) / len, uz = (z1 - z0) / len;
+    g.box(Math.abs(ux) * len + Math.abs(uz) * arc, 5.2, Math.abs(uz) * len + Math.abs(ux) * arc, (x0 + x1) / 2, 2.6, (z0 + z1) / 2, 0xe1d9c4, { aux: flood * 0.6 });
+    for (let i = 0; i < n; i++) { const t = (i + 0.5) / n; dome(g, arc * 0.48, x0 + (x1 - x0) * t, 5.2, z0 + (z1 - z0) * t, LEAD, { seg: 8, rings: 3 }); }
+  }
+  g.cyl(2.6, 2.8, 2.2, 8, 0, 0, cmz, 0xcfc6ad).cyl(3.4, 0.4, 1.6, 8, 0, 3.6, cmz, LEAD).cyl(0.4, 0.4, 1.4, 8, 0, 2.2, cmz, 0xcfc6ad);
+  const wallH = 3, gate = 7;
+  for (const [x, z, w, d] of [[-cw / 2, 0, 0.8, cd], [cw / 2, 0, 0.8, cd], [-(cw / 4 + gate / 4), cd / 2, cw / 2 - gate / 2, 0.8], [cw / 4 + gate / 4, cd / 2, cw / 2 - gate / 2, 0.8], [-(cw / 4 + gate / 4), -cd / 2, cw / 2 - gate / 2, 0.8], [cw / 4 + gate / 4, -cd / 2, cw / 2 - gate / 2, 0.8]]) {
+    g.box(w, wallH, d, x, wallH / 2, z, 0xcfc6ad).box(w + 0.3, 0.3, d + 0.3, x, wallH + 0.15, z, 0xb9af96);
+  }
+  // minarets
+  const mh = domeR * (minarets >= 4 ? 4.1 : 3.4) + 8, mr = Math.max(1.0, domeR * 0.085), corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+  let spots;
+  if (minarets <= 2) spots = [[-(S / 2 + 2.5), hallZ + S / 2 + 1], [S / 2 + 2.5, hallZ + S / 2 + 1]];
+  else spots = corners.map(([cx, cz]) => [cx * (S / 2 + 2.2), hallZ + cz * (S / 2 + 2.2)]);
+  if (minarets >= 6) spots.push([-(aw / 2 + 2), c1 - 2], [aw / 2 + 2, c1 - 2]);
+  spots.slice(0, minarets).forEach(([x, z], i) => minaret(g, x, z, mh * (minarets >= 4 && i >= 4 ? 0.85 : 1), mr, minarets >= 4 ? 3 : 2, 0.9));
+  return { geometry: g.build(), hall: { z: hallZ, half: S / 2, height: top + drumH + domeR }, minarets: spots.slice(0, minarets).map(([x, z]) => ({ x, z, r: mr, h: mh })), court: { w: cw, d: cd, wallH, gate } };
+}
+
+/** Galata Kulesi: round stone tower, gallery, conical cap (≈ 63 m). */
+export function buildGalataTower() {
+  const g = new Geo();
+  g.cyl(9.2, 9.6, 3, 16, 0, 0, 0, 0xb7ab8e);
+  g.cyl(8.0, 8.6, 33, 16, 0, 3, 0, 0xc8b894, { aux: 0.25 });
+  for (let k = 0; k < 4; k++) for (let i = 0; i < 8; i++) { const a = (i / 8) * TAU + k * 0.4; g.box(1.0, 2.0, 0.3, Math.sin(a) * 8.2, 8 + k * 7, Math.cos(a) * 8.2, 0x2a2e33, { ry: a, aux: 0.6 }); }
+  g.cyl(9.4, 8.0, 1.4, 16, 0, 36, 0, 0xb7ab8e).cyl(9.4, 9.4, 0.15, 16, 0, 37.4, 0, 0x55595c);
+  for (let i = 0; i < 24; i++) { const a = (i / 24) * TAU; g.box(0.08, 1.1, 0.08, Math.sin(a) * 9.2, 38, Math.cos(a) * 9.2, DARK); }
+  g.cyl(9.25, 9.25, 0.08, 16, 0, 38.5, 0, DARK, { open: true });
+  g.cyl(7.0, 7.4, 8, 16, 0, 37.4, 0, 0xd2c39f);
+  for (let i = 0; i < 12; i++) { const a = (i / 12) * TAU; g.box(1.6, 3.6, 0.3, Math.sin(a) * 7.25, 41.6, Math.cos(a) * 7.25, GLASS, { ry: a, aux: 1 }); }
+  g.cyl(7.6, 7.6, 0.6, 16, 0, 45.4, 0, 0xb7ab8e);
+  g.cyl(0.25, 7.6, 16, 16, 0, 46, 0, 0x55616a).cyl(0.08, 0.14, 2.2, 4, 0, 62, 0, GOLD);
+  return g.build();
+}
+
+/** Kız Kulesi: rocky fortified islet base, a pavilion and the tower with an octagonal top and a lit lantern. */
+export function buildMaidenTower() {
+  const g = new Geo();
+  g.cyl(17.5, 19.5, 2.2, 14, 0, -1.6, 0, 0x9a9282).cyl(16.4, 16.8, 1.0, 14, 0, 0.6, 0, 0xc9c1ad);
+  g.box(15, 5.4, 9, -2, 2.7, 5, 0xf1eee6, { aux: 0.25 }).box(15.6, 0.4, 9.6, -2, 5.6, 5, 0x8a8f93);
+  for (let i = -2; i <= 2; i++) g.box(1.2, 1.8, 0.2, -2 + i * 2.8, 3, 9.55, 0x1c2630, { aux: 0.8 });
+  g.box(7, 14, 7, 1, 7, -4, 0xf1eee6, { aux: 0.3 });
+  for (const y of [4, 8, 12]) for (const [x, z, ry] of [[1, -0.45, 0], [4.55, -4, Math.PI / 2], [1, -7.55, 0], [-2.55, -4, Math.PI / 2]]) g.box(0.9, 1.6, 0.2, x, y, z, 0x1c2630, { ry, aux: 0.7 });
+  g.box(7.6, 0.6, 7.6, 1, 14.3, -4, 0xc9c1ad);
+  g.cyl(3.0, 3.3, 5.2, 8, 1, 14.6, -4, 0xf1eee6, { aux: 0.4 });
+  for (let i = 0; i < 8; i++) { const a = (i / 8) * TAU + Math.PI / 8; g.box(1.0, 2.4, 0.2, 1 + Math.sin(a) * 3.15, 17.4, -4 + Math.cos(a) * 3.15, GLASS, { ry: a, aux: 1 }); }
+  g.cyl(3.4, 3.4, 0.4, 8, 1, 19.8, -4, 0xc9c1ad).cyl(0.2, 3.3, 4.6, 8, 1, 20.2, -4, LEAD);
+  g.cyl(0.9, 0.9, 1.4, 8, 1, 24.6, -4, GLASS, { aux: 1 }).cyl(0.1, 1.0, 1.2, 8, 1, 26, -4, LEAD).cyl(0.04, 0.06, 1.4, 4, 1, 27.1, -4, GOLD);
+  return g.build();
+}
+
+/** One Boğaz Köprüsü tower (two steel legs ±leg across the axis, portal beams) in its local frame (local X = across). */
+export function buildBridgeTower(height, leg, deckY) {
+  const g = new Geo(), col = 0xdedad0;
+  for (const s of [-1, 1]) {
+    g.box(5.2, 4, 7.5, s * leg, 2, 0, 0x9c9584);                            // footing
+    g.add(new THREE.BoxGeometry(3.4, height - 4, 4.6), s * leg, 4 + (height - 4) / 2, 0, col, { aux: 0.22 });
+    g.cyl(0.4, 0.5, 0.9, 6, s * leg, height, 0, 0xffe2a6, { aux: 1 });
+  }
+  for (const [y, h] of [[deckY - 3.2, 2.6], [height * 0.62, 2.2], [height - 2.2, 4.0]]) g.box(leg * 2, h, 3.6, 0, y, 0, col, { aux: 0.22 });
+  return g.build();
+}
+
+/**
+ * Main cables (parabolic main span, straight side spans down to the anchorages) and vertical hangers, in WORLD
+ * coordinates. bridge = layout.bridges[0]; deckAt(x) = deck height.
+ */
+export function buildBridgeCables(bridge, deckAt, cableLat) {
+  const g = new Geo(), T = bridge.towerHeight - 2.2, [xa, xb] = bridge.mainSpan, xm = (xa + xb) / 2, half = (xb - xa) / 2, z0 = bridge.z;
+  const sag = (x) => { const t = (x - xm) / half; return deckAt(xm) + 2.5 + (T - deckAt(xm) - 2.5) * t * t; };
+  for (const s of [-1, 1]) {
+    const z = z0 + s * cableLat, seg = 30;
+    for (let i = 0; i < seg; i++) {
+      const x0 = xa + ((xb - xa) * i) / seg, x1 = xa + ((xb - xa) * (i + 1)) / seg;
+      g.beam([x0, sag(x0), z], [x1, sag(x1), z], 0.8, 0xe8e4da, { aux: 0.9 });
+    }
+    for (let x = xa + 12; x < xb - 6; x += 12) { const y = sag(x); g.beam([x, y, z], [x, deckAt(x) + 0.5, z], 0.12, 0xe8e4da, { aux: 0.9 }); }
+    for (const [xt, xan] of [[xa, bridge.anchors[0]], [xb, bridge.anchors[1]]]) {
+      const ya = 6, n = 8;
+      for (let i = 0; i < n; i++) {
+        const t0 = i / n, t1 = (i + 1) / n, f = (t) => [xt + (xan - xt) * t, T + (ya - T) * t - 6 * t * (1 - t), z];
+        g.beam(f(t0), f(t1), 0.8, 0xe8e4da, { aux: 0.9 });
+      }
+    }
+  }
+  return g.build();
+}
+/** Anchorage block of the main cables (local frame, ground at y = 0). */
+export function buildAnchorage(lat) {
+  const g = new Geo();
+  for (const s of [-1, 1]) g.box(16, 9, 12, 0, 4.5, s * lat, 0xb3ad9f).box(14, 1.2, 10, 0, 9.6, s * lat, 0x9c9584);
+  return g.build();
+}
+
+/** Çamlıca TV tower (≈ 220 m): tapering shaft, two observation pods, antenna mast. */
+export function buildTvTower(h = 220) {
+  const g = new Geo(), shaft = h * 0.72;
+  g.cyl(9, 16, 10, 8, 0, 0, 0, 0xb9b5aa);
+  g.cyl(4.2, 9.5, shaft - 10, 8, 0, 10, 0, 0xe7e4dc, { aux: 0.25 });
+  for (const [y, r, hh] of [[shaft * 0.62, 11, 9], [shaft - 4, 13, 14]]) {
+    g.cyl(r, r * 0.7, 3, 16, 0, y - 3, 0, 0xd8d4ca).cyl(r, r, hh, 16, 0, y, 0, 0x5e7f99, { aux: 0.9 }).cyl(r * 0.6, r, 3, 16, 0, y + hh, 0, 0xd8d4ca);
+  }
+  g.cyl(1.4, 3.2, h - shaft - 10, 6, 0, shaft + 13, 0, 0xc9c5bc).cyl(0.3, 0.6, 12, 4, 0, h - 12, 0, 0xb8322a);
+  return g.build();
+}
+
+/** Kapalıçarşı: long low stone hall with rows of small lead domes and arched gates (local frame, w × d). */
+export function buildBazaar(w, d) {
+  const g = new Geo(), H = 8;
+  g.box(w, H, d, 0, H / 2, 0, 0xd2c6a8, { aux: 0.2 });
+  g.box(w + 1, 0.6, d + 1, 0, H + 0.3, 0, 0xb9ad8f);
+  const nx = Math.max(2, Math.floor(w / 9)), nz = Math.max(1, Math.floor(d / 9));
+  for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
+    const x = -w / 2 + (w / nx) * (i + 0.5), z = -d / 2 + (d / nz) * (j + 0.5);
+    g.cyl(3.2, 3.4, 1.2, 8, x, H + 0.6, z, 0xc9bd9f);
+    dome(g, 3.2, x, H + 1.8, z, LEAD, { seg: 8, rings: 3 });
+  }
+  for (const s of [-1, 1]) for (let i = -1; i <= 1; i++) g.box(4.2, 5.4, 0.4, i * w * 0.32, 2.7, s * (d / 2 + 0.1), 0x3b2a1e, { aux: 0.5 });
+  for (const s of [-1, 1]) g.box(0.4, 5.4, 4.2, s * (w / 2 + 0.1), 2.7, 0, 0x3b2a1e, { aux: 0.5 });
+  return g.build();
+}
+export { WARM };

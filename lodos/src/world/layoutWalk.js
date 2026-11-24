@@ -1,8 +1,9 @@
-// Derived street furniture data of Lodos Körfezi: the pedestrian (sidewalk) graph, parking spots, traffic-signal
+// Derived street furniture data of the Istanbul map: the pedestrian (sidewalk) graph, parking spots, traffic-signal
 // plans and city blocks. Used only by world/layout.js (its header documents the resulting schema).
-import { round2 } from './layoutGeom.js';
-import { inlandX, BEACH_WIDTH, KORDON_OFFSET } from './layoutCoast.js';
+import { round2, pointInRect } from './layoutGeom.js';
+import { inlandX, euroInlandX } from './layoutCoast.js';
 import { PARKING_WIDTH, ROUNDABOUT } from './layoutRoads.js';
+import { PROMENADES } from './layoutCity.js';
 
 const TAU = Math.PI * 2;
 
@@ -20,7 +21,8 @@ function raysOf(node, edges) {
  * sidewalk edges along both sides of every road that has a sidewalk, crossings over each arm of a junction,
  * the seaside promenade, pier decks and paths into squares / parks.
  */
-export function buildWalkGraph({ nodes, edges, areas, decks }) {
+export function buildWalkGraph({ nodes, edges, areas, decks, buildings = [] }) {
+  const blocked = (ax, az, bx, bz) => { for (let k = 1; k < 8; k++) { const x = ax + (bx - ax) * k / 8, z = az + (bz - az) * k / 8; for (const b of buildings) if (Math.abs(b.x - x) < 40 && Math.abs(b.z - z) < 40 && pointInRect(x, z, b, 0.3)) return true; } return false; };
   const wn = [], we = [];
   const addNode = (x, z, kind, road) => { wn.push({ id: wn.length, x: round2(x), z: round2(z), kind, road, edges: [] }); return wn.length - 1; };
   const addEdge = (a, b, kind, road, width) => {
@@ -112,41 +114,49 @@ export function buildWalkGraph({ nodes, edges, areas, decks }) {
     for (const w of wn) { if (kind && w.kind !== kind) continue; const d = (w.x - x) * (w.x - x) + (w.z - z) * (w.z - z); if (d < bd) { bd = d; best = w.id; } }
     return best;
   };
-  // promenade along the shore, tied to the boulevard's seaward sidewalk
-  const mid = (BEACH_WIDTH + KORDON_OFFSET - 12.6) * 0.5;
-  let prev = -1; const prom = [];
-  for (let z = -330; z <= 630; z += 40) {
-    const id = addNode(inlandX(z, mid), z, 'promenade', -1);
-    if (prev >= 0) addEdge(prev, id, 'promenade', -1, 8);
-    prev = id; prom.push(id);
-  }
-  for (const id of prom) { const c = nearest(wn[id].x, wn[id].z, 26, 'corner'); if (c >= 0) addEdge(id, c, 'path', -1, 4); }
-  // pier decks: a node at each end of the deck axis, joined to the nearest existing node
-  const pierEnd = (deck, s) => [deck.x + Math.sin(deck.yaw) * deck.d * s, deck.z + Math.cos(deck.yaw) * deck.d * s];
-  for (const id of ['fun_pier', 'ferry_head']) {
-    const deck = decks.find((d) => d.id === id);
-    const far = pierEnd(deck, 0.42), nearP = pierEnd(deck, -0.42);
-    const f = addNode(far[0], far[1], 'pier', -1);
-    if (id === 'fun_pier') {
-      const land = addNode(nearP[0], nearP[1], 'pier', -1), head = decks.find((d) => d.id === 'fun_head');
-      addEdge(land, f, 'path', -1, 8);
-      addEdge(f, addNode(head.x + Math.cos(head.yaw) * 20, head.z - Math.sin(head.yaw) * 20, 'pier', -1), 'path', -1, 8);
-      let best = prom[0]; for (const p of prom) if (Math.hypot(wn[p].x - wn[land].x, wn[p].z - wn[land].z) < Math.hypot(wn[best].x - wn[land].x, wn[best].z - wn[land].z)) best = p;
-      addEdge(land, best, 'path', -1, 6);
-    } else {
-      const c = nearest(far[0], far[1], 60, 'corner'); if (c >= 0) addEdge(f, c, 'path', -1, 6);
+  // seaside promenades (both shores), tied to the shore roads' seaward sidewalks
+  const prom = [];
+  for (const [side, z0, z1, w] of PROMENADES) {
+    const X = side === 'an' ? inlandX : euroInlandX, mid = w * 0.55;
+    let prev = -1;
+    for (let z = z0 + 8; z <= z1 - 8; z += 40) {
+      const id = addNode(X(z, mid), z, 'promenade', -1);
+      if (prev >= 0) addEdge(prev, id, 'promenade', -1, 8);
+      prev = id; prom.push(id);
     }
+  }
+  for (const id of prom) { const c = nearest(wn[id].x, wn[id].z, 30, 'corner'); if (c >= 0 && !blocked(wn[id].x, wn[id].z, wn[c].x, wn[c].z)) addEdge(id, c, 'path', -1, 4); }
+  // pier decks: a node at each end of the deck axis, joined to the nearest promenade / corner node and the head
+  const pierEnd = (deck, s) => [deck.x + Math.sin(deck.yaw) * deck.d * s, deck.z + Math.cos(deck.yaw) * deck.d * s];
+  for (const deck of decks) {
+    if (deck.type !== 'pier' || !/_pier$/.test(deck.id)) continue;
+    const far = pierEnd(deck, 0.42), nearP = pierEnd(deck, -0.42);
+    const f = addNode(far[0], far[1], 'pier', -1), land = addNode(nearP[0], nearP[1], 'pier', -1);
+    addEdge(land, f, 'path', -1, 6);
+    const head = decks.find((d) => d.id === deck.id.replace(/_pier$/, '_head'));
+    if (head) addEdge(f, addNode(head.x + Math.cos(head.yaw) * 12, head.z - Math.sin(head.yaw) * 12, 'pier', -1), 'path', -1, 6);
+    let best = -1, bd = 60;
+    for (const w of wn) { if (w.kind !== 'promenade' && w.kind !== 'corner') continue; const d = Math.hypot(w.x - wn[land].x, w.z - wn[land].z); if (d < bd) { bd = d; best = w.id; } }
+    if (best >= 0) addEdge(land, best, 'path', -1, 6);
   }
   // squares and parks: a centre node with paths to the surrounding corners
   for (const a of areas) {
     if (!(a.type === 'plaza' || a.type === 'park') || a.id === 'roundabout') continue;
     const c = addNode(a.x + (a.type === 'plaza' && a.shape === 'rect' ? 9 : 0), a.z, a.type, -1);
     const r = a.shape === 'rect' ? Math.hypot(a.w, a.d) * 0.5 + 16 : a.radius + 26;
-    const near = wn.filter((w) => w.kind === 'corner')
-      .sort((p, q) => Math.hypot(p.x - a.x, p.z - a.z) - Math.hypot(q.x - a.x, q.z - a.z) || p.id - q.id).slice(0, 4);
-    near.forEach((w, i) => { if (i < 2 || Math.hypot(w.x - a.x, w.z - a.z) < r) addEdge(c, w.id, 'path', -1, 4); });
+    const near = [];                                   // the 4 nearest corners (ties by id)
+    for (const w of wn) {
+      if (w.kind !== 'corner') continue;
+      const d = Math.hypot(w.x - a.x, w.z - a.z);
+      if (near.length === 4 && d >= near[3].d) continue;
+      let k = near.length < 4 ? near.length : 3;
+      near[k] = { w, d };
+      while (k > 0 && near[k - 1].d > near[k].d) { const t = near[k - 1]; near[k - 1] = near[k]; near[k] = t; k--; }
+    }
+    for (let i = 0; i < near.length; i++) near[i] = near[i].w;
+    near.forEach((w, i) => { if ((i < 2 || Math.hypot(w.x - a.x, w.z - a.z) < r) && !blocked(wn[c].x, wn[c].z, w.x, w.z)) addEdge(c, w.id, 'path', -1, 4); });
   }
-  // keep the main component only
+  // keep the components of both sides
   const comp = new Int32Array(wn.length).fill(-1); const sizes = [];
   for (let s = 0; s < wn.length; s++) {
     if (comp[s] >= 0) continue;
@@ -154,15 +164,16 @@ export function buildWalkGraph({ nodes, edges, areas, decks }) {
     while (stack.length) { const k = stack.pop(); count++; for (const id of wn[k].edges) { const o = we[id].a === k ? we[id].b : we[id].a; if (comp[o] < 0) { comp[o] = sizes.length; stack.push(o); } } }
     sizes.push(count);
   }
-  const main = sizes.indexOf(Math.max(...sizes));
+  const keepComp = sizes.map((n) => n >= 30);              // one graph per side of the strait; tiny islands are dropped
   const remap = new Int32Array(wn.length).fill(-1); const outN = [], outE = [];
-  for (const w of wn) if (comp[w.id] === main) { remap[w.id] = outN.length; outN.push({ ...w, id: outN.length, edges: [] }); }
+  for (const w of wn) if (keepComp[comp[w.id]]) { remap[w.id] = outN.length; outN.push({ ...w, id: outN.length, edges: [] }); }
   for (const e of we) {
     if (remap[e.a] < 0) continue;
     const ne = { ...e, id: outE.length, a: remap[e.a], b: remap[e.b] };
     outN[ne.a].edges.push(ne.id); outN[ne.b].edges.push(ne.id); outE.push(ne);
   }
-  return { nodes: outN, edges: outE, dropped: wn.length - outN.length };
+  let dropped = 0; sizes.forEach((n) => { if (n < 30 && n >= 3) dropped += n; });       // single stray corners are harmless
+  return { nodes: outN, edges: outE, dropped };
 }
 
 /** Kerb-side spots on roads with a parking strip (in short runs) and marked bays in the parking lots. */

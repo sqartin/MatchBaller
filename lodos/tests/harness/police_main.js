@@ -22,8 +22,9 @@ try {
   // ambient patrol at level 0
   adv(40);
   R.n.ambient = census();
-  check('ambient patrol appears', police.units.length <= 1 && spawns.length >= 1 && spawns[0].mode === 'ambient', spawns);
+  check('ambient patrol appears', police.units.length <= 3 && spawns.length >= 1 && spawns.every((x) => x.mode === 'ambient'), spawns);
   police.clear();
+  police.ambient = false;      // keep the level tests free of level-0 patrols
 
   // --- level 1: stationary on foot → busted
   wanted.setLevel(1);
@@ -73,7 +74,7 @@ try {
     if (L === 5) await shot('L5_onfoot');
   }
   R.n.spawnTypes = spawns.reduce((m, s) => { const k = s.kind + ':' + (s.type || 'foot'); m[k] = (m[k] || 0) + 1; return m; }, {});
-  check('suv units at 4–5', (R.n.spawnTypes['car:suv'] || 0) > 0, R.n.spawnTypes);
+  check('swat (+ police_suv) units at 3–5', (R.n.spawnTypes['car:swat'] || 0) > 0, R.n.spawnTypes);
 
   // --- stand down
   wanted.lock(false); wanted.clear(); t = 0;

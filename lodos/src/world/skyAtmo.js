@@ -34,7 +34,7 @@ export const ATMO_CLOUD_PERIOD = 64;
 
 const v4 = () => ({ x: 0, y: 0, z: 0, w: 0 });
 export const ATMO = {
-  sun: v4(), toward: v4(), away: v4(), glow: v4(), scatter: v4(), city: v4(), cloud: v4(), misc: { x: 1 / 420, y: 0.5, z: 0, w: 0 },
+  sun: v4(), toward: v4(), away: v4(), glow: v4(), scatter: v4(), city: v4(), cloud: v4(), misc: { x: 1 / 260, y: 0.5, z: 0, w: 0 },
 };
 const NAMES = {
   atmoSun: 'sun', atmoToward: 'toward', atmoAway: 'away', atmoGlow: 'glow', atmoScatter: 'scatter', atmoCity: 'city', atmoCloud: 'cloud', atmoMisc: 'misc',
@@ -125,7 +125,7 @@ const FRAGMENT = /* glsl */`
 		float aHf = 1.0 - exp( - min( aOd, 30.0 ) );
 		float aMu = max( dot( aDir, atmoSun.xyz ), 0.0 );
 		float m2 = aMu * aMu; float m4 = m2 * m2; float m8 = m4 * m4; float m32 = m8 * m8 * m8 * m8;
-		vec3 aHaze = aFog + atmoScatter.rgb * ( 0.12 + m8 * 0.55 + m32 * 1.1 );
+		vec3 aHaze = aFog + atmoScatter.rgb * ( 0.04 + m8 * 0.5 + m32 * 1.1 );
 		gl_FragColor.rgb = mix( gl_FragColor.rgb, aHaze, aHf );
 	} else {
 		gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );

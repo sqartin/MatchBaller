@@ -252,8 +252,7 @@ export function createVehicleControl(game, player, state) {
     seq.phase = 'none'; seq.vehicle = null;
     reverse = false; holdT = 0; scanT = 0.4;      // do not re-offer the same car in the same breath
     setHint(null);
-    radio(false);
-    holster(false);
+    radio(false);           // the weapon stays holstered: the on-foot control draws it when the player asks
     game.cameraRig.lookBack = false;
     game.input.setContext('foot');
     if (ch) game.cameraRig.follow(ch, 'character');

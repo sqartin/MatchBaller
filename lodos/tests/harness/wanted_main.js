@@ -1,4 +1,4 @@
-// wanted: witness logic, crime timeline, pursuit → search → clear timings, lock / suppressed / maxLevel, music cue.
+// wanted: witness logic (cops at once, civilians phone in after a delay), crime timeline, pursuit → search → clear timings, lock / suppressed / maxLevel, music cue.
 //   node tools/harness.mjs tests/harness/wanted_main.js --seconds 120
 import { bootPolice, THREE, r2 } from './police_common.js';
 import { SEARCH_TIME } from '../../src/gameplay/wanted.js';
@@ -28,14 +28,14 @@ try {
   const civ = characters.create({ preset: 'civilian', seed: 3, team: 'civilian', position: [P.x + 14, 0, P.z + 6] });
   adv(0.3);
   shoot(1); R.n.heatCivShot = wanted.heat;
-  check('civilian witness counts once', wanted.heat === 4 && wanted.level === 0, wanted.heat);
-  shoot(2);
-  check('3 witnessed shots → level 1', wanted.level === 1 && audio.log.includes('wanted_up'), [wanted.level, wanted.heat]);
+  check('civilian witness phones the police (delayed)', wanted.level === 0 && wanted.reports.length === 1, [wanted.level, wanted.reports.length]);
+  adv(7);
+  check('the call goes through → level 1', wanted.level === 1 && wanted.reports.length === 0 && audio.log.includes('wanted_up'), [wanted.level, wanted.heat]);
   check('state pursuit on first star', wanted.state === 'pursuit', wanted.state);
-  adv(3.2);
+  for (let i = 0; i < 50 && wanted.state !== 'search'; i++) adv(0.1);
   check('nobody chasing → search', wanted.state === 'search', wanted.state);
   adv(SEARCH_TIME[1] - 1.6); const stillOn = wanted.level;
-  adv(1.5);
+  adv(2.2);
   check('level 1 clears after its search time', stillOn === 1 && wanted.level === 0 && wanted.state === 'none' && audio.log.includes('wanted_clear'), [stillOn, wanted.level]);
   // c. cop witness doubles
   const cop = npcs.spawn({ preset: 'cop', team: 'police', position: [P.x - 18, 0, P.z + 8], weapon: 'pistol', behavior: 'idle' });
@@ -43,9 +43,9 @@ try {
   adv(0.3);
   characters.remove(civ);
   shoot(1);
-  check('cop witness counts double', wanted.heat === 8, wanted.heat);
-  shoot(1);
-  check('2 shots near a cop → level 1', wanted.level === 1, [wanted.level, wanted.heat]);
+  check('cop witness → star at once (double heat)', wanted.level === 1 && wanted.heat >= 10, [wanted.level, wanted.heat]);
+  const h1 = wanted.heat; shoot(1);
+  check('more shots near a cop add heat', wanted.heat === h1 + 8, [h1, wanted.heat]);
   adv(5);
   check('cop in sight keeps pursuit', wanted.state === 'pursuit' && wanted.seen, [wanted.state, wanted.seen]);
   // d. scripted rampage timeline (cop watching)

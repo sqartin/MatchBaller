@@ -1,5 +1,5 @@
 // Road surface generation for terrain.js: carriageways, junction fills with rounded kerb corners, raised sidewalks
-// (y = SIDEWALK_Y) with kerb stones, medians, the Lodos Meydanı roundabout, dead-end caps and every road marking
+// (y = SIDEWALK_Y) with kerb stones, medians, the Altıyol roundabout (elevated edges: terrainBridge.js), dead-end caps and every road marking
 // (centre / lane / edge lines, stop lines, zebra crossings, parking bays). Also emits the kerb / median colliders.
 //
 // API: buildRoads(layout, b /* builder */, col /* colliders */) → { ends }    (ends[edgeId][0|1].trim = junction set-back)
@@ -38,6 +38,7 @@ function prepare(layout) {
   const ends = edges.map(() => [mkEnd(), mkEnd()]);
   const juncs = [];
   for (const n of nodes) {
+    if (n.y > 0) continue;                              // elevated bends: terrainBridge.js
     const arms = n.edges.map((id) => {
       const e = edges[id], w = e.a === n.id ? 0 : 1, o = w ? -1 : 1;
       const dx = e.dirX * o, dz = e.dirZ * o;
@@ -207,7 +208,7 @@ export function buildRoads(layout, b, col) {
 
   // ------------------------------------------------------------ edge bodies
   for (const e of edges) {
-    if (e.ring) continue;
+    if (e.ring || e.ya > 0 || e.yb > 0) continue;        // the elevated expressway is built by terrainBridge.js
     const E0 = ends[e.id][0], E1 = ends[e.id][1];
     const tA = E0.trim, tB = e.length - E1.trim;
     const px = -e.dirZ, pz = e.dirX, h = e.width * 0.5;

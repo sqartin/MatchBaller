@@ -14,7 +14,7 @@
 //                 falloffMin (damage multiplier at maximum range), defaultAmmo (rounds granted by a pickup with no amount),
 //                 sound (one-shot name), tracer (hex colour)
 //
-// Balance (100 health): pistol 4 hits, smg 6, shotgun 1 blast up close (2 from mid range), rifle 3. Head shots count double.
+// Balance (100 health): pistol 4 hits (2 head shots up to 30 m: full damage to half its range), smg 6, shotgun 1 blast up close (2 from mid range), rifle 3. Head shots count double.
 
 const def = (o) => Object.freeze({
   model: '', pellets: 1, melee: false, auto: false, recoil: 0, noise: 0, heat: 0.1,
@@ -31,7 +31,7 @@ export const WEAPONS = Object.freeze({
   pistol: def({
     id: 'pistol', name: 'Tabanca', model: 'Kırlangıç 9',
     damage: 26, rpm: 300, range: 60, spread: 0.011, mag: 12, reserveMax: 120, reloadTime: 1.3,
-    auto: false, recoil: 0.45, noise: 45, heat: 0.2,
+    auto: false, recoil: 0.45, noise: 45, heat: 0.2, falloffStart: 0.5,
   }),
   smg: def({
     id: 'smg', name: 'Hafif Makineli', model: 'Arı-45',

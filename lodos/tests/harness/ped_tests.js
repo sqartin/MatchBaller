@@ -21,7 +21,8 @@ let graphRoad = 0;
 try {
   // start on the sidewalk of a long downtown street
   let best = null;
-  for (const e of layout.edges) if (e.district === 'merkez' && e.sidewalk > 0 && Math.abs(e.dirX) > 0.95 && (!best || e.length > best.length)) best = e;
+  const walkNear = (x) => { const mx = (x.ax + x.bx) / 2, mz = (x.az + x.bz) / 2; const lim = x.width / 2 + x.sidewalk + 2; return nav.walkEdges.some((e) => { if (e.kind === 'crossing') return false; const dx = e.bx - e.ax, dz = e.bz - e.az; let u = ((mx - e.ax) * dx + (mz - e.az) * dz) / (dx * dx + dz * dz || 1); u = Math.max(0, Math.min(1, u)); return Math.hypot(e.ax + dx * u - mx, e.az + dz * u - mz) < lim; }); };
+  for (const e of layout.edges) if (e.district === 'merkez' && e.sidewalk > 0 && Math.abs(e.dirX) > 0.95 && walkNear(e) && (!best || e.length > best.length)) best = e;
   const side = best.width / 2 + best.sidewalk / 2;
   const sx = Math.min(best.ax, best.bx) - 150, sz = best.az + side;
   player.spawn({ x: sx, z: sz, yaw: Math.PI / 2 });
@@ -89,8 +90,8 @@ try {
   adv(4); const alive = group.filter((c) => peds.list.includes(c)); const d1 = meanD(alive); const f1 = meanD(fl);
   const runners = alive.filter((c) => Math.hypot(c.velocity.x, c.velocity.z) > 3.5).length;
   R.n.panic = { group: group.length, fleeing, cower, meanBefore: r2(d0), meanAfter: r2(d1), fleeBefore: r2(f0), fleeAfter: r2(f1), runners };
-  check('panic: everybody reacts', fleeing + cower === group.length && fleeing >= group.length * 0.6, [fleeing, cower, group.length]);
-  check('panic: they get away', f1 > f0 + 8 && runners >= 1, [f0, f1, runners]);
+  check('panic: everybody reacts', fleeing + cower === group.length && fleeing >= group.length * 0.6, [fleeing, cower, group.length, group.map((c) => peds.stateOf(c) + (c.alive ? '' : '+dead') + ':' + c.state).filter((x) => !/^(flee|cower)/.test(x))]);
+  check('panic: they get away', f1 > f0 + 5 && runners >= 1, [f0, f1, runners]);   // along the sidewalks: no short cuts over the street
   plot.show(); plot.draw(P.x, P.z, 240, 'panic +4.5 s'); await shot('plot_4_panic'); plot.hide();
   adv(14);
   check('panic ends', peds.list.filter((c) => peds.stateOf(c) === 'flee' || peds.stateOf(c) === 'cower').length === 0, peds.list.map((c) => peds.stateOf(c)));
@@ -101,7 +102,7 @@ try {
   group = near().filter((c) => Math.hypot(c.position.x - P.x, c.position.z - P.z) < 45);
   const fired = combat.fire(player.character, new THREE.Vector3(P.x, 1.5, P.z), new THREE.Vector3(0, 1, 0), { inventory: player.inventory });
   adv(0.6);
-  const scared = group.filter((c) => ['flee', 'cower'].includes(peds.stateOf(c))).length;
+  const scared = group.filter((c) => ['flee', 'cower', 'look', 'film'].includes(peds.stateOf(c))).length;   // outer band: startled first
   R.n.gunshot = { fired, within45: group.length, scared, bodiesAfterShot: peds.list.filter((c) => c.body).length };
   check('gunshot scares everybody in the noise radius', fired && scared === group.length, [fired, scared, group.length]);
   adv(16);
@@ -148,6 +149,7 @@ try {
   victim.kill(); adv(1);
   check('dead ped tracked', peds.stateOf(victim) === 'dead', peds.stateOf(victim));
   adv(30);
+  look([P.x, 80, P.z + 400], [P.x, 0, P.z + 600]); adv(0.5);           // corpses vanish only out of view
   check('dead bodies are removed', !peds.list.includes(victim) && !game.characters.list.includes(victim) && peds.stats.corpses === 0, peds.stats);
   adv(8);
   peds.setDensity(0.5); adv(12);

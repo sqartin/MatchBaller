@@ -26,6 +26,8 @@
 //   vehicleModelStats(def)      { lod0: triangles, lod1: triangles } of the cached geometry
 //   randomPlate(seed?)          fictional plate string (re-exported from vehicleModelAtlas.js)
 //   VehicleModel.type           def.id;  VehicleModel.lod  current level
+//   Custom body styles (not lofted, own generator, same interface): 'tank' → ai/armorModel.js buildTankModel, whose model
+//   also exposes turret / gun (Object3D) and muzzle (Vector3, gun space) for the police armour rig.
 //
 // Structure: geometry is generated once per vehicle type and shared (vehicleModelBody.js lofts the shell from the
 // style data in vehicleModelStyles.js, vehicleModelDetail.js drapes lamps / trim / liveries, vehicleModelWheel.js makes
