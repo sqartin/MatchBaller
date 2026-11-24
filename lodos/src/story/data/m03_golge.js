@@ -10,7 +10,7 @@ export default {
     m.wanted.cap(1);
     const sel = selin(m, stand(m, marina, 5, 2));
     const mine = m.spawnVehicle('sedan', m.offset(marina, 0, 9), { color: 0x6f7780 });
-    const target = m.spawnVehicle('sedan', m.offset(square, -2.5, 0), { color: 0x14161a, plate: '35 VRL 13', mode: 'physics', locked: true,
+    const target = m.spawnVehicle('sedan', m.along(square, depot, 14), { color: 0x14161a, plate: '35 VRL 13', mode: 'physics', locked: true,
       driver: { preset: 'civilian', team: 'civilian', seed: 77 }, critical: 'Muhasebecinin arabası yandı. Evraklar da.' });
     await m.intro([
       talkShot(sel, [
@@ -29,10 +29,11 @@ export default {
     const mark = m.blip(target, { type: 'enemy', marker: 'arrow', color: 0xffb23e, height: 2.4 });
     m.objective('Muhasebeciyi fark ettirmeden izle');
     m.music('tension');
-    let heat = 0, lost = 0, warned = false;
+    let heat = 0, lost = 0, warned = false, grace = 5;
     const off = m.every((dt) => {
       const d = m.dist(m.player.position, target);
-      heat += (d < 11 ? 30 : d < 21 ? 11 : -7) * dt;
+      grace -= dt;
+      if (grace < 0) heat += (d < 11 ? 30 : d < 21 ? 11 : -7) * dt;
       heat = Math.max(0, Math.min(100, heat));
       if (d > 125) { lost += dt; if (!warned) { warned = true; m.notify('Arayı çok açtın, kaybediyorsun!'); } } else { lost = 0; warned = false; }
       m.counter('Şüphe', `%${Math.round(heat)}`);

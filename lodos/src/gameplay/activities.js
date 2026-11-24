@@ -26,10 +26,10 @@ const SHELF = [
   { id: 'armor', label: 'Çelik yelek', price: 500, ammo: 0 },
 ];
 const RACES = [
-  { id: 'race_1', title: 'Çevre Yolu Sprinti', reward: 800, stops: ['expressway_end'], rivals: ['sedan', 'hatch', 'muscle'] },
+  { id: 'race_1', title: 'Çevre Yolu Sprinti', reward: 800, stops: ['police_station', 'port_gate'], rivals: ['sedan', 'hatch', 'muscle'] },
   { id: 'race_2', title: 'Kordon Turu', reward: 1000, stops: ['beach_club', 'clock_square', 'marina_workshop'], rivals: ['sport', 'muscle', 'sedan'] },
-  { id: 'race_3', title: 'Körfez Düzlüğü', reward: 900, stops: ['police_station', 'hospital', 'race_2'], rivals: ['sedan', 'sport', 'taxi'] },
-  { id: 'race_4', title: 'Sanayi Drag', reward: 1100, stops: ['garage', 'scrapyard', 'race_6'], rivals: ['muscle', 'pickup', 'muscle'] },
+  { id: 'race_3', title: 'Körfez Düzlüğü', reward: 900, stops: ['police_station', 'hospital', 'beach_club'], rivals: ['sedan', 'sport', 'taxi'] },
+  { id: 'race_4', title: 'Sanayi Drag', reward: 1100, stops: ['garage', 'scrapyard', 'expressway_end'], rivals: ['muscle', 'pickup', 'muscle'] },
   { id: 'race_5', title: 'Yamaç Virajları', reward: 1400, stops: ['viewpoint', 'baron_villa', 'respray'], rivals: ['sport', 'super', 'sport'] },
   { id: 'race_6', title: 'Otogar Koşusu', reward: 2000, stops: ['expressway_end', 'port_gate', 'hospital', 'safehouse', 'expressway_start'], rivals: ['super', 'sport', 'muscle'] },
 ];
@@ -67,7 +67,8 @@ export function createActivities(game) {
   function addZone(kind, id, name, o) {
     const p = poi(name);
     if (!p) return null;
-    const z = { kind, id, x: p.x, z: p.z, yaw: num(p.yaw), r: o.r, marker: null, blip: null, inside: false, armed: true, color: o.color, blipType: o.blip, label: o.label || p.label, shown: false };
+    const side = num(o.side), yaw = num(p.yaw);                     // metres toward the building (kerb POIs: the right-hand side)
+    const z = { kind, id, x: p.x - Math.cos(yaw) * side, z: p.z + Math.sin(yaw) * side, yaw, r: o.r, marker: null, blip: null, inside: false, armed: true, color: o.color, blipType: o.blip, label: o.label || p.label, shown: false };
     zones.push(z);
     if (o.show !== false) showZone(z, true);
     return z;
@@ -225,8 +226,8 @@ export function createActivities(game) {
   function init() {
     load();
     addZone('respray', 'respray', 'respray', { r: 4, color: 0x1fd6c7, blip: 'shop' });
-    addZone('gunshop', 'gun_shop', 'gun_shop', { r: 1.8, color: 0xffb23e, blip: 'shop' });
-    addZone('hospital', 'hospital', 'hospital', { r: 1.8, color: 0xff5a5f, blip: 'shop' });
+    addZone('gunshop', 'gun_shop', 'gun_shop', { r: 1.8, side: 2.6, color: 0xffb23e, blip: 'shop' });
+    addZone('hospital', 'hospital', 'hospital', { r: 1.8, side: 2.6, color: 0xff5a5f, blip: 'shop' });
     for (const r of RACES) addZone('race', r.id, r.id, { r: 4.5, color: 0xffb23e, blip: 'mission', label: 'Yarış: ' + r.title, show: false });
     staticBlip('safehouse', 'safehouse');
     staticBlip('garage', 'friend');
@@ -267,6 +268,7 @@ export function createActivities(game) {
     tick -= dt;
     if (tick > 0) return;
     tick = 0.1;
+    refreshRaces();
     if (game.mode !== 'play' || p.alive === false) return;
     const px = p.position.x, pz = p.position.z, inCar = !!p.inVehicle;
     const slow = Math.abs(num(p.vehicle && p.vehicle.speed)) < 3;

@@ -39,7 +39,7 @@ export function createContext(game, def, opts) {
   const waiters = [], tickers = [], fails = [], timers = [], cleanups = [], handles = [];
   const vehicles = [], npcs = [], pickups = [];
   let ended = null, lastFade = 0, pilotT = 0, bonus = 0;
-  const saved = {};
+  const saved = {}, lastCounter = ['', null];
 
   const sys = (name) => (real(game[name]) ? game[name] : null);
   const hud = () => { const ui = sys('ui'); return ui && ui.hud ? ui.hud : NO_HUD; };
@@ -90,7 +90,9 @@ export function createContext(game, def, opts) {
     const q = point(p), s = Math.sin(q.yaw), c = Math.cos(q.yaw);
     return { x: q.x - c * right + s * forward, z: q.z + s * right + c * forward, yaw: q.yaw };
   }
-  const dist = (a, b) => { const p = point(a), q = point(b); return Math.hypot(p.x - q.x, p.z - q.z); };
+  // allocation-free coordinate readers for per-frame checks (strings resolve through the POI table)
+  const xz = (t) => (typeof t === 'string' ? game.world.poi(t) || game.player.position : t && t.position ? t.position : t);
+  const dist = (a, b) => { const p = xz(a), q = xz(b); return Math.hypot(p.x - q.x, p.z - q.z); };
   function along(from, to, metres) {
     const a = point(from), b = point(to), nav = game.world && game.world.nav;
     let path = null;
@@ -157,7 +159,7 @@ export function createContext(game, def, opts) {
     title() {
       const ui = sys('ui');
       if (ui) safe(() => ui.banner({ kind: 'title', title: def.title, subtitle: def.giver || '', seconds: 3.6 }));
-      return m.wait(1.2);
+      return m.wait(2.6);
     },
     objective(text) {
       hud().setObjective(text || null);
@@ -171,7 +173,7 @@ export function createContext(game, def, opts) {
     banner(o) { const ui = sys('ui'); if (!ui) return m.frame(); const p = ui.banner(o); return pilot.fast ? m.frame() : guard(p); },
     // ---- goals
     blip,
-    counter(label, value) { hud().setCounter(label, value === undefined ? null : value); },
+    counter(label, value) { if (value === undefined) value = null; if (label === lastCounter[0] && value === lastCounter[1]) return; lastCounter[0] = label; lastCounter[1] = value; hud().setCounter(label, value); },
     timer(sec, label, o = {}) {
       const t = { remaining: sec, label: label || 'Süre', reason: o.reason || 'Süre doldu.', sync: 0, on: true,
         add(s) { t.remaining += s; t.sync = 0; }, set(s) { t.remaining = s; t.sync = 0; },
@@ -186,8 +188,7 @@ export function createContext(game, def, opts) {
       const need = o.inVehicle && o.inVehicle !== true ? o.inVehicle : null;
       let warned = 0;
       const done = () => {
-        const t = point(target), pp = player.position;
-        if (Math.hypot(pp.x - t.x, pp.z - t.z) > radius) return false;
+        if (dist(player.position, target) > radius) return false;
         if (o.onFoot && player.inVehicle) return false;
         if (o.inVehicle && !player.inVehicle) return false;
         if (need && player.vehicle !== need) return false;
@@ -196,8 +197,8 @@ export function createContext(game, def, opts) {
         return true;
       };
       const solve = () => {
-        const t = isEntity ? offset(target, 0, -(o.solveBehind || (target.kind === 'vehicle' ? 14 : 1.5))) : point(target);
-        if (o.solveFirst) o.solveFirst();
+        const walking = o.onFoot || (!need && !player.inVehicle);
+        const t = !isEntity ? point(target) : walking ? offset(target, 2.4, 0) : offset(target, 0, -(o.solveBehind || 14));
         if (o.onFoot) { if (player.inVehicle) player.exitVehicle({ instant: true, silent: true }); }
         else if (need) seatPlayer(need);
         if (player.inVehicle && player.vehicle) player.vehicle.teleport(t.x, groundY(t.x, t.z) + 0.5, t.z, t.yaw);

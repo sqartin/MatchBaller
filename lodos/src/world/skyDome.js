@@ -103,7 +103,9 @@ void main() {
   float mg2 = md0 * md0; float mg4 = mg2 * mg2; float mg8 = mg4 * mg4; float mg32 = mg8 * mg8 * mg8 * mg8;
   col += uMoonGlow * (mg8 + mg32 * 2.5 + mg32 * mg32 * mg32 * mg32 * 5.0);
   float fl0 = max(dot(d, uFlash.xyz), 0.0);
-  col += vec3(0.72, 0.80, 1.0) * (uFlash.w * (0.22 + 1.6 * fl0 * fl0 * fl0) * smoothstep(-0.05, 0.15, h));
+  // sheet lightning lights up the photographed cloud structure rather than painting the dome white
+  float pl = clamp(dot(col, vec3(0.2126, 0.7152, 0.0722)) * uPhotoGrade.z, 0.0, 2.0);
+  col += vec3(0.72, 0.80, 1.0) * (uFlash.w * (0.08 + 0.9 * fl0 * fl0 * fl0) * (0.35 + 0.65 * pl) * smoothstep(-0.05, 0.15, h));
   float alpha = 0.0;
   vec3 ccol = vec3(0.0);
   float clear = uPhotoMisc.x;

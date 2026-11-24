@@ -237,7 +237,7 @@ export function createTraffic(game) {
         rec.check = 0.4;
         const st = rec.brain.laneState(_ls);
         if (st && st.lateral < 0.8 && st.heading < 0.2 && v.speed > 1.5 && v.speed < st.edge.speedLimit && v.wheelsOnGround >= 3
-          && st.s > laneStartS(nav, st.edge, st.dirSign) + 2 && st.s < laneEndS(nav, st.edge, st.dirSign) - 12 - v.speed * v.speed / 5
+          && st.s > laneStartS(nav, st.edge, st.dirSign) + 6 && st.s < laneEndS(nav, st.edge, st.dirSign) - 12 - v.speed * v.speed / 5
           && rails.laneFree(st.edge, st.dirSign, st.lane, st.s, 15) && !railNear(p.x, p.z, 9)) {
           const speed = v.speed;
           removeLoose(rec, false);
@@ -272,7 +272,7 @@ export function createTraffic(game) {
       if (e.kind === 'alley' && rng.next() < 0.5) continue;
       if (nav.nodes[endNodeOf(e, d)].kind === 'end') continue;
       const s = d > 0 ? pt.t * e.length : (1 - pt.t) * e.length;
-      if (s < laneStartS(nav, e, d) + 1 || s > laneEndS(nav, e, d) - 9) continue;
+      if (s < laneStartS(nav, e, d) + 6 || s > laneEndS(nav, e, d) - 9) continue;
       if (blocked(pt.x, pt.z) || !rails.laneFree(e, d, pt.lane, s, 17)) continue;
       lanePoint(nav, e, d, pt.lane, s, _lp);
       if (layout.isWater && layout.isWater(_lp.x, _lp.z)) continue;

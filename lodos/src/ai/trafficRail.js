@@ -21,7 +21,7 @@ const _p = { x: 0, z: 0, yaw: 0 };
 function makeCar() {
   return {
     vehicle: null, phase: 0, edge: null, dir: 1, lane: 0, s: 0, sEnd: 0, v: 0, node: -1,
-    nEdge: null, nDir: 1, nLane: 0, nTurn: 'straight', nStart: 0, sink: false, done: false,
+    nEdge: null, nDir: 1, nLane: 0, nTurn: 'straight', nStart: 0, sink: false, done: false, wrongLane: false,
     fEdge: null, fDir: 1, fLane: 0,
     arc: makeArcRecord(), arcV: 99, d: 0, samples: new Float32Array(S * 2),
     committed: false, waitT: 0, patience: 4, desire: 1, accel: 2.4, halfL: 2.3, halfW: 0.95,
@@ -39,7 +39,7 @@ export function createRails(game) {
 
   function pickNext(c) {
     const node = endNodeOf(c.edge, c.dir), nd = nav.nodes[node];
-    c.node = node; c.nEdge = null; c.sink = false; c.committed = false; c.waitT = 0;
+    c.node = node; c.nEdge = null; c.sink = false; c.committed = false; c.waitT = 0; c.wrongLane = false;
     c.sEnd = laneEndS(nav, c.edge, c.dir);
     c.patience = 2.5 + game.rng.next() * 3.5;
     if (nd.kind === 'end' && (nd.end === 'tunnel' || nd.end === 'barrier')) { c.sink = true; c.sEnd = c.edge.length - 2; return; }
@@ -51,6 +51,8 @@ export function createRails(game) {
       if (far.kind === 'end' && far.end !== 'tunnel') w *= 0.03;
       if (x.edge.kind === 'service' || x.edge.kind === 'alley') w *= 0.35;
       if (x.edge.ring && c.edge.ring) w *= 0.6;                      // leave the roundabout sooner rather than later
+      // turn from the proper lane: inner lane left, outer lane right (anything else only when there is no other way)
+      if (c.edge.lanes > 1 && ((x.turn === 'right' && c.lane !== c.edge.lanes - 1) || (x.turn === 'left' && c.lane !== 0))) w *= 0.0005;
       const score = Math.log(w) - Math.log(1 - game.rng.next() * 0.999);
       if (score > best) { best = score; pick = x; }
     }
@@ -58,7 +60,8 @@ export function createRails(game) {
     const ne = pick.edge;
     let nl = Math.min(c.lane, ne.lanes - 1);
     if (ne.lanes > c.edge.lanes && pick.turn === 'straight' && game.rng.next() < 0.5) nl = ne.lanes - 1;
-    if (pick.turn === 'right') nl = ne.lanes - 1;
+    c.wrongLane = c.edge.lanes > 1 && ((pick.turn === 'right' && c.lane !== c.edge.lanes - 1) || (pick.turn === 'left' && c.lane !== 0));
+    if (pick.turn === 'right' && !c.wrongLane) nl = ne.lanes - 1;
     c.nEdge = ne; c.nDir = pick.dirSign; c.nLane = nl; c.nTurn = pick.turn;
     c.nStart = laneStartS(nav, ne, pick.dirSign);
     makeArc(nav, c.edge, c.dir, c.lane, ne, pick.dirSign, nl, c.arc);
@@ -85,12 +88,18 @@ export function createRails(game) {
     if (c.sink) return true;
     if (!c.nEdge) return false;
     const signalled = nd.signal;
-    if (signalled && nav.signalState(node, c.edge.id, game.time.elapsed) !== 'green') return false;
+    if (signalled) {
+      const now = game.time.elapsed;
+      if (nav.signalState(node, c.edge.id, now) !== 'green') return false;
+      if (nav.signalState(node, c.edge.id, now + Math.min(6, T / Math.max(c.v, 2.5) + 0.4)) === 'red') return false;      // would arrive on red
+    }
     if (c.arcBlock < 90) return false;
     const pm = prio(c.edge), dx = c.edge.dirX * c.dir, dz = c.edge.dirZ * c.dir;
     for (let k = 0; k < cars.length; k++) {
       const o = cars[k];
       if (o === c) continue;
+      // turning across the neighbouring lane of my own approach: only when nobody stands at its stop line
+      if (c.wrongLane && o.phase === 0 && o.edge === c.edge && o.dir === c.dir && o.lane !== c.lane && o.sEnd - o.s < 12) return false;
       if (o.phase === 0 && o.edge === c.nEdge && o.dir === c.nDir && o.lane === c.nLane) {
         if (o.v < 3 && o.s - c.nStart - o.halfL - c.halfL * 2 - 2.5 < 0) return false;          // keep the box clear
         continue;
@@ -312,6 +321,11 @@ export function createRails(game) {
       for (let k = 0; k < cars.length; k++) {
         const o = cars[k];
         if (o.phase === 0 && o.edge === edge && o.dir === dirSign && o.lane === lane && Math.abs(o.s - s) < margin) return false;
+        // cars about to arrive on this lane from the junction behind
+        if (o.nEdge === edge && o.nDir === dirSign && o.nLane === lane && (o.phase === 1 || o.committed)) {
+          const back = o.phase === 1 ? o.arc.len - o.d : o.sEnd - o.s + o.arc.len;
+          if (s - o.nStart + back < margin + 6) return false;
+        }
       }
       return true;
     },

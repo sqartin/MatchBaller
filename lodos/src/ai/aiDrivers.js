@@ -6,9 +6,9 @@
 // route (A*) is planned per frame for the whole system. No per-frame allocations.
 //
 // API beyond the contract
-//   system  list: Driver[], get(vehicle) → Driver|null, stats { drivers, plans, rays }
+//   system  list: Driver[], get(vehicle) → Driver|null, stats { drivers, plans, rays, maxPlanMs }
 //   attach(vehicle, { maxSpeed? })    one brain per vehicle (re-attach returns the existing one)
-//   Driver  vehicle, target, mode (= state), reversing, stuckCount, caught (chase / follow: touching distance),
+//   Driver  vehicle, target, mode (= state), reversing, stuckCount, targetSpeed (m/s the brain wants right now), caught (chase / follow: touching distance),
 //           targetDistance, checkpoint (next index), lap, lapTime (s, current lap), lastLapTime, raceTime
 //           goto opts: + lane-free final approach to off-road points;  race opts: + radius (=10), laps (finish a loop after n laps)
 //           chase opts: + onCatch(driver) (fires once per contact);  cruise opts: + obey (=true)
@@ -63,7 +63,7 @@ class Driver {
     this.holdNode = -1; this.holdT = 0; this.senseN = 0;
     // stuck
     this.stuckT = 0; this.revT = 0; this.revSteer = 0; this.revDir = -1; this.stuckCount = 0; this.reversing = false; this.lastSteer = 0;
-    this.lastStuck = -99; this.junctionBusy = false; this.waiting = false; this.lapStartIdx = 0;
+    this.targetSpeed = 0; this.turning = false; this.turnT = 0; this.keepPlan = false; this.maxThrottle = 1; this.lastStuck = -99; this.junctionBusy = false; this.waiting = false; this.lapStartIdx = 0;
   }
 
   get state() { return this.mode; }
@@ -74,7 +74,7 @@ class Driver {
     this.buf.clear(); this.i = 0; this.needPlan = false; this.planAge = 0; this.partial = false;
     this.obsV = 99; this.avoid = 0; this.avoidT = 0; this.blockT = 0; this.wallV = 99; this.holdNode = -1; this.holdT = 0;
     this.stuckT = 0; this.revT = 0; this.reversing = false; this.vCap = this.maxSpeedOpt || this.top;
-    this.tE = null; this.obey = true; this.cps = null; this.onArrive = noop; this.onCatch = noop;
+    this.tE = null; this.obey = true; this.cps = null; this.onArrive = noop; this.onCatch = noop; this.maxThrottle = 1;
   }
   _tune(cornerK, aBrake, limScale, lookK) {
     this.aLat = 7.5 * this.grip * cornerK; this.aBrake = aBrake; this.limScale = limScale; this.lookK = lookK;
@@ -132,7 +132,8 @@ class Driver {
     this.cpRadius = num(o && o.radius, 10); this.laps = num(o && o.laps, 0);
     this.obey = false;
     const k = this.skill;
-    this._tune(0.5 + 0.48 * k, 5 + 4 * k, 1, 0.46 + 0.1 * k);
+    this._tune(0.4 + 0.33 * k, 3.6 + 2.6 * k, 1, 0.5);
+    this.maxThrottle = 0.62 + 0.38 * k;
     this.vCap = Math.min(this.maxSpeedOpt || this.top, this.top * (0.5 + 0.45 * k));
     this.checkpoint = 0; this.lap = 0; this.lapTime = 0; this.lastLapTime = 0; this.raceTime = 0;
     this.needPlan = true;
@@ -182,9 +183,11 @@ class Driver {
       if (dd < best) { best = dd; lane = l; }
     }
     const s = d > 0 ? t * e.length : (1 - t) * e.length, sEnd = laneEndS(nav, e, d), lim = this._lim(e);
-    lanePoint(nav, e, d, lane, Math.min(s, sEnd - 0.5), _lp);
+    const s0 = s >= sEnd - 1 ? s : Math.min(s + Math.min(22, 5 + Math.abs(num(v.speed)) * 0.8), sEnd - 0.5);
+    lanePoint(nav, e, d, lane, s0, _lp);
+    b.push(p.x, p.z, lim);
     b.push(_lp.x, _lp.z, lim);
-    lanePoint(nav, e, d, lane, Math.max(sEnd, s + 0.5), _lp);
+    lanePoint(nav, e, d, lane, Math.max(sEnd, s0 + 0.5), _lp);
     b.push(_lp.x, _lp.z, lim, endNodeOf(e, d), e.id, d * (lane + 1));
     this.tE = e; this.tD = d; this.tL = lane;
     return true;
@@ -238,21 +241,35 @@ class Driver {
   _planRoute(tx, tz, endSpeed) {
     const sys = this.sys, nav = sys.nav, v = this.vehicle, p = v.position, b = this.buf;
     b.clear(); this.i = 0; this.partial = false; this.planAge = 0;
+    // at speed, route from where the car can actually be after braking: no demands to turn round on the spot
+    const sp = num(v.speed), run = sp > 2 ? clamp(sp * sp / (2 * this.aBrake) + 4, 8, 60) : 0;
     _pt.x = p.x; _pt.z = p.z; _pt2.x = tx; _pt2.z = tz;
-    const pts = nav.findPath(_pt, _pt2);
-    sys.stats.plans++;
+    if (run > 0) {
+      const fl = Math.hypot(v.forward.x, v.forward.z) || 1, qx = p.x + v.forward.x / fl * run, qz = p.z + v.forward.z / fl * run;
+      const r = nav.nearestRoad(qx, qz, 9);
+      if (r) { _pt.x = qx; _pt.z = qz; }
+    }
+    let moved = _pt.x !== p.x || _pt.z !== p.z;
+    const t0 = performance.now();
+    let n = 0, pts = null;
+    for (let pass = 0; pass < 2; pass++) {
+      pts = nav.findPath(_pt, _pt2);
+      sys.stats.plans++;
+      n = 0;
+      for (let k = 0; k < pts.length - 1 && n < MAX_LEGS; k++) {
+        const a = pts[k], c = pts[k + 1], dx = c.x - a.x, dz = c.z - a.z, len = Math.hypot(dx, dz);
+        if (len < 0.6) continue;
+        const r = nav.nearestRoad((a.x + c.x) * 0.5, (a.z + c.z) * 0.5, 30);
+        if (!r) continue;
+        const e = r.edge, d = dx * e.dirX + dz * e.dirZ >= 0 ? 1 : -1;
+        const sa = (a.x - e.ax) * e.dirX + (a.z - e.az) * e.dirZ, sc = (c.x - e.ax) * e.dirX + (c.z - e.az) * e.dirZ;
+        legE[n] = e; legD[n] = d; legS0[n] = d > 0 ? sa : e.length - sa; legS1[n] = d > 0 ? sc : e.length - sc; n++;
+      }
+      // the route turns back from the point ahead: plan from the car itself instead (no hairpin in the path)
+      if (moved && n && (legE[0].dirX * v.forward.x + legE[0].dirZ * v.forward.z) * legD[0] < -0.2) { moved = false; _pt.x = p.x; _pt.z = p.z; } else break;
+    }
     b.push(p.x, p.z, this.vCap);
     if (pts.length < 2) { b.push(tx, tz, Math.min(this.vCap, 12)); b.plan(this.aLat, this.aBrake, endSpeed); return; }
-    let n = 0;
-    for (let k = 0; k < pts.length - 1 && n < MAX_LEGS; k++) {
-      const a = pts[k], c = pts[k + 1], dx = c.x - a.x, dz = c.z - a.z, len = Math.hypot(dx, dz);
-      if (len < 0.6) continue;
-      const r = nav.nearestRoad((a.x + c.x) * 0.5, (a.z + c.z) * 0.5, 30);
-      if (!r) continue;
-      const e = r.edge, d = dx * e.dirX + dz * e.dirZ >= 0 ? 1 : -1;
-      const sa = (a.x - e.ax) * e.dirX + (a.z - e.az) * e.dirZ, sc = (c.x - e.ax) * e.dirX + (c.z - e.az) * e.dirZ;
-      legE[n] = e; legD[n] = d; legS0[n] = d > 0 ? sa : e.length - sa; legS1[n] = d > 0 ? sc : e.length - sc; n++;
-    }
     for (let k = 0; k < n; k++) {
       const e = legE[k], d = legD[k];
       let lane = e.lanes - 1;
@@ -266,16 +283,19 @@ class Driver {
     let ok = true;
     for (let k = 0; k < n && ok; k++) {
       const e = legE[k], d = legD[k], lane = Math.min(legL[k], e.lanes - 1), lim = this._lim(e);
-      const s0 = k === 0 ? Math.min(legS0[k], laneEndS(nav, e, d)) : laneStartS(nav, e, d);
-      const s1 = k === n - 1 ? Math.max(legS1[k], s0) : laneEndS(nav, e, d);
+      const lead = moved ? 0 : Math.min(22, 5 + Math.abs(sp) * 0.8);      // join the lane ahead of the car, never abeam
+      // (a car that starts inside the junction box is already past the stop line: never route it back to it)
+      const s1 = k === n - 1 ? Math.max(legS1[k], legS0[k]) : k === 0 ? Math.max(laneEndS(nav, e, d), legS0[k]) : laneEndS(nav, e, d);
+      const s0 = k === 0 ? Math.min(legS0[k] + lead, Math.max(legS0[k], s1 - 1)) : Math.min(laneStartS(nav, e, d), s1);
+      legS1[k] = s1;
       lanePoint(nav, e, d, lane, s0, _lq);
       if (k > 0) {
         const pe = legE[k - 1], pd = legD[k - 1], limA = Math.min(lim, this._lim(pe));
-        lanePoint(nav, pe, pd, Math.min(legL[k - 1], pe.lanes - 1), laneEndS(nav, pe, pd), _lp);
+        lanePoint(nav, pe, pd, Math.min(legL[k - 1], pe.lanes - 1), legS1[k - 1], _lp);
         arcBetween(_lp.x, _lp.z, _lp.yaw, _lq.x, _lq.z, _lq.yaw, _arc);
         for (let j = 1; j <= 5; j++) { arcPoint(_arc, j / 6, _ap); b.push(_ap.x, _ap.z, limA); }
         b.push(_lq.x, _lq.z, limA);
-      } else if (legS1[k] - legS0[k] > 4) b.push(_lq.x, _lq.z, lim);
+      } else b.push(_lq.x, _lq.z, lim);
       lanePoint(nav, e, d, lane, s1, _lp);
       ok = b.push(_lp.x, _lp.z, lim, k === n - 1 ? -1 : endNodeOf(e, d), e.id, d * (lane + 1));
     }
@@ -285,6 +305,8 @@ class Driver {
       if (off > 3 && off < 80) b.push(tx, tz, Math.min(this.vCap, 9));
     }
     b.plan(this.aLat, this.aBrake, this.partial ? 99 : endSpeed);
+    const ms = performance.now() - t0;
+    if (ms > sys.stats.maxPlanMs) sys.stats.maxPlanMs = ms;
   }
 
   /** Racing line through the checkpoints: nav routes, corners filleted inside the road width. */
@@ -393,7 +415,7 @@ class Driver {
       let stop = false;
       if (nd.signal) {
         const st = nav.signalState(node, b.edge[j], sys.game.time.elapsed);
-        stop = st === 'red' || (st === 'yellow' && D > speed * speed / 9 + 1.5);
+        stop = st === 'red' || (st === 'yellow' && D > speed * 2);      // only run a yellow that can be cleared in time
       } else if (nd.kind !== 'bend' && nd.kind !== 'end') {
         if (this.holdNode !== node) { this.holdNode = node; this.holdT = 0; }
         stop = this.junctionBusy && this.holdT < 4.5 && D > -1;
@@ -435,8 +457,8 @@ class Driver {
         const gap = ahead - this.halfL - oAlong;
         const vo = o.velocity ? Math.max(0, o.velocity.x * fx + o.velocity.z * fz) : 0;
         let lim = Math.sqrt(2 * this.aBrake * 0.7 * Math.max(0, gap - 2.2)) + vo * 0.9;
-        if (o === tgt && this.mode === 'follow') continue;
-        if (swerve) { lim += 5 + (this.blockT > 6 ? 0 : 3); if (gap < range) { const a = (lat >= 0 ? -1 : 1) * Math.min(3.4, room + 0.6); if (Math.abs(a) > Math.abs(avoid)) avoid = a; } }
+        if (o === tgt) lim = Math.sqrt(2 * this.aBrake * Math.max(0, gap - 1.5)) + vo;       // never swerve round the car we are tailing
+        else if (swerve) { lim += 5 + (this.blockT > 6 ? 0 : 3); if (gap < range) { const a = (lat >= 0 ? -1 : 1) * Math.min(3.4, room + 0.6); if (Math.abs(a) > Math.abs(avoid)) avoid = a; } }
         if (lim < limit) limit = lim;
         if (gap < gapMin) gapMin = gap;
       }
@@ -525,7 +547,8 @@ class Driver {
     this.waiting = false;
     const tgt = this.target, tp = tgt && tgt.position;
     let vt = 0, direct = false;
-    const look = clamp(3.2 + aspeed * this.lookK, 4.5, 34);
+    let look = clamp(3.2 + aspeed * this.lookK, 4.5, 34);
+    if (this.turning && look < 15) look = 15;             // swinging round: aim beyond the turning circle or it never ends
 
     // ---- mode logic → aim point + target speed
     if (mode === 'cruise' || mode === 'flee') {
@@ -565,8 +588,8 @@ class Driver {
         const lead = clamp(dist / Math.max(10, aspeed), 0, 1.3);
         let ax = tp.x + tvx * lead, az = tp.z + tvz * lead;
         if (mode === 'chase' && this.aggression >= 0.5) {
-          if (tspeed > 6 && dist < 34) { const k = (3 + tspeed * 0.22) / tspeed * this.aggression; ax += tvx * k; az += tvz * k; }   // cut in front
-          vt = this.vCap;
+          if (this.aggression < 0.75 && tspeed > 6 && dist < 34) { const k = (4 + tspeed * 0.25) / tspeed; ax += tvx * k; az += tvz * k; }   // box in: cut in front (higher aggression rams)
+          vt = dist < 45 ? Math.min(this.vCap, tspeed + 7 + 14 * this.aggression) : this.vCap;      // hit hard, not at any speed
           if (this.caught && tspeed < 3) vt = this.aggression > 0.8 ? 4 : 0;                 // pinned: lean on it / hold
         } else {
           const along = (tvx * rx + tvz * rz) / (dist || 1);
@@ -575,8 +598,9 @@ class Driver {
         this.aimX = ax; this.aimZ = az;
         this.buf.n = 0; this.needPlan = true;
       } else {
-        const b = this.buf, stale = !b.n || this.planAge > 2.2 || Math.hypot(b.x[b.n - 1] - tp.x, b.z[b.n - 1] - tp.z) > 28;
-        if ((this.needPlan || stale) && (this.planAge > 0.7 || !b.n) && sys.takePlan()) { this._planRoute(tp.x, tp.z, 12); this.needPlan = false; }
+        // re-route only when the target has really moved on: frequent re-plans flip between equivalent grid routes
+        const b = this.buf, stale = !b.n || this.planAge > 8 || b.n - this.i < 3 || Math.hypot(b.x[b.n - 1] - tp.x, b.z[b.n - 1] - tp.z) > Math.max(28, dist * 0.3);
+        if ((this.needPlan || stale) && (this.planAge > 0.7 || !b.n) && (!this.turning || this.planAge > 6 || b.n < 2) && sys.takePlan()) { this._planRoute(tp.x, tp.z, 12); this.needPlan = false; }
         this._track(look);
         vt = this.vPath;
         if (this.aggression < 0.5) vt = Math.min(vt, Math.max(0, (this.endDist - this.keep) * 0.7 + tspeed));
@@ -607,7 +631,7 @@ class Driver {
 
     // ---- sensing
     if (heavy) this._sense(aspeed, fx, fz);
-    if (this.obey && !direct) this._stopLines(aspeed);
+    if (this.obey && !direct) { this._stopLines(aspeed); if (this.vPath < vt) vt = this.vPath; }
     if (this.holdNode >= 0 && aspeed < 0.8) this.holdT += dt;
     this.avoid += (this.avoidT - this.avoid) * Math.min(1, dt * 5);
     if (this.obsV < vt) vt = this.obsV;
@@ -618,11 +642,15 @@ class Driver {
 
     // ---- steering (pure pursuit)
     const ax = this.aimX - fz * this.avoid, az = this.aimZ + fx * this.avoid;
-    const rx = ax - p.x, rz = az - p.z;
+    let rx = ax - p.x, rz = az - p.z;
+    if (direct) {                                       // far aim points: turn onto the bearing at look-ahead range
+      const rl = Math.hypot(rx, rz), want = look + 3;
+      if (rl > want) { rx *= want / rl; rz *= want / rl; }
+    }
     const ahead = rx * fx + rz * fz, lat = -rx * fz + rz * fx;
-    let steer;
+    let steer, turning = false;
     if (!(rx === rx && rz === rz)) { steer = 0; vt = 0; }
-    else if (ahead < 0.8) { steer = lat >= 0 ? 1 : -1; if (Math.hypot(rx, rz) > 2) vt = Math.min(vt, 5); }
+    else if (ahead < 0.8) { steer = lat >= 0 ? 1 : -1; if (Math.hypot(rx, rz) > 2) { vt = Math.min(vt, 5.5); turning = true; } }
     else {
       const k = 2 * lat / (ahead * ahead + lat * lat);
       const full = Math.min(this.lock, Math.atan(this.wb * this.aRef / (speed * speed + 1)) + this.allow);
@@ -631,6 +659,8 @@ class Driver {
       if (Math.abs(lat) > ahead) vt = Math.min(vt, 7);
     }
 
+    this.turning = turning;                              // swinging round: do not re-route mid-turn
+
     // ---- stuck → reverse
     if (this.revT > 0) {
       this.revT -= dt;
@@ -638,9 +668,16 @@ class Driver {
       this.reversing = this.revDir < 0;
       if (this.revT <= 0) {
         this.stuckT = 0; this.reversing = false;
-        if (mode === 'goto' || mode === 'cruise' || mode === 'flee') this.needPlan = true;
+        if (this.keepPlan) this.keepPlan = false;
+        else if (mode === 'goto' || mode === 'cruise' || mode === 'flee') this.needPlan = true;
         else if (mode === 'race') this._nearestIndex();
       }
+      return;
+    }
+    // orbiting an aim point inside the turning circle: back up with opposite lock (a three-point turn)
+    if (turning) this.turnT += dt; else this.turnT = 0;
+    if (this.turnT > 3.4) {
+      this.turnT = 0; this.revDir = -1; this.revT = 1.5; this.revSteer = -steer; this.keepPlan = true;
       return;
     }
     const pushing = vt > 1.5 && !(this.caught && mode === 'chase');
@@ -656,9 +693,10 @@ class Driver {
     }
 
     // ---- pedals
+    this.targetSpeed = vt;
     const err = vt - speed;
     if (vt < 0.4 && aspeed < 1.2) { c.throttle = 0; c.brake = 1; }
-    else if (err > 0.3) { c.throttle = clamp(err * 0.55 + 0.12, 0, 1); c.brake = 0; }
+    else if (err > 0.3) { c.throttle = clamp(err * 0.55 + 0.12, 0, this.maxThrottle); c.brake = 0; }
     else if (err < -1) { c.throttle = 0; c.brake = clamp(-err * 0.3, 0.05, 1); }
     else { c.throttle = vt > 1 ? 0.08 : 0; c.brake = 0; }
     c.steer = steer; c.handbrake = false;
@@ -685,7 +723,7 @@ export function createAiDrivers(game) {
   const sys = {
     name: 'aiDrivers',
     game, list, nav: null,
-    stats: { drivers: 0, plans: 0, rays: 0 },
+    stats: { drivers: 0, plans: 0, rays: 0, maxPlanMs: 0 },
 
     init() {
       off = game.events.on('vehicle:despawned', (e) => { if (e && e.vehicle) sys.detach(e.vehicle); });

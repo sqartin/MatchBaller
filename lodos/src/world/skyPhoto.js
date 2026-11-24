@@ -32,6 +32,7 @@ const UPPER_FIRST = 3;
 const NIGHT_SPAN = 0.95;     // hours of crossfade next to the night key (the night photo holds through the night)
 const DAY_FADE = 0.6;        // fraction of a daytime interval spent cross-fading (centred)
 const CAP_MEDIANS = 6;       // photographed sun cores are compressed above this many median sky luminances
+const CAP_MEDIANS_KEY = { night: 2.2 };   // the night shot's horizon glow / moon would light up the whole sea
 const LR = 0.2126, LG = 0.7152, LB = 0.0722;
 const HALF_PI = Math.PI / 2;
 
@@ -202,7 +203,7 @@ function createMeasurer(renderer) {
     return out;
   }
   return {
-    measure(tex, maxValue) {
+    measure(tex, maxValue, capMedians = CAP_MEDIANS) {
       // pass 1 uncapped → median sky luminance → cap → pass 2 (exactly what the dome will show)
       const raw = run(tex, maxValue, 1e4);
       const lum = [];
@@ -211,7 +212,7 @@ function createMeasurer(renderer) {
       }
       lum.sort((x, y) => x - y);
       const median = Math.max(1e-4, lum[lum.length >> 1]);
-      const capLin = median * CAP_MEDIANS;
+      const capLin = median * capMedians;
       const table = run(tex, maxValue, capLin / maxValue);
       return { table, capRaw: capLin / maxValue, median };
     },
@@ -293,7 +294,7 @@ export function createSkyPhoto(game, U) {
         game.renderer.initTexture(tex);              // upload now, not on the first frame that blends it in
         if (!e.stats) {
           if (!measurer) measurer = createMeasurer(game.renderer);
-          const m = measurer.measure(tex, e.meta.maxValue || 1);
+          const m = measurer.measure(tex, e.meta.maxValue || 1, CAP_MEDIANS_KEY[e.meta.key] || CAP_MEDIANS);
           e.stats = { ...digest(m.table), capRaw: m.capRaw, median: m.median };
         }
         e.state = 'ready';

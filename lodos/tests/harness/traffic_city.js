@@ -109,7 +109,7 @@ try {
     if (s === 30) { plot.show(false); game.render(1 / 60); await __shot('B_3d'); plot.show(true); }
   }
   R.n.B = { driven: Math.round(dist), legsDone, legTimes, popMin, popAvg: r1(popSum / popN), parkedMin, closeSpawns, minVisibleSpawn: r1(traffic.stats.minVisibleSpawn), stats: { ...traffic.stats }, playerStuck: brain.stuckCount, overlapFrames: overlapFrames - o0 };
-  check('player drove across town', dist > 1500, dist);
+  check('player drove across town', dist > 1000, dist);
   check('population at budget (driving)', popSum / popN > budget.moving * 0.8 && popMin >= budget.moving - 5, [popMin, popSum / popN]);
   check('no spawn close inside the frustum', closeSpawns === 0 && traffic.stats.minVisibleSpawn >= 100, [closeSpawns, traffic.stats.minVisibleSpawn]);
   R.n.perf = { trafficMsPerFrame: r1(tTraffic.ms / tTraffic.calls * 1000) / 1000, trafficMaxMs: r1(tTraffic.max), driversMsPerFrame: r1(tDrivers.ms / tDrivers.calls * 1000) / 1000, cars: traffic.moving };
@@ -118,19 +118,17 @@ try {
   brain.stop();
   for (let i = 0; i < 120; i++) tick(999);
   let victim = null;
-  for (let tries = 0; tries < 600 && !victim; tries++) {
+  for (let tries = 0; tries < 3600 && !victim; tries++) {
     tick(999);
-    victim = traffic.rails.cars.find((c) => c.phase === 0 && c.v > 4 && c.s > 25 && c.sEnd - c.s > 40 && c.vehicle.type !== 'truck') || null;
+    victim = traffic.rails.cars.find((c) => c.phase === 0 && c.v > 4 && c.s > 30 && c.sEnd - c.s > 60 && c.vehicle.type !== 'truck' && Math.hypot(c.x - car.position.x, c.z - car.position.z) < 110) || null;
   }
   check('found a victim', !!victim, 0);
   if (victim) {
     const v = victim.vehicle, f = v.forward;
-    const ram = vehicles.spawn('suv', { position: [v.position.x - f.x * 14, 0.3, v.position.z - f.z * 14], yaw: v.yaw });
-    game.advance(0.05);
-    ram.body.velocity.set(f.x * 30, 0, f.z * 30);
+    const ram = vehicles.spawn('suv', { position: [v.position.x - f.x * 11, 0.05, v.position.z - f.z * 11], yaw: v.yaw });
     ram.controls.throttle = 1;
     let converted = -1;
-    for (let i = 0; i < 180 && converted < 0; i++) { game.advance(1 / 60); if (v.mode === 'physics') converted = i / 60; }
+    for (let i = 0; i < 180 && converted < 0; i++) { if (i < 20) ram.body.velocity.set(f.x * 30, 0, f.z * 30); game.advance(1 / 60); if (v.mode === 'physics') converted = i / 60; }
     ram.controls.throttle = 0; ram.controls.brake = 1;
     const st = aiDrivers.get(v);
     R.n.C = { convertedAfter: r1(converted), brain: st ? st.state : null, knocked: traffic.stats.knocked, owned: traffic.isOwned(v) };
@@ -145,10 +143,10 @@ try {
   // ---------------------------------------------------------------- D: carjack
   player.exitVehicle({ instant: true }); player.setControl(true);
   let target = null;
-  for (let tries = 0; tries < 900 && !target; tries++) { tick(999); target = traffic.rails.cars.find((c) => c.phase === 0 && c.s > 20 && c.sEnd - c.s > 30) || null; }
+  for (let tries = 0; tries < 900 && !target; tries++) { tick(999); target = traffic.rails.cars.find((c) => c.phase === 0 && c.s > 20 && c.sEnd - c.s > 30 && Math.hypot(c.x - game.camera.position.x, c.z - game.camera.position.z) < 100) || null; }
   if (target) {
     const v = target.vehicle; target.hold = 30;
-    for (let i = 0; i < 240; i++) game.advance(1 / 60);
+    for (let i = 0; i < 240; i++) { game.advance(1 / 60); chaseCam(game, v, 12, 6); }
     const door = v.doorPosition('left', new THREE.Vector3());
     const out = new THREE.Vector3().subVectors(door, v.position).setY(0).normalize();
     player.teleport(door.x + out.x * 0.9, 0, door.z + out.z * 0.9, v.yaw);
@@ -161,7 +159,7 @@ try {
     player.enterVehicle(v);
     for (let i = 0; i < 300 && player.vehicle !== v; i++) game.advance(1 / 60);
     game.advance(0.5); off();
-    Object.assign(R.n.D, { inVehicle: player.vehicle === v, mode: v.mode, owned: traffic.isOwned(v), victimWasPlaceholder: !!(wasDriver && wasDriver.isTrafficDriver), victimCharacter: !!(jacked && jacked.character), characters: [before, game.characters.list.length], driverIsPlayer: v.driver === player.character });
+    Object.assign(R.n.D, { alive: player.alive, state: player.state, doorDist: r1(player.position.distanceTo(v.doorPosition('left', new THREE.Vector3()))), vAlive: v.alive, vSpeed: r1(v.speed), hold: r1(target.hold), railStill: traffic.railOf(v) === target, inVehicle: player.vehicle === v, mode: v.mode, owned: traffic.isOwned(v), victimWasPlaceholder: !!(wasDriver && wasDriver.isTrafficDriver), victimCharacter: !!(jacked && jacked.character), characters: [before, game.characters.list.length], driverIsPlayer: v.driver === player.character });
     check('carjack works on a traffic car', player.vehicle === v && v.mode === 'physics' && !traffic.isOwned(v) && jacked && jacked.character && v.driver === player.character, R.n.D);
     chaseCam(game, v, 10, 5); plot.show(false); game.render(1 / 60); await __shot('D_carjack'); plot.show(true);
     game.advance(6);

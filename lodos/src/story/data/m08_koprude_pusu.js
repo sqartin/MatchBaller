@@ -37,11 +37,15 @@ export default {
     m.objective('Selin\'in kamyonetini Fener Adası\'na kadar koru');
     m.music('tension');
     const foes = [];
-    ramBonus(m, foes, 34);
+    const beaten = ramBonus(m, foes, 34);
     const ambush = (list) => {
       for (const [type, right, fwd] of list) {
-        const at = fwd > 0 ? m.along(van, isle, fwd) : m.offset(van, right, fwd);
-        if (fwd > 0) at.yaw += Math.PI;
+        // behind: back along the road the van came down; ahead: on its route, facing it. Never on top of the player.
+        let at = null;
+        for (let k = 0; k < 4 && (!at || m.dist(at, m.player.position) < 28); k++) {
+          at = fwd > 0 ? m.along(van, isle, fwd + k * 30) : m.offset(m.along(van, garage, -fwd + k * 30), right, 0);
+        }
+        at.yaw += Math.PI;
         const v = m.spawnVehicle(type, at, { color: 0x14161a, mode: 'physics', health: 420, locked: true, driver: { preset: 'gang_a', team: 'gang', seed: 5 + foes.length } });
         const f = { v, mark: m.blip(v, { type: 'enemy', marker: 'arrow', color: 0xff5a5f, height: 2.6 }), shot: 0 };
         foes.push(v); pack.push(f);
@@ -56,7 +60,7 @@ export default {
       if (wave === 0 && prog > 0.3) { wave = 1; ambush([['sedan', 0, -55], ['sedan', -3.5, -68]]); m.say(SELIN, 'Aynada iki siyah Meltem. Baron selam yollamış.'); }
       if (wave === 1 && prog > 0.72) { wave = 2; ambush([['suv', 0, -50], ['sedan', -3.5, -62], ['suv', 0, 95]]); m.say(SELIN, 'Köprünün başında bekliyorlar! Pusu bu, Deniz!'); }
       for (const f of pack) {
-        if (!f.v.alive) { if (f.mark) { f.mark.remove(); f.mark = null; } continue; }
+        if (!f.v.alive || beaten.has(f.v)) { if (f.mark) { f.mark.remove(); f.mark = null; } continue; }
         if (m.dist(f.v, van) < 17) {
           f.shot -= dt;
           if (f.shot <= 0) {

@@ -5,11 +5,16 @@
 //   m.phone(lines)                 ring + dialogue
 //   m.cutscene(shots)              letterbox, HUD hidden, player control off, cameraRig.cinematic per shot.
 //       shot { at: poi|point|entity, from: [right, up, forward] (m, relative to at's heading), look?: poi|point|entity (= at),
+//              toward?: 'player'|poi|point|entity (measure `from` along the direction at → toward instead of at's heading),
 //              lookUp?=1.3, fov?=45, seconds?, lines?, blend?=0, move?: [right, up, forward] m/s dolly, track?: bool, run?: fn }
 //       A shot lasts until its lines are done and `seconds` have passed. 'skip' tap: next line / next shot; holding
 //       'skip' for 0.6 s skips the whole cutscene.
 //   m.intro(shots)                 m.cutscene that is skipped when the mission is being retried
 //   m.fade(alpha, seconds)
+import { injectCSS } from '../ui/theme.js';
+
+// Subtitles sit in the HUD's bottom stack; during a cutscene they are lifted clear of the lower letterbox bar.
+const CUTSCENE_CSS = '#ui-root.story-cutscene .lh-subs { position: fixed; left: 0; right: 0; bottom: calc(12vh + 12px); }';
 const num = (v, d = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 
 export function installCutscenes(m, io) {
@@ -61,7 +66,9 @@ export function installCutscenes(m, io) {
   function aim(shot, t) {
     const a = m.point(shot.at), f = shot.from || [0, 2, -6], mv = shot.move;
     const r = f[0] + (mv ? mv[0] * t : 0), u = f[1] + (mv ? mv[1] * t : 0), w = f[2] + (mv ? mv[2] * t : 0);
-    const s = Math.sin(a.yaw), c = Math.cos(a.yaw);
+    let yaw = a.yaw;
+    if (shot.toward) { const q = m.point(shot.toward === 'player' ? m.player : shot.toward); if (Math.hypot(q.x - a.x, q.z - a.z) > 0.5) yaw = Math.atan2(q.x - a.x, q.z - a.z); }
+    const s = Math.sin(yaw), c = Math.cos(yaw);
     const x = a.x - c * r + s * w, z = a.z + s * r + c * w;
     _pos[0] = x; _pos[1] = Math.max(m.groundY(x, z), m.groundY(a.x, a.z)) + u; _pos[2] = z;
     const l = m.point(shot.look === undefined ? shot.at : shot.look);
@@ -76,7 +83,7 @@ export function installCutscenes(m, io) {
     const wasPlay = game.mode === 'play';
     if (wasPlay) game.setMode('cutscene');
     safe(() => m.player.setControl(false));
-    if (ui) safe(() => ui.letterbox(true));
+    if (ui) safe(() => { injectCSS('lodos-story', CUTSCENE_CSS); game.uiRoot.classList.add('story-cutscene'); ui.letterbox(true); });
     hud().setVisible(false);
     if (input) safe(() => { input.setContext('cutscene'); input.setPrompt('skip', 'Geç'); });
     try {
@@ -104,7 +111,7 @@ export function installCutscenes(m, io) {
     } finally {
       if (ui && ui.dialogue && (cs.skip || io.isEnded())) safe(() => ui.dialogue.clear());
       if (cam) safe(() => cam.endCinematic(o.blendOut === undefined ? 0.6 : o.blendOut));
-      if (ui) safe(() => ui.letterbox(false));
+      if (ui) safe(() => { ui.letterbox(false); game.uiRoot.classList.remove('story-cutscene'); });
       hud().setVisible(true);
       if (input) safe(() => { input.setPrompt('skip', null); input.setContext(m.player.inVehicle ? 'vehicle' : 'foot'); });
       safe(() => m.player.setControl(true));
