@@ -66,7 +66,8 @@
 //   decks [{ id, type: 'bridge'|'pier'|'jetty', name, x, z, w, d, yaw }]   flat platforms at y = 0 above the water
 //       (galata_bridge, causeway, ferry_pier / ferry_head (Üsküdar), kadikoy_*, besiktas_*, eminonu_*, jetty_*)
 //   landmarks [{ id, type, name, x, z, yaw, size, radius, w?, d?, y?, minarets?, dome? }]   type: 'mosque' (dome radius,
-//       minaret count) | 'galata_tower' | 'maiden_tower' | 'bridge_tower' | 'tv_tower' (outside the bounds, on the hills)
+//       minaret count, court [w, d] local; w / d = world-aligned courtyard extent) | 'galata_tower' | 'maiden_tower' |
+//       'bridge_tower' | 'bridge_anchor' (cable anchorages, clearance only) | 'tv_tower' (outside the bounds, on the hills)
 //       | 'lighthouse' | 'clock_tower' | 'crane' | 'oil_tank' | 'stadium' | 'fountain' | 'gate' | 'billboard' | 'bazaar';
 //       size = height (m), radius = footprint clearance (m), y = base height when not 0.
 //   coast { seaLevel, seaBed, coastline: [[x, z]] (ANATOLIAN waterline, north → south), euroCoastline: [[x, z]] (European

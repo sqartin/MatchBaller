@@ -70,6 +70,7 @@ const _hc = new THREE.Vector3();
 const _headHit = { body: null, entity: null, point: new THREE.Vector3(), normal: new THREE.Vector3(), distance: 0 };
 
 export function createCombat(game) {
+  const _expEvt = { position: null, radius: 7, source: null }; // reused 'combat:explosion' payload
   const events = game.events;
   const inventories = new WeakMap();
   const meleeState = new WeakMap();
@@ -725,7 +726,10 @@ export function createCombat(game) {
     WEAPONS, WEAPON_IDS, FIREARM_IDS, TUNING, stats,
     createInventory, fire, melee, autoAim, isHostile,
     inventoryOf(owner) { return (owner && inventories.get(owner)) || null; },
-    explode(position, opts) { explosions.explode(position, opts); stats.explosions = explosions.count; },
+    explode(position, opts) {
+      explosions.explode(position, opts); stats.explosions = explosions.count;
+      if (position) { _expEvt.position = position; _expEvt.radius = (opts && opts.radius) || 7; _expEvt.source = (opts && opts.source) || null; game.events.emit('combat:explosion', _expEvt); }
+    },
 
     init() {
       const kill = (victim, info) => {

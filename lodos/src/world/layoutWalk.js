@@ -22,7 +22,15 @@ function raysOf(node, edges) {
  * the seaside promenade, pier decks and paths into squares / parks.
  */
 export function buildWalkGraph({ nodes, edges, areas, decks, buildings = [] }) {
-  const blocked = (ax, az, bx, bz) => { for (let k = 1; k < 8; k++) { const x = ax + (bx - ax) * k / 8, z = az + (bz - az) * k / 8; for (const b of buildings) if (Math.abs(b.x - x) < 40 && Math.abs(b.z - z) < 40 && pointInRect(x, z, b, 0.3)) return true; } return false; };
+  const BC = 48, bhash = new Map();
+  for (const b of buildings) { const k = Math.floor(b.x / BC) * 4096 + Math.floor(b.z / BC); let l = bhash.get(k); if (!l) bhash.set(k, (l = [])); l.push(b); }
+  const blocked = (ax, az, bx, bz) => {
+    for (let k = 1; k < 8; k++) {
+      const x = ax + (bx - ax) * k / 8, z = az + (bz - az) * k / 8, cx = Math.floor(x / BC), cz = Math.floor(z / BC);
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const l = bhash.get((cx + i) * 4096 + cz + j); if (l) for (const b of l) if (pointInRect(x, z, b, 0.3)) return true; }
+    }
+    return false;
+  };
   const wn = [], we = [];
   const addNode = (x, z, kind, road) => { wn.push({ id: wn.length, x: round2(x), z: round2(z), kind, road, edges: [] }); return wn.length - 1; };
   const addEdge = (a, b, kind, road, width) => {

@@ -1,4 +1,5 @@
 // Pure-data facade over the generated city (layout + nav). No meshes. Cached per seed.
+// Beyond the world contract: groundAt(x, z) and isSea(x, z) (see layout.js).
 // Used by world.js and directly by the city builders' harness entries.
 import { generateLayout } from './layout.js';
 import { createNav } from './nav.js';
@@ -17,6 +18,8 @@ export function createWorldData(seed = WORLD_SEED) {
     heightAt: (x, z) => layout.heightAt(x, z),
     isWater: (x, z) => layout.isWater(x, z),
     waterDepthAt: (x, z) => layout.waterDepthAt(x, z),
+    groundAt: (x, z) => layout.groundAt(x, z),        // terrain only (ignores decks and the elevated bridge)
+    isSea: (x, z) => layout.isSea(x, z),              // sea surface present, also under decks / the bridge (ocean rendering)
     surfaceAt: (x, z) => layout.surfaceAt(x, z),
     isRoad: (x, z) => layout.isRoad(x, z),
     districtAt: (x, z) => layout.districtAt(x, z),

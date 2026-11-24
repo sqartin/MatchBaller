@@ -54,7 +54,7 @@ try {
       const row = { view: `${name}_${v}`, calls: 0 };
       // interleave the modes twice so slow drifts of the machine average out
       const acc = { A: 0, B: 0, C: 0 };
-      for (let rep = 0; rep < 2; rep++) for (const m of ['A', 'B', 'C']) { mode(m); acc[m] += measure(4) / 2; }
+      for (let rep = 0; rep < 4; rep++) for (const m of ["A", "B", "C"]) { mode(m); acc[m] += measure(3) / 4; }
       for (const m of ['A', 'B', 'C']) row[m] = Math.round(acc[m]);
       row.calls = game.renderer.info.render.calls;
       row.atmoPct = Math.round((acc.B / acc.A - 1) * 100);

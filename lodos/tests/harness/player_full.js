@@ -23,7 +23,28 @@ try {
   const tap = (a) => taps.add(a);
   game.ui.menus && typeof game.ui.menus.close === 'function' && game.ui.menus.close();
   game.setMode('play');
-  const sp = game.world.findSpawn({ x: 0, z: 0 }, { kind: 'foot', max: 120 }) || { x: 0, z: 0, yaw: 0 };
+  // an open sidewalk spot: nothing overhead, 14 m of clear line in the spawn direction (the city is still in flux)
+  let sp = null;
+  {
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), all = { mask: game.physics.groups.STATIC | game.physics.groups.PROP };
+    const gy = (x, z) => { a.set(x, 40, z); b.set(x, -10, z); const h = game.physics.raycast(a, b, all); return h ? h.point.y : 0; };
+    for (let i = 0; i < 80 && !sp; i++) {
+      const c = game.world.findSpawn({ x: Math.cos(i * 2.4) * (30 + i * 9), z: Math.sin(i * 2.4) * (30 + i * 9) }, { kind: 'foot', max: 60 });
+      if (!c) continue;
+      const y = gy(c.x, c.z);
+      if (Math.abs(y - game.characters.groundAt(c.x, c.z)) > 0.25) continue;
+      for (let k = 0; k < 8 && !sp; k++) {
+        const yaw = (k / 8) * Math.PI * 2, fx = Math.sin(yaw), fz = Math.cos(yaw);
+        a.set(c.x, y + 1.3, c.z); b.set(c.x + fx * 15, y + 1.3, c.z + fz * 15);
+        if (game.physics.raycast(a, b, all)) continue;
+        a.set(c.x - fx * 5, y + 2.2, c.z - fz * 5); b.set(c.x, y + 1.6, c.z);
+        if (game.physics.raycast(a, b, all)) continue;
+        if (Math.abs(gy(c.x + fx * 11, c.z + fz * 11) - y) > 0.3) continue;
+        sp = { x: c.x, z: c.z, yaw };
+      }
+    }
+  }
+  sp = sp || { x: 0, z: 0, yaw: 0 };
   player.spawn({ x: sp.x, z: sp.z, yaw: sp.yaw });
   adv(1.0);
   R.spawn = [+player.position.x.toFixed(1), +player.position.y.toFixed(2), +player.position.z.toFixed(1)];
@@ -61,7 +82,7 @@ try {
   // into a vehicle and out again
   let v = game.vehicles.list && game.vehicles.list.find((x) => x && x.alive !== false && x.position.distanceTo(p) < 60);
   if (!v && typeof game.vehicles.spawn === 'function') {
-    const ids = Object.keys(game.vehicles.defs || {}); const id = ids.includes('sedan') ? 'sedan' : ids[0] || 'sedan';
+    const id = 'muscle';
     v = game.vehicles.spawn(id, { position: [p.x - f.z * 4, p.y + 0.3, p.z + f.x * 4], yaw: Math.atan2(f.x, f.z) });
     adv(0.6);
   }
@@ -82,7 +103,15 @@ try {
         const da = (j / 8) * Math.PI * 2;
         a.set(cx, p.y + 1.2, cz); bb.set(cx + Math.sin(da) * 12, p.y + 1.2, cz + Math.cos(da) * 12);
         const h = game.physics.raycast(a, bb, opts);
-        if (h && h.distance > 3 && Math.abs(h.normal.y) < 0.2) { best = { x: h.point.x + h.normal.x * 0.9, z: h.point.z + h.normal.z * 0.9, yaw: Math.atan2(h.normal.x, h.normal.z), nx: h.normal.x, nz: h.normal.z }; break; }
+        if (!h || h.distance <= 3 || Math.abs(h.normal.y) > 0.2) continue;
+        const sh = h.body && h.body.shapes && h.body.shapes.length === 1 ? h.body.shapes[0] : null;   // poles do not count
+        if (sh && ((sh.halfExtents && Math.min(sh.halfExtents.x, sh.halfExtents.z) < 0.6) || typeof sh.radiusTop === 'number')) continue;
+        const hd = h.distance, hx = h.point.x, hz = h.point.z, nx = h.normal.x, nz = h.normal.z;
+        a.y = bb.y = p.y + 3.2;                                  // a real wall (not a railing): still there at 3.2 m
+        const h2 = game.physics.raycast(a, bb, opts);
+        if (!h2 || Math.abs(h2.distance - hd) > 0.4) continue;
+        h.point.set(hx, 0, hz); h.normal.set(nx, 0, nz);
+        { best = { x: h.point.x + h.normal.x * 0.9, z: h.point.z + h.normal.z * 0.9, yaw: Math.atan2(h.normal.x, h.normal.z), nx: h.normal.x, nz: h.normal.z }; break; }
       }
     }
     if (best) {

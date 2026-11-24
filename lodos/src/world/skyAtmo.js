@@ -24,7 +24,8 @@
 //     away    rgb horizon colour away from the sun,         w height-fog falloff (1/m, 1/scale height)
 //     glow    rgb sun glow added near the sun's azimuth (skyBase's uGlow), w unused
 //     scatter rgb in-scattered sun light in the height fog (Mie lobe), w unused
-//     city    rgb night city glow added to the haze, w unused
+//     city    rgb offset added to the per-pixel horizon colour (sky.js: forward fog colour − per-pixel model straight
+//             ahead, so the view direction matches three's fog incl. the night city glow), w unused
 //     cloud   xy noise offset (wrapped, cells), z shadow strength 0..1, w coverage threshold 0..1
 //     misc    x cloud noise scale (cells per metre), y shadow-edge fade start (0.5 = off), zw unused
 //   ATMO_CLOUD_PERIOD              noise period in cells (wrap cloud.xy with it)

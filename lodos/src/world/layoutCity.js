@@ -233,7 +233,7 @@ const AUTHORED = [
   ['hospital_2', 'civic', 'flat', 770, 589, 62, 28, Math.PI, 22, 5],
 ];
 
-const CAP = { besiktas: 78, altunizade: 60, uskudar: 96, fatih: 86, sultanahmet: 56, beyoglu: 58, beylerbeyi: 55, bebek: 40, sisli: 40, levent: 44, kadikoy: 62, hasanpasa: 40, moda: 30, kasimpasa: 12, ortakoy: 12, haydarpasa: 8 };
+const CAP = { besiktas: 78, altunizade: 60, uskudar: 96, fatih: 86, sultanahmet: 56, beyoglu: 58, beylerbeyi: 55, bebek: 40, sisli: 40, levent: 56, kadikoy: 62, hasanpasa: 40, moda: 30, kasimpasa: 12, ortakoy: 12, haydarpasa: 8 };
 const THIN = { beyoglu: 0.3, fatih: 0.3, sultanahmet: 0.3, uskudar: 0.3, kadikoy: 0.2, sisli: 0.3, besiktas: 0.3, altunizade: 0.3, bebek: 0.3 };
 const YARD_CHANCE = { hasanpasa: 0.45, kasimpasa: 0.35, beylerbeyi: 0.4, haydarpasa: 0.2, sisli: 0.2, altunizade: 0.3, besiktas: 0.2 };
 
@@ -245,7 +245,7 @@ function recipe(zone, rng, x, z, edge) {
   switch (zone) {
     case 'levent': {
       const dist = Math.hypot(x + 860, z + 650), f = Math.exp(-(dist / 260) * (dist / 260));
-      if (rng.chance(0.25 + 0.6 * f)) {
+      if (rng.chance(0.45 + 0.5 * f)) {
         const h = Math.min(140, 40 + 100 * f * R(0.5, 1.05) + R(0, 14));
         return { style: 'tower', roof: 'flat', w: R(28, 38), d: R(24, 32), setback: R(4, 7), gap: R(10, 16), height: h, floors: Math.round(h / 3.7), clear: 3 };
       }
@@ -384,7 +384,7 @@ export function generateBuildings(ctx) {
         const cx = e.ax + e.dirX * (s + q.w * 0.5) + rx * off, cz = e.az + e.dirZ * (s + q.w * 0.5) + rz * off;
         if (s + q.w > e.length - 3 || zoneOf(cx, cz) !== zone) { s += 6; continue; }
         const b = make(cx, cz, q.w, q.d, Math.atan2(-rx, -rz), q.height, q.floors, q.style, q.roof, null);
-        if (!free(b, q.clear)) { s += 5; continue; }
+        if (!free(b, q.clear)) { s += 7; continue; }
         commit(b, q.clear); zoneCount.set(zone, (zoneCount.get(zone) || 0) + 1);
         s += q.w + q.gap;
         if (rng.chance(YARD_CHANCE[zone] || 0)) s += rng.range(24, 48);       // open yards / gardens between plots

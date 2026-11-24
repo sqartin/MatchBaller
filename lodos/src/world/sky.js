@@ -339,7 +339,15 @@ export function createSky(game) {
     const murk = Math.max(wp.cover * 0.7, wp.rain, wp.fog);
     const cg = night * (0.30 + 0.70 * murk) * 0.034;
     uniforms.cityGlow.value.setRGB(cg * 1.0, cg * 0.56, cg * 0.30);
-    A.city.x = uniforms.cityGlow.value.r; A.city.y = uniforms.cityGlow.value.g; A.city.z = uniforms.cityGlow.value.b;
+    // anchor the per-pixel horizon colour on the forward fog colour (what three's plain fog showed straight ahead,
+    // city glow included): the view direction keeps its look, the sides shift warm toward / blue away from the sun
+    let az = (_fwd.x * skyAzX + _fwd.z * skyAzZ) * 0.5 + 0.5;
+    az = az * az * (0.35 + 0.65 * az);
+    const sd = Math.max(_fwd.x * sunVector.x + _fwd.z * sunVector.z, 0);
+    const s8 = Math.pow(sd, 8), gk = s8 * 0.085 + Math.pow(sd, 64) * 0.20;
+    A.city.x = fog.color.r - (_tb.r + (_ta.r - _tb.r) * az + A.glow.x * gk);
+    A.city.y = fog.color.g - (_tb.g + (_ta.g - _tb.g) * az + A.glow.y * gk);
+    A.city.z = fog.color.b - (_tb.b + (_ta.b - _tb.b) * az + A.glow.z * gk);
     // drifting cloud shadows: broken cloud casts them, a full deck (or night) does not
     const cover = wp.cover;
     const cs = (q.name === 'low' ? 0 : 1) * (1 - night) * smoothstep(0.05, 0.35, cover) * (1 - 0.8 * smoothstep(0.82, 1, cover)) * (1 - 0.6 * wp.fog);

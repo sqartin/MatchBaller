@@ -153,6 +153,18 @@ try {
     C.remove(npc);
     game.settings.autoAim = true;
   }
+  // ---- locomotion from the real chase camera (holstered, then pistol drawn): walk / run / sprint frames
+  for (const c of [...C.list]) if (c !== player.character) C.remove(c);
+  input.tap('nextWeapon'); input.hold('nextWeapon'); adv(0.6); input.hold('nextWeapon', false); adv(0.5);
+  rig.yaw = player.yaw; rig.pitch = -0.16; adv(0.3);
+  for (const [name, my, sprint] of [['walk', 0.4, false], ['run', 1, false], ['sprint', 1, true]]) {
+    input.moveY = my; if (sprint) input.hold('sprint'); adv(1.2);
+    for (let i = 0; i < 3; i++) { adv(0.13); await shot(`chase_${name}_${i}`); }
+    input.hold('sprint', false);
+  }
+  input.moveY = 0; adv(0.8);
+  input.hold('aim'); adv(0.5); input.moveX = 1; adv(0.8); await shot('chase_strafe_aim'); input.moveX = -0.0; input.moveY = -1; adv(0.8); await shot('chase_backpedal_aim');
+  input.moveY = 0; input.hold('aim', false); adv(0.5);
   // ---- crosshair hidden outside play
   input.tap('nextWeapon'); adv(0.6);
   game.setMode('cutscene'); adv(0.2);
