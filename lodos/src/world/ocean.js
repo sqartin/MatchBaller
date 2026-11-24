@@ -149,7 +149,7 @@ void main() {
   vec3 hd = vec3(-V.x, 0.0, -V.z);
   hd *= inversesqrt(max(dot(hd, hd), 1e-5));
 #ifdef SKY_PHOTO
-  col = mix(col, photoHorizon(hd), fogF);
+  if (fogF > 0.0) col = mix(col, photoHorizon(hd), fogF);
 #else
   col = mix(col, skyBase(hd), fogF);
 #endif

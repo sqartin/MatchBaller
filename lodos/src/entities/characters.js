@@ -798,7 +798,7 @@ export function createCharacters(game) {
     },
 
     /** Ground height for kinematic characters / spawning. */
-    groundAt(x, z) { return num(game.world && game.world.heightAt ? game.world.heightAt(x, z) : 0, 0); },
+    groundAt(x, z) { const w = game.world; return num(w && w.surfaceY ? w.surfaceY(x, z) : (w && w.heightAt ? w.heightAt(x, z) : 0), 0); },
 
     /** Height of the walkable surface under (x, z), searched downwards from y. */
     floorAt(x, y, z, ignore) {

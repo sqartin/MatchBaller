@@ -118,17 +118,25 @@ try {
     const gx = P.x + 34, gz = P.z + 6 + run * 2;           // target spot (on the sidewalk side, nobody is walking the graph there)
     crowd.forEach((c, i) => c.teleport(gx + (i % 4) * 0.9 - 1.3, 0, gz + (i < 4 ? -0.5 : 0.5), 0));
     const seen = new Set(); const h0 = hits.length; const a0 = crowd.filter((c) => c.alive).length;
-    let cx = gx - 45;
-    car.teleport(cx, 0.4, gz, Math.PI / 2);
-    for (let f = 0; f < 60 * 6; f++) {
-      cx += 15 / 60; car.setKinematic(cx, gz, Math.PI / 2, 15); adv(1 / 60);
+    // the driver steers at the middle of the group for the first 2.2 s, then keeps the line
+    let cx = gx - 34, cz = gz, ux = 1, uz = 0;
+    car.teleport(cx, 0.4, cz, Math.PI / 2);
+    for (let f = 0; f < 60 * 5; f++) {
+      if (f < 132) {
+        let mx = 0, mz = 0, k = 0;
+        for (const c of crowd) { mx += c.position.x; mz += c.position.z; k++; }
+        const dx = mx / k - cx, dz = mz / k - cz, l = Math.hypot(dx, dz);
+        if (l > 3) { ux = dx / l; uz = dz / l; }
+      }
+      cx += ux * 15 / 60; cz += uz * 15 / 60;
+      car.setKinematic(cx, cz, Math.atan2(ux, uz), 15); adv(1 / 60);
       for (const c of crowd) if (peds.stateOf(c) === 'dodge') seen.add(c);
-      if (run === 0 && f === 150) { look([gx + 9, 4, gz + 7], [gx - 2, 0.8, gz]); await shot('view_car'); }
-      if (run === 0 && f === 185) await shot('view_car_hit');
+      if (run === 0 && f === 120) { look([gx + 9, 4, gz + 7], [gx - 2, 0.8, gz]); await shot('view_car'); }
+      if (run === 0 && f === 140) await shot('view_car_hit');
     }
-    car.setKinematic(cx, gz, Math.PI / 2, 0); car.teleport(P.x, 0.4, P.z + 200 + run * 10, 0); adv(0.2);
+    car.setKinematic(cx, cz, Math.PI / 2, 0); car.teleport(P.x, 0.4, P.z + 200 + run * 10, 0); adv(0.2);
     dodges += seen.size; hitN += hits.length - h0; deadN += a0 - crowd.filter((c) => c.alive).length;
-    adv(6);
+    adv(16);
   }
   R.n.car = { runs, crowdPerRun: 8, dodged: dodges, knockedDown: hitN, killed: deadN, impactSpeeds: hits.slice(0, 12) };
   check('car: some dodge', dodges >= 2, dodges);

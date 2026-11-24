@@ -24,7 +24,7 @@
 //   dispose()
 import * as THREE from 'three';
 import { VEHICLE_DEFS } from '../entities/vehicleDefs.js';
-import { PAINT_BY_BODY, PAINT_COLORS } from '../entities/vehicleModels.js';
+import { PAINT_BY_BODY, PAINT_COLORS, prewarmVehicleModels } from '../entities/vehicleModels.js';
 import { hash2 } from '../core/rng.js';
 import { createRails } from './trafficRail.js';
 import { laneStartS, laneEndS, endNodeOf, lanePoint } from './aiDriverPath.js';
@@ -197,6 +197,12 @@ export function createTraffic(game) {
     return rec;
   }
 
+  function railNear(x, z, r) {
+    const cars = rails.cars;
+    for (let i = 0; i < cars.length; i++) { const dx = cars[i].x - x, dz = cars[i].z - z; if (dx * dx + dz * dz < r * r) return true; }
+    return false;
+  }
+
   function removeLoose(rec, despawn) {
     const i = loose.indexOf(rec); if (i >= 0) loose.splice(i, 1);
     const v = rec.vehicle;
@@ -230,9 +236,9 @@ export function createTraffic(game) {
       } else if (rec.state === 'recover' && (rec.check -= dt) <= 0) {
         rec.check = 0.4;
         const st = rec.brain.laneState(_ls);
-        if (st && st.lateral < 0.8 && st.heading < 0.2 && v.speed > 1.5 && v.wheelsOnGround >= 3
-          && st.s > laneStartS(nav, st.edge, st.dirSign) + 2 && st.s < laneEndS(nav, st.edge, st.dirSign) - 14
-          && rails.laneFree(st.edge, st.dirSign, st.lane, st.s, 9)) {
+        if (st && st.lateral < 0.8 && st.heading < 0.2 && v.speed > 1.5 && v.speed < st.edge.speedLimit && v.wheelsOnGround >= 3
+          && st.s > laneStartS(nav, st.edge, st.dirSign) + 2 && st.s < laneEndS(nav, st.edge, st.dirSign) - 12 - v.speed * v.speed / 5
+          && rails.laneFree(st.edge, st.dirSign, st.lane, st.s, 15) && !railNear(p.x, p.z, 9)) {
           const speed = v.speed;
           removeLoose(rec, false);
           selfSwitch = true; v.setMode('kinematic'); selfSwitch = false;
@@ -278,6 +284,12 @@ export function createTraffic(game) {
     return false;
   }
 
+  /** Initial speed at the spawn point `sp`: below the limit and slow enough to stop at the next stop line. */
+  function spawnSpeed() {
+    const e = sp.edge, room = laneEndS(nav, e, sp.dir) - sp.s - 9;
+    return Math.min(e.speedLimit * 0.8, Math.sqrt(2 * 2.4 * Math.max(0.5, room)));
+  }
+
   function spawnMoving() {
     if (!findSpawn(null)) return false;
     const rng = game.rng, e = sp.edge;
@@ -287,8 +299,9 @@ export function createTraffic(game) {
     if (!v) return false;
     list.push(v);
     makeDriver(v);
-    rails.add(v, e, sp.dir, sp.lane, sp.s, e.speedLimit * 0.8, nav);
-    v.setKinematic(_lp.x, _lp.z, _lp.yaw, e.speedLimit * 0.8);
+    const v0 = spawnSpeed();
+    rails.add(v, e, sp.dir, sp.lane, sp.s, v0, nav);
+    v.setKinematic(_lp.x, _lp.z, _lp.yaw, v0);
     stats.spawned++;
     return true;
   }
@@ -306,8 +319,9 @@ export function createTraffic(game) {
       if (!v.def.livery && game.rng.next() < 0.6) v.setColor(pickColor(v.def, game.rng.next()));
       if (v.lights) v.lights.indicators = null;
       d.health = 100;
-      rails.add(v, e, sp.dir, sp.lane, sp.s, e.speedLimit * 0.8, nav);
-      v.setKinematic(_lp.x, _lp.z, _lp.yaw, e.speedLimit * 0.8);
+      const v0 = spawnSpeed();
+      rails.add(v, e, sp.dir, sp.lane, sp.s, v0, nav);
+      v.setKinematic(_lp.x, _lp.z, _lp.yaw, v0);
       stats.moved++;
     } else retire(v);
   }
@@ -428,6 +442,7 @@ export function createTraffic(game) {
     get budget() { return { moving: budgetMoving(), parked: budgetParked() }; },
 
     init() {
+      try { prewarmVehicleModels(TYPES); } catch (err) { /* models are then built on first spawn */ }
       const ev = game.events;
       offs.push(ev.on('vehicle:mode', (e) => {
         if (selfSwitch || !e || e.mode !== 'physics' || e.prev !== 'kinematic') return;

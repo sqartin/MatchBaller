@@ -57,7 +57,7 @@ const SEA_LEVEL = -0.5;
 const ENV_MIN_INTERVAL = 6;          // seconds (real time) between reflection-probe refreshes
 const ENV_ANGLE_COS = Math.cos(3.5 * DEG);
 const START_TIME = 17.5;
-const PHOTO_ON_LOW = true;           // the photographic dome is not more expensive than the procedural one (see tests)
+const PHOTO_ON_LOW = false;          // measured ~10-15 % more expensive per frame (tests/harness/sky_cost.js): 'low' keeps the procedural sky
 const PHOTO_STAR_GAIN = 0.75;        // the night photograph already carries a faint star field
 
 /** Sun orbit angle: 0 at sunrise (east), PI at sunset (west), PI..2PI below the horizon. */

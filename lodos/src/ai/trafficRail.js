@@ -237,7 +237,7 @@ export function createRails(game) {
         const need = c.v * c.v / (2 * B) + c.halfL + 2.5;
         if (T < need + 12) {
           const ok = c.hold <= 0 && canEnter(c, T);
-          if (ok && T < need) c.committed = true;
+          if (ok && T < need && vt > 1.2) c.committed = true;        // (not while crawling behind a queue: the light may turn)
           else if (!ok) {
             const D = T - c.halfL - 0.7;
             const vs = D > 0.05 ? Math.sqrt(2 * B * D) : 0;

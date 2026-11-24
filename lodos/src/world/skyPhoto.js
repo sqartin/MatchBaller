@@ -72,7 +72,7 @@ vec3 photoGrade(vec3 c) {
   float L = dot(c, vec3(0.2126, 0.7152, 0.0722));
   c = max(mix(vec3(L), c, uPhotoGrade.x), 0.0);
   float r = L * uPhotoGrade.z;
-  return c * (pow(clamp(r, 1e-4, 1.0), uPhotoGrade.y) * pow(max(r, 1.0), uPhotoGrade.w));
+  return c * pow(max(r, 1e-4), r < 1.0 ? uPhotoGrade.y : uPhotoGrade.w);
 }
 vec3 photoTap(sampler2D t, vec2 uv, float cap) {
   vec4 s = texture2D(t, uv);

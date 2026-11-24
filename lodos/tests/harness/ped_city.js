@@ -38,7 +38,7 @@ try {
   check('city: budget', peds.count >= peds.target - 2, [peds.count, peds.target]);
   check('city: carriageway', onRoad <= samples * 0.01, [onRoad, samples]);
   const near = peds.list.slice().sort((a, b) => a.position.distanceTo(P) - b.position.distanceTo(P))[0];
-  if (near) { const q = near.position; look([q.x + 7, 3.2, q.z + 7], [q.x, 1, q.z]); await shot('city_ped'); }
+  if (near) { const q = near.position; look([q.x + 7, 3.2, q.z + 7], [q.x, 1, q.z]); game.advance(0.1); R.n.nearPed = { pos: [r2(q.x), r2(q.y), r2(q.z)], groupY: r2(near.group.position.y), visible: near.group.visible, water: game.world.isWater(q.x, q.z), h: game.world.heightAt(q.x, q.z), state: peds.stateOf(near), body: !!near.body, player: [r2(P.x), r2(P.y), r2(P.z)] }; await shot('city_ped'); }
   // an NPC walks 60 m through the real city colliders, a guard fights a gangster
   const sp = game.world.findSpawn(P, { kind: 'foot', min: 40, max: 70 });
   const goal = { x: sp.x, z: sp.z };
