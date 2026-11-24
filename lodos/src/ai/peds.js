@@ -9,13 +9,15 @@
 //   count                     living pedestrians right now;  target → current budget
 //   stats { live, corpses, parked, spawned, recycled, thinkMs }
 //   stateOf(character) → 'walk'|'pause'|'talk'|'wait'|'flee'|'cower'|'dodge'|'down'|'dead'|null     (debug / tests)
-//   onCrossing(character) → bool    currently walking a zebra crossing
+//   onCrossing(character) → bool    currently walking a zebra crossing;  edgeOf(character) → walk edge|null
 //   panic(position, radius, seconds = 10)   everybody inside flees from the point (a few cower instead)
 //   clearArea(position, radius)     removes them and keeps the area free of new spawns for 6 s
 //   dispose()
 // Notes
 //   Bodies: only pedestrians within ~26 m of the player (60 m while the player is shooting / aiming) or next to a
 //   moving vehicle carry a physics body, so distant ones cannot be shot or run over — they are out of gameplay reach.
+//   Body-less pedestrians are lifted (visual only) onto world.surfaceY, because the characters module grounds them on
+//   world.heightAt, which is the road level under raised sidewalks.
 //   Explosions are detected through 'vehicle:destroyed' and explosion damage (combat.explode emits no event).
 import * as THREE from 'three';
 import { RNG } from '../core/rng.js';
@@ -66,7 +68,7 @@ export function createPeds(game) {
     const p = {
       c, state: S_PARKED, from: -1, to: -1, edge: null, tx: 0, tz: 0, lat: 0.4, pace: WALK, run: RUN,
       until: 0, next: 0, last: 0, farT: 0, phys: false, physHold: 0, nerve: 0.3, dodgeAt: 0, frozen: false,
-      hx: 0, hz: 0, lookT: 0, look: false, waitT: 0, stuck: 0, stuckN: 0, lastD: 0, vis: false,
+      hx: 0, hz: 0, ax: 0, az: 0, ux: 0, uz: 0, len: 0, lookT: 0, look: false, waitT: 0, stuck: 0, stuckN: 0, lastD: 0, vis: false,
     };
     peds.push(p);
     return p;
@@ -107,6 +109,13 @@ export function createPeds(game) {
       lat = Math.max(0, Math.min(p.lat, p.edge.kind === 'crossing' ? 0.25 : room));
     }
     p.tx = B.x + rx * lat; p.tz = B.z + rz * lat;
+    // offset centre line to follow (narrow sidewalks: never cut across the kerb towards the far end)
+    p.len = 0;
+    if (A && p.edge) {
+      p.ax = A.x + rx * lat; p.az = A.z + rz * lat;
+      p.len = Math.hypot(p.tx - p.ax, p.tz - p.az);
+      if (p.len > 0.01) { p.ux = (p.tx - p.ax) / p.len; p.uz = (p.tz - p.az) / p.len; } else p.len = 0;
+    }
     p.lastD = Infinity; p.stuck = 0;
   }
 
@@ -195,7 +204,12 @@ export function createPeds(game) {
     let dx = p.tx - pos.x, dz = p.tz - pos.z;
     const d = Math.hypot(dx, dz);
     if (d < Math.max(0.45, speed * dtT * 0.7 + 0.2)) { arrive(p, nav, t, false); return; }
-    dx /= d; dz /= d;
+    if (p.len > 0 && d > 2.5) {
+      const along = Math.min(p.len, (pos.x - p.ax) * p.ux + (pos.z - p.az) * p.uz + 2.5);
+      dx = p.ax + p.ux * along - pos.x; dz = p.az + p.uz * along - pos.z;
+      const l = Math.hypot(dx, dz) || 1;
+      dx /= l; dz /= l;
+    } else { dx /= d; dz /= d; }
     let slow = 1;
     if (p.edge && p.edge.kind === 'crossing') slow = 1.25;
     if (near) {
@@ -520,6 +534,7 @@ export function createPeds(game) {
     },
     panic,
     stateOf(c) { const p = recOf(c); return p ? STATE_NAMES[stateOfRec(p)] : null; },
+    edgeOf(c) { const p = recOf(c); return p ? p.edge : null; },
     onCrossing(c) { const p = recOf(c); return !!p && !!p.edge && p.edge.kind === 'crossing' && p.state !== S_WAIT; },
 
     init() {
@@ -573,6 +588,7 @@ export function createPeds(game) {
       _pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
       _frustum.setFromProjectionMatrix(_pm);
 
+      const surf = typeof game.world.surfaceY === 'function' ? game.world.surfaceY : null;
       let live = 0, corpses = 0, parked = 0;
       for (let i = peds.length - 1; i >= 0; i--) {
         const p = peds[i];
@@ -584,6 +600,11 @@ export function createPeds(game) {
         }
         if (t >= p.next) think(p, nav, t);
         if (p.state < S_DEAD) live++;
+        // body-less characters stand on world.heightAt; lift the visual onto the raised sidewalk surface
+        if (surf && !p.phys && p.state < S_DOWN && p.c.onGround) {
+          const g = p.c.group.position, y = surf(g.x, g.z);
+          if (y === y && y > g.y) g.y = y;
+        }
       }
       stats.live = live; stats.corpses = corpses; stats.parked = parked;
 

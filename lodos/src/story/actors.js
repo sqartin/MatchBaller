@@ -46,6 +46,7 @@ class SimpleNpc {
     if (b === 'cower') ch.setPose('cower'); else if (ch.state === 'pose' && !ch.vehicle) ch.setPose(null);
     if (b === 'idle' || b === 'guard' || b === 'cower') ch.move(0, 0, 0);
     if (params && params.target) this.target = params.target;
+    if (b === 'guard' && !this.target && this.team === 'gang') this.target = this.game.player;
   }
   attack(target) { this.target = target; this.setBehavior('attack'); }
   follow(target, distance = 4) { this.target = target; this.dist = distance; this.setBehavior('follow'); }

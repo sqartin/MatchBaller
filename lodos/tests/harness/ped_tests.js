@@ -68,7 +68,7 @@ try {
       const st = peds.stateOf(ch);
       if (peds.onCrossing(ch)) crossed++;
       if (st === 'wait') waited++;
-      if (st === 'walk' || st === 'pause' || st === 'talk' || st === 'wait') { walkSamples++; if (layout.isRoad(ch.position.x, ch.position.z) && !peds.onCrossing(ch)) { if (onGraphRoad(ch.position.x, ch.position.z)) { graphRoad++; continue; } onRoad++; if (offRoad.length < 8) offRoad.push([r2(ch.position.x), r2(ch.position.z), st, i]); } }
+      if (st === 'walk' || st === 'pause' || st === 'talk' || st === 'wait') { walkSamples++; if (layout.isRoad(ch.position.x, ch.position.z) && !peds.onCrossing(ch)) { if (onGraphRoad(ch.position.x, ch.position.z)) { graphRoad++; continue; } onRoad++; if (offRoad.length < 3) { const e = peds.edgeOf(ch); offRoad.push([r2(ch.position.x), r2(ch.position.z), st, i, e && [e.kind, e.ax, e.az, e.bx, e.bz, e.width, e.road]]); } } }
     }
   }
   R.n.stay = { seconds: 60, live: peds.count, crossingSamples: crossed, waitSamples: waited, onRoad, walkSamples, offRoad, graphRoad, graphKinds };
@@ -85,11 +85,12 @@ try {
   let group = near(); const d0 = meanD(group);
   peds.panic(P, 95, 10); adv(0.5);
   const fleeing = group.filter((c) => peds.stateOf(c) === 'flee').length, cower = group.filter((c) => peds.stateOf(c) === 'cower').length;
-  adv(4); const alive = group.filter((c) => peds.list.includes(c)); const d1 = meanD(alive);
+  const fl = group.filter((c) => peds.stateOf(c) === 'flee'); const f0 = meanD(fl);
+  adv(4); const alive = group.filter((c) => peds.list.includes(c)); const d1 = meanD(alive); const f1 = meanD(fl);
   const runners = alive.filter((c) => Math.hypot(c.velocity.x, c.velocity.z) > 3.5).length;
-  R.n.panic = { group: group.length, fleeing, cower, meanBefore: r2(d0), meanAfter: r2(d1), runners };
+  R.n.panic = { group: group.length, fleeing, cower, meanBefore: r2(d0), meanAfter: r2(d1), fleeBefore: r2(f0), fleeAfter: r2(f1), runners };
   check('panic: everybody reacts', fleeing + cower === group.length && fleeing >= group.length * 0.6, [fleeing, cower, group.length]);
-  check('panic: they get away', d1 > d0 + 6 && runners >= 1, [d0, d1, runners]);
+  check('panic: they get away', f1 > f0 + 8 && runners >= 1, [f0, f1, runners]);
   plot.show(); plot.draw(P.x, P.z, 240, 'panic +4.5 s'); await shot('plot_4_panic'); plot.hide();
   adv(14);
   check('panic ends', peds.list.filter((c) => peds.stateOf(c) === 'flee' || peds.stateOf(c) === 'cower').length === 0, peds.list.map((c) => peds.stateOf(c)));

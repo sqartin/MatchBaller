@@ -10,7 +10,8 @@
 // API beyond the contract
 //   units            live array of { id, kind: 'car'|'foot'|'block', mode, vehicle|null, officers: Npc[], position: Vector3 }
 //   mode             'ambient' | 'chase' | 'stopping' | 'onfoot' | 'remount' | 'leave' | 'block' | 'hold'
-//   carCount, officerCount, caps → { cars, officers } for the current level and quality
+//   carCount, officerCount, caps → { cars, officers, hard } for the current level and quality (hard = absolute car
+//                    limit including a roadblock: 4 on low, 6 on medium, 8 on high)
 //   arrestProgress   0..1 (HUD may show a "teslim ol" ring)
 //   ambient          bool (default true): an occasional patrol car cruising at level 0
 //   stats { spawnedCars, spawnedOfficers, roadblocks, arrests, despawned, thinkMs }
@@ -35,17 +36,17 @@ const real = (s) => !!s && !s.isStub;
 export function createPolice(game) {
   const events = game.events;
   const units = [];
+  const jobs = [];          // staggered spawn work: one character / roadblock car per frame
   const wrecks = [];        // { vehicle, t } abandoned / destroyed police cars waiting to be removed out of view
   const corpses = [];       // { npc, t }
   const offs = [];
   const stats = { spawnedCars: 0, spawnedOfficers: 0, roadblocks: 0, arrests: 0, despawned: 0, thinkMs: 0 };
-  const caps = { cars: 0, officers: 0 };
+  const caps = { cars: 0, officers: 0, hard: 0 };   // hard: absolute car limit incl. a roadblock
   const evSpawn = { unit: null };
   const evBlock = { x: 0, z: 0 };
   const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3();
   const _spawnPos = new THREE.Vector3();
   const _goto = new THREE.Vector3();
-  const _pt = { x: 0, z: 0 };
   const _rayOpts = { mask: 1 };
   const _chase = { aggression: 0.5, speed: 30 };
   const _cruise = { speed: 11 };
@@ -84,11 +85,23 @@ export function createPolice(game) {
     const l = level();
     const carMax = Math.max(2, Math.min(7, Math.round(num(q.trafficMax, 10) * 0.5)));
     caps.cars = Math.min(CAR_CAP[l], carMax);
-    caps.officers = Math.max(4, Math.min(14, Math.round(num(q.pedsMax, 10))));
+    caps.hard = carMax + 1;
+    caps.officers = Math.max(4, Math.min(14, Math.round(num(q.pedsMax, 10)) + 2));
     return caps;
   }
+  function runJob() {
+    const j = jobs.shift();
+    if (j.car) { blockCar(j); return; }
+    const u = j.unit;
+    u.pending--;
+    if (units.indexOf(u) < 0) return;
+    const npc = spawnOfficer(j.x, j.z, j.yaw, j.lvl);
+    if (!npc) return;
+    u.officers.push(npc);
+    if (u.kind !== 'block' && u.vehicle) seat(npc, u.vehicle, j.index);      // if that fails he stays next to the car and walks
+  }
   function carCount() { let n = 0; for (let i = 0; i < units.length; i++) if (units[i].vehicle && units[i].mode !== 'leave') n++; return n; }
-  function officerCount() { let n = 0; for (let i = 0; i < units.length; i++) n += units[i].officers.length; return n; }
+  function officerCount() { let n = 0; for (let i = 0; i < units.length; i++) n += units[i].officers.length + units[i].pending; return n; }
 
   /** True when a point is not visible to the player: behind the camera, hidden by buildings, or (lenient) far away. */
   function outOfView(x, z, minDist, lenient) {
@@ -149,7 +162,7 @@ export function createPolice(game) {
   function makeUnit(kind, mode, vehicle) {
     const u = {
       id: nextId++, kind, mode, vehicle, officers: [], position: new THREE.Vector3(),
-      driver: null, t: 0, thinkT: rnd() * 0.25, order: '', orderT: 0, stance: '', blockId: 0, age: 0, leaving: false,
+      driver: null, pending: 0, t: 0, thinkT: rnd() * 0.25, order: '', orderT: 0, stance: '', age: 0, leaving: false,
     };
     units.push(u);
     return u;
@@ -160,7 +173,8 @@ export function createPolice(game) {
   }
   function siren(u, on) { const v = u.vehicle; if (v && v.lights) v.lights.siren = !!on && v.alive !== false; }
 
-  function spawnCar(x, z, yaw, lvl, mode) {
+  /** bx / bz: for roadblock cars, the direction "behind the block" (away from the approaching player). */
+  function spawnCar(x, z, yaw, lvl, mode, bx = 0, bz = 0) {
     const suv = rnd() < SUV_SHARE[lvl];
     setSpawnPos(x, groundY(x, z) + 0.35, z);
     const opts = suv ? _vehOptsSuv : _vehOpts;
@@ -171,12 +185,14 @@ export function createPolice(game) {
     vehicle.team = 'police';
     const u = makeUnit(mode === 'block' ? 'block' : 'car', mode, vehicle);
     u.position.copy(vehicle.position);
-    const want = Math.min(2, Math.max(0, refreshCaps().officers - officerCount()));
+    // the crew arrives over the next frames (one character build per frame keeps the spawn hitch small)
+    const want = canOfficers() ? Math.min(2, Math.max(0, refreshCaps().officers - officerCount())) : 0;
     for (let i = 0; i < want; i++) {
-      const npc = spawnOfficer(x + (i ? 1.4 : -1.4), z, yaw, lvl);
-      if (!npc) break;
-      u.officers.push(npc);
-      if (mode !== 'block' && !seat(npc, vehicle, i)) { /* stays next to the car and walks */ }
+      const side = i ? -1 : 1;
+      jobs.push(mode === 'block'
+        ? { unit: u, index: i, lvl, x: x + Math.sin(yaw) * 2.2 * side + bx * 3, z: z + Math.cos(yaw) * 2.2 * side + bz * 3, yaw: Math.atan2(-bx, -bz) }
+        : { unit: u, index: i, lvl, x: x + Math.cos(yaw) * 1.5 * side, z: z - Math.sin(yaw) * 1.5 * side, yaw });
+      u.pending++;
     }
     if (mode !== 'block') attachDriver(u);
     siren(u, mode !== 'ambient');
@@ -202,15 +218,16 @@ export function createPolice(game) {
     if (i >= 0) units.splice(i, 1);
     for (let k = 0; k < u.officers.length; k++) removeNpc(u.officers[k]);
     u.officers.length = 0;
-    removeVehicle(u.vehicle);
+    const v = u.vehicle;
     u.vehicle = null; u.driver = null;
+    removeVehicle(v);
     stats.despawned++;
   }
   function clear() {
     while (units.length) removeUnit(units[units.length - 1]);
-    for (let i = 0; i < wrecks.length; i++) removeVehicle(wrecks[i].vehicle);
-    for (let i = 0; i < corpses.length; i++) removeNpc(corpses[i].npc);
-    wrecks.length = 0; corpses.length = 0;
+    jobs.length = 0;
+    while (wrecks.length) removeVehicle(wrecks.pop().vehicle);
+    while (corpses.length) removeNpc(corpses.pop().npc);
     arrestT = 0; held = false; stillT = 0; spawnT = 2; blockT = 10; ambientT = 8 + rnd() * 10; failStreak = 0; cursor = 0;
   }
   function abandonVehicle(u) {
@@ -358,7 +375,7 @@ export function createPolice(game) {
     if (v) {
       if (u.officers.length === 0) { abandonVehicle(u); removeUnitIfEmpty(u); return; }
       if (!allSeated(u) || !hasDriver(u)) {
-        if (!remount(u, 0)) { if (u.t > 150) removeUnit(u); return; }
+        if (!remount(u, 0)) { if (u.t > 120) removeUnit(u); return; }
         u.stance = 'gone';
       }
       attachDriver(u);
@@ -371,11 +388,11 @@ export function createPolice(game) {
         const npc = u.officers[i], cp = npc.character.position;
         const dx = cp.x - pp.x, dz = cp.z - pp.z, d = Math.hypot(dx, dz) || 1;
         _goto.set(cp.x + dx / d * 60, num(cp.y), cp.z + dz / d * 60);
-        npc.goTo(_goto, _walk);
+        npc.goTo(_goto, d > 40 ? _run : _walk);
       }
     }
     const far = Math.sqrt(dist2(u.position, pp));
-    if (outOfView(u.position.x, u.position.z, 55, true) || far > 220 || (u.t > 75 && far > 35) || u.t > 150) removeUnit(u);
+    if (outOfView(u.position.x, u.position.z, 45, true) || far > 200 || (u.t > 60 && far > 60) || u.t > 120) removeUnit(u);
   }
   function removeUnitIfEmpty(u) { if (!u.vehicle && u.officers.length === 0) removeUnit(u); }
 
@@ -384,6 +401,7 @@ export function createPolice(game) {
     if (!pp) return;
     const lvl = level(), p = game.player, v = u.vehicle;
     u.t += dt; u.age += dt; u.orderT += dt;
+    if (u.pending > 0) return;
     pruneOfficers(u);
     if (v && (v.alive === false || p.vehicle === v)) abandonVehicle(u);
     if (!u.vehicle && u.officers.length === 0) { removeUnit(u); return; }
@@ -395,7 +413,7 @@ export function createPolice(game) {
       stance(u, 'idle');
       return;
     }
-    if (lvl === 0 && u.mode !== 'ambient' && u.mode !== 'leave') { u.mode = 'leave'; u.leaving = true; u.t = 0; u.stance = ''; }
+    if (lvl === 0 && u.mode !== 'ambient' && u.mode !== 'leave') { u.mode = 'leave'; u.leaving = true; u.t = 0; u.stance = ''; siren(u, false); }
     if (lvl > 0 && (u.mode === 'ambient' || u.mode === 'leave')) {
       u.leaving = false; u.t = 0; u.order = ''; u.stance = '';
       u.mode = u.vehicle ? (hasDriver(u) ? 'chase' : 'remount') : 'onfoot';
@@ -406,7 +424,7 @@ export function createPolice(game) {
     switch (u.mode) {
       case 'ambient':
         orderCruise(u);
-        if (d > 240 || (d > 150 && outOfView(u.position.x, u.position.z, 150, false))) removeUnit(u);
+        if (d > 260 || (d > 200 && outOfView(u.position.x, u.position.z, 200, false))) removeUnit(u);
         break;
       case 'chase': {
         if (!hasDriver(u)) { u.mode = 'remount'; u.t = 0; break; }
@@ -462,7 +480,7 @@ export function createPolice(game) {
       // prefer lanes that head towards the player
       if (mode !== 'ambient' && failStreak < 3 && Math.sin(yaw) * (pp.x - x) + Math.cos(yaw) * (pp.z - z) < 0) continue;
       if (!outOfView(x, z, SPAWN_MIN - 5, lenient)) continue;
-      _pt.x = x; _pt.z = z; _v.set(x, 0, z);
+      _v.set(x, 0, z);
       if (game.vehicles.nearest(_v, 9)) continue;
       if (real(game.world) && typeof game.world.isWater === 'function' && game.world.isWater(x, z)) continue;
       const u = spawnCar(x, z, yaw, lvl, mode);
@@ -531,22 +549,18 @@ export function createPolice(game) {
     const tx = edge.dirX * sign, tz = edge.dirZ * sign;          // travel direction of the player
     const lx = tz, lz = -tx;                                      // left of travel
     const yaw = Math.atan2(tx, tz);
-    const id = nextId;
     for (let k = 0; k < 2; k++) {
-      const s = k ? -1 : 1;
-      const u = spawnCar(cx + lx * half * s + tx * (k ? 0.6 : -0.6), cz + lz * half * s + tz * (k ? 0.6 : -0.6), yaw + Math.PI / 2 * s + 0.22, lvl, 'block');
-      if (!u) continue;
-      u.blockId = id;
-      if (u.vehicle.controls) u.vehicle.controls.handbrake = true;
-      for (let i = 0; i < u.officers.length; i++) {      // take cover behind the cars
-        const ch = u.officers[i].character;
-        const ox = cx + lx * (half * s + (i ? 1.6 : -0.6) * s) + tx * 3.2, oz = cz + lz * (half * s + (i ? 1.6 : -0.6) * s) + tz * 3.2;
-        if (typeof ch.teleport === 'function') ch.teleport(ox, groundY(ox, oz), oz, yaw + Math.PI);
-      }
+      const sd = k ? -1 : 1;
+      const job = { car: true, lvl, x: cx + lx * half * sd + tx * (k ? 0.6 : -0.6), z: cz + lz * half * sd + tz * (k ? 0.6 : -0.6), yaw: yaw + Math.PI / 2 * sd + 0.22, bx: tx, bz: tz };
+      if (k === 0) blockCar(job); else jobs.push(job);
     }
     stats.roadblocks++;
     evBlock.x = cx; evBlock.z = cz; events.emit('police:roadblock', evBlock);
     return true;
+  }
+  function blockCar(j) {
+    const u = spawnCar(j.x, j.z, j.yaw, j.lvl, 'block', j.bx, j.bz);
+    if (u && u.vehicle.controls) u.vehicle.controls.handbrake = true;
   }
   function hasBlock() { for (let i = 0; i < units.length; i++) if (units[i].mode === 'block') return true; return false; }
   function footUnits() { let n = 0; for (let i = 0; i < units.length; i++) if (units[i].kind === 'foot' && units[i].mode !== 'leave') n++; return n; }
@@ -563,15 +577,16 @@ export function createPolice(game) {
     if (held) return;
     spawnT -= dt; blockT -= dt;
     const cars = carCount();
-    if (lvl >= 3 && blockT <= 0 && canCars() && p.inVehicle && playerSpeed() > 9 && wstate() === 'pursuit' && !hasBlock() && cars + 2 <= caps.cars + 1) {
+    if (lvl >= 3 && blockT <= 0 && canCars() && p.inVehicle && playerSpeed() > 9 && wstate() === 'pursuit' && !hasBlock() && cars + 2 <= caps.hard) {
       blockT = tryRoadblock(lvl) ? 26 - lvl * 2 : 3;
       return;
     }
     if (spawnT > 0) return;
     spawnT = 0.6;
-    if (cars < caps.cars && canCars()) {
+    const off = officerCount();
+    if (cars < caps.cars && canCars() && (off < caps.officers || !canOfficers())) {
       if (trySpawnCar(lvl, 'chase')) spawnT = SPAWN_GAP[lvl] * (cars === 0 ? 0.5 : 1);
-    } else if (!p.inVehicle && canOfficers() && footUnits() < FOOT_CAP[lvl] && officerCount() < caps.officers && wstate() === 'pursuit') {
+    } else if (!p.inVehicle && canOfficers() && footUnits() < FOOT_CAP[lvl] && off + 2 * Math.max(0, caps.cars - cars) < caps.officers && wstate() === 'pursuit') {
       if (trySpawnFoot(lvl)) spawnT = SPAWN_GAP[lvl] * 2;
     }
   }
@@ -583,12 +598,12 @@ export function createPolice(game) {
       const v = w.vehicle;
       const taken = game.player && game.player.vehicle === v;
       if (taken) { wrecks.splice(i, 1); continue; }
-      if (!pp || w.t > 90 || (w.t > 6 && outOfView(v.position.x, v.position.z, 45, false))) { removeVehicle(v); wrecks.splice(i, 1); }
+      if (!pp || w.t > (wrecks.length > 2 ? 30 : 90) || (w.t > 6 && outOfView(v.position.x, v.position.z, 45, false))) { wrecks.splice(i, 1); removeVehicle(v); }
     }
     for (let i = corpses.length - 1; i >= 0; i--) {
       const c = corpses[i]; c.t += dt;
       const cp = c.npc.character && c.npc.character.position;
-      if (!pp || !cp || c.t > 40 || (c.t > 8 && outOfView(cp.x, cp.z, 30, false))) { removeNpc(c.npc); corpses.splice(i, 1); }
+      if (!pp || !cp || c.t > 40 || (c.t > 8 && outOfView(cp.x, cp.z, 30, false))) { corpses.splice(i, 1); removeNpc(c.npc); }
     }
   }
 
@@ -612,7 +627,7 @@ export function createPolice(game) {
     }
     if (close) arrestT += dt; else arrestT = Math.max(0, arrestT - dt * 2);
     if (arrestT >= ARREST_TIME) {
-      arrestT = 0; held = true;
+      arrestT = 0;                 // 'player:busted' puts every unit on hold
       stats.arrests++;
       if (typeof p.arrest === 'function') p.arrest();
     }
@@ -641,6 +656,11 @@ export function createPolice(game) {
     init() {
       const on = (n, f) => offs.push(events.on(n, f));
       on('flow:newGame', onReset); on('flow:respawned', onReset); on('flow:menu', onReset);
+      // build the patrol-car model once during loading, so the first unit of a chase does not cause a hitch
+      if (real(game.vehicles)) {
+        try { setSpawnPos(0, -40, 0); _vehOpts.yaw = 0; const v = game.vehicles.spawn('police', _vehOpts); if (v) game.vehicles.despawn(v); }
+        catch (err) { game._report && game._report('police', 'prewarm', err); }
+      }
       on('player:busted', () => { held = true; });
       on('player:wasted', () => { held = true; });
       on('player:spawned', () => { if (held) clear(); });
@@ -671,6 +691,7 @@ export function createPolice(game) {
         lastLevel = lvl;
       }
       arrestCheck(dt);
+      if (jobs.length) runJob();
       // one unit brain per frame (each unit still thinks every 0.2 s or faster)
       if (units.length) {
         cursor = (cursor + 1) % units.length;

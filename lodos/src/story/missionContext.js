@@ -8,7 +8,7 @@
 //            m.along(from, to, metres) → point on the road route · m.dist(a, b)
 // Flow       m.wait(sec) · m.until(fn, { solve? }) · m.frame() · m.every(fn(dt)) → off · m.on(event, fn) · m.onCleanup(fn)
 // Story      m.title() · m.objective(text|null) · m.notify(text) · m.dialogue(lines, { cast? }) · m.say(who, text)
-//            m.phone(lines) · m.cutscene(shots) · m.intro(shots) (skipped on retry) · m.fade(alpha, sec)       (cutscene.js)
+//            m.aside(asyncFn) · m.banner(opts) · m.phone(lines) · m.cutscene(shots) · m.intro(shots) (skipped on retry) · m.fade(alpha, sec)       (cutscene.js)
 // Goals      m.blip(target, { type, marker, color, radius, route, label, next }) → { remove() }
 //            m.reach(target, radius, { onFoot, inVehicle (true | Vehicle), stop, marker, when, text }) · m.enter(vehicle, text)
 //            m.timer(sec, label, { reason }) → { remaining, add(s), set(s), stop() } · m.counter(label, valueOrNull)
@@ -61,6 +61,7 @@ export function createContext(game, def, opts) {
     ended = err;
     const list = waiters.splice(0);
     for (const w of list) w.reject(err);
+    if (err && err.kind === 'fail' && m._onFail) m._onFail(err);
   }
   function fail(reason) { end(new MissionAbort('fail', reason || 'Görev başarısız.')); }
 
@@ -165,6 +166,9 @@ export function createContext(game, def, opts) {
     },
     notify(text, seconds) { const ui = sys('ui'); if (ui) safe(() => ui.notify(text, { seconds: seconds || 5 })); },
     music(cue) { safe(() => game.audio.music(cue)); },
+    /** Run an async side routine (banter while driving …); its abort rejection is swallowed. */
+    aside(fn) { return quiet(fn()); },
+    banner(o) { const ui = sys('ui'); if (!ui) return m.frame(); const p = ui.banner(o); return pilot.fast ? m.frame() : guard(p); },
     // ---- goals
     blip,
     counter(label, value) { hud().setCounter(label, value === undefined ? null : value); },
@@ -192,12 +196,12 @@ export function createContext(game, def, opts) {
         return true;
       };
       const solve = () => {
-        const t = point(target);
+        const t = isEntity ? offset(target, 0, -(o.solveBehind || (target.kind === 'vehicle' ? 14 : 1.5))) : point(target);
         if (o.solveFirst) o.solveFirst();
         if (o.onFoot) { if (player.inVehicle) player.exitVehicle({ instant: true, silent: true }); }
         else if (need) seatPlayer(need);
         if (player.inVehicle && player.vehicle) player.vehicle.teleport(t.x, groundY(t.x, t.z) + 0.5, t.z, t.yaw);
-        else if (!o.inVehicle) player.teleport(t.x + (isEntity ? 1.2 : 0), groundY(t.x, t.z), t.z, t.yaw);
+        else if (!o.inVehicle) player.teleport(t.x, groundY(t.x, t.z), t.z, t.yaw);
       };
       return waiter(done, solve, 'goal').then(() => { if (h) h.remove(); safe(() => game.audio.play('checkpoint')); });
     },

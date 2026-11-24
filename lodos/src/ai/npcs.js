@@ -19,7 +19,7 @@
 // Rules
 //   Hostility comes from combat.isHostile (police vs player only while wanted); anybody who wounds an NPC or its
 //   principal becomes its enemy unless on the same side (player + ally count as one side).
-//   Accuracy drives three things: the cone (spreadMul = 1 + 3·(1 − a)²), a slow aim wander and how quickly the aim
+//   Accuracy drives three things: the cone (spreadMul = 1 + 5·(1 − a)²), a slow aim wander and how quickly the aim
 //   point catches up with a moving target; reaction time and burst pauses shrink with it too.
 //   NPCs aim at character.chest(). Seated NPCs do not shoot (no drive-by).
 import * as THREE from 'three';
@@ -35,7 +35,7 @@ const STANDING = { idle: 1, guard: 1, cower: 1, patrol: 1, follow: 1 };
 
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _o = new THREE.Vector3(), _d = new THREE.Vector3(), _tc = new THREE.Vector3();
 const _ray = { mask: GROUPS.STATIC | GROUPS.VEHICLE, ignoreBody: null };
-const DEVS = [0.75, -0.75, 1.45, -1.45];
+const _hn = new THREE.Vector3();
 const now = () => (typeof performance !== 'undefined' ? performance.now() : 0);
 const num = (v, d = 0) => (typeof v === 'number' && v === v ? v : d);
 const ok = (s) => !!s && !s.isStub;
@@ -67,7 +67,10 @@ export function createNpcs(game) {
     _ray.ignoreBody = n.character.body || null;
     const hit = ph.raycast(_a, _b, _ray);
     _ray.ignoreBody = null;
-    return !!hit && hit.entity !== n.vehicleGoal && !(n.target && hit.entity === n.target.vehicle);
+    if (!hit) return false;
+    _hn.copy(hit.normal);
+    const e = hit.entity;
+    return !e || (!(n.nearDoor && e === n.vehicleGoal) && e !== n.target && !(n.target && e === n.target.vehicle));
   }
 
   /** Straight-line steering with obstacle probing. Returns the distance left. */
@@ -81,18 +84,21 @@ export function createNpcs(game) {
       n.probeAt = t + 0.24;
       if (t >= n.devUntil) n.dev = 0;
       if (blocked(n, dx, dz, Math.min(d, 1.5))) {
-        n.dev = 0;
-        for (let i = 0; i < DEVS.length; i++) {
-          const a = DEVS[i] * n.side, cs = Math.cos(a), sn = Math.sin(a);
-          if (!blocked(n, dx * cs + dz * sn, dz * cs - dx * sn, 1.5)) { n.dev = a; n.devUntil = t + 0.7; break; }
-        }
-        if (n.dev === 0) { n.side = -n.side; n.dev = 2.2 * n.side; n.devUntil = t + 0.6; }
+        // slide along the obstacle: tangent of the hit surface, same side until that way is blocked too
+        let nx = _hn.x, nz = _hn.z;
+        const nl = Math.hypot(nx, nz);
+        if (nl < 0.3) { nx = -dx; nz = -dz; } else { nx /= nl; nz /= nl; }
+        let tx = -nz * n.side, tz = nx * n.side;
+        if (n.dev === 0 && tx * dx + tz * dz < -0.2 && !blocked(n, -tx, -tz, 1.5)) { n.side = -n.side; tx = -tx; tz = -tz; }
+        else if (blocked(n, tx, tz, 1.5)) { n.side = -n.side; tx = -tx; tz = -tz; }
+        n.devX = tx + nx * 0.18; n.devZ = tz + nz * 0.18;
+        n.dev = 1; n.devUntil = t + 0.55;
       }
       // progress watchdog → walk-graph route for long detours
       if (n.lastD - d < speed * 0.05) n.stuck += 0.24; else n.stuck = Math.max(0, n.stuck - 0.24);
       n.lastD = d;
     }
-    if (n.dev !== 0) { const cs = Math.cos(n.dev), sn = Math.sin(n.dev), ox = dx; dx = ox * cs + dz * sn; dz = dz * cs - ox * sn; }
+    if (n.dev !== 0) { dx = n.devX; dz = n.devZ; }
     c.move(dx, dz, speed);
     return d;
   }
@@ -131,7 +137,7 @@ export function createNpcs(game) {
     const c = n.character;
     n.target = tg; n.threat = null;
     n.seenT = t; n.los = false;
-    n.reactAt = t + 0.25 + (1 - n.accuracy) * 0.7 + rng.next() * 0.2;
+    n.reactAt = t + 0.35 + (1 - n.accuracy) * 0.9 + rng.next() * 0.25;
     n.burst = 0; n.pauseUntil = 0; n.strafeUntil = 0;
     const m = (1 - n.accuracy) * 1.6;
     (tg.chest ? tg.chest(n.aim) : n.aim.copy(tg.position).setY(tg.position.y + 1.2));
@@ -156,7 +162,7 @@ export function createNpcs(game) {
     const c = n.character, tg = n.target, cb = game.combat;
     if (!valid(tg) || !c.alive || c.vehicle) return;
     if (tg.chest) tg.chest(_tc); else _tc.copy(tg.position).setY(tg.position.y + 1.2);
-    const k = 1 - Math.exp(-(4 + 22 * n.accuracy) * dt);
+    const k = 1 - Math.exp(-(2 + 14 * n.accuracy) * dt);
     n.aim.x += (_tc.x - n.aim.x) * k; n.aim.y += (_tc.y - n.aim.y) * k; n.aim.z += (_tc.z - n.aim.z) * k;
     const p = c.position;
     c.muzzle(_o);
@@ -173,11 +179,11 @@ export function createNpcs(game) {
     if (w.melee) { if (flat < 1.35) cb.melee(c); return; }
     if (flat > w.range * 0.9 || flat < 0.3) return;
     // slow aim wander (accuracy) on top of the weapon cone
-    const amp = (1 - n.accuracy) * 0.032 * flat;
+    const amp = (1 - n.accuracy) * 0.045 * flat;
     const sx = Math.sin(t * 1.7 + n.phase) * amp, sy = Math.sin(t * 2.3 + n.phase * 2) * amp * 0.5;
     dx += Math.cos(yaw) * sx; dz += -Math.sin(yaw) * sx; dy += sy;
     _d.set(dx, dy, dz);
-    n.fireOpts.spreadMul = 1 + 3 * (1 - n.accuracy) * (1 - n.accuracy);
+    n.fireOpts.spreadMul = 1 + 5 * (1 - n.accuracy) * (1 - n.accuracy);
     if (cb.fire(c, _o, _d, n.fireOpts)) {
       n.stats.shots++;
       if (--n.burst <= 0) {
@@ -291,7 +297,10 @@ export function createNpcs(game) {
     const seat = n.seatGoal >= 0 ? n.seatGoal : freeSeat(v);
     if (seat < 0) { n.vehicleGoal = null; stop(n); return; }
     if (typeof v.doorPosition === 'function') v.doorPosition(seat % 2 === 0 ? 'left' : 'right', _o); else _o.copy(v.position);
-    const d = moveTo(n, _o.x, _o.z, RUN, t);
+    n.nearDoor = Math.hypot(_o.x - c.position.x, _o.z - c.position.z) < 2.4;
+    const tx = _o.x, tz = _o.z;
+    const d = moveTo(n, tx, tz, RUN, t);
+    n.nearDoor = false;
     const vs = v.velocity ? Math.hypot(v.velocity.x, v.velocity.z) : 0;
     if (d < 1.3 + vs * 0.3 || (t - n.boardT > 9 && d < 8)) {
       stop(n);
@@ -408,8 +417,8 @@ export function createNpcs(game) {
       post: { x: c.position.x, z: c.position.z, yaw: c.yaw }, sight: num(o.sight, 40), leash: num(o.leash, 25), hold: !!o.hold,
       keepBody: !!o.keepBody, points: null, pointI: 0, waitUntil: 0, run: false,
       dest: { x: 0, z: 0 }, after: 'idle', onArrive: null, path: null, pathI: 0,
-      vehicleGoal: null, seatGoal: -1, boardT: 0, fleeFrom: null,
-      next: 0, probeAt: 0, dev: 0, devUntil: 0, side: rng.sign(), stuck: 0, lastD: Infinity,
+      vehicleGoal: null, nearDoor: false, seatGoal: -1, boardT: 0, fleeFrom: null,
+      next: 0, probeAt: 0, dev: 0, devX: 0, devZ: 0, devUntil: 0, side: rng.sign(), stuck: 0, lastD: Infinity,
       los: false, seenT: 0, lx: 0, lz: 0, reactAt: 0, burst: 0, pauseUntil: 0, strafeDir: 0, strafeUntil: 0,
       aim: new THREE.Vector3(), phase: rng.range(0, 6.28), alertUntil: 0, alertYaw: 0, deadAt: -1, removed: false,
       fireOpts: { inventory: null, spreadMul: 1 },
