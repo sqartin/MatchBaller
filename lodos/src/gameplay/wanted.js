@@ -245,7 +245,7 @@ export function createWanted(game) {
 
   function reset() {
     const prev = level;
-    heat = 0; seen = false; sinceSeen = 0; sinceShot = 999;
+    heat = 0; seen = false; sinceSeen = 0; sinceShot = 999; downed = false; lastPoliceCar = null;
     for (const k in cooldowns) cooldowns[k] = 0;
     if (prev !== 0) applyLevel(0, true);
     else { setState('none'); syncMusic(); }
@@ -310,7 +310,7 @@ export function createWanted(game) {
     // taking an empty parked police car is noticed too
     if (e && e.vehicle && isCopEntity(e.vehicle) && e.vehicle !== lastPoliceCar) { lastPoliceCar = e.vehicle; commit('copCarTheft', e.vehicle.position, null, false); }
   }
-  let lastPoliceCar = null;
+  let lastPoliceCar = null, downed = false;
 
   const wanted = {
     name: 'wanted',
@@ -352,7 +352,9 @@ export function createWanted(game) {
       on('player:enterVehicle', onEnterVehicle);
       on('vehicle:collision', onCollision); on('prop:knocked', onProp);
       on('flow:newGame', reset); on('flow:respawned', reset); on('flow:menu', reset);
-      on('player:wasted', () => { if (level > 0) { seen = false; } });
+      on('player:wasted', () => { downed = true; seen = false; });
+      on('player:busted', () => { downed = true; seen = false; });
+      on('player:spawned', () => { if (downed) { downed = false; reset(); } });
     },
 
     update(dt) {

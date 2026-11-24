@@ -104,7 +104,7 @@ export function createPeds(game) {
       const dx = B.x - A.x, dz = B.z - A.z, l = Math.hypot(dx, dz) || 1;
       rx = -dz / l; rz = dx / l;                                   // right-hand side of the travel direction
       const room = num(p.edge.width, 2) * 0.5 - 0.45;
-      lat = Math.max(0, Math.min(p.lat, room));
+      lat = Math.max(0, Math.min(p.lat, p.edge.kind === 'crossing' ? 0.25 : room));
     }
     p.tx = B.x + rx * lat; p.tz = B.z + rz * lat;
     p.lastD = Infinity; p.stuck = 0;
@@ -298,7 +298,7 @@ export function createPeds(game) {
       if (sp < 4.5 || found) continue;
       const ux = vel.x / sp, uz = vel.z / sp;
       const ahead = dx * ux + dz * uz;
-      if (ahead < -1 || ahead > sp * 1.25 + 2.5) continue;
+      if (ahead < -1 || ahead > sp * 0.9 + 2) continue;
       const lat = dx * uz - dz * ux;
       const half = (v.def && v.def.width ? v.def.width : 1.8) * 0.5 + 0.8;
       if (Math.abs(lat) > half) continue;
@@ -352,7 +352,7 @@ export function createPeds(game) {
     if (threat && p.state !== S_DODGE && p.state !== S_COWER) {
       if (p.dodgeAt === 0) {
         p.dodgeAt = t + p.nerve * (p.state === S_TALK || p.state === S_PAUSE ? 2.4 : 1);
-        p.frozen = rng.chance(0.12);
+        p.frozen = rng.chance(0.2);
       }
       if (t >= p.dodgeAt && !p.frozen) {
         resetChar(c);
@@ -427,7 +427,7 @@ export function createPeds(game) {
     p.phys = false; p.farT = 0; p.dodgeAt = 0; p.frozen = false; p.stuck = 0; p.stuckN = 0; p.lastD = Infinity;
     p.pace = WALK * rng.range(0.78, 1.22) * (k === 1 ? 0.9 : 1);
     p.lat = rng.range(0.15, 1.1);
-    p.nerve = rng.range(0.08, 0.6);
+    p.nerve = rng.range(0.12, 0.75);
     p.state = S_WALK;
     p.last = game.time.elapsed; p.next = p.last + rng.range(0, 0.3);
     list.push(p.c);

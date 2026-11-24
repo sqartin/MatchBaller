@@ -13,7 +13,7 @@ export const PAL = {
   land: '#17343c', building: 'rgba(170, 222, 228, 0.15)', deck: '#4a6670',
   park: '#1d4b3c', beach: '#5a5a40', promenade: '#2c4b52', plaza: '#2c4a53', yard: '#1f3b46', stadium: '#27543f',
   casing: '#081822',
-  roadMinor: '#688890', roadStreet: '#9db7bd', roadMajor: '#d3e2e3', roadExpress: '#f2c77c',
+  roadMinor: '#5d7c85', roadStreet: '#86a2aa', roadMajor: '#b9cdd1', roadExpress: '#d6c8a2',
   landmark: '#ffb23e', ink: '#06111b',
 };
 
