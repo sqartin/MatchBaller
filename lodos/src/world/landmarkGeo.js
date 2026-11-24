@@ -427,19 +427,20 @@ export function buildBridgeCables(bridge, deckAt, cableLat) {
     }
     for (let x = xa + 12; x < xb - 6; x += 12) { const y = sag(x); g.beam([x, y, z], [x, deckAt(x) + 0.5, z], 0.12, 0xe8e4da, { aux: 0.9 }); }
     for (const [xt, xan] of [[xa, bridge.anchors[0]], [xb, bridge.anchors[1]]]) {
-      const ya = 6, n = 8;
+      const ya = 8, n = 8;
       for (let i = 0; i < n; i++) {
-        const t0 = i / n, t1 = (i + 1) / n, f = (t) => [xt + (xan - xt) * t, T + (ya - T) * t - 6 * t * (1 - t), z];
+        const t0 = i / n, t1 = (i + 1) / n, f = (t) => [xt + (xan - xt) * t, T + (ya - T) * t - 6 * t * (1 - t), z0 + s * (cableLat + (ANCHOR_LAT - cableLat) * t)];
         g.beam(f(t0), f(t1), 0.8, 0xe8e4da, { aux: 0.9 });
       }
     }
   }
   return g.build();
 }
-/** Anchorage block of the main cables (local frame, ground at y = 0). */
-export function buildAnchorage(lat) {
+/** Anchorage blocks of the main cables (local frame: X across the bridge axis, ground at y = 0). */
+export const ANCHOR_LAT = 23;
+export function buildAnchorage() {
   const g = new Geo();
-  for (const s of [-1, 1]) g.box(16, 9, 12, 0, 4.5, s * lat, 0xb3ad9f).box(14, 1.2, 10, 0, 9.6, s * lat, 0x9c9584);
+  for (const s of [-1, 1]) g.box(11, 9, 16, s * ANCHOR_LAT, 4.5, 0, 0xb3ad9f, { aux: 0.15 }).box(9, 1.2, 14, s * ANCHOR_LAT, 9.6, 0, 0x9c9584);
   return g.build();
 }
 

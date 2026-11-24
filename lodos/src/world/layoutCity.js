@@ -196,10 +196,14 @@ export function authorAreas() {
 export function authorLandmarks(decks, bounds = BOUNDS) {
   const out = [];
   const L = (type, name, x, z, yaw, size, radius, extra) => { out.push({ id: `${type}_${out.filter((l) => l.type === type).length + 1}`, type, name, x: round2(x), z: round2(z), yaw: Math.round(yaw * 1000) / 1000, size, radius, ...extra }); };
-  for (const m of MOSQUES) L('mosque', m.name, m.x, m.z, m.yaw, Math.round(m.dome * 2.3 + (m.minarets > 2 ? 30 : 22)), m.dome * 1.6 + 4, { minarets: m.minarets, dome: m.dome, key: m.id });
+  for (const m of MOSQUES) {
+    const rot = Math.abs(Math.sin(m.yaw)) > 0.5;
+    L('mosque', m.name, m.x, m.z, m.yaw, Math.round(m.dome * (m.minarets >= 4 ? 4.1 : 3.4) + 8), m.dome * 1.6 + 4, { minarets: m.minarets, dome: m.dome, key: m.id, court: m.court.slice(), w: rot ? m.court[1] : m.court[0], d: rot ? m.court[0] : m.court[1] });
+  }
   L('galata_tower', GALATA.name, GALATA.x, GALATA.z, 0, 63, 9);
-  L('maiden_tower', 'Kız Kulesi', KIZ_KULESI.x, KIZ_KULESI.z, Math.PI / 2, 27, 12);
-  for (const [x, s] of [[BRIDGE.towerW, -1], [BRIDGE.towerE, 1]]) L('bridge_tower', 'Boğaz Köprüsü Kulesi', x, BRIDGE.z, s > 0 ? -Math.PI / 2 : Math.PI / 2, BRIDGE.towerHeight, 24);
+  L('maiden_tower', 'Kız Kulesi', KIZ_KULESI.x - 6, KIZ_KULESI.z, -Math.PI / 2, 27, 12);
+  for (const x of [BRIDGE.towerW, BRIDGE.towerE]) L('bridge_tower', 'Boğaz Köprüsü Kulesi', x, BRIDGE.z, Math.PI / 2, BRIDGE.towerHeight, 24);
+  for (const x of [BRIDGE.anchorW, BRIDGE.anchorE]) L('bridge_anchor', 'Boğaz Köprüsü Ankrajı', x, BRIDGE.z, Math.PI / 2, 11, 32);
   L('tv_tower', 'Çamlıca Kulesi', bounds.maxX + 230, -150, 0, 220, 14, { y: 0 });
   L('lighthouse', LIGHTHOUSE_SITE.name, LIGHTHOUSE_SITE.x, LIGHTHOUSE_SITE.z, Math.PI, 32, 6);
   L('clock_tower', 'Dolmabahçe Saat Kulesi', CLOCK_SQUARE.x, CLOCK_SQUARE.z, -Math.PI / 2, 28, 4);
