@@ -16,6 +16,16 @@
 //   anim.punch(), recoil(), flinch(k), land(speed), reset()
 //   anim.step                               0 | 1 (left foot) | 2 (right foot): a foot touched down during the last update
 //   anim.punching                           true while a punch plays
+//   anim.heldWeapon                         weapon id found on model.rightHand (child mesh with userData.weapon) or null
+//   anim.drawK                              0 (hand at the holster) .. 1 (weapon up and ready)
+//   anim.holster()                          play the holster motion (drawK → 0); the owner removes the model afterwards
+//   anim.holstering                         true while that motion plays
+//
+// Weapon hold (any character with a weapon mesh in the right hand, NPCs included): a world-space two-bone arm IK
+// places the gun — pistol: low ready one-handed, aimed two-handed (support hand wraps the grip); smg / shotgun /
+// rifle: carried across the body with the support hand on the foregrip, aimed with the stock in the shoulder pocket.
+// A newly attached weapon is drawn from the holster (pistol: right hip, long gun: across the back).
+import * as THREE from 'three';
 import { BONE as B, BONE_COUNT, THIGH, SHIN } from './characterModel.js';
 
 const TAU = Math.PI * 2;
@@ -57,6 +67,26 @@ for (const name of POSES) {
   for (let i = 0; i < BONE_COUNT; i++) mask[i] = d.legs ? 1 : (i >= B.ULL || i === B.HIPS ? 0 : 1);
   POSE[name] = { a, mask, drop: d.drop || 0, legs: !!d.legs };
 }
+
+// ---- weapon hold tables (gun model space: origin = grip, +Z barrel, +Y sights; see gameplay/weaponModels.js)
+//   butt [y, z]  butt plate (rests in the shoulder pocket when aimed) · fore [y, z]  where the support hand holds
+//   draw         seconds for the full draw / holster motion
+const GUN = {
+  pistol: { long: false, draw: 0.32 },
+  smg: { long: true, butt: [0.075, -0.29], fore: [-0.01, 0.2], draw: 0.4 },
+  shotgun: { long: true, butt: [-0.045, -0.352], fore: [0.02, 0.42], draw: 0.46 },
+  rifle: { long: true, butt: [0.032, -0.366], fore: [0.045, 0.34], draw: 0.46 },
+};
+const _bx = new THREE.Vector3(), _by = new THREE.Vector3(), _bz = new THREE.Vector3(), _d = new THREE.Vector3(), _ug = new THREE.Vector3();
+const _xg = new THREE.Vector3(), _G = new THREE.Vector3(), _GR = new THREE.Vector3(), _GH = new THREE.Vector3(), _dR = new THREE.Vector3();
+const _dH = new THREE.Vector3(), _H = new THREE.Vector3(), _W = new THREE.Vector3(), _S = new THREE.Vector3(), _E = new THREE.Vector3();
+const _n = new THREE.Vector3(), _p = new THREE.Vector3(), _t = new THREE.Vector3(), _t2 = new THREE.Vector3(), _ts = new THREE.Vector3();
+const _qh = new THREE.Quaternion(), _qa = new THREE.Quaternion(), _qp = new THREE.Quaternion(), _qi = new THREE.Quaternion(), _q = new THREE.Quaternion();
+const _mtx = new THREE.Matrix4();
+const setV = (out, e, i) => out.set(e[i], e[i + 1], e[i + 2]);
+/** out = v + body-space offset (x left, y up, z forward) scaled by sc. */
+const s3 = (out, v, sc, x, y, z) => out.copy(v).addScaledVector(_bx, x * sc).addScaledVector(_by, y * sc).addScaledVector(_bz, z * sc);
+const worldQuat = (o, out) => { o.matrixWorld.decompose(_ts, out, _t2); return out; };
 const ARMS = [B.SHL, B.UAL, B.LAL, B.HAL, B.SHR, B.UAR, B.LAR, B.HAR];
 const LEGS = [B.ULL, B.LLL, B.FTL, B.ULR, B.LLR, B.FTR];
 
@@ -98,7 +128,13 @@ export class Animator {
     this.dropPos = 0; this.dropVel = 0;
     this.lookYaw = 0; this.lookPitch = 0; this.idleYaw = 0; this.idleNext = 2 + (this.seed % 5); this.idleTarget = 0;
     this.steer = 0; this.lean = 0; this.accLean = 0;
+    this.heldWeapon = null; this.drawK = 0; this.holstering = false; this.holdW = 0; this.holdIn = 0; this._gunMesh = null;
   }
+
+  /** Put the held weapon away (drawK runs down to 0); the owner detaches the model once drawK is ~0. */
+  holster() { if (this.heldWeapon) this.holstering = true; }
+  /** Bring it back up (cancels a running holster). */
+  draw() { this.holstering = false; }
 
   punch() { if (this.punchT < 0 || this.punchT > 0.7) this.punchT = 0; }
   recoil(k = 1) { this.recoilK = Math.min(1.6, this.recoilK + k); }
@@ -167,7 +203,10 @@ export class Animator {
     const run = W.run, w = W.loco;
 
     // ---- stride phase from the distance travelled
-    const L = strideFor(speed);
+    // sideways / backwards: shorter, quicker steps (a side-step never crosses the legs, see the feet below)
+    const mrc = Math.cos(I.moveRel === I.moveRel ? I.moveRel : 0), mrs = Math.sin(I.moveRel === I.moveRel ? I.moveRel : 0);
+    const sideK = Math.abs(mrs), backK = Math.max(0, -mrc);
+    const L = strideFor(speed) * (1 - 0.5 * sideK - 0.22 * backK);
     const d = I.dist === I.dist ? Math.min(Math.abs(I.dist), 2) : 0;
     const prev = this.phase;
     if (grounded) this.phase = (prev + d / L) % 1;
@@ -185,7 +224,7 @@ export class Animator {
     this.idleYaw += (this.idleTarget * idleK - this.idleYaw) * dampK(2.6, dt);
     const shift = Math.sin(t * 0.42 + (this.seed % 7)) * idleK;   // slow weight shift
 
-    const armA = (0.42 + 0.5 * run + 0.1 * sprint) * w;
+    const armA = (0.36 + 0.36 * run + 0.14 * sprint) * w;
     const twist = (0.07 + 0.07 * run) * w * c;
     // lean into acceleration and turns (damped so it never snaps)
     this.accLean += (clamp(I.accel * 0.011, -0.16, 0.22) - this.accLean) * dampK(6, dt);
@@ -206,28 +245,31 @@ export class Animator {
     T[B.HEAD * 3 + 1] = -twist * 0.75 + this.idleYaw * 0.6;
     T[B.SHL * 3 + 2] = breath * 0.012; T[B.SHR * 3 + 2] = -breath * 0.012;
     // arms: swing opposite to the legs, elbows fold as the pace rises
-    const elbow = 0.14 + 0.2 * w + 1.15 * run;
-    T[B.UAL * 3] = armA * c - 0.12 * run + shift * 0.02; T[B.UAR * 3] = -armA * c - 0.12 * run - shift * 0.02;
+    // walk: arms hang nearly straight and swing a little further back than forward; run: elbows near 90°
+    const elbow = 0.12 + 0.1 * w + 1.22 * run, armBias = 0.05 * w;
+    T[B.UAL * 3] = armA * c + armBias + shift * 0.02; T[B.UAR * 3] = -armA * c + armBias - shift * 0.02;
     T[B.UAL * 3 + 2] = 0.07 + 0.05 * run + 0.015 * breath; T[B.UAR * 3 + 2] = -0.07 - 0.05 * run - 0.015 * breath;
     T[B.UAL * 3 + 1] = -0.25 * run; T[B.UAR * 3 + 1] = 0.25 * run;
-    T[B.LAL * 3] = -elbow - Math.max(0, -c) * 0.3 * w; T[B.LAR * 3] = -elbow - Math.max(0, c) * 0.3 * w;
+    T[B.LAL * 3] = -elbow - Math.max(0, -c) * (0.26 - 0.1 * run) * w; T[B.LAR * 3] = -elbow - Math.max(0, c) * (0.26 - 0.1 * run) * w;
     T[B.HAL * 3] = -0.1; T[B.HAR * 3] = -0.1;
 
     // ---- landing spring + hip height
     this.dropVel += (-150 * this.dropPos - 17 * this.dropVel) * dt;
     this.dropPos = clamp(this.dropPos + this.dropVel * dt, -0.03, 0.42);
     const crouch = clamp((I.crouch === I.crouch ? I.crouch : 0), 0, 0.62);
-    const baseDrop = 0.012 + 0.014 * w + 0.045 * run + Math.abs(shift) * 0.006;
+    const baseDrop = 0.012 + 0.03 * w + 0.03 * run + Math.abs(shift) * 0.006;      // soft knees, never locked straight
     const bob = (0.014 + 0.022 * run) * w * Math.cos(2 * TAU * ph + 0.5);
     let hipH = LEG - baseDrop - this.poseDrop - Math.max(0, this.dropPos) - crouch + bob;
 
     // ---- feet: stance path fixed to the ground, swing arc; then IK
-    const stance = mix(0.62, 0.36, run) - 0.04 * sprint;
+    // ground contact: long double support when walking, a real flight phase when running. The contact length is
+    // capped (a runner lands under the body instead of lunging), so the duty factor shrinks as the stride grows.
+    const stance = Math.min(mix(0.6, 0.32, run) - 0.05 * sprint, mix(1.1, 0.92, run) / Math.max(L, 0.5));
     const travel = L * stance * w;
-    const front = mix(0.5, 0.36, run);
+    const front = mix(0.5, 0.42, run);
     const Af = travel * front, Ab = travel - Af;
-    const heelRise = mix(0.035, 0.13, run) * w, swingH = mix(0.075, 0.26, run) * w + 0.05 * sprint * w;
-    const strike = mix(0.32, 0.05, run) * w, push = mix(0.55, 0.9, run) * w;
+    const heelRise = mix(0.035, 0.13, run) * w, swingH = mix(0.11, 0.26, run) * w + 0.05 * sprint * w;
+    const strike = mix(0.32, 0.05, run) * w * (1 - backK), push = mix(0.55, 0.9, run) * w * (1 - 0.6 * backK);
     const kexp = mix(1, 0.72, run);
     const cr = Math.cos(I.moveRel), sr = Math.sin(I.moveRel);
     let fzL, fzR, liftL, liftR, pitL, pitR;
@@ -251,11 +293,13 @@ export class Animator {
     // keep both ankles reachable: lower the hips just enough (this is the natural double-support dip)
     const reachL = Math.sqrt(Math.max(0.04, MAX_REACH * MAX_REACH - fzL * fzL)) + liftL;
     const reachR = Math.sqrt(Math.max(0.04, MAX_REACH * MAX_REACH - fzR * fzR)) + liftR;
-    hipH = Math.min(hipH, reachL, reachR);
+    // ...but only a little: a trailing foot that cannot reach simply rolls onto its toes / leaves the ground
+    hipH = Math.max(Math.min(hipH, reachL, reachR), hipH - mix(0.06, 0.03, run));
     hipH = Math.max(hipH, 0.22);
     const sway = shift * 0.018 - 0.012 * w * s2;      // lateral hip shift over the supporting foot
-    this._leg(B.ULL, B.LLL, B.FTL, fzL * cr, fzL * sr - sway, liftL, hipH, pitL, 1);
-    this._leg(B.ULR, B.LLR, B.FTR, fzR * cr, fzR * sr - sway, liftR, hipH, pitR, 1);
+    const outK = Math.abs(sr) * travel * 0.4;          // side-steps: each foot works on its own side, legs never cross
+    this._leg(B.ULL, B.LLL, B.FTL, fzL * cr, fzL * sr + outK - sway, liftL, hipH, pitL, 1);
+    this._leg(B.ULR, B.LLR, B.FTR, fzR * cr, fzR * sr - outK - sway, liftR, hipH, pitR, 1);
     let hipsY = hipH - LEG, hipsX = sway;
 
     // ---- airborne
@@ -365,6 +409,144 @@ export class Animator {
     for (let i = 0; i < BONE_COUNT; i++) { const j = i * 3; bones[i].rotation.set(T[j], T[j + 1], T[j + 2]); }
     bones[B.HIPS].position.y = this.hipsRestY + hipsY;
     bones[B.HIPS].position.x = hipsX;
+    this._weaponHold(dt, limp);
+  }
+
+  // ------------------------------------------------------------------ weapon hold (arm IK, see header)
+  _weaponHold(dt, limp) {
+    const m = this.model, rh = m.rightHand, I = this.in;
+    let id = null, mesh = null;
+    if (rh) {
+      const ch = rh.children;
+      for (let i = 0; i < ch.length; i++) { const c = ch[i]; if (c.userData && c.userData.weapon) { id = c.userData.weapon; mesh = c; break; } }
+    }
+    if (id !== this.heldWeapon || mesh !== this._gunMesh) {
+      this.heldWeapon = id; this._gunMesh = mesh; this.drawK = 0; this.holstering = false; this.holdIn = 0;
+    }
+    if (!id) { this.holdW = 0; return; }
+    const g = GUN[id] || GUN.pistol;
+    this.drawK = clamp(this.drawK + (this.holstering ? -dt : dt) / g.draw, 0, 1);
+    const blocked = limp || I.seated || I.getup >= 0 || this.punchT >= 0 || (this.w.pose > 0.5 && !!this.poseName);
+    this.holdW += ((blocked ? 0 : 1) - this.holdW) * dampK(blocked ? 14 : 10, dt);
+    this.holdIn = Math.min(1, this.holdIn + dt / 0.12);
+    const w = this.holdW * this.holdIn;
+    if (w < 0.01) return;
+
+    const bones = this.bones;
+    bones[B.CHEST].updateWorldMatrix(true, false);
+    bones[B.SHR].updateWorldMatrix(false, false); bones[B.SHL].updateWorldMatrix(false, false);
+    bones[B.UAR].updateWorldMatrix(false, false); bones[B.UAL].updateWorldMatrix(false, false);
+    const e = m.group.matrixWorld.elements;
+    setV(_bx, e, 0); setV(_by, e, 4); setV(_bz, e, 8);
+    const sc = _bx.length() || 1;
+    _bx.divideScalar(sc); _by.normalize(); _bz.normalize();
+    setV(_S, bones[B.UAR].matrixWorld.elements, 12);
+
+    // aim direction in the world (aim yaw is relative to the body, pitch + = up)
+    const aw = this.w.aim;
+    const ay = clamp(I.aimYaw === I.aimYaw ? I.aimYaw : 0, -1.25, 1.25), ap = clamp(I.aimPitch === I.aimPitch ? I.aimPitch : 0, -1.2, 1.2);
+    const cp = Math.cos(ap);
+    _d.set(0, 0, 0).addScaledVector(_bx, Math.sin(ay) * cp).addScaledVector(_by, Math.sin(ap)).addScaledVector(_bz, Math.cos(ay) * cp);
+    const run = this.w.run * this.w.loco;
+    if (g.long) {
+      // ready: carried across the body (higher "port" carry when running), aimed: butt in the shoulder pocket
+      _dR.set(0, 0, 0).addScaledVector(_bx, 0.45 + 0.15 * run).addScaledVector(_by, -0.42 + 0.8 * run).addScaledVector(_bz, 0.78 - 0.38 * run).normalize();
+      s3(_GR, _S, sc, 0.08, -0.3 + 0.1 * run, 0.2);
+      _ug.copy(_by).addScaledVector(_d, -_d.dot(_by)).normalize();
+      s3(_G, _S, sc, 0.075, -0.05, 0.03).addScaledVector(_ug, -g.butt[0] * sc).addScaledVector(_d, -g.butt[1] * sc);
+      _GR.lerp(_G, aw); _dR.lerp(_d, aw).normalize();
+      // holster: slung across the back, grabbed over the right shoulder
+      s3(_GH, _S, sc, 0.04, 0.14, -0.14);
+      _dH.set(0, 0, 0).addScaledVector(_bx, 0.4).addScaledVector(_by, 0.75).addScaledVector(_bz, -0.5).normalize();
+    } else {
+      _dR.set(0, 0, 0).addScaledVector(_bx, 0.05).addScaledVector(_by, -0.62).addScaledVector(_bz, 0.78).normalize();
+      s3(_GR, _S, sc, 0.04, -0.4 + 0.04 * run, 0.22);
+      s3(_G, _S, sc, 0.17, -0.07, 0).addScaledVector(_d, 0.5 * sc);
+      _GR.lerp(_G, aw); _dR.lerp(_d, aw).normalize();
+      s3(_GH, _S, sc, -0.04, -0.5, -0.02);
+      _dH.set(0, 0, 0).addScaledVector(_by, -1).addScaledVector(_bz, 0.18).normalize();
+    }
+    // draw / holster path: holster → ready with a small forward arc
+    const k = this.drawK, kk = k * k * (3 - 2 * k), arc = Math.sin(Math.PI * kk);
+    _G.lerpVectors(_GH, _GR, kk).addScaledVector(_bz, 0.1 * arc * sc).addScaledVector(_by, (g.long ? 0.06 : 0.03) * arc * sc);
+    _d.lerpVectors(_dH, _dR, kk).addScaledVector(_bz, 0.4 * arc);
+    if (_d.lengthSq() < 1e-6) _d.copy(_bz);
+    _d.normalize();
+    // recoil kick: back and up
+    const r = this.recoilK;
+    _ug.copy(_by).addScaledVector(_d, -_d.dot(_by));
+    if (_ug.lengthSq() < 1e-6) _ug.copy(_bz).addScaledVector(_d, -_d.dot(_bz));
+    _ug.normalize();
+    if (r > 0.001) {
+      _G.addScaledVector(_d, -(g.long ? 0.035 : 0.05) * r * sc).addScaledVector(_ug, 0.015 * r * sc);
+      _d.addScaledVector(_ug, (g.long ? 0.06 : 0.14) * r).normalize();
+      _ug.copy(_by).addScaledVector(_d, -_d.dot(_by)).normalize();
+    }
+    _xg.crossVectors(_ug, _d);                                       // gun +X (model left)
+    _mtx.makeBasis(_xg, _ug, _d);
+    _qh.setFromRotationMatrix(_mtx);                                 // hand frame = gun frame
+    // right hand: grip origin → hand origin → wrist
+    _H.copy(mesh.position).multiplyScalar(sc).applyQuaternion(_qh);
+    _H.subVectors(_G, _H);
+    _qa.copy(rh.quaternion).invert().premultiply(_qh);               // wrist bone world rotation
+    _W.copy(rh.position).multiplyScalar(sc).applyQuaternion(_qa);
+    _W.subVectors(_H, _W);
+    const aimLong = g.long ? aw : 0;
+    _p.set(0, 0, 0).addScaledVector(_by, -1 + 0.45 * aimLong).addScaledVector(_bx, -0.45 - 0.5 * aimLong).addScaledVector(_bz, -0.15);
+    this._arm(B.SHR, B.UAR, B.LAR, B.HAR, _W, _qa, _p, sc, w);
+
+    // support hand
+    const lw = w * (g.long ? 1 : aw) * sstep(0.45, 1, k);
+    const lh = m.leftHand;
+    if (lw > 0.01 && lh) {
+      if (g.long) _H.copy(_G).addScaledVector(_d, g.fore[1] * sc).addScaledVector(_ug, g.fore[0] * sc);
+      else _H.copy(_G).addScaledVector(_xg, 0.045 * sc).addScaledVector(_ug, -0.025 * sc).addScaledVector(_d, -0.005 * sc);
+      // palm under the foregrip / wrapped round the pistol grip: rotate the gun frame about the barrel
+      _q.setFromAxisAngle(_d, g.long ? -0.5 : -0.25);
+      _qh.premultiply(_q);
+      _qa.copy(lh.quaternion).invert().premultiply(_qh);
+      _W.copy(lh.position).multiplyScalar(sc).applyQuaternion(_qa);
+      _W.subVectors(_H, _W);
+      _p.set(0, 0, 0).addScaledVector(_by, -1).addScaledVector(_bx, 0.35).addScaledVector(_bz, -0.1);
+      this._arm(B.SHL, B.UAL, B.LAL, B.HAL, _W, _qa, _p, sc, lw);
+    }
+  }
+
+  /** Two-bone arm IK towards wrist position W with wrist world rotation Q; elbow bends towards `pole`; blend weight w. */
+  _arm(sh, ua, la, ha, W, Q, pole, sc, w) {
+    const bones = this.bones, U = bones[ua], L = bones[la], Hb = bones[ha];
+    setV(_S, U.matrixWorld.elements, 12);
+    const a = L.position.length() * sc, b = Hb.position.length() * sc;
+    _n.subVectors(W, _S);
+    let dist = _n.length();
+    if (dist < 1e-4) return;
+    _n.divideScalar(dist);
+    dist = clamp(dist, Math.abs(a - b) + 1e-3, (a + b) * 0.999);
+    const x = (a * a - b * b + dist * dist) / (2 * dist), h = Math.sqrt(Math.max(0, a * a - x * x));
+    _t.copy(pole).addScaledVector(_n, -pole.dot(_n));
+    if (_t.lengthSq() < 1e-8) _t.copy(_by).negate().addScaledVector(_n, _n.y);
+    _t.normalize();
+    _E.copy(_S).addScaledVector(_n, x).addScaledVector(_t, h);
+    // upper arm: rest direction (towards the elbow) → shoulder-to-elbow, in the parent frame
+    worldQuat(bones[sh], _qp);
+    _t.subVectors(_E, _S).applyQuaternion(_qi.copy(_qp).invert()).normalize();
+    _t2.copy(L.position).normalize();
+    _q.setFromUnitVectors(_t2, _t);
+    U.quaternion.slerp(_q, w);
+    U.updateWorldMatrix(false, false);
+    // forearm
+    worldQuat(U, _qp);
+    _E.copy(L.position).applyMatrix4(U.matrixWorld);
+    _t.subVectors(W, _E).applyQuaternion(_qi.copy(_qp).invert()).normalize();
+    _t2.copy(Hb.position).normalize();
+    _q.setFromUnitVectors(_t2, _t);
+    L.quaternion.slerp(_q, w);
+    L.updateWorldMatrix(false, false);
+    // wrist: absolute world rotation
+    worldQuat(L, _qp);
+    _q.copy(_qp).invert().multiply(Q);
+    Hb.quaternion.slerp(_q, w);
+    Hb.updateWorldMatrix(false, false);
   }
 
   _blend(i, x, y, z, w) {

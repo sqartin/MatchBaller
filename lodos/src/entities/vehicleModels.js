@@ -39,6 +39,7 @@ import { createShape, buildShell } from './vehicleModelBody.js';
 import { getStyle } from './vehicleModelStyles.js';
 import { buildDetails } from './vehicleModelDetail.js';
 import { buildWheel, buildWheelSimple } from './vehicleModelWheel.js';
+import { buildTankModel } from '../ai/armorModel.js';
 import { allocPlate, freePlate, plateOffset, randomPlate } from './vehicleModelAtlas.js';
 import {
   LIGHT, WEAR_STEPS, createDetailMaterial, wheelMaterial, burntWheelMaterial, acquirePaint, releasePaint, glassMaterial, blobMaterial, beamMaterial, unitPlane,
@@ -97,14 +98,17 @@ function buildType(def) {
   return t;
 }
 const getType = (def) => types.get(def.id) || buildType(def);
+/** Body styles with their own generator (not lofted): 'tank' (ai/armorModel.js, police armour at wanted level 5). */
+const CUSTOM_BODY = { tank: buildTankModel };
 
 /** Build and cache the shared geometry for the given defs (default: every vehicle type). @returns {number} ms spent */
 export function prewarmVehicleModels(defs) {
   const t0 = performance.now();
-  for (const def of defs || Object.values(VEHICLE_DEFS)) getType(def);
+  for (const def of defs || Object.values(VEHICLE_DEFS)) if (!CUSTOM_BODY[def.body]) getType(def);
   return performance.now() - t0;
 }
 export function vehicleModelStats(def) {
+  if (CUSTOM_BODY[def.body]) return { lod0: 0, lod1: 0 };
   const t = getType(def);
   return { lod0: t.tris0, lod1: t.tris1 };
 }
@@ -149,6 +153,7 @@ const vec = (p) => new THREE.Vector3(p.x, p.y, p.z);
 const num = (v) => (typeof v === 'number' && v === v ? v : 0);
 
 export function buildVehicleModel(def, opts = {}) {
+  if (CUSTOM_BODY[def.body]) return CUSTOM_BODY[def.body](def, opts);
   const type = getType(def);
   const st = type.st;
   const seed = ++instanceSeed;

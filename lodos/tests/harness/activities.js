@@ -27,22 +27,21 @@ try {
   await goto('hospital', 20);
   player.takeDamage(45, { type: 'fall' }); money = player.money;
   await goto('hospital');
+  check('hospital opens its shop', act.shop.open && act.shop.kind === 'hospital', act.shop.kind);
+  act.shop.buy('fullheal');
   check('hospital heals for a fee', player.health === 100 && player.money === money - 150 && evs['activity:healed'] === 1, [player.health, player.money - money]);
 
   // gun shop
   await goto('gun_shop', 15);
   check('shop closed outside', act.shop.open === false, null);
   await goto('gun_shop');
-  check('shop opens in the ring', act.shop.open === true, null);
-  await run(0.5); await shot('gun_shop_prompt');
+  check('shop opens in the ring', act.shop.open === true && act.shop.kind === 'gun', null);
+  await run(0.5); await shot('gun_shop_panel');
   money = player.money;
-  act.shop.next(); check('shelf cycles', act.shop.items[act.shop.index].id === 'smg', act.shop.index);
-  check('buy smg', act.shop.buy() === true && player.inventory.has('smg') && player.money === money - 1200, [player.money - money, player.inventory.list()]);
-  check('ammo is cheaper when owned', act.shop.priceOf(act.shop.items[1]) === 480, null);
-  await __key('KeyQ', 'down'); await run(0.2); await __key('KeyQ', 'up'); await run(0.2);
-  check('next weapon key cycles the shelf', act.shop.index === 2, act.shop.index);
+  check('buy smg', act.shop.buy('smg') === true && player.inventory.has('smg') && player.money === money - 1400, [player.money - money, player.inventory.list()]);
+  check('owned gun → ammo instead', act.shop.items.find((i) => i.id === 'smg').disabled === true && act.shop.buy('ammo_smg') === true, null);
   player.addMoney(-player.money + 100);
-  check('no money, no gun', act.shop.buy() === false && !player.inventory.has('shotgun'), null);
+  check('no money, no gun', act.shop.buy('shotgun') === false && !player.inventory.has('shotgun'), null);
   await goto('gun_shop', 15);
   check('shop closes on leaving', act.shop.open === false, null);
 

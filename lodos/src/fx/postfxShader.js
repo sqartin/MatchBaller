@@ -5,8 +5,12 @@
 //   → + bloom → exposure → ACES filmic (identical maths to three's ACESFilmicToneMapping, so the composer and the
 //   direct renderer path match) → split toning (teal shadows / warm highlights) → saturation → vignette →
 //   damage vignette → sRGB encode → filmic contrast curve → animated triangular grain / dither.
+// Additions (wave 3): light shafts (RAYS: + tRays × uRays, exposed like bloom), per-time-of-day grade after ACES
+//   (uGain white balance, uLift shadow tint, uGradeSat, contrast offset folded into uContrast by postfx.js),
+//   contrast-limited sharpen in flat areas reusing the FXAA taps (uSharpen; for render scale < 1 on phones),
+//   lateral chromatic aberration toward the corners (CA define, high / ultra only, uCA).
 //
-// API: createFinalMaterial({ fxaa, bloom, speedTaps }) → THREE.ShaderMaterial (uniforms documented below).
+// API: createFinalMaterial({ fxaa, bloom, speedTaps, rays, ca }) → THREE.ShaderMaterial (uniforms documented below).
 import * as THREE from 'three';
 
 const VERT = /* glsl */`
@@ -30,6 +34,13 @@ uniform float uDamage;
 uniform float uSpeed;
 uniform float uGrain;
 uniform vec2 uSeed;
+uniform sampler2D tRays;
+uniform float uRays;
+uniform vec3 uGain;
+uniform vec3 uLift;
+uniform float uGradeSat;
+uniform float uSharpen;
+uniform float uCA;
 varying vec2 vUv;
 
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
@@ -79,6 +90,12 @@ vec3 sceneAA(vec2 uv) {
     vec4 a = 0.5 * (resolveTap(uv + dir * (1.0 / 3.0 - 0.5)) + resolveTap(uv + dir * (2.0 / 3.0 - 0.5)));
     vec4 b = a * 0.5 + 0.25 * (resolveTap(uv - dir * 0.5) + resolveTap(uv + dir * 0.5));
     res = (b.a < lumaMin || b.a > lumaMax) ? a.rgb : b.rgb;
+  } else if (uSharpen > 0.0) {
+    // unsharp mask against the tent blur the four half-texel taps already give, clamped to the local range (no halos)
+    vec3 blur = (nw.rgb + ne.rgb + sw.rgb + se.rgb) * 0.25;
+    vec3 lo = min(m.rgb, min(min(nw.rgb, ne.rgb), min(sw.rgb, se.rgb)));
+    vec3 hi = max(m.rgb, max(max(nw.rgb, ne.rgb), max(sw.rgb, se.rgb)));
+    res = clamp(m.rgb + (m.rgb - blur) * uSharpen, lo, hi);
   }
   return res / max(1.0 - dot(res, LUMA), 2.0e-3);
 }
@@ -119,6 +136,16 @@ void main() {
   vec3 col = scene(vUv);
 #endif
 
+#if CA
+  {
+    // lateral chromatic aberration: red pushed out, blue pulled in, only toward the corners
+    vec2 ca = (vUv - 0.5) * (uCA * r2);
+    float k = smoothstep(0.05, 0.8, r2);
+    col.r = mix(col.r, scene(vUv + ca).r, k);
+    col.b = mix(col.b, scene(vUv - ca).b, k);
+  }
+#endif
+
 #if SPEED_TAPS > 0
   if (uSpeed > 0.004) {
     // the centre stays sharp, the periphery streaks toward it; red leans on the far taps and blue on the near
@@ -140,15 +167,23 @@ void main() {
 #if BLOOM
   col += texture2D(tBloom, vUv).rgb * uBloom;
 #endif
+#if RAYS
+  col += texture2D(tRays, vUv).rgb * uRays;
+#endif
 
   col = acesFilmic(col);
+
+  // time-of-day grade: white balance, then a shadow tint that fades out by the mid-tones
+  col *= uGain;
+  float lg = dot(col, LUMA);
+  col += uLift * (1.0 - smoothstep(0.0, 0.45, lg));
 
   // grade (display-linear)
   float l = dot(col, LUMA);
   vec3 tint = mix(vec3(0.90, 1.015, 1.10), vec3(1.07, 1.0, 0.90), smoothstep(0.0, 0.6, l));
   col *= mix(vec3(1.0), tint, uTint);
   l = dot(col, LUMA);
-  col = max(mix(vec3(l), col, uSaturation), 0.0);
+  col = max(mix(vec3(l), col, uSaturation * uGradeSat), 0.0);
 
   // lens vignette, a touch stronger at speed (tunnel vision)
   col *= 1.0 - (uVignette + 0.22 * uSpeed) * r2 * (0.55 + 0.45 * r2);
@@ -172,12 +207,13 @@ void main() {
 /**
  * @param {{fxaa?: boolean, bloom?: boolean, speedTaps?: number}} [opts]
  * Uniforms: tDiffuse, tBloom, uTexel (vec2), uExposure, uBloom, uSaturation, uContrast, uTint, uVignette,
- *           uDamage (0..1, already pulsed), uSpeed (0..1), uGrain, uSeed (vec2, changes every frame).
+ *           uDamage (0..1, already pulsed), uSpeed (0..1), uGrain, uSeed (vec2, changes every frame),
+ *           tRays + uRays (light shafts), uGain / uLift (vec3) + uGradeSat (grade), uSharpen (0..1.5), uCA (uv units).
  */
-export function createFinalMaterial({ fxaa = true, bloom = true, speedTaps = 4 } = {}) {
+export function createFinalMaterial({ fxaa = true, bloom = true, speedTaps = 4, rays = false, ca = false } = {}) {
   return new THREE.ShaderMaterial({
     name: 'PostfxFinal',
-    defines: { FXAA: fxaa ? 1 : 0, BLOOM: bloom ? 1 : 0, SPEED_TAPS: Math.max(0, speedTaps | 0) },
+    defines: { FXAA: fxaa ? 1 : 0, BLOOM: bloom ? 1 : 0, SPEED_TAPS: Math.max(0, speedTaps | 0), RAYS: rays ? 1 : 0, CA: ca ? 1 : 0 },
     uniforms: {
       tDiffuse: { value: null },
       tBloom: { value: null },
@@ -192,6 +228,13 @@ export function createFinalMaterial({ fxaa = true, bloom = true, speedTaps = 4 }
       uSpeed: { value: 0 },
       uGrain: { value: 0.01 },
       uSeed: { value: new THREE.Vector2() },
+      tRays: { value: null },
+      uRays: { value: 0 },
+      uGain: { value: new THREE.Vector3(1, 1, 1) },
+      uLift: { value: new THREE.Vector3(0, 0, 0) },
+      uGradeSat: { value: 1 },
+      uSharpen: { value: 0 },
+      uCA: { value: 0 },
     },
     vertexShader: VERT,
     fragmentShader: FRAG,

@@ -9,6 +9,8 @@
 //   createSkyDome(uniforms, { layers })   → { mesh, envMesh, setLayers(n), dispose() }
 //        mesh     main dome (renderOrder -1000, no depth test / write: drawn first, behind everything)
 //        envMesh  simplified variant for the sky-only reflection scene (no stars, tamed sun disc, ground below the horizon)
+//        Alpha: the main dome writes 0 (sky marker for the postfx light shafts), the env pass writes 1.
+//        uCityGlow (SKY_GLSL, `vec3 cityGlow(dir)`): night city glow on the haze, added by the dome and the ocean.
 //        setPhoto(bool)   switch both materials to the photographic base (skyPhoto.js: blended HDR panoramas instead of
 //                         the gradient + procedural clouds; sun disc / halo, moon, stars and lightning stay procedural)
 import * as THREE from 'three';
@@ -26,6 +28,13 @@ uniform vec3 uSunDir;
 uniform vec2 uSunAz;
 uniform vec3 uMoonDir;
 uniform vec3 uMoonGlow;
+uniform vec3 uCityGlow;
+
+// night city lights reflected by the haze / low cloud base: a band that hugs the horizon
+vec3 cityGlow(vec3 d) {
+  float h = max(d.y, 0.0);
+  return uCityGlow * (exp(-h * 9.0) * 0.85 + 0.15);
+}
 
 // Sky radiance without clouds / discs. d must be normalised.
 // Four vertical stops (horizon, mid ~8 deg, upper ~25 deg, zenith); the two lowest also vary with the sun's azimuth.
@@ -193,12 +202,18 @@ void main() {
 #endif
 
   col = mix(col, ccol, alpha);
+  col += cityGlow(d) * (1.0 + alpha * 1.5);
 
 #ifdef ENV_PASS
   col = mix(col, uEnvGround, smoothstep(0.02, -0.10, h));
 #endif
 
+#ifdef ENV_PASS
   gl_FragColor = vec4(col, 1.0);
+#else
+  // alpha 0 marks sky pixels in the HDR scene buffer (everything drawn later writes 1): postfx light shafts use it
+  gl_FragColor = vec4(col, 0.0);
+#endif
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 #ifndef ENV_PASS
@@ -224,7 +239,7 @@ export function createSkyUniforms(noiseTex) {
     uSunDisc: col(), uMoonDisc: col(),
     uFlash: { value: new THREE.Vector4(0, 1, 0, 0) },
     uStars: { value: new THREE.Vector3(0, 0.14, 0.0215) },
-    uEnvGround: col(),
+    uEnvGround: col(), uCityGlow: col(),
     ...createPhotoUniforms(),
   };
 }

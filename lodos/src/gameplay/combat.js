@@ -20,7 +20,10 @@
 // Rules worth knowing
 //   Event payloads of 'combat:shot' / 'combat:hit' and the damage `info` objects are pooled: copy what you keep.
 //   'combat:hit' also carries { headshot, weapon }.
-//   Head shot: a bullet that hits a standing character more than TUNING.headshotHeight (1.45 m) above its feet does ×2.
+//   Head shot (×TUNING.headshotMul, no range falloff): a bullet that hits a standing character more than
+//   TUNING.headshotHeight (1.45 m) above its feet, or whose ray passes through the head sphere (character.head(),
+//   radius TUNING.headRadius) before anything else — the head is a real hit volume even above the collision capsule.
+//   fire() opts.spreadMul = 0 gives a perfectly accurate shot (the player's first aimed shot at a head).
 //   Vehicles take ×0.6 bullet damage. Cabin rule: a bullet that strikes the upper 45 % of the hull (the glasshouse) of an
 //   occupied vehicle has a 35 % chance to also wound the occupant sitting closest to the hit point for 70 % of the
 //   bullet's damage. The shooter's own vehicle is never hit.
@@ -39,7 +42,7 @@ export { WEAPONS, WEAPON_IDS, FIREARM_IDS };
 
 export const TUNING = {
   raysPerFrame: 32, playerReserve: 10,
-  headshotHeight: 1.45, headshotMul: 2,
+  headshotHeight: 1.45, headshotMul: 2, headRadius: 0.14,
   vehicleMul: 0.6, cabinBand: 0.55, cabinChance: 0.35, cabinMul: 0.7,
   heatSpread: 1.6, heatHold: 0.15, heatRecover: 2.5,
   moveSpread: 0.8, airSpread: 1.5,
@@ -63,6 +66,8 @@ const _ignore = [null, null];
 const _rayOpts = { mask: BULLET_MASK, ignoreBodies: _ignore };
 const _losOpts = { mask: GROUPS.STATIC };
 const _queryPos = new THREE.Vector3();
+const _hc = new THREE.Vector3();
+const _headHit = { body: null, entity: null, point: new THREE.Vector3(), normal: new THREE.Vector3(), distance: 0 };
 
 export function createCombat(game) {
   const events = game.events;
@@ -407,10 +412,12 @@ export function createCombat(game) {
         const cx = Math.cos(ang) * rad, cy = Math.sin(ang) * rad;
         _pd.set(_dir.x + _right.x * cx + _up2.x * cy, _dir.y + _right.y * cx + _up2.y * cy, _dir.z + _right.z * cx + _up2.z * cy).normalize();
         _end.set(origin.x + _pd.x * w.range, origin.y + _pd.y * w.range, origin.z + _pd.z * w.range);
-        const hit = ray(origin, _end, _rayOpts);
+        let hit = ray(origin, _end, _rayOpts);
+        const head = headRay(owner, origin, _pd, hit ? hit.distance : w.range, hit ? hit.entity : null);
+        if (head) hit = head;
         if (hit) {
           _end.copy(hit.point);
-          resolveHit(owner, w, hit, w.damage * pelletScale, _pd);
+          resolveHit(owner, w, hit, w.damage * pelletScale, _pd, !!head);
         }
         if (i % tracerEvery === 0 && game.fx && !game.fx.isStub) game.fx.tracer(origin, _end, w.tracer);
       }
@@ -438,11 +445,50 @@ export function createCombat(game) {
     return true;
   }
 
+  /**
+   * Closest head sphere along the ray (origin o, unit direction d) nearer than maxDist; the character the physics ray
+   * already hit may be up to 0.4 m further (the ray clipped its capsule just below the head). Returns the shared
+   * _headHit or null.
+   */
+  function headRay(owner, o, d, maxDist, hitEntity) {
+    const chars = game.characters;
+    const list = chars && !chars.isStub ? chars.list : null;
+    if (!Array.isArray(list)) return null;
+    const R = TUNING.headRadius, r2 = R * R;
+    let best = Infinity, found = null;
+    for (let i = 0; i < list.length; i++) {
+      const c = list[i];
+      if (!c || c === owner || c.alive === false || c.vehicle || c.state === 'ragdoll' || !c.position || typeof c.head !== 'function') continue;
+      const limit = c === hitEntity ? maxDist + 0.4 : maxDist;
+      // cheap reject against an approximate head point first (head() walks the bone chain)
+      const px = c.position.x - o.x, py = c.position.y + 1.65 - o.y, pz = c.position.z - o.z;
+      const t0 = px * d.x + py * d.y + pz * d.z;
+      if (t0 < 0 || t0 > limit + 0.6) continue;
+      const qx = px - d.x * t0, qy = py - d.y * t0, qz = pz - d.z * t0;
+      if (qx * qx + qy * qy + qz * qz > 0.5) continue;
+      c.head(_hc);
+      const lx = _hc.x - o.x, ly = _hc.y - o.y, lz = _hc.z - o.z;
+      const tc = lx * d.x + ly * d.y + lz * d.z;
+      if (tc <= 0) continue;
+      const d2 = lx * lx + ly * ly + lz * lz - tc * tc;
+      if (d2 > r2) continue;
+      const t = tc - Math.sqrt(r2 - d2);
+      if (t < 0.05 || t > limit || t >= best) continue;
+      best = t; found = c;
+    }
+    if (!found) return null;
+    found.head(_hc);
+    _headHit.point.copy(o).addScaledVector(d, best);
+    _headHit.normal.subVectors(_headHit.point, _hc).normalize();
+    _headHit.distance = best; _headHit.entity = found; _headHit.body = found.body || null;
+    return _headHit;
+  }
+
   /** Apply one bullet to whatever the ray hit. `hit` is the shared raycast result: everything is copied first. */
-  function resolveHit(owner, w, hit, baseDamage, dir) {
+  function resolveHit(owner, w, hit, baseDamage, dir, headHit) {
     const body = hit.body, entity = hit.entity, dist = hit.distance;
     _hp.copy(hit.point); _hn.copy(hit.normal);
-    const group = body ? body.collisionFilterGroup : GROUPS.STATIC;
+    const group = body ? body.collisionFilterGroup : (headHit ? GROUPS.CHARACTER : GROUPS.STATIC);
     const dmg = baseDamage * damageFalloff(w, dist);
     const canDamage = !!entity && typeof entity.takeDamage === 'function';
 
@@ -462,7 +508,7 @@ export function createCombat(game) {
     if (canDamage && ((group & GROUPS.CHARACTER) !== 0 || entity.kind === 'ped' || entity.kind === 'npc' || entity.kind === 'cop' || entity.kind === 'player')) {
       let amount = dmg, head = false;
       if (entity.alive !== false && !entity.vehicle && entity.state !== 'ragdoll' && entity.position
-        && _hp.y - entity.position.y > TUNING.headshotHeight) { amount *= TUNING.headshotMul; head = true; }
+        && (headHit || _hp.y - entity.position.y > TUNING.headshotHeight)) { amount = baseDamage * TUNING.headshotMul; head = true; }
       emitFx('hit_puff', _hp, _hn, head ? 1.1 : 0.8, 0x8f1d1d);
       impactSound('bullet_flesh', _hp, 0.9);
       if (entity.alive !== false) {

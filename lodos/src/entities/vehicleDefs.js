@@ -14,5 +14,9 @@ export const VEHICLE_DEFS = Object.freeze({
   pickup: { id: 'pickup', name: 'Yörük',      body: 'pickup', livery: null,     length: 5.20, width: 1.95, height: 1.80, wheelBase: 3.20, track: 1.64, wheelRadius: 0.40, wheelWidth: 0.27, mass: 2100, topSpeed: 165, accel: 0.55, drive: 'rwd', grip: 0.95, seats: 2, trafficWeight: 3 },
   van:    { id: 'van',    name: 'Hamal',      body: 'van',    livery: null,     length: 5.00, width: 1.95, height: 2.10, wheelBase: 3.00, track: 1.66, wheelRadius: 0.35, wheelWidth: 0.24, mass: 2200, topSpeed: 150, accel: 0.45, drive: 'fwd', grip: 0.90, seats: 2, trafficWeight: 3 },
   truck:  { id: 'truck',  name: 'Kervan',     body: 'truck',  livery: null,     length: 6.80, width: 2.30, height: 3.00, wheelBase: 4.00, track: 1.90, wheelRadius: 0.45, wheelWidth: 0.30, mass: 5000, topSpeed: 120, accel: 0.35, drive: 'rwd', grip: 0.85, seats: 2, trafficWeight: 1.5 },
+  // police response vehicles (wanted levels 4–5; trafficWeight 0 = never in civilian traffic) — added by the police module
+  police_suv: { id: 'police_suv', name: 'Emniyet Bozkır', body: 'suv', livery: 'police', length: 4.70, width: 1.95, height: 1.75, wheelBase: 2.80, track: 1.62, wheelRadius: 0.38, wheelWidth: 0.26, mass: 2150, topSpeed: 200, accel: 0.72, drive: 'awd', grip: 1.05, seats: 4, trafficWeight: 0 },
+  swat:   { id: 'swat',   name: 'Özel Harekat Zırhlısı', body: 'van', livery: 'police', length: 5.30, width: 2.10, height: 2.30, wheelBase: 3.20, track: 1.80, wheelRadius: 0.42, wheelWidth: 0.30, mass: 3600, topSpeed: 165, accel: 0.55, drive: 'awd', grip: 0.95, seats: 4, trafficWeight: 0 },
+  tank:   { id: 'tank',   name: 'Kale Zırhlısı', body: 'tank', livery: 'police', length: 6.60, width: 3.00, height: 2.35, wheelBase: 4.20, track: 2.30, wheelRadius: 0.42, wheelWidth: 0.50, mass: 9000, topSpeed: 75, accel: 0.32, drive: 'awd', grip: 1.30, seats: 2, trafficWeight: 0 },
 });
 export const VEHICLE_IDS = Object.freeze(Object.keys(VEHICLE_DEFS));

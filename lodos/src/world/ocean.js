@@ -19,6 +19,7 @@ import { SKY_GLSL } from './skyDome.js';
 const SNAP = 64;
 const RADIUS = 2380;          // stays inside the 2500 m camera far plane
 const SHORE_SIZE = 256;
+const SHORE_SIZE_HIGH = 384;  // detail 2: sharper shallows / breaker lines along narrow water (the strait)
 const SHORE_MIN = -2, SHORE_MAX = 8;   // metres of water depth encoded in the shore map (negative = dry land)
 
 const VERT = /* glsl */`
@@ -84,7 +85,7 @@ void main() {
   vec2 edge = min(suv, 1.0 - suv);
   float inside = smoothstep(0.0, 0.02, min(edge.x, edge.y));
   depthM = mix(8.0, texture2D(uShore, suv).r * ${(SHORE_MAX - SHORE_MIN).toFixed(1)} + ${SHORE_MIN.toFixed(1)}, inside);
-  float shallow = 1.0 - smoothstep(0.0, 6.5, depthM);
+  float shallow = 1.0 - smoothstep(0.0, 7.5, depthM);
   slope *= 1.0 - 0.45 * shallow;
 #endif
 
@@ -104,11 +105,17 @@ void main() {
   vec3 refl = skyBase(R);
   refl = mix(refl, uCloudRefl.rgb, uCloudRefl.a * smoothstep(0.02, 0.35, R.y));
 #endif
+  refl += cityGlow(R);
 
   vec3 body = uWaterDeep;
 #ifdef USE_SHORE
-  body = mix(body, uWaterShallow, shallow * shallow);
+  // deep channel → turquoise over sand → the sandy bottom itself in the last half metre
+  float deepK = smoothstep(7.0, 2.5, depthM);
+  body = mix(body * 0.82, uWaterShallow, deepK * deepK);
+  body = mix(body, uWaterShallow * vec3(1.55, 1.30, 0.95) + uFoamColor * 0.05, smoothstep(1.1, 0.15, depthM) * 0.6);
   fres *= 1.0 - 0.35 * shallow;
+#else
+  body *= 0.82;
 #endif
 #if OCEAN_DETAIL > 1
   // light scattering through the wave crests that face the sun
@@ -140,7 +147,17 @@ void main() {
 #ifdef USE_SHORE
   float band = 1.0 - smoothstep(0.05, 1.25, depthM);
   float wash = 0.5 + 0.5 * sin(depthM * 5.2 - uWash + w2.z * 5.0);
-  foam = max(foam, band * mix(0.35, 1.0, wash) * smoothstep(0.08, 0.5, w3.a + w2.a * 0.5));
+  float brk = smoothstep(0.08, 0.5, w3.a + w2.a * 0.5);
+  foam = max(foam, band * mix(0.35, 1.0, wash) * brk);
+#if OCEAN_DETAIL > 0
+  // breaker lines rolling in over the shelf: thin crests that sharpen and break up as the water shoals
+  float lineZone = smoothstep(4.2, 1.4, depthM) * smoothstep(0.0, 0.35, depthM);
+  if (lineZone > 0.0) {
+    float ph = fract(depthM * 0.62 + uWash * 0.159 + (w2.z - 0.5) * 0.35);
+    float crest = smoothstep(0.80, 0.94, ph) * smoothstep(1.0, 0.95, ph);
+    foam = max(foam, crest * lineZone * smoothstep(0.25, 0.7, w2.a + w3.a * 0.6) * (1.0 - smoothstep(60.0, 260.0, dist)));
+  }
+#endif
 #endif
   col = mix(col, uFoamColor, foam * 0.72);
 
@@ -149,9 +166,9 @@ void main() {
   vec3 hd = vec3(-V.x, 0.0, -V.z);
   hd *= inversesqrt(max(dot(hd, hd), 1e-5));
 #ifdef SKY_PHOTO
-  if (fogF > 0.0) col = mix(col, photoHorizon(hd), fogF);
+  if (fogF > 0.0) col = mix(col, photoHorizon(hd) + cityGlow(hd), fogF);
 #else
-  col = mix(col, skyBase(hd), fogF);
+  col = mix(col, skyBase(hd) + cityGlow(hd), fogF);
 #endif
   col += glitter * (1.0 - 0.72 * fogF);
 
@@ -262,7 +279,7 @@ export function createOcean({ skyUniforms, waveTex, level = -0.5, detail = 1 }) 
         if (sz && typeof world.isWater === 'function' && typeof world.waterDepthAt === 'function'
           && Number.isFinite(sz.minX + sz.maxX + sz.minZ + sz.maxZ) && sz.maxX > sz.minX && sz.maxZ > sz.minZ) {
           const hasHeight = typeof world.heightAt === 'function';
-          const N = SHORE_SIZE;
+          const N = tier > 1 ? SHORE_SIZE_HIGH : SHORE_SIZE;
           const data = new Uint8Array(N * N);
           const w = sz.maxX - sz.minX, d = sz.maxZ - sz.minZ;
           let wet = 0, dry = 0;

@@ -12,6 +12,16 @@
 //                                     positions), rightHand, leftHand (Object3D: +Z = barrel direction, +Y = up when the
 //                                     arm points forward), look, setColors(look), setTint(hex|null), dispose() }
 //   modelStats()                      { geometries, triangles (last built) }
+//   model.setLook(look)               swap the silhouette (shared cached geometry, same skeleton, still ONE draw call)
+//                                     and the part colours in place — used for outfits
+//   OUTFIT_KEYS                       look fields an outfit may override: top, bottom, hat, glasses, topColor, bottomColor,
+//                                     shoeColor, accent, hatColor
+//   applyOutfit(look, outfit|null) → look   a new look = the preset's base look (look.baseLook) + the outfit fields
+//   setOutfit(character, outfit|null) → bool   re-dress a Character (characters.create result) in place; null restores
+//                                     its preset look. character.look stays the same object (mutated), character.outfit
+//                                     holds the applied outfit.
+// Look extras (beyond the presets above): top 'tactical' (vest + pouches over a long-sleeve shirt), hat 'helmet',
+//   mask (balaclava: dark head with an eye slit), gloves (dark hands). Preset 'swat': police special forces.
 import * as THREE from 'three';
 import { RNG } from '../core/rng.js';
 
@@ -98,7 +108,10 @@ class Builder {
     if (o.capEnd) cap(n - 1, partOf(n - 2, 0) < 0 ? o.capPart : partOf(n - 2, 0));
     if (!tris.length) return;
     // orient outwards: compare the first face normal with the direction away from its ring centre
-    const P = this.pos, a = tris[0] * 3, b = tris[1] * 3, c = tris[2] * 3;
+    // o.refLast: judge the orientation on the last triangle (the end cap) — flat flared shapes such as a hat brim
+    // would otherwise be judged on a face whose normal points away from the loft centre's direction
+    const f0 = o.refLast ? tris.length - 3 : 0;
+    const P = this.pos, a = tris[f0] * 3, b = tris[f0 + 1] * 3, c = tris[f0 + 2] * 3;
     const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2];
     const vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
     const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
@@ -168,9 +181,9 @@ const BUILD = {
   average: { w: 1, d: 1, limb: 1, belly: 0 },
   heavy: { w: 1.1, d: 1.22, limb: 1.14, belly: 1 },
 };
-const LONG_SLEEVE = { long: 1, jacket: 1, trench: 1, suit: 1, uniform: 1, track: 1, bomber: 1 };
+const LONG_SLEEVE = { long: 1, jacket: 1, trench: 1, suit: 1, uniform: 1, track: 1, bomber: 1, tactical: 1 };
 const OPEN_FRONT = { jacket: 1, trench: 1, suit: 1, bomber: 1 };
-const COAT_BULK = { jacket: 0.012, trench: 0.016, suit: 0.01, bomber: 0.02, vest: 0.012, uniform: 0.006, track: 0.01, overalls: 0.008 };
+const COAT_BULK = { jacket: 0.012, trench: 0.016, suit: 0.01, bomber: 0.02, vest: 0.012, uniform: 0.006, track: 0.01, overalls: 0.008, tactical: 0.024 };
 
 function buildGeometry(look) {
   const g = new Builder();
@@ -216,6 +229,7 @@ function buildGeometry(look) {
       return front && i >= 6 ? P_TOP : P_ACCENT;
     }
     if (top === 'uniform') { if (i === 3) return P_EXTRA; return P_TOP; }
+    if (top === 'tactical') { if (i === 3) return P_DARK; return i >= 4 && i <= 8 ? P_ACCENT : P_TOP; }
     if (top === 'tank') { if (i === 8 && (k <= 1 || k >= 14 || (k >= 6 && k <= 9))) return P_SKIN; return P_TOP; }
     if (openFront) {
       if (top === 'suit') { if (i === 8 && k >= 2 && k <= 5) return P_ACCENT; return front && i >= 5 && i < 9 ? P_ACCENT : P_TOP; }
@@ -233,7 +247,7 @@ function buildGeometry(look) {
     { x: 0, y: 1.47, z: -0.002, rx: 0.056, rz: 0.054, b: [B.CHEST, B.NECK, 0.4] },
     { x: 0, y: 1.52, z: 0.002, rx: 0.05 * (f ? 0.9 : 1), rz: 0.052 * (f ? 0.9 : 1), b: [B.NECK, B.NECK, 0] },
     { x: 0, y: 1.6, z: 0.006, rx: 0.048 * (f ? 0.9 : 1), rz: 0.05 * (f ? 0.9 : 1), b: [B.NECK, B.HEAD, 0.6] },
-  ], { segs: 8, part: P_SKIN, shade: 0.9 });
+  ], { segs: 8, part: look.mask ? P_DARK : P_SKIN, shade: 0.9 });
   if (neckPart === null) {
     // stand-up collar
     g.loft([
@@ -269,12 +283,12 @@ function buildGeometry(look) {
     g.loft(rings, {
       segs: 8, phase: -Math.PI / 8, capStart: true, capEnd: true,
       part: (i, k) => {
-        if (sleeve === 0 || cutAt[i + 1] > 0) return P_SKIN;
+        if (sleeve === 0 || cutAt[i + 1] > 0) return look.gloves && cutAt[i + 1] > 0 ? P_DARK : P_SKIN;
         return top === 'track' && k === out ? P_ACCENT : P_TOP;
       },
     });
     // thumb
-    g.box(ax(0.905) + s * 0.004, 0.845, 0.05, 0.02, 0.05, 0.022, HA, P_SKIN, 0.95);
+    g.box(ax(0.905) + s * 0.004, 0.845, 0.05, 0.02, 0.05, 0.022, HA, look.gloves ? P_DARK : P_SKIN, 0.95);
   }
 
   // ---- legs
@@ -355,7 +369,8 @@ function buildGeometry(look) {
     { x: 0, y: 1.782, z: -0.004, rx: 0.044 * hs, rz: 0.05, rb: 0.058, b: [B.HEAD, B.HEAD, 0] },
     { x: 0, y: 1.792, z: -0.006, rx: 0.012, rz: 0.014, b: [B.HEAD, B.HEAD, 0] },
   ];
-  g.loft(head, { segs: 12, part: P_SKIN, capStart: true, capEnd: true });
+  const SK = look.mask ? P_DARK : P_SKIN;      // balaclava: everything but the eye slit is dark knit
+  g.loft(head, { segs: 12, part: look.mask ? (i, k) => (i === 3 && (k === 2 || k === 3) ? P_SKIN : P_DARK) : P_SKIN, capStart: true, capEnd: true });
   const HB = B.HEAD;
   const fz = (y) => { // front surface z of the head at height y
     for (let i = 0; i < head.length - 1; i++) if (y <= head[i + 1].y) { const t = (y - head[i].y) / (head[i + 1].y - head[i].y); return head[i].z + head[i].rz + (head[i + 1].z + head[i + 1].rz - head[i].z - head[i].rz) * t; }
@@ -365,16 +380,16 @@ function buildGeometry(look) {
   g.island();
   {
     const zt = fz(1.655), zb = fz(1.632);
-    const a = g.vert(0, 1.672, zt - 0.004, HB, HB, 0, P_SKIN), b = g.vert(-0.013, 1.634, zb - 0.002, HB, HB, 0, P_SKIN, 0.92), c = g.vert(0.013, 1.634, zb - 0.002, HB, HB, 0, P_SKIN, 0.92), d = g.vert(0, 1.638, zb + 0.021, HB, HB, 0, P_SKIN);
+    const a = g.vert(0, 1.672, zt - 0.004, HB, HB, 0, SK), b = g.vert(-0.013, 1.634, zb - 0.002, HB, HB, 0, SK, 0.92), c = g.vert(0.013, 1.634, zb - 0.002, HB, HB, 0, SK, 0.92), d = g.vert(0, 1.638, zb + 0.021, HB, HB, 0, SK);
     g.tri(a, d, b); g.tri(a, c, d); g.tri(b, d, c);
   }
   for (const s of [1, -1]) {
     g.box(s * 0.031, 1.674, fz(1.674) - 0.012, 0.024, 0.014, 0.012, HB, P_DARK, 1);
-    g.box(s * 0.032, 1.692, fz(1.692) - 0.013, 0.034, 0.008, 0.014, HB, look.hair === 'bald' && look.age === 'old' ? P_DARK : P_HAIR, 0.8, s * 0.12);
-    g.box(s * 0.078 * hs, 1.66, -0.004, 0.014, 0.036, 0.022, HB, P_SKIN, 0.92);
+    g.box(s * 0.032, 1.692, fz(1.692) - 0.013, 0.034, 0.008, 0.014, HB, (look.hair === 'bald' && look.age === 'old') || look.mask ? P_DARK : P_HAIR, 0.8, s * 0.12);
+    g.box(s * 0.078 * hs, 1.66, -0.004, 0.014, 0.036, 0.022, HB, SK, 0.92);
   }
-  g.box(0, 1.607, fz(1.607) - 0.008, f ? 0.03 : 0.036, 0.006, 0.012, HB, P_SKIN, f ? 0.62 : 0.55);
-  if (look.moustache) g.box(0, 1.621, fz(1.621) - 0.004, 0.05, 0.013, 0.016, HB, P_HAIR, 1, 0, 0.8);
+  g.box(0, 1.607, fz(1.607) - 0.008, f ? 0.03 : 0.036, 0.006, 0.012, HB, SK, f ? 0.62 : 0.55);
+  if (look.moustache && !look.mask) g.box(0, 1.621, fz(1.621) - 0.004, 0.05, 0.013, 0.016, HB, P_HAIR, 1, 0, 0.8);
   if (look.glasses) {
     for (const s of [1, -1]) g.box(s * 0.032, 1.674, fz(1.674) - 0.002, 0.04, 0.024, 0.012, HB, P_DARK, 0.7);
     g.box(0, 1.678, fz(1.678) - 0.002, 0.03, 0.006, 0.008, HB, P_DARK, 0.7);
@@ -382,7 +397,7 @@ function buildGeometry(look) {
   }
 
   // ---- hair: a shell over the skull; column 3 = front. Quads with part < 0 are holes (face / forehead)
-  const hair = look.hat === 'hardhat' || look.hat === 'beanie' ? (look.hair === 'long' || look.hair === 'ponytail' ? look.hair : 'none') : look.hair;
+  const hair = look.hat === 'hardhat' || look.hat === 'beanie' || look.hat === 'helmet' ? (look.hair === 'long' || look.hair === 'ponytail' ? look.hair : 'none') : look.hair;
   const shell = (grow, fromRing, faceFrom, part, opts = {}) => {
     const rings = [];
     for (let i = fromRing; i < head.length - 1; i++) {
@@ -473,8 +488,20 @@ function buildGeometry(look) {
       { x: 0, y: 1.778, z: 0, rx: 0.084, rz: 0.096, b: [HB, HB, 0] },
       { x: 0, y: 1.82, z: 0, rx: 0.07, rz: 0.08, b: [HB, HB, 0] },
       { x: 0, y: 1.83, z: 0, rx: 0.02, rz: 0.02, b: [HB, HB, 0] },
-    ], { segs: 12, part: P_EXTRA, capEnd: true });
+    ], { segs: 12, part: P_EXTRA, capEnd: true, refLast: true });
     g.loft([{ x: 0, y: 1.736, z: 0, rx: 0.19, rz: 0.19, b: [HB, HB, 0], sh: 0.7 }, { x: 0, y: 1.742, z: 0, rx: 0.07, rz: 0.08, b: [HB, HB, 0], sh: 0.6 }], { segs: 12, part: P_EXTRA, inside: true });
+  } else if (look.hat === 'helmet') {
+    // ballistic helmet: low cut over the ears and the nape, goggles strapped on the front
+    g.island();
+    g.loft([
+      { x: 0, y: 1.672, z: -0.004, rx: 0.098, rz: 0.104, rb: 0.118, b: [HB, HB, 0], sh: 0.7 },
+      { x: 0, y: 1.712, z: -0.002, rx: 0.1, rz: 0.114, rb: 0.12, b: [HB, HB, 0] },
+      { x: 0, y: 1.765, z: 0, rx: 0.098, rz: 0.112, rb: 0.116, b: [HB, HB, 0] },
+      { x: 0, y: 1.81, z: -0.002, rx: 0.078, rz: 0.09, rb: 0.094, b: [HB, HB, 0] },
+      { x: 0, y: 1.838, z: -0.004, rx: 0.04, rz: 0.046, rb: 0.05, b: [HB, HB, 0] },
+      { x: 0, y: 1.846, z: -0.004, rx: 0.01, rz: 0.012, b: [HB, HB, 0] },
+    ], { segs: 12, part: (i, k) => (i === 0 && k >= 1 && k <= 4 ? -1 : P_EXTRA), capEnd: true });
+    g.box(0, 1.735, 0.118, 0.12, 0.034, 0.03, HB, P_DARK, 1.5, 0, 0.92);       // goggles on the brow
   } else if (look.hat === 'beanie') {
     g.island();
     g.loft([
@@ -489,6 +516,14 @@ function buildGeometry(look) {
   g.setScale(1);
 
   // ---- small accessories on the torso
+  if (top === 'tactical') {
+    const zf = 0.104 * D + belly * 0.6 + bust * 0.5 + tb, zb = -(0.104 * D + tb);
+    for (const x of [-0.075, 0, 0.075]) g.box(x, 1.2, zf + 0.012, 0.062, 0.07, 0.03, B.SPINE, P_ACCENT, 0.78);   // mag pouches
+    g.box(0.07, 1.36, 0.114 * D + bust + tb + 0.006, 0.09, 0.026, 0.008, B.CHEST, P_HAIR, 1);                   // name tape
+    g.box(0, 1.33, zb - 0.006, 0.2, 0.05, 0.008, B.CHEST, P_HAIR, 1);                                          // back panel
+    g.box(-0.06, 1.39, 0.108 * D + tb + 0.008, 0.03, 0.09, 0.016, B.CHEST, P_DARK, 1);                         // radio
+    for (const s of [1, -1]) g.box(s * HIP_X, KNEE_Y + 0.01, 0.06 * L + 0.02, 0.085, 0.09, 0.03, s > 0 ? B.LLL : B.LLR, P_ACCENT, 0.8);  // knee pads
+  }
   if (top === 'uniform') {
     g.box(0.085, 1.345, 0.118 * D + bust + tb, 0.03, 0.036, 0.012, B.CHEST, P_ACCENT, 1);
     g.box(0, 1.11, 0.1 * D + belly + tb + 0.004, 0.04, 0.034, 0.012, B.SPINE, P_ACCENT, 0.9);
@@ -497,7 +532,7 @@ function buildGeometry(look) {
 }
 
 // ------------------------------------------------------------------------------------------------ looks
-export const PRESETS = Object.freeze(['player', 'riza', 'selin', 'baron', 'komiser', 'cop', 'gang_a', 'gang_b', 'worker', 'tourist', 'civilian']);
+export const PRESETS = Object.freeze(['player', 'riza', 'selin', 'baron', 'komiser', 'cop', 'swat', 'gang_a', 'gang_b', 'worker', 'tourist', 'civilian']);
 
 const SKIN = [0xf0c8a4, 0xe6b68c, 0xd9a273, 0xc68e5e, 0xb07a4d, 0x94633c, 0xf4d3b6];
 const HAIR = [0x17120e, 0x241a12, 0x3a2717, 0x4d321c, 0x6b4526, 0x2a2a2c, 0x8a5a2b, 0xb08a4e];
@@ -529,6 +564,8 @@ const FIXED = {
     return base({ sex: f ? 'f' : 'm', build: r.pick(['slim', 'average', 'heavy']), top: f && r.chance(0.4) ? 'tank' : 'tee', topColor: r.pick([0xff6f59, 0x1fd6c7, 0xf7c948, 0xff8fab, 0x52b788, 0x4ea8de]), bottom: 'shorts', bottomColor: r.pick([0xe8e2d2, 0xcdbf9e, 0x8fb8d0, 0xf2f2f2]), shoeColor: r.pick([0xe8e6e0, 0xb07a4d]), hat: 'sunhat', hatColor: r.pick([0xe9d9a6, 0xf2ead2, 0xd6b97a]), hair: f ? 'long' : 'short', hairColor: r.pick(HAIR), glasses: r.chance(0.6), skin: r.pick([0xf4d3b6, 0xf0c8a4, 0xe9a98a, 0xe6b68c]), scale: (f ? 0.95 : 1) * r.range(0.97, 1.03) });
   },
   cop: (r) => base({ sex: r.chance(0.25) ? 'f' : 'm', build: r.pick(['average', 'average', 'heavy']), top: 'uniform', topColor: 0x1c2a4a, accent: 0xd9b24a, extra: 0x0e1422, bottomColor: 0x161f36, shoeColor: 0x0c0c0e, hat: 'policecap', hatColor: 0x16213d, hair: 'short', hairColor: r.pick(HAIR), moustache: r.chance(0.35), skin: r.pick(SKIN), scale: r.range(0.97, 1.04) }),
+  // police special forces (Özel Harekât): dark navy tactical uniform, black plate carrier, helmet, balaclava, gloves
+  swat: (r) => base({ build: r.pick(['average', 'heavy', 'average']), top: 'tactical', topColor: 0x1b2436, accent: 0x272b31, bottomColor: 0x18202f, shoeColor: 0x0d0d0f, hat: 'helmet', hatColor: 0x1a1e25, hair: 'bald', hairColor: 0xc9d0d8, mask: true, gloves: true, skin: r.pick(SKIN), scale: r.range(1.0, 1.05) }),
   // crew A: black tracksuits with red stripes, shaved or short hair
   gang_a: (r) => base({ build: r.pick(['slim', 'average', 'average']), top: 'track', bottom: 'track', topColor: 0x15161a, bottomColor: 0x15161a, accent: 0xd3232e, shoeColor: 0xf0f0ee, hair: r.pick(['short', 'bald', 'short']), hairColor: r.pick([0x17120e, 0x241a12]), hat: r.chance(0.3) ? 'beanie' : null, hatColor: 0xd3232e, skin: r.pick(SKIN), scale: r.range(0.97, 1.04) }),
   // crew B: dark leather jackets over mustard, mustard beanies
@@ -575,7 +612,46 @@ export function resolveLook(preset = 'civilian', seed = 1) {
   return look;
 }
 
-const geoKey = (l) => `${l.sex}|${l.build}|${l.hair}|${l.hat}|${l.glasses ? 1 : 0}|${l.moustache ? 1 : 0}|${l.top}|${l.bottom}|${l.age === 'old' ? 1 : 0}`;
+// ------------------------------------------------------------------------------------------------ outfits
+export const OUTFIT_KEYS = Object.freeze(['top', 'bottom', 'hat', 'glasses', 'topColor', 'bottomColor', 'shoeColor', 'accent', 'hatColor']);
+const OK_TOPS = { tee: 1, tank: 1, long: 1, jacket: 1, trench: 1, suit: 1, bomber: 1, track: 1, vest: 1, uniform: 1, overalls: 1, dress: 1, tactical: 1 };
+const OK_BOTTOMS = { pants: 1, shorts: 1, skirt: 1, track: 1 };
+const OK_HATS = { flatcap: 1, policecap: 1, hardhat: 1, sunhat: 1, beanie: 1, helmet: 1 };
+const isHex = (v) => typeof v === 'number' && v >= 0 && v <= 0xffffff;
+
+/** New look = base look (the preset's own, kept in look.baseLook) with the outfit's fields on top. null → the base. */
+export function applyOutfit(look, outfit) {
+  const baseLook = (look && look.baseLook) || look || base({});
+  const out = { ...baseLook };
+  delete out.baseLook;
+  if (outfit && typeof outfit === 'object') {
+    if (OK_TOPS[outfit.top]) out.top = outfit.top;
+    if (OK_BOTTOMS[outfit.bottom]) out.bottom = outfit.bottom;
+    if (outfit.hat === null || OK_HATS[outfit.hat]) out.hat = outfit.hat;
+    if (typeof outfit.glasses === 'boolean') out.glasses = outfit.glasses;
+    for (const k of ['topColor', 'bottomColor', 'shoeColor', 'accent']) if (isHex(outfit[k])) out[k] = outfit[k];
+    if (out.top === 'dress' && out.bottom !== 'skirt') out.bottom = 'skirt';
+    if (out.hat) out.extra = isHex(outfit.hatColor) ? outfit.hatColor : (baseLook.hat ? baseLook.extra : 0x2b2d33);
+    else if (baseLook.hat) out.extra = 0x222226;
+  }
+  out.baseLook = baseLook;
+  return out;
+}
+
+/** Re-dress a Character in place (geometry swap from the shared cache + part colours). Returns false when it cannot. */
+export function setOutfit(character, outfit) {
+  if (!character || !character.model || typeof character.model.setLook !== 'function' || !character.look) return false;
+  const cur = character.look;
+  if (!cur.baseLook) { const b = { ...cur }; delete b.baseLook; cur.baseLook = b; }
+  const next = applyOutfit(cur, outfit || null);
+  for (const k of Object.keys(cur)) if (!(k in next)) delete cur[k];
+  Object.assign(cur, next);
+  character.model.setLook(cur);
+  character.outfit = outfit || null;
+  return true;
+}
+
+const geoKey = (l) => `${l.sex}|${l.build}|${l.hair}|${l.hat}|${l.glasses ? 1 : 0}|${l.moustache ? 1 : 0}|${l.top}|${l.bottom}|${l.age === 'old' ? 1 : 0}|${l.mask ? 1 : 0}|${l.gloves ? 1 : 0}`;
 const geoCache = new Map();    // key → { geometry, refs }
 let lastTriangles = 0;
 
@@ -612,7 +688,7 @@ function writeColors(arr, look) {
 
 /** Build one character model. Geometry is shared between characters with the same silhouette. */
 export function buildCharacterModel(look) {
-  const key = geoKey(look);
+  let key = geoKey(look);
   let entry = geoCache.get(key);
   if (!entry) { entry = { geometry: buildGeometry(look), refs: 0 }; geoCache.set(key, entry); }
   entry.refs++;
@@ -647,6 +723,21 @@ export function buildCharacterModel(look) {
   return {
     group, mesh, bones, rest, rightHand, leftHand, look, material,
     setColors(l) { writeColors(material.userData.uPart.value, l); },
+    /** Swap silhouette + colours (outfits). Bones, bind pose and material stay; one draw call as before. */
+    setLook(l) {
+      if (disposed || !l) return;
+      const k = geoKey(l);
+      if (k !== key) {
+        let e = geoCache.get(k);
+        if (!e) { e = { geometry: buildGeometry(l), refs: 0 }; geoCache.set(k, e); }
+        e.refs++;
+        if (--entry.refs <= 0) { entry.geometry.dispose(); geoCache.delete(key); }
+        entry = e; key = k;
+        mesh.geometry = e.geometry;
+        lastTriangles = e.geometry.index.count / 3;
+      }
+      writeColors(material.userData.uPart.value, l);
+    },
     /** Multiply-tint the whole character (e.g. charred / wet / highlight); null clears it. */
     setTint(hex, amount = 1) { const t = material.userData.uTint.value; if (hex == null) t.w = 0; else { _c.setHex(hex); t.set(_c.r, _c.g, _c.b, amount); } },
     dispose() {

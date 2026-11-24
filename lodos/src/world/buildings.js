@@ -9,6 +9,9 @@
 //     texture array (buildingAtlas.js) and repeat per bay × floor in the shader, so windows always match floor counts.
 //     Tile alpha = glass mask: reflective by day, lit per window (hashed on/off, staggered switch-on at dusk) by
 //     game.sky.uniforms.night; signs and neon use the same channel. HDR emissive (> 1.3) so the bloom picks it up.
+//   · Shading extras in the same shader: ambient-occlusion-like darkening at the foot of every wall (world y < ~3 m) and
+//     wet, darker, glossier walls from game.sky.uniforms.wetness. (Fog, aerial perspective and cloud shadows come from
+//     the shared chunks patched by world/skyAtmo.js.)
 //   · Photographic walls: when game.assets is available the Poly Haven sets plaster, plaster_old, brick, roof_tiles,
 //     metal_corrugated, concrete_wall and concrete are packed into two more arrays (albedo+roughness, normal) and mapped
 //     at real scale under the window tiles, tinted per building. Without assets the procedural tiles carry the look.
@@ -27,10 +30,13 @@ attribute vec2 aSuv;
 varying vec4 vFx;
 varying vec2 vTuv;
 varying vec2 vSuv;
+varying float vBy;
 `;
 const FRAG_PARS = `
 uniform mediump sampler2DArray uTiles;
 uniform float uNight;
+uniform float uWet;
+varying float vBy;
 varying vec4 vFx;
 varying vec2 vTuv;
 varying vec2 vSuv;
@@ -58,6 +64,10 @@ float bRough = 0.85;
   }
 #endif
 diffuseColor.rgb = bTile.rgb * mix(vec3(1.0), bTint, bTm);
+// baked-looking ambient occlusion where the walls meet the pavement, and rain-darkened (wet) plaster
+float bAo = mix(0.58, 1.0, smoothstep(0.0, 2.8, vBy) * 0.75 + smoothstep(0.0, 0.45, vBy) * 0.25);
+float bWet = uWet * (1.0 - bGlass) * (0.75 + 0.25 * smoothstep(6.0, 0.0, vBy));
+diffuseColor.rgb *= bAo * (1.0 - 0.30 * bWet);
 vec3 bEmis;
 if (bMode >= 0.0) {
   vec2 bCell = floor(vTuv) + floor(vFx.y + 0.5) * vec2(7.0, 13.0);
@@ -103,6 +113,11 @@ export function createBuildings(game, data) {
     return on && u && u.night && typeof u.night.value === 'number' ? u.night : { value: 0 };
   }
 
+  function resolveWet() {
+    const sky = game.sky, u = sky && !sky.isStub ? sky.uniforms : null;
+    return u && u.wetness && typeof u.wetness.value === 'number' ? u.wetness : { value: 0 };
+  }
+
   async function loadSurfaces() {
     const assets = game.assets;
     try {
@@ -122,12 +137,13 @@ export function createBuildings(game, data) {
     m.onBeforeCompile = (sh) => {
       sh.uniforms.uTiles = { value: tiles };
       sh.uniforms.uNight = nightRef;
+      sh.uniforms.uWet = resolveWet();
       if (photo) { sh.uniforms.uSurfA = { value: surf.albedo }; sh.uniforms.uSurfN = { value: surf.normal }; }
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + VERT_PARS)
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFx = aFx; vTuv = uv; vSuv = aSuv;');
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFx = aFx; vTuv = uv; vSuv = aSuv; vBy = transformed.y;');
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + FRAG_PARS)
         .replace('#include <map_fragment>', FRAG_MAP)
-        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(mix(roughnessFactor, bRough, bPhoto), 0.1, bGlass * 0.92);')
+        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(mix(roughnessFactor, bRough, bPhoto), 0.1, bGlass * 0.92) * (1.0 - 0.42 * bWet);')
         .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = bGlass * 0.6;')
         .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + FRAG_NORMAL)
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += bEmis;');

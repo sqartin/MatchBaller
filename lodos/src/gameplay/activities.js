@@ -1,30 +1,42 @@
 // activities — side content of Lodos Körfezi. See ARCHITECTURE.md ("activities").
 //   Respray     "Gökkuşağı Oto Boya" (POI respray): drive in and stop → repair + new colour + wanted cleared (not while
 //               the police have you in sight) for RESPRAY_COST.
-//   Gun shop    "Nişan Av Bayii" (POI gun_shop): stand in the ring on foot → a one-line shop: next / previous weapon
-//               cycles the shelf, interact buys (weapon + ammo, or ammo only at a discount when owned, or armor).
-//   Hospital    (POI hospital): stand in the ring on foot, hurt → full health for HEAL_COST.
+//   Shops       walk-in shops at every shop POI found in world.pois (activitiesShops.js: gun_shop*, hospital*,
+//               burger_shop*, clothing_store*; missing ones are skipped, rescanShops() picks up late additions).
+//               Walking into the ring on foot (not while the police are in pursuit) opens the DOM shop panel
+//               (ui/shop.js): player frozen, input context 'menu'. Leaving / closing ends it; interact re-opens it.
+//                 Silahçı   weapons, ammo packs per weapon, armor vest.
+//                 Burgerci  food heals (above the regeneration cap), short eat pose + fade, EAT_COOLDOWN between meals.
+//                 Hastane   paid first aid / full heal; also the wasted respawn point (flow).
+//                 Kıyafetçi outfits: camera close-up, live preview on Deniz, buy / wear; saved under 'wardrobe' and
+//                           re-applied after respawn, character swap and continue.
+//   Health      gameplay/health.js (regen to 50 % after 6 s without damage, low-health heartbeat + hint), updated here.
 //   Packages    12 hidden "Lodos feneri" pickups at the layout's package POIs: bonus per find, a big one for all twelve.
 //   Races       6 street races at the race-grid POIs, open after story mission "Kordon Gecesi": stop on the grid in a
 //               vehicle to start; run through game.missions.launch() with the story's race helper (story/race.js).
-//   Blips       static minimap blips for the shops, hospital, garage and safehouse (tag 'activity').
-// State persists under save key 'activities': { packages: [poi names], races: { id: best seconds } }; cleared on a new game.
-// API: packages { found, total }, races [{ id, title, reward, best, unlocked }], shop { open, items, index, next(), prev(), buy() },
-//      respray() → bool, heal() → bool, startRace(id) → bool, reset(), dispose().
-// Events: 'activity:respray' { vehicle, cost }, 'activity:bought' { item, cost }, 'activity:healed' { cost },
+//   Blips       static minimap blips (type 'shop') for every shop + the respray garage; safehouse, garage, police
+//               (tag 'activity').
+// State persists under save key 'activities': { packages: [poi names], races: { id: best seconds } } and 'wardrobe':
+// { owned: [outfit ids], equipped }; both cleared on a new game.
+// API: packages { found, total }, races [{ id, title, reward, best, unlocked }], zones,
+//      shop { open (bool), kind, zone, items (current Item[]), selected, select(i), buy(id?) → bool, close(), openAt(zoneId) },
+//      wardrobe { owned, equipped, outfits, equip(id) → bool, apply() }, health (see health.js), eatReadyIn (s),
+//      respray() → bool, heal() → bool (full heal at the hospital price), startRace(id) → bool, rescanShops(), reset(),
+//      dispose().
+// Events: 'activity:respray' { vehicle, cost }, 'activity:bought' { item, cost, shop }, 'activity:healed' { cost },
+//         'activity:ate' { item, heal }, 'activity:outfit' { id }, 'activity:shop' { open, kind, zone },
 //         'activity:package' { found, total }, 'activity:race' { id, time, best }.
 import { buildCheckpoints, runRace } from '../story/race.js';
+import { SHOP_KINDS, GUN_ITEMS, FOOD_ITEMS, HOSPITAL_ITEMS, OUTFITS, DEFAULT_OUTFIT, EAT_COOLDOWN, findShopPois } from './activitiesShops.js';
+import { WEAPONS } from './combatWeapons.js';
+import { createHealth } from './health.js';
+import { createShopUI } from '../ui/shop.js';
+import { setOutfit } from '../entities/characterModel.js';
 
-const SLOT = 'activities';
+const SLOT = 'activities', WARDROBE = 'wardrobe';
 export const RESPRAY_COST = 300, HEAL_COST = 150, PACKAGE_BONUS = 500, PACKAGE_ALL_BONUS = 15000;
+const SHOP_R = 1.9, SHOP_SIDE = 2.6, EAT_TIME = 2.4;
 const PAINTS = [0xd9482b, 0x2d5f8a, 0xe0a526, 0x3b3f45, 0xf4f5f7, 0x1f7a5c, 0x7a2d6b, 0x14161a, 0x9aa3ab, 0xc96f2e];
-const SHELF = [
-  { id: 'pistol', label: 'Kırlangıç 9', price: 400, ammo: 60 },
-  { id: 'smg', label: 'Arı-45', price: 1200, ammo: 150 },
-  { id: 'shotgun', label: 'Poyraz 12', price: 1500, ammo: 32 },
-  { id: 'rifle', label: 'Bozdağ 7.62', price: 2500, ammo: 120 },
-  { id: 'armor', label: 'Çelik yelek', price: 500, ammo: 0 },
-];
 const RACES = [
   { id: 'race_1', title: 'Çevre Yolu Sprinti', reward: 800, stops: ['police_station', 'port_gate'], rivals: ['sedan', 'hatch', 'muscle'] },
   { id: 'race_2', title: 'Kordon Turu', reward: 1000, stops: ['beach_club', 'clock_square', 'marina_workshop'], rivals: ['sport', 'muscle', 'sedan'] },
@@ -44,7 +56,11 @@ export function createActivities(game) {
   const packagePickups = new Map(); // poi name → pickup
   const packages = { found: 0, total: 12 };
   const races = RACES.map((r) => ({ id: r.id, title: r.title, reward: r.reward, best: null, unlocked: false }));
-  let offs = [], tick = 0, busyT = 0, shopOpen = false, shopIndex = 0, racesShown = false;
+  let offs = [], tick = 0, busyT = 0, racesShown = false;
+  const wardrobe = { owned: [DEFAULT_OUTFIT], equipped: DEFAULT_OUTFIT };
+  let shopZone = null, eatT = 0, eatItem = null, eatWeapon = null, eatHealed = 0, eatReadyAt = -1e9, previewId = null, pursuitHinted = false, promptOn = false, nearZone = null;
+  const health = createHealth(game);
+  const shopUI = createShopUI(game);
 
   const safe = (fn) => { try { return fn(); } catch (err) { if (game._report) game._report('activities', 'hook', err); return undefined; } };
   const ui = () => (real(game.ui) ? game.ui : null);
@@ -61,14 +77,20 @@ export function createActivities(game) {
     state.packages = d && Array.isArray(d.packages) ? d.packages.filter((n) => typeof n === 'string') : [];
     state.races = d && d.races && typeof d.races === 'object' ? { ...d.races } : {};
     for (const r of races) r.best = num(state.races[r.id], 0) > 0 ? state.races[r.id] : null;
+    const w = safe(() => game.save.get(WARDROBE, null));
+    const ids = OUTFITS.map((o) => o.id);
+    wardrobe.owned = w && Array.isArray(w.owned) ? w.owned.filter((id) => ids.includes(id)) : [];
+    if (!wardrobe.owned.includes(DEFAULT_OUTFIT)) wardrobe.owned.unshift(DEFAULT_OUTFIT);
+    wardrobe.equipped = w && wardrobe.owned.includes(w.equipped) ? w.equipped : DEFAULT_OUTFIT;
   }
+  const persistWardrobe = () => safe(() => game.save.set(WARDROBE, { owned: wardrobe.owned.slice(), equipped: wardrobe.equipped }));
 
   // ------------------------------------------------------------------ zones
   function addZone(kind, id, name, o) {
-    const p = poi(name);
+    const p = o.poi || poi(name);
     if (!p) return null;
     const side = num(o.side), yaw = num(p.yaw);                     // metres toward the building (kerb POIs: the right-hand side)
-    const z = { kind, id, x: p.x - Math.cos(yaw) * side, z: p.z + Math.sin(yaw) * side, yaw, r: o.r, marker: null, blip: null, inside: false, armed: true, color: o.color, blipType: o.blip, label: o.label || p.label, shown: false };
+    const z = { kind, id, x: p.x - Math.cos(yaw) * side, z: p.z + Math.sin(yaw) * side, yaw, r: o.r, marker: null, blip: null, inside: false, armed: true, color: o.color, blipType: o.blip, label: o.label || p.label, shown: false, shop: o.shop || null, poi: p.name };
     zones.push(z);
     if (o.show !== false) showZone(z, true);
     return z;
@@ -79,7 +101,19 @@ export function createActivities(game) {
     if (!on) { if (z.marker) safe(() => z.marker.remove()); if (z.blip) safe(() => z.blip.remove()); z.marker = z.blip = null; return; }
     if (real(game.markers)) z.marker = safe(() => game.markers.add({ position: { x: z.x, y: groundY(z.x, z.z), z: z.z }, type: 'ring', radius: z.r, color: z.color, tag: 'activity' })) || null;
     const u = ui();
-    if (u && u.blips && z.blipType) z.blip = safe(() => u.blips.add({ target: { x: z.x, z: z.z }, type: z.blipType, label: z.label, tag: 'activity' })) || null;
+    if (u && u.blips && z.blipType) z.blip = safe(() => u.blips.add({ target: { x: z.x, z: z.z }, type: z.blipType, label: z.label, color: o_color(z), tag: 'activity' })) || null;
+  }
+  function o_color(z) { return z.shop ? '#' + SHOP_KINDS[z.shop].color.toString(16).padStart(6, '0') : undefined; }
+  /** Add a zone for every shop POI not seen yet (new map POIs / test fakes). */
+  function rescanShops() {
+    const found = real(game.world) ? safe(() => findShopPois(game.world)) || [] : [];
+    let n = 0;
+    for (const { kind, poi: p } of found) {
+      if (zones.some((z) => z.kind === 'shop' && z.poi === p.name)) continue;
+      const k = SHOP_KINDS[kind];
+      if (addZone('shop', p.name, p.name, { poi: p, r: SHOP_R, side: SHOP_SIDE, color: k.color, blip: 'shop', label: p.label ? `${k.blipLabel} · ${p.label}` : k.blipLabel, shop: kind })) n++;
+    }
+    return n;
   }
   function staticBlip(name, type) {
     const p = poi(name), u = ui();
@@ -147,48 +181,232 @@ export function createActivities(game) {
     if (!p || p.alive === false || num(p.health) >= num(p.maxHealth, 100)) return false;
     if (num(p.money) < HEAL_COST) { notify(`Muayene ${lira(HEAL_COST)}. Acil servis bile veresiye çalışmıyor.`); return false; }
     safe(() => { p.addMoney(-HEAL_COST); p.heal(num(p.maxHealth, 100)); });
-    notify(`Pansuman yapıldı: −${lira(HEAL_COST)}`);
+    notify(`Tedavi edildin: −${lira(HEAL_COST)}`);
     sound('pickup');
     game.events.emit('activity:healed', { cost: HEAL_COST });
     return true;
   }
 
-  // ------------------------------------------------------------------ gun shop
-  const shop = {
-    items: SHELF,
-    get open() { return shopOpen; },
-    get index() { return shopIndex; },
-    priceOf(item) { const inv = game.player.inventory; return item.id !== 'armor' && inv && inv.has(item.id) ? Math.round(item.price * 0.4) : item.price; },
-    next() { shopIndex = (shopIndex + 1) % SHELF.length; sound('ui_hover'); shopPrompt(); },
-    prev() { shopIndex = (shopIndex + SHELF.length - 1) % SHELF.length; sound('ui_hover'); shopPrompt(); },
-    buy() {
-      const p = game.player, item = SHELF[shopIndex], cost = shop.priceOf(item);
-      if (num(p.money) < cost) { notify('Para yetmiyor. Bayi veresiye defterini yaktı.'); sound('ui_back'); return false; }
-      if (item.id === 'armor') { if (num(p.armor) >= 100) { notify('Yelek zaten üstünde.'); return false; } safe(() => p.addArmor(100)); }
-      else { const had = p.inventory.has(item.id); safe(() => p.inventory.give(item.id, item.ammo)); if (!had) safe(() => p.inventory.select(item.id)); }
-      safe(() => p.addMoney(-cost));
-      sound('money');
-      notify(`${item.label} alındı: −${lira(cost)}`);
-      game.events.emit('activity:bought', { item: item.id, cost });
-      shopPrompt();
-      return true;
-    },
-  };
-  function shopPrompt() {
+  // ------------------------------------------------------------------ shops
+  const inv = () => game.player && game.player.inventory;
+  const owns = (id) => !!safe(() => inv() && inv().has(id));
+  const reserveOf = (id) => num(safe(() => { const a = inv().ammo(id); return a ? num(a.reserve) + num(a.mag) : 0; }));
+  const now = () => num(game.time && game.time.elapsed);
+  const swatch = (o) => [o.look.topColor, o.look.accent !== undefined && (o.look.top === 'jacket' || o.look.top === 'suit' || o.look.top === 'track' || o.look.top === 'bomber' || o.look.top === 'trench') ? o.look.accent : o.look.bottomColor, o.look.bottomColor, o.look.hat ? o.look.hatColor : o.look.shoeColor].filter((c, i, a) => typeof c === 'number' && a.indexOf(c) === i).slice(0, 4);
+
+  function itemsFor(kind) {
+    const p = game.player, maxHp = num(p && p.maxHealth, 100), hp = num(p && p.health, maxHp);
+    if (kind === 'gun') return GUN_ITEMS.map((it) => {
+      const w = it.weapon && WEAPONS[it.weapon];
+      if (it.kind === 'weapon') { const has = owns(it.weapon); return { ...it, icon: it.weapon, badge: has ? 'Sahipsin' : '', badgeOn: has, disabled: has, action: has ? 'Zaten sende' : 'Satın al', why: 'Bu silah zaten sende. Mermisini raftan al.' }; }
+      if (it.kind === 'ammo') {
+        const has = owns(it.weapon), full = has && w && w.reserveMax > 0 && reserveOf(it.weapon) >= w.reserveMax + w.mag;
+        return { ...it, icon: 'ammo', badge: has ? `${reserveOf(it.weapon)} fişek` : '', disabled: !has || full, action: !has ? 'Önce silahı al' : full ? 'Cephane dolu' : 'Satın al', why: !has ? 'Önce silahın kendisini almalısın.' : 'Taşıyabileceğin kadar cephanen var.' };
+      }
+      const full = num(p && p.armor) >= 100;
+      return { ...it, icon: 'shield', badge: `Zırh ${Math.round(num(p && p.armor))}`, badgeOn: full, disabled: full, action: full ? 'Yelek tam' : 'Satın al', why: 'Yelek zaten tam.' };
+    });
+    if (kind === 'food') {
+      const wait = Math.max(0, eatReadyAt - now());
+      return FOOD_ITEMS.map((it) => ({ ...it, icon: it.id === 'ayran' ? 'drink' : 'burger', badge: wait > 0 ? `${Math.ceil(wait)} sn` : '', disabled: wait > 0 || hp >= maxHp, action: wait > 0 ? 'Henüz tok' : hp >= maxHp ? 'Sağlığın tam' : 'Satın al', why: wait > 0 ? `Daha yeni yedin. ${Math.ceil(wait)} saniye sonra.` : 'Sağlığın zaten tam.' }));
+    }
+    if (kind === 'hospital') return HOSPITAL_ITEMS.map((it) => ({ ...it, price: it.id === 'fullheal' ? HEAL_COST : it.price, icon: 'heart', badge: it.id === 'fullheal' ? `Sağlık ${Math.round(hp)}` : '', disabled: hp >= maxHp, action: hp >= maxHp ? 'Sağlığın tam' : 'Tedavi ol', why: 'Sağlığın tam, doktor seni geri gönderdi.' }));
+    return OUTFITS.map((o) => {
+      const has = wardrobe.owned.includes(o.id), on = wardrobe.equipped === o.id;
+      return { id: o.id, kind: 'outfit', name: o.name, desc: o.desc, price: has ? 0 : o.price, priceLabel: has ? 'Dolapta' : undefined, swatch: swatch(o), badge: on ? 'Üstünde' : has ? 'Dolabında' : '', badgeOn: on, disabled: on, action: on ? 'Üstünde' : has ? 'Giy' : 'Satın al', why: 'Zaten bunu giyiyorsun.', selected: on };
+    });
+  }
+
+  function charge(cost) {
+    const p = game.player;
+    if (num(p.money) < cost) { sound('ui_back'); return { ok: false, msg: `Para yetmiyor: ${lira(cost)} lazım, cebinde ${lira(num(p.money))} var.` }; }
+    if (cost > 0) safe(() => p.addMoney(-cost));
+    return null;
+  }
+  function bought(kind, item, cost) {
+    sound('money'); sound('ui_confirm');
+    game.events.emit('activity:bought', { item: item.id, cost, shop: kind });
+  }
+
+  function buyItem(kind, it) {
+    const p = game.player;
+    if (!it || it.disabled) return { ok: false, msg: it && it.why || 'Şu an olmaz.' };
+    if (kind === 'gun') {
+      const fail = charge(it.price); if (fail) return fail;
+      if (it.kind === 'weapon') { safe(() => p.inventory.give(it.weapon, it.ammo)); safe(() => p.inventory.select(it.weapon)); }
+      else if (it.kind === 'ammo') safe(() => p.inventory.give(it.weapon, it.ammo));
+      else safe(() => p.addArmor(it.amount || 100));
+      bought(kind, it, it.price);
+      const msg = `${it.name} alındı: −${lira(it.price)}`;
+      notify(msg, 3);
+      return { ok: true, msg };
+    }
+    if (kind === 'food') {
+      const fail = charge(it.price); if (fail) return fail;
+      bought(kind, it, it.price);
+      startEating(it);
+      return { ok: true, msg: `${it.name} afiyet olsun.` };
+    }
+    if (kind === 'hospital') {
+      const fail = charge(it.price); if (fail) return fail;
+      const before = num(p.health);
+      safe(() => p.heal(it.heal));
+      bought(kind, it, it.price);
+      if (it.id === 'fullheal') game.events.emit('activity:healed', { cost: it.price });
+      const msg = `${it.name}: +${Math.round(num(p.health) - before)} sağlık · −${lira(it.price)}`;
+      notify(msg, 3);
+      return { ok: true, msg };
+    }
+    // clothes
+    const o = OUTFITS.find((x) => x.id === it.id);
+    if (!o) return false;
+    if (!wardrobe.owned.includes(o.id)) {
+      const fail = charge(o.price); if (fail) return fail;
+      wardrobe.owned.push(o.id);
+      bought(kind, it, o.price);
+    } else sound('ui_confirm');
+    equip(o.id);
+    const msg = `${o.name} giyildi${it.price > 0 ? `: −${lira(it.price)}` : ''}`;
+    notify(msg, 3);
+    return { ok: true, msg };
+  }
+
+  // ---- wardrobe
+  function applyOutfitId(id) {
+    const o = OUTFITS.find((x) => x.id === id) || OUTFITS[0];
+    const ch = game.player && game.player.character;
+    if (!ch) return false;
+    return !!safe(() => setOutfit(ch, o.id === DEFAULT_OUTFIT ? null : o.look));
+  }
+  function equip(id) {
+    if (!wardrobe.owned.includes(id)) return false;
+    wardrobe.equipped = id;
+    previewId = null;
+    persistWardrobe();
+    applyOutfitId(id);
+    game.events.emit('activity:outfit', { id });
+    return true;
+  }
+  const applyWardrobe = () => { previewId = null; applyOutfitId(wardrobe.equipped); };
+
+  // ---- eating
+  function startEating(it) {
+    const p = game.player, ch = p.character;
+    eatItem = it; eatT = EAT_TIME; eatHealed = 0;
+    eatReadyAt = now() + EAT_COOLDOWN;
+    closeShop(true, false);
+    p.frozen = true;
+    eatWeapon = safe(() => p.inventory.current) || null;
+    if (eatWeapon && eatWeapon !== 'fist') safe(() => p.inventory.select('fist'));      // hands free to eat
+    if (ch && typeof ch.setPose === 'function') safe(() => ch.setPose('phone'));
+    const u = ui(); if (u) safe(() => u.fade(0.55, 0.4));
+    sound(it.id === 'ayran' ? 'splash' : 'pickup');
+  }
+  function updateEating(dt) {
+    const p = game.player;
+    const step = Math.min(eatT, dt);
+    eatT -= dt;
+    const want = Math.round(eatItem.heal * (1 - Math.max(0, eatT) / EAT_TIME));
+    if (want > eatHealed) { safe(() => p.heal(want - eatHealed)); eatHealed = want; }
+    if (eatT > 0 && p.alive !== false && step >= 0) return;
+    const it = eatItem;
+    eatItem = null; eatT = 0;
+    p.frozen = false;
+    const ch = p.character;
+    if (ch && typeof ch.setPose === 'function') safe(() => ch.setPose(null));
+    if (eatWeapon && eatWeapon !== 'fist') safe(() => p.inventory.select(eatWeapon));
+    eatWeapon = null;
+    const u = ui(); if (u) safe(() => u.fade(0, 0.5));
+    notify(`${it.name}: +${it.heal} sağlık. Bir sonraki öğün ${EAT_COOLDOWN} saniye sonra.`, 4);
+    game.events.emit('activity:ate', { item: it.id, heal: it.heal });
+    if (shopZone && p.alive !== false && game.mode === 'play') openShop(shopZone);
+  }
+
+  // ---- open / close
+  function closeCamera() { if (real(game.cameraRig)) safe(() => game.cameraRig.endCinematic(0.6)); }
+  /** Street-side shot of Deniz in the shop ring, framed left of the panel (which covers the right of the screen). */
+  function shopCamera(zn, close) {
+    const p = game.player, rig = game.cameraRig;
+    if (!real(rig) || !p || !p.position) return;
+    const yaw = Math.atan2(Math.cos(zn.yaw), -Math.sin(zn.yaw));     // out of the shop, toward the street
+    const x = p.position.x, y = p.position.y, z = p.position.z;
+    const fx = Math.sin(yaw), fz = Math.cos(yaw), rx = -fz, rz = fx;
+    const d = close ? 2.7 : 3.8, side = close ? 0.9 : 1.2, look = close ? 0.55 : 0.8;
+    safe(() => rig.cinematic({ position: [x + fx * d - rx * side, y + (close ? 1.45 : 1.85), z + fz * d - rz * side], lookAt: [x - rx * look, y + (close ? 1.0 : 1.1), z - rz * look], fov: close ? 40 : 48, blend: 0.6 }));
+  }
+  function openShop(z) {
+    const p = game.player, k = SHOP_KINDS[z.shop];
+    if (!k || shopUI.isOpen) return false;
+    shopZone = z;
+    z.armed = false;
+    p.frozen = true;
+    safe(() => p.character && p.character.move(0, 0, 0));
+    setPrompt(false);
+    if (z.shop === 'clothes') {
+      // turn Deniz toward the street-side camera for the fitting
+      const out = Math.atan2(Math.cos(z.yaw), -Math.sin(z.yaw));
+      safe(() => p.teleport(p.position.x, p.position.y, p.position.z, out));
+    }
+    shopCamera(z, z.shop === 'clothes');
+    shopUI.open({
+      kind: z.shop, title: k.title, kicker: z.label && z.label !== k.blipLabel ? z.label.replace(k.blipLabel + ' · ', '') : k.sub, accent: k.accent,
+      items: () => itemsFor(z.shop),
+      onBuy: (it) => buyItem(z.shop, it),
+      onSelect: (it) => {
+        if (z.shop !== 'clothes' || !it) return;
+        if (previewId === it.id) return;
+        previewId = it.id;
+        applyOutfitId(it.id);
+      },
+      onClose: () => onShopClosed(z),
+    });
+    game.events.emit('activity:shop', { open: true, kind: z.shop, zone: z.id });
+    return true;
+  }
+  function onShopClosed(z) {
+    const p = game.player;
+    if (z.shop === 'clothes') applyWardrobe();
+    closeCamera();
+    if (!eatItem && busyT <= 0 && p) p.frozen = false;
+    game.events.emit('activity:shop', { open: false, kind: z.shop, zone: z.id });
+  }
+  function closeShop(silent, forget = true) {
+    if (shopUI.isOpen) shopUI.close(silent);
+    if (forget) shopZone = null;
+  }
+  function setPrompt(on) {
+    if (on === promptOn) return;
+    promptOn = on;
     const u = ui();
-    if (!u) return;
-    if (!shopOpen) { safe(() => u.prompt(null)); safe(() => game.input.setPrompt('interact', null)); return; }
-    const item = SHELF[shopIndex], cost = shop.priceOf(item);
-    const owned = item.id !== 'armor' && game.player.inventory && game.player.inventory.has(item.id);
-    safe(() => u.prompt('interact', `${item.label}${owned ? ' mermisi' : ''}  ·  ${lira(cost)}  ·  Satın al`));
-    safe(() => game.input.setPrompt('interact', 'Satın al'));
+    if (u) safe(() => u.prompt(on ? 'interact' : null, on ? 'Dükkâna gir' : undefined));
+    safe(() => game.input.setPrompt('interact', on ? 'Gir' : null));
   }
-  function setShop(open) {
-    if (open === shopOpen) return;
-    shopOpen = open;
-    if (open) notify(game.input && game.input.scheme === 'touch' ? 'Nişan Av Bayii: silah değiştirme düğmesiyle rafı gez, etkileşim düğmesiyle satın al.' : 'Nişan Av Bayii: Q ile rafı gez, F ile satın al.', 6);
-    shopPrompt();
-  }
+
+  const shop = {
+    get open() { return shopUI.isOpen; },
+    get kind() { return shopUI.isOpen ? shopUI.kind : null; },
+    get zone() { return shopZone; },
+    get items() { return shopZone ? itemsFor(shopZone.shop) : []; },
+    get selected() { return shopUI.selected; },
+    get index() { return shopUI.index; },
+    select(i) { shopUI.select(i); },
+    /** Buy the selected item, or the item with this id (selecting it first). */
+    buy(id) {
+      if (!shopUI.isOpen) return false;
+      if (id !== undefined) { const i = shop.items.findIndex((it) => it.id === id); if (i < 0) return false; shopUI.select(i); }
+      const before = num(game.player.money), owned = wardrobe.owned.length, eq = wardrobe.equipped, sel = shopUI.selected;
+      shopUI.buy();
+      return num(game.player.money) < before || wardrobe.owned.length !== owned || wardrobe.equipped !== eq || (!!sel && sel.kind === 'food' && eatItem !== null);
+    },
+    close() { closeShop(false); },
+    openAt(zoneId) { const z = zones.find((q) => q.kind === 'shop' && (q.id === zoneId || q.shop === zoneId)); return z ? openShop(z) : false; },
+  };
+  const wardrobeApi = {
+    get owned() { return wardrobe.owned; },
+    get equipped() { return wardrobe.equipped; },
+    outfits: OUTFITS,
+    equip, apply: applyWardrobe,
+  };
 
   // ------------------------------------------------------------------ races
   function startRace(id) {
@@ -226,8 +444,7 @@ export function createActivities(game) {
   function init() {
     load();
     addZone('respray', 'respray', 'respray', { r: 4, color: 0x1fd6c7, blip: 'shop' });
-    addZone('gunshop', 'gun_shop', 'gun_shop', { r: 1.8, side: 2.6, color: 0xffb23e, blip: 'shop' });
-    addZone('hospital', 'hospital', 'hospital', { r: 1.8, side: 2.6, color: 0xff5a5f, blip: 'shop' });
+    rescanShops();
     for (const r of RACES) addZone('race', r.id, r.id, { r: 4.5, color: 0xffb23e, blip: 'mission', label: 'Yarış: ' + r.title, show: false });
     staticBlip('safehouse', 'safehouse');
     staticBlip('garage', 'friend');
@@ -237,7 +454,11 @@ export function createActivities(game) {
     const ev = game.events;
     offs = [
       ev.on('flow:newGame', reset),
-      ev.on('flow:continued', () => { load(); spawnPackages(); refreshRaces(); }),
+      ev.on('flow:continued', () => { load(); rescanShops(); spawnPackages(); refreshRaces(); applyWardrobe(); health.reset(); }),
+      ev.on('flow:respawned', applyWardrobe),
+      ev.on('player:character', applyWardrobe),
+      ev.on('player:spawned', applyWardrobe),
+      ev.on('player:wasted', () => { closeShop(true); if (eatItem) { eatItem = null; eatT = 0; } }),
       ev.on('mission:started', refreshRaces), ev.on('mission:passed', refreshRaces), ev.on('mission:failed', refreshRaces), ev.on('mission:aborted', refreshRaces),
     ];
   }
@@ -246,6 +467,12 @@ export function createActivities(game) {
     state.packages = []; state.races = {};
     for (const r of races) r.best = null;
     persist();
+    wardrobe.owned = [DEFAULT_OUTFIT]; wardrobe.equipped = DEFAULT_OUTFIT; eatReadyAt = -1e9;
+    persistWardrobe();
+    closeShop(true);
+    rescanShops();
+    applyWardrobe();
+    health.reset();
     spawnPackages();
     refreshRaces();
   }
@@ -253,50 +480,68 @@ export function createActivities(game) {
   function update(dt) {
     const p = game.player;
     if (!p || !p.position || p.isStub === true) return;
+    health.update(dt);
+    if (eatItem) { updateEating(dt); return; }
     if (busyT > 0) {
       busyT -= dt;
       if (busyT <= 0) { p.frozen = false; const u = ui(); if (u) safe(() => u.fade(0, 0.6)); notify(`Yeni boya, sıfır kaporta: −${lira(RESPRAY_COST)}`); }
       return;
     }
-    if (shopOpen) {
-      const inp = game.input;
-      if (game.mode !== 'play' || p.inVehicle || p.alive === false) setShop(false);
-      else if (inp.pressed('nextWeapon') === true) shop.next();
-      else if (inp.pressed('prevWeapon') === true) shop.prev();
-      else if (inp.pressed('interact') === true) shop.buy();
+    if (shopUI.isOpen) {
+      const z = shopZone;
+      const away = !z || Math.hypot(p.position.x - z.x, p.position.z - z.z) > z.r + 1.5;
+      if (game.mode !== 'play' || p.inVehicle || p.alive === false || away || pursuit()) closeShop(true);
+      else if (z.shop === 'food' && tick <= 0) shopUI.refresh();        // cooldown countdown on the cards
     }
+    if (nearZone && !shopUI.isOpen && game.mode === 'play' && safe(() => game.input.pressed('interact')) === true) openShop(nearZone);
     tick -= dt;
     if (tick > 0) return;
     tick = 0.1;
     refreshRaces();
-    if (game.mode !== 'play' || p.alive === false) return;
+    if (game.mode !== 'play' || p.alive === false) { setPrompt(false); nearZone = null; return; }
     const px = p.position.x, pz = p.position.z, inCar = !!p.inVehicle;
     const slow = Math.abs(num(p.vehicle && p.vehicle.speed)) < 3;
+    let near = null;
     for (let i = 0; i < zones.length; i++) {
       const z = zones[i];
       if (!z.shown) continue;
       const d = Math.hypot(px - z.x, pz - z.z);
       const inside = d < z.r;
-      if (d > z.r + 6) z.armed = true;
-      if (z.kind === 'gunshop') { setShop(inside && !inCar); continue; }
+      if (d > z.r + 2) z.armed = true;
+      if (z.kind === 'shop') {
+        if (!inside || inCar || shopUI.isOpen) continue;
+        if (real(game.missions) && game.missions.reserves && safe(() => game.missions.reserves(z.poi))) continue;
+        if (pursuit()) { if (!pursuitHinted) { pursuitHinted = true; notify('Polis peşindeyken dükkân kepenk indirir. Önce izini kaybettir.'); } continue; }
+        near = z;
+        if (z.armed) openShop(z);
+        continue;
+      }
       if (!inside || !z.armed) continue;
       if (z.kind === 'respray' && inCar && slow) { z.armed = false; respray(); }
-      else if (z.kind === 'hospital' && !inCar) { z.armed = false; heal(); }
       else if (z.kind === 'race' && inCar && slow && !onMission()) {
         z.armed = false;
         if (wantedLevel() > 0) notify('Peşinde polis varken yarış olmaz.'); else safe(() => startRace(z.id));
       }
     }
+    if (!pursuit()) pursuitHinted = false;
+    nearZone = near;
+    setPrompt(!!near && !shopUI.isOpen);
   }
+
+  function frameUpdate(realDt) { shopUI.update(realDt); }
+  function pursuit() { const w = real(game.wanted) ? game.wanted : null; return !!w && num(w.level) > 0 && (w.state === undefined || w.state === 'pursuit'); }
 
   return {
     name: 'activities',
-    init, update, reset,
-    packages, races, shop, zones,
-    respray, heal, startRace,
+    init, update, frameUpdate, reset,
+    packages, races, shop, zones, health, wardrobe: wardrobeApi,
+    get eatReadyIn() { return Math.max(0, eatReadyAt - now()); },
+    respray, heal, startRace, rescanShops,
     dispose() {
       for (const off of offs) off(); offs = [];
-      setShop(false);
+      closeShop(true);
+      shopUI.dispose();
+      health.dispose();
       for (const z of zones) showZone(z, false);
       zones.length = 0;
       for (const pk of packagePickups.values()) safe(() => pk.remove());

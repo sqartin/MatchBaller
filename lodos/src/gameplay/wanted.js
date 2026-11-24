@@ -1,6 +1,13 @@
 // wanted — the heat / wanted-level model. See ARCHITECTURE.md ("wanted").
-// Crimes add heat; heat thresholds give the level 0..5. A crime only counts when somebody saw or heard it: a cop
-// (always counts double) or a civilian within sight / earshot. Attacks on the police themselves always count.
+// Crimes add heat; heat thresholds give the level 0..5. A crime only counts when somebody saw or heard it:
+//   · a cop (patrols included) within sight (COP_SIGHT m with line of sight, or earshot) → counts at once, double;
+//   · a civilian witness phones the police: after REPORT_DELAY s the crime is reported (stars + last known position)
+//     unless the witness is killed or scared off first (the player walks up to them with a gun drawn, or hurts them).
+//     While the police are already in pursuit, civilian-witnessed crimes count at once.
+//   · attacks on the police themselves always count.
+// Each crime kind has a `cap`: the highest level it can push the heat to on its own (gunfire → 3, a cop killed → 5 …),
+// so 5 stars need severe crimes (killing several cops, blowing things up, downing the helicopter).
+// Pursuit escalation: every ESCALATE[level] s of continued pursuit (cops see the player) the level rises by one, up to 4.
 // While a cop sees the player (or is very close) the state is 'pursuit'; out of sight it turns to 'search', a
 // timer scaled by the level runs down and the level clears. Being spotted again returns to 'pursuit'.
 //
@@ -16,35 +23,49 @@
 //   timeSinceShot             seconds since the player last fired (police use it for the arrest rule)
 //   reportSighting(position?) lets police / missions force "the player was seen now"
 //   reset()                   silent clear (no sound), also runs on 'flow:newGame' / 'flow:respawned' / 'flow:menu'
+//   pursuitTime               seconds of pursuit at the current level;  escalation 0..1 progress to the next time step
+//   reports                   live array of pending civilian calls { witness, kind, points, t, delay, position }
+//   ESCALATE, REPORT_DELAY, COP_SIGHT (exported tuning)
 //   dispose()
-// Events: 'wanted:changed' { level, prev }, 'wanted:state' { state }, 'wanted:crime' { reason, points, witnessed: 'cop'|'civilian'|'victim' }.
+// Events: 'wanted:changed' { level, prev }, 'wanted:state' { state }, 'wanted:crime' { reason, points, witnessed: 'cop'|'civilian'|'victim' },
+//         'wanted:report' { state: 'calling'|'reported'|'cancelled', witness, kind } (payload reused),
+//         'wanted:escalated' { level } (time-based step).
 // Audio: 'wanted_up' on a level-up, 'wanted_clear' when the search ends; music 'chase' while pursued at level ≥ 2
 // ('tension' while searched), the previous score cue is restored afterwards.
 import * as THREE from 'three';
 
 export const THRESHOLDS = Object.freeze([0, 10, 30, 60, 100, 150]);
 /** Seconds out of sight until the level clears, by level. */
-export const SEARCH_TIME = Object.freeze([0, 12, 18, 26, 36, 48]);
-/** points, witness radius (m), per-kind cooldown (s), minimum level it forces when it counts. */
+export const SEARCH_TIME = Object.freeze([0, 20, 26, 34, 44, 55]);
+/** Seconds of continued pursuit before the level steps up by one (index = current level; 0 = never). */
+export const ESCALATE = Object.freeze([0, 60, 70, 80, 0, 0]);
+/** A civilian witness needs this long (random in the range) to call the police. */
+export const REPORT_DELAY = Object.freeze([3, 6.5]);
+/** Cops notice crimes this far away when they have a line of sight. */
+export const COP_SIGHT = 70;
+/** points, witness radius (m), per-kind cooldown (s), minimum level it forces when it counts, highest level it can reach alone. */
 export const CRIME = Object.freeze({
-  gunfire:        { points: 4,  radius: 55, cooldown: 0.35, min: 0 },
-  assault:        { points: 5,  radius: 35, cooldown: 0.5,  min: 0 },
-  hitAndRun:      { points: 7,  radius: 40, cooldown: 0.4,  min: 0 },
-  murder:         { points: 14, radius: 45, cooldown: 0,    min: 1 },
-  gangKill:       { points: 6,  radius: 45, cooldown: 0,    min: 0 },
-  carTheft:       { points: 10, radius: 35, cooldown: 1,    min: 1 },
-  vehicleDestroyed: { points: 12, radius: 60, cooldown: 0.5, min: 1 },
-  explosion:      { points: 20, radius: 90, cooldown: 1,    min: 2 },
-  propertyDamage: { points: 1.5, radius: 25, cooldown: 1.5, min: 0 },
-  copAssault:     { points: 12, radius: 0,  cooldown: 0.6,  min: 1 },
-  copRam:         { points: 8,  radius: 0,  cooldown: 2,    min: 1 },
-  copCarShot:     { points: 5,  radius: 0,  cooldown: 0.6,  min: 1 },
-  copKill:        { points: 35, radius: 0,  cooldown: 0,    min: 2 },
-  copCarTheft:    { points: 25, radius: 0,  cooldown: 0,    min: 2 },
+  gunfire:        { points: 4,  radius: 55, cooldown: 0.35, min: 0, cap: 3 },
+  assault:        { points: 5,  radius: 35, cooldown: 0.5,  min: 0, cap: 3 },
+  hitAndRun:      { points: 7,  radius: 40, cooldown: 0.4,  min: 0, cap: 3 },
+  murder:         { points: 14, radius: 45, cooldown: 0,    min: 1, cap: 4 },
+  gangKill:       { points: 6,  radius: 45, cooldown: 0,    min: 0, cap: 3 },
+  carTheft:       { points: 10, radius: 35, cooldown: 1,    min: 1, cap: 3 },
+  vehicleDestroyed: { points: 12, radius: 60, cooldown: 0.5, min: 1, cap: 4 },
+  explosion:      { points: 20, radius: 90, cooldown: 1,    min: 2, cap: 5 },
+  propertyDamage: { points: 1.5, radius: 25, cooldown: 1.5, min: 0, cap: 2 },
+  copAssault:     { points: 12, radius: 0,  cooldown: 0.6,  min: 1, cap: 4 },
+  copRam:         { points: 8,  radius: 0,  cooldown: 2,    min: 1, cap: 4 },
+  copCarShot:     { points: 5,  radius: 0,  cooldown: 0.6,  min: 1, cap: 4 },
+  copKill:        { points: 35, radius: 0,  cooldown: 0,    min: 2, cap: 5 },
+  copCarTheft:    { points: 25, radius: 0,  cooldown: 0,    min: 2, cap: 4 },
+  copAirDown:     { points: 80, radius: 0,  cooldown: 0,    min: 4, cap: 5 },     // police helicopter shot down
+  armorDown:      { points: 60, radius: 0,  cooldown: 0,    min: 4, cap: 5 },     // police armour destroyed
 });
 
 const SIGHT_FOOT = 60, SIGHT_VEHICLE = 85, CLOSE = 14;
 const SIGHT_INTERVAL = 0.2, GRACE = 2.5, MAX_RAYS = 3;
+const MAX_REPORTS = 6, SCARE_DIST = 6, REPORT_MERGE = 30;
 const num = (v, d = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 
 export function createWanted(game) {
@@ -58,6 +79,12 @@ export function createWanted(game) {
   const evChanged = { level: 0, prev: 0 };
   const evState = { state: 'none' };
   const evCrime = { reason: '', points: 0, witnessed: '' };
+  const evReport = { state: '', witness: null, kind: '' };
+  const evEsc = { level: 0 };
+  const reports = [];                 // live pending calls (pooled objects below)
+  const reportPool = [];
+  for (let i = 0; i < MAX_REPORTS; i++) reportPool.push({ witness: null, kind: '', points: 0, min: 0, cap: 5, t: 0, delay: 0, position: new THREE.Vector3() });
+  let lastWitness = null, pursuitT = 0, notifyT = 0;
 
   let heat = 0, level = 0, state = 'none', maxLevel = 5;
   let locked = false, suppressed = false;
@@ -92,12 +119,14 @@ export function createWanted(game) {
     return !ph.raycast(_a, _b, _rayOpts);
   }
 
-  /** 'cop' | 'civilian' | '' — who noticed something happening at `pos` within `radius`. */
+  /** 'cop' | 'civilian' | '' — who noticed something happening at `pos` within `radius` (cops: up to COP_SIGHT with a
+   *  line of sight). The (first) witness character is left in lastWitness. */
   function witness(pos, radius, victim) {
+    lastWitness = null;
     const list = chars();
     if (!list || !pos) return '';
-    const r2 = radius * radius;
-    let civ = false, rays = 0;
+    const r2 = radius * radius, rc = Math.max(radius, COP_SIGHT), rc2 = rc * rc;
+    let civ = null, rays = 0;
     for (let i = 0; i < list.length; i++) {
       const ch = list[i];
       if (!ch || ch.alive === false || ch === victim || isPlayer(ch)) continue;
@@ -106,13 +135,73 @@ export function createWanted(game) {
       const p = posOf(ch);
       if (!p) continue;
       const dx = p.x - pos.x, dz = p.z - pos.z, d2 = dx * dx + dz * dz;
-      if (d2 > r2) continue;
+      if (d2 > (cop ? rc2 : r2)) continue;
       // earshot (half the radius) needs no line of sight; beyond that the witness has to see it
       if (d2 > r2 * 0.25) { if (rays >= 6) continue; rays++; if (!los(p, pos)) continue; }
-      if (cop) return 'cop';
-      civ = true;
+      if (cop) { lastWitness = ch; return 'cop'; }
+      civ = ch;
     }
+    lastWitness = civ;
     return civ ? 'civilian' : '';
+  }
+
+  // ------------------------------------------------------------------ civilian phone calls
+  function emitReport(state, r) {
+    evReport.state = state; evReport.witness = r ? r.witness : null; evReport.kind = r ? r.kind : '';
+    events.emit('wanted:report', evReport);
+    evReport.witness = null;
+  }
+  function queueReport(kind, def, pts, who, position) {
+    // merge into a call that is already being made (same witness, or nearby)
+    for (let i = 0; i < reports.length; i++) {
+      const r = reports[i];
+      if (r.witness === who || r.position.distanceToSquared(position) < REPORT_MERGE * REPORT_MERGE) {
+        r.points += pts; if (def.min > r.min) r.min = def.min; if (def.cap > r.cap) r.cap = def.cap;
+        if (CRIME[kind].points > CRIME[r.kind].points) r.kind = kind;
+        return true;
+      }
+    }
+    const r = reportPool.pop();
+    if (!r) return false;
+    r.witness = who; r.kind = kind; r.points = pts; r.min = def.min; r.cap = def.cap; r.t = 0;
+    r.delay = REPORT_DELAY[0] + game.rng.next() * (REPORT_DELAY[1] - REPORT_DELAY[0]);
+    r.position.set(position.x, num(position.y), position.z);
+    reports.push(r);
+    emitReport('calling', r);
+    const ui = game.ui;
+    if (notifyT <= 0 && real(ui) && typeof ui.notify === 'function') { notifyT = 8; ui.notify('Bir tanık polisi arıyor!', { icon: 'police', seconds: 3 }); }
+    return true;
+  }
+  function dropReport(i, state) {
+    const r = reports[i];
+    reports.splice(i, 1);
+    if (state) emitReport(state, r);
+    r.witness = null;
+    reportPool.push(r);
+  }
+  function scared(w) {
+    const p = player(), pp = playerPos();
+    if (!p || !pp || !w.position) return false;
+    const inv = p.inventory, armed = !!inv && inv.current && inv.current !== 'fist';
+    if (!armed || p.inVehicle) return false;
+    const dx = w.position.x - pp.x, dz = w.position.z - pp.z;
+    return dx * dx + dz * dz < SCARE_DIST * SCARE_DIST;
+  }
+  function updateReports(dt) {
+    for (let i = reports.length - 1; i >= 0; i--) {
+      const r = reports[i], w = r.witness;
+      if (suppressed || locked) { dropReport(i, 'cancelled'); continue; }
+      if (!w || w.alive === false || w.state === 'dead' || scared(w)) { dropReport(i, 'cancelled'); continue; }
+      r.t += dt;
+      if (r.t < r.delay) continue;
+      _opts.position = r.position; _opts.min = r.min; _opts.cap = r.cap; _opts.force = false;
+      add(r.points, r.kind, _opts);
+      _opts.position = null;
+      dropReport(i, 'reported');
+    }
+  }
+  function cancelReportsBy(ch) {
+    for (let i = reports.length - 1; i >= 0; i--) if (reports[i].witness === ch) dropReport(i, 'cancelled');
   }
 
   function setState(next) {
@@ -145,6 +234,7 @@ export function createWanted(game) {
     if (next === level) return;
     const prev = level;
     level = next;
+    pursuitT = 0;
     if (level === 0) {
       heat = 0; seen = false;
       setState('none');
@@ -181,7 +271,9 @@ export function createWanted(game) {
   function add(points, reason, opts) {
     points = num(points);
     if (points <= 0 || ((suppressed || locked) && !(opts && opts.force))) return false;
-    heat = Math.min(THRESHOLDS[5] + 40, heat + points);
+    const cap = opts && opts.cap >= 1 && opts.cap < 5 ? opts.cap : 5;
+    const room = cap < 5 ? Math.max(heat, THRESHOLDS[cap + 1] - 0.5) : THRESHOLDS[5] + 40;
+    heat = Math.min(room, heat + points);
     const minLevel = opts && opts.min ? opts.min : 0;
     let next = Math.max(levelForHeat(heat), minLevel, level);
     next = Math.min(next, maxLevel);
@@ -197,25 +289,34 @@ export function createWanted(game) {
     if (cooldowns[kind] > 0) return false;
     const pos = (opts && opts.position) || playerPos();
     if (!pos) return false;
+    const reporter = opts && opts.reporter && opts.reporter.alive !== false ? opts.reporter : null;
     let who = opts && opts.always ? 'victim' : '';
-    if (!who || def.radius > 0) {
-      const w = def.radius > 0 ? witness(pos, def.radius, opts && opts.victim) : '';
-      if (w === 'cop' || !who) who = w;
+    let wch = null;
+    if (!who || def.radius > 0 || reporter) {
+      const w = def.radius > 0 || reporter ? witness(pos, Math.max(def.radius, 1), opts && opts.victim) : '';
+      if (w === 'cop' || !who) { who = w; wch = lastWitness; }
+      if (who !== 'cop' && reporter) { who = 'civilian'; wch = reporter; }
     }
     if (!who) return false;
     cooldowns[kind] = def.cooldown;
     const pts = def.points * (who === 'cop' ? 2 : 1);
-    _opts.position = playerPos(); _opts.min = def.min; _opts.force = false;
-    const ok = add(pts, kind, _opts);
+    let ok;
+    if (who === 'civilian' && wch && !(level > 0 && state === 'pursuit')) ok = queueReport(kind, def, pts, wch, pos);
+    else {
+      _opts.position = playerPos(); _opts.min = def.min; _opts.cap = def.cap; _opts.force = false;
+      ok = add(pts, kind, _opts);
+    }
     evCrime.reason = kind; evCrime.points = pts; evCrime.witnessed = who;
     events.emit('wanted:crime', evCrime);
     return ok;
   }
-  const _opts = { position: null, min: 0, force: false };
-  const _copts = { position: null, victim: null, always: false };
-  function commit(kind, position, victim, always) {
-    _copts.position = position || null; _copts.victim = victim || null; _copts.always = !!always;
-    return crime(kind, _copts);
+  const _opts = { position: null, min: 0, cap: 5, force: false };
+  const _copts = { position: null, victim: null, always: false, reporter: null };
+  function commit(kind, position, victim, always, reporter) {
+    _copts.position = position || null; _copts.victim = victim || null; _copts.always = !!always; _copts.reporter = reporter || null;
+    const r = crime(kind, _copts);
+    _copts.reporter = null; _copts.victim = null;
+    return r;
   }
 
   // ------------------------------------------------------------------ sight
@@ -245,7 +346,8 @@ export function createWanted(game) {
 
   function reset() {
     const prev = level;
-    heat = 0; seen = false; sinceSeen = 0; sinceShot = 999; downed = false; lastPoliceCar = null;
+    heat = 0; seen = false; sinceSeen = 0; sinceShot = 999; downed = false; lastPoliceCar = null; pursuitT = 0;
+    while (reports.length) dropReport(reports.length - 1, '');
     for (const k in cooldowns) cooldowns[k] = 0;
     if (prev !== 0) applyLevel(0, true);
     else { setState('none'); syncMusic(); }
@@ -265,7 +367,10 @@ export function createWanted(game) {
       return;
     }
     if (isCopEntity(t)) commit('copAssault', t.position, null, true);
-    else if (t.team === 'civilian') commit('assault', t.position, null, false);
+    else if (t.team === 'civilian') {
+      if (reports.length) cancelReportsBy(t);        // hurting a caller ends the call (they run / drop the phone)
+      commit('assault', t.position, t, false);
+    }
   }
   function onKill(e) {
     if (!e || !isPlayer(e.owner) || !e.victim || isPlayer(e.victim)) return;
@@ -287,7 +392,7 @@ export function createWanted(game) {
   function onCarjack(e) {
     if (!e || !e.vehicle) return;
     if (isCopEntity(e.vehicle) || isCopEntity(e.victim)) commit('copCarTheft', e.vehicle.position, null, true);
-    else if (e.victim) commit('carTheft', e.vehicle.position, null, true);   // the driver thrown out is the witness
+    else if (e.victim) commit('carTheft', e.vehicle.position, null, false, e.victim);   // the driver thrown out calls the police
     else commit('carTheft', e.vehicle.position, null, false);
   }
   function onCollision(e) {
@@ -331,6 +436,9 @@ export function createWanted(game) {
     lastKnownPosition: lastKnown,
     get searchProgress() { return state === 'search' && searchDur > 0 ? Math.min(1, searchT / searchDur) : 0; },
     get searchTimeLeft() { return state === 'search' ? Math.max(0, searchDur - searchT) : 0; },
+    get pursuitTime() { return pursuitT; },
+    get escalation() { const e = ESCALATE[level]; return e > 0 && level < maxLevel ? Math.min(1, pursuitT / e) : 0; },
+    reports, ESCALATE, REPORT_DELAY, COP_SIGHT,
 
     setLevel(n) {
       n = Math.max(0, Math.min(maxLevel, Math.round(num(n))));
@@ -361,7 +469,9 @@ export function createWanted(game) {
       dt = num(dt);
       if (dt <= 0) return;
       sinceShot += dt;
+      if (notifyT > 0) notifyT -= dt;
       for (const k in cooldowns) if (cooldowns[k] > 0) cooldowns[k] -= dt;
+      if (reports.length) updateReports(dt);
       if (level === 0) return;
       sightT -= dt;
       if (sightT <= 0) {
@@ -369,6 +479,19 @@ export function createWanted(game) {
         const p = player();
         seen = !(p && (p.busted || p.wasted)) && scanSight();
         if (seen) noticed(null);
+      }
+      if (state === 'pursuit' && sinceSeen < GRACE && !locked && !suppressed) {
+        // time-based escalation: the longer the chase goes on, the heavier the response (up to 4 stars)
+        const e = ESCALATE[level];
+        if (e > 0 && level < Math.min(4, maxLevel)) {
+          pursuitT += dt;
+          if (pursuitT >= e) {
+            const next = level + 1;
+            heat = Math.max(heat, THRESHOLDS[next]);
+            applyLevel(next, false);
+            evEsc.level = level; events.emit('wanted:escalated', evEsc);
+          }
+        }
       }
       if (seen) return;
       sinceSeen += dt;

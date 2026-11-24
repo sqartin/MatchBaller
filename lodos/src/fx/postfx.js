@@ -21,27 +21,37 @@
 //   info           { mode: 'composer' | 'direct', bloom, fxaa, msaa, width, height, bloomWidth, bloomHeight, bloomMips }
 //   governor       adaptive resolution governor (see fx/postfxGovernor.js)
 //   dispose()
-// Optional preset fields honoured when present: quality.bloomSize (px, short side), quality.bloomMips (2..5).
+// Optional preset fields honoured when present: quality.bloomSize (px, short side), quality.bloomMips (2..5),
+//   quality.godRays (bool; default: on for every composer tier, taps per tier below), quality.lensFx (bool: chromatic
+//   aberration; default high / ultra), quality.sharpen (0..1.5 extra sharpening; default by tier + render scale).
+// Wave 3 look: light shafts toward the sun (fx/postfxRays.js, at bloom resolution, sky-masked through the dome's alpha),
+//   a filmic grade per time of day / weather (fx/postfxGrade.js), FXAA-tap sharpening when the internal resolution is
+//   below the display's (render scale < 1, phones), lateral chromatic aberration on high / ultra.
+//   tune() also takes { rays (0..3 shaft gain), raysThreshold, sharpen (0..1.5), ca (0..0.02) }.
+//   info gains { rays, raysWidth, raysHeight, ca }.
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { clamp, clamp01, damp } from '../core/util.js';
+import { clamp, clamp01, damp, smoothstep } from '../core/util.js';
 import { injectCSS } from '../ui/theme.js';
 import { BloomPass } from './postfxBloom.js';
 import { createFinalMaterial } from './postfxShader.js';
 import { createGovernor } from './postfxGovernor.js';
+import { RaysPass } from './postfxRays.js';
+import { createGrade } from './postfxGrade.js';
 
 /** Chain detail per preset: nothing here is defined by config.QUALITY. */
 const TIERS = {
-  low: { bloomSize: 160, bloomMips: 3, speedTaps: 4 },
-  medium: { bloomSize: 224, bloomMips: 4, speedTaps: 5 },
-  high: { bloomSize: 320, bloomMips: 5, speedTaps: 7 },
-  ultra: { bloomSize: 432, bloomMips: 5, speedTaps: 9 },
+  low: { bloomSize: 160, bloomMips: 3, speedTaps: 4, raysSize: 96, raysTaps: 8, ca: false, sharpen: 0.35 },
+  medium: { bloomSize: 224, bloomMips: 4, speedTaps: 5, raysSize: 120, raysTaps: 10, ca: false, sharpen: 0.3 },
+  high: { bloomSize: 320, bloomMips: 5, speedTaps: 7, raysSize: 200, raysTaps: 16, ca: true, sharpen: 0.12 },
+  ultra: { bloomSize: 432, bloomMips: 5, speedTaps: 9, raysSize: 270, raysTaps: 22, ca: true, sharpen: 0.08 },
 };
 const LOOK_LIMITS = {
   bloom: [0, 3], bloomThreshold: [0.2, 8], bloomKnee: [0.01, 4], bloomRadius: [0, 1], nightBloom: [0, 2],
   vignette: [0, 1], contrast: [0, 0.6], tint: [0, 1], grain: [0, 0.08], saturation: [0, 1.5],
+  rays: [0, 3], raysThreshold: [0.1, 8], sharpen: [0, 1.5], ca: [0, 0.02],
 };
 const DAMAGE_HOLD = 0.3;       // s a damage level stays up without being re-asserted
 const LAYER_ID = 'postfx-layer';
@@ -54,18 +64,22 @@ const CSS = `
 `;
 
 const _size = new THREE.Vector2();
+const _sun = new THREE.Vector3();
 
 export function createPostfx(game) {
   const look = {
     bloom: 0.85, bloomThreshold: 1.3, bloomKnee: 0.4, bloomRadius: 0.2, nightBloom: 0.5,
-    vignette: 0.24, contrast: 0.1, tint: 1, grain: 0.009, saturation: 1.05,
+    vignette: 0.26, contrast: 0.1, tint: 1, grain: 0.009, saturation: 1.05,
+    rays: 0.55, raysThreshold: 1.6, sharpen: -1, ca: 0.0065,
   };
+  const grade = createGrade();
+  let tierSharpen = 0;
   const target = { damage: 0, speed: 0, saturation: 1, exposure: 1 };
   const cur = { damage: 0, speed: 0, saturation: 1, exposure: 1 };
-  const info = { mode: 'direct', bloom: false, fxaa: false, msaa: 0, width: 0, height: 0, bloomWidth: 0, bloomHeight: 0, bloomMips: 0 };
+  const info = { mode: 'direct', bloom: false, fxaa: false, msaa: 0, width: 0, height: 0, bloomWidth: 0, bloomHeight: 0, bloomMips: 0, rays: false, raysWidth: 0, raysHeight: 0, ca: false };
   const governor = createGovernor(game);
 
-  let composer = null, renderPass = null, bloomPass = null, finalPass = null, finalMat = null;
+  let composer = null, renderPass = null, bloomPass = null, raysPass = null, finalPass = null, finalMat = null;
   let built = false, wired = false, sizeDirty = true;
   let damageHold = 0, time = 0, frame = 0;
   let calm = false;                 // prefers-reduced-motion: no pulsing
@@ -88,11 +102,12 @@ export function createPostfx(game) {
       // every pass in three/addons shares
       finalMat.dispose();
       if (bloomPass) bloomPass.dispose();
+      if (raysPass) raysPass.dispose();
       composer.renderTarget1.dispose();
       composer.renderTarget2.dispose();
       composer.copyPass.material.dispose();
     }
-    composer = renderPass = bloomPass = finalPass = finalMat = null;
+    composer = renderPass = bloomPass = raysPass = finalPass = finalMat = null;
   }
 
   function build(abandon) {
@@ -101,6 +116,7 @@ export function createPostfx(game) {
     const r = game.renderer, q = game.quality || {};
     const hdr = r.extensions.has('EXT_color_buffer_float') || r.extensions.has('EXT_color_buffer_half_float');
     info.mode = 'direct'; info.bloom = false; info.fxaa = false; info.msaa = 0; info.bloomWidth = info.bloomHeight = info.bloomMips = 0;
+    info.rays = false; info.raysWidth = info.raysHeight = 0; info.ca = false;
     if (q.postfx && hdr) {
       const tier = TIERS[q.name] || TIERS.medium;
       const webgl2 = typeof WebGL2RenderingContext !== 'undefined' && r.getContext() instanceof WebGL2RenderingContext;
@@ -119,10 +135,18 @@ export function createPostfx(game) {
         bloomPass = new BloomPass({ size: finite(q.bloomSize, tier.bloomSize), mips: finite(q.bloomMips, tier.bloomMips) });
         composer.addPass(bloomPass);
       }
-      finalMat = createFinalMaterial({ fxaa: !!q.fxaa, bloom: !!bloomPass, speedTaps: tier.speedTaps });
+      if (q.godRays !== undefined ? !!q.godRays : true) {
+        raysPass = new RaysPass({ size: tier.raysSize, taps: tier.raysTaps });
+        composer.addPass(raysPass);
+      }
+      const ca = q.lensFx !== undefined ? !!q.lensFx : tier.ca;
+      tierSharpen = finite(q.sharpen, tier.sharpen);
+      finalMat = createFinalMaterial({ fxaa: !!q.fxaa, bloom: !!bloomPass, speedTaps: tier.speedTaps, rays: !!raysPass, ca });
       finalPass = new ShaderPass(finalMat);
       composer.addPass(finalPass);
       if (bloomPass) finalMat.uniforms.tBloom.value = bloomPass.texture;
+      if (raysPass) finalMat.uniforms.tRays.value = raysPass.texture;
+      info.rays = !!raysPass; info.ca = ca;
       info.mode = 'composer'; info.bloom = !!bloomPass; info.fxaa = !!q.fxaa; info.msaa = samples;
       info.bloomMips = bloomPass ? bloomPass.mips : 0;
       hideFallback();
@@ -139,6 +163,21 @@ export function createPostfx(game) {
     composer.setSize(w, h);
     finalMat.uniforms.uTexel.value.set(1 / w, 1 / h);
     if (bloomPass) { info.bloomWidth = bloomPass.width; info.bloomHeight = bloomPass.height; }
+    if (raysPass) { info.raysWidth = raysPass.width; info.raysHeight = raysPass.height; }
+  }
+
+  /** Screen uv of the sun + how much of it should shaft (0 when behind the camera / far off screen). */
+  function sunOnScreen(sky) {
+    const cam = game.camera, sv = sky && !sky.isStub ? sky.sunVector : null;
+    if (!sv || !(sv.y > -0.05)) return 0;
+    const e = cam.matrixWorld.elements;
+    const facing = -(e[8] * sv.x + e[9] * sv.y + e[10] * sv.z);       // cos between view direction and the sun
+    if (facing < 0.05) return 0;
+    _sun.copy(cam.position).addScaledVector(sv, 1000).project(cam);
+    if (!(Math.abs(_sun.x) < 50 && Math.abs(_sun.y) < 50)) return 0;
+    raysPass.sunUv.set(_sun.x * 0.5 + 0.5, _sun.y * 0.5 + 0.5);
+    const off = Math.max(Math.abs(_sun.x), Math.abs(_sun.y));            // 1 = at the screen edge
+    return smoothstep(0.05, 0.45, facing) * (1 - smoothstep(1.0, 2.2, off));
   }
 
   function wire() {
@@ -214,13 +253,29 @@ export function createPostfx(game) {
 
   function renderComposer(r, dt) {
     const u = finalMat.uniforms;
+    if (!(dt > 0 && dt < 1)) dt = 1 / 60;
     const base = r.toneMappingExposure;
     const exposure = (base > 0 && base < 1e6 ? base : 1) * cur.exposure;
     u.uExposure.value = exposure;
     u.uSaturation.value = cur.saturation * look.saturation;
     u.uDamage.value = cur.damage * damagePulse();
     u.uSpeed.value = cur.speed;
-    u.uContrast.value = look.contrast;
+    grade.update(game.sky, dt);
+    u.uContrast.value = clamp(look.contrast + grade.contrast, 0, 0.6);
+    u.uGain.value.copy(grade.gain);
+    u.uLift.value.copy(grade.lift);
+    u.uGradeSat.value = grade.saturation;
+    // sharpen what the render scale (quality preset × adaptive governor) blurs away; never on a full-res desktop frame
+    const scale = clamp(finite((game.quality && game.quality.renderScale) || 1, 1) * finite(game.renderScale, 1), 0.3, 1);
+    u.uSharpen.value = look.sharpen >= 0 ? look.sharpen : Math.min(1.2, tierSharpen + (1 - scale) * 1.6);
+    u.uCA.value = look.ca;
+    if (raysPass) {
+      const k = look.rays * grade.rays * sunOnScreen(game.sky);
+      raysPass.strength = k;
+      raysPass.exposure = exposure;
+      raysPass.threshold = look.raysThreshold;
+      u.uRays.value = k;
+    }
     u.uTint.value = look.tint;
     u.uVignette.value = look.vignette;
     u.uGrain.value = look.grain;

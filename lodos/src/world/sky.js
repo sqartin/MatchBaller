@@ -35,6 +35,13 @@
 //   uniforms.sunColor                = light colour × intensity (same convention as three's own light uniform)
 //   uniforms.ambient (Color)         hemisphere sky colour × intensity
 //   uniforms.lightning (float)       flash 0..1
+//   uniforms.cloudShadow (float)     current cloud-shadow strength 0..1 (the shadows themselves are built into the
+//                                    shared light / fog shader chunks, see skyAtmo.js)
+//   uniforms.cityGlow (Color)        night city-light glow on the haze / low clouds (scene-referred, 0 by day)
+//   sky.atmosphere                   the live skyAtmo.js values (height fog, in-scattering, cloud shadows) — read only
+// Atmosphere (skyAtmo.js): every built-in / onBeforeCompile material gets aerial perspective with a sun-tinted,
+// per-direction horizon colour, height fog with in-scattering, night city glow, drifting cloud shadows and a soft
+// edge on the sun's shadow map. Cloud shadows are off on 'low'.
 import * as THREE from 'three';
 import { clamp, clamp01, lerp, smoothstep, DEG } from '../core/util.js';
 import { createCloudNoise, createWaveNoise } from './skyNoise.js';
@@ -44,6 +51,7 @@ import { createOcean } from './ocean.js';
 import { createWeather, WEATHER_TYPES } from './weather.js';
 import { createRain } from './weatherRain.js';
 import { createSkyPhoto } from './skyPhoto.js';
+import { installAtmosphere, resetAtmosphere, ATMO, ATMO_CLOUD_PERIOD } from './skyAtmo.js';
 
 const SUNRISE = 5.8;                 // hours: the sun crosses the horizon due east
 const SUNSET = 19.7;                 // ... and due west, over the sea
@@ -98,7 +106,11 @@ export function createSky(game) {
     fogColor: { value: fog.color },
     ambient: { value: new THREE.Color(0.5, 0.6, 0.8) },
     lightning: { value: 0 },
+    cloudShadow: { value: 0 },
+    cityGlow: { value: new THREE.Color(0, 0, 0) },
   };
+  installAtmosphere();
+  const atmoCloud = [0.37, 0.71];       // wrapped cloud-shadow drift (noise cells)
   const weather = createWeather(game, { wind });
 
   // ---- lazily built render resources (init)
@@ -219,6 +231,7 @@ export function createSky(game) {
     if (fl > 0.05) _fwd.set(fx / fl, 0, fz / fl);
     if (usePhoto) photo.horizon(_fwd.x, _fwd.z, fog.color);
     else evalHorizon(_fwd.x, _fwd.z, fog.color);
+    fog.color.add(uniforms.cityGlow.value);
     const dd = Math.max(60, game.quality.drawDistance || 480);
     const far = wp.haze > 1e-6 ? Math.min(dd, 1 / wp.haze) : dd;
     const clear = 1 - clamp01(wp.fog);
@@ -240,6 +253,7 @@ export function createSky(game) {
     uniforms.sunColor.value.copy(sun.color).multiplyScalar(sun.intensity);
     uniforms.ambient.value.copy(hemi.color).multiplyScalar(hemi.intensity);
     uniforms.lightning.value = flash;
+    updateAtmosphere(usePhoto, night, wp, h);
 
     if (!built) return;
     // --- dome / ocean / probe uniforms
@@ -259,6 +273,7 @@ export function createSky(game) {
     skyU.uSunDisc.value.copy(palette.sunDisc);
     skyU.uMoonDisc.value.copy(palette.moonDisc);
     skyU.uEnvGround.value.copy(palette.envGround);
+    skyU.uCityGlow.value.copy(uniforms.cityGlow.value);
     const ov = palette.overcast;
     skyU.uCloudA.value.set(0.68 - 0.44 * wp.cover - 0.10 * wp.dark, lerp(0.10, 0.22, ov), (0.92 + 0.08 * ov) * (1 - 0.8 * wp.fog), wp.cirrus);
     skyU.uFlash.value.set(weather.flashDir.x, weather.flashDir.y, weather.flashDir.z, flash);
@@ -291,6 +306,46 @@ export function createSky(game) {
 
     // reflections follow the sky brightness between probe refreshes (and on presets that never refresh)
     if (envHas) scene.environmentIntensity = clamp(palette.luma / envLuma, 0.05, 4);
+  }
+
+  // ------------------------------------------------------------------ atmosphere (skyAtmo.js)
+  const _ta = new THREE.Color(), _tb = new THREE.Color();
+  function updateAtmosphere(usePhoto, night, wp, hour) {
+    const A = ATMO, q = game.quality || {};
+    const el = palette.elevation;
+    // horizon colours toward / away from the sun's azimuth (what skyBase() / the photo dome show at h = 0)
+    if (usePhoto) {
+      photo.horizon(skyAzX, skyAzZ, _ta); photo.horizon(-skyAzX, -skyAzZ, _tb);
+      A.glow.x = palette.glow.r * 0.35; A.glow.y = palette.glow.g * 0.35; A.glow.z = palette.glow.b * 0.35;
+    } else {
+      _ta.copy(palette.horSun); _tb.copy(palette.horAway);
+      A.glow.x = palette.glow.r; A.glow.y = palette.glow.g; A.glow.z = palette.glow.b;
+    }
+    A.sun.x = sunVector.x; A.sun.y = sunVector.y; A.sun.z = sunVector.z; A.sun.w = 1;
+    A.toward.x = _ta.r; A.toward.y = _ta.g; A.toward.z = _ta.b;
+    A.away.x = _tb.r; A.away.y = _tb.g; A.away.z = _tb.b;
+    // height fog: a thin coastal haze, thicker with a low sun, morning mist, rain murk and fog banks
+    const low = 1 - smoothstep(3, 28, el);
+    const mist = hour < 12.75 ? smoothstep(-8, 1, el) * (1 - smoothstep(9, 22, el)) : 0;
+    A.toward.w = 1 / 3400 + low * (1 / 2300) + mist * (1 / 520) + wp.rain * (1 / 300) + wp.fog * (1 / 90) + night * (1 / 2600);
+    A.away.w = 1 / lerp(lerp(55, 32, mist), 22, wp.fog);
+    // in-scattered sun light in the haze: strongest at golden hour, gone at night / under a thick deck
+    const lit = (1 - night) * (1 - 0.75 * palette.overcast) * (1 - weather.flash);
+    const sk = lit * (0.035 + 0.16 * low + 0.10 * mist) / Math.max(0.5, palette.exposure);
+    A.scatter.x = sun.color.r * sun.intensity * sk; A.scatter.y = sun.color.g * sun.intensity * sk; A.scatter.z = sun.color.b * sun.intensity * sk;
+    // city lights reflected by the haze and the low cloud base
+    const murk = Math.max(wp.cover * 0.7, wp.rain, wp.fog);
+    const cg = night * (0.30 + 0.70 * murk) * 0.034;
+    uniforms.cityGlow.value.setRGB(cg * 1.0, cg * 0.56, cg * 0.30);
+    A.city.x = uniforms.cityGlow.value.r; A.city.y = uniforms.cityGlow.value.g; A.city.z = uniforms.cityGlow.value.b;
+    // drifting cloud shadows: broken cloud casts them, a full deck (or night) does not
+    const cover = wp.cover;
+    const cs = (q.name === 'low' ? 0 : 1) * (1 - night) * smoothstep(0.12, 0.42, cover) * (1 - 0.8 * smoothstep(0.82, 1, cover)) * (1 - 0.6 * wp.fog);
+    A.cloud.z = cs * 0.62;
+    A.cloud.w = lerp(0.70, 0.36, clamp01((cover - 0.2) / 0.75));
+    A.cloud.x = atmoCloud[0]; A.cloud.y = atmoCloud[1];
+    A.misc.y = sun.castShadow ? 0.40 : 0.5;
+    uniforms.cloudShadow.value = A.cloud.z;
   }
 
   // ------------------------------------------------------------------ shadows
@@ -445,6 +500,7 @@ export function createSky(game) {
     ocean: null, dome: null,
     envRefreshCount: 0,
     photoActive: false,
+    atmosphere: ATMO,
 
     async init() {
       cloudTex = createCloudNoise(game.quality.name === 'low' ? 128 : 256);
@@ -547,6 +603,10 @@ export function createSky(game) {
       cloudOff[2] = wrap01(cloudOff[2] - wind.x * cs * 4.6);
       cloudOff[3] = wrap01(cloudOff[3] - wind.z * cs * 4.6);
       skyU.uCloudOff.value.set(cloudOff[0], cloudOff[1], cloudOff[2], cloudOff[3]);
+      // cloud shadows travel downwind at ~the wind speed of the cloud layer (cells = metres / 420)
+      const ak = (dt * 2.2) / 420;
+      atmoCloud[0] = (atmoCloud[0] - wind.x * ak) % ATMO_CLOUD_PERIOD; if (atmoCloud[0] < 0) atmoCloud[0] += ATMO_CLOUD_PERIOD;
+      atmoCloud[1] = (atmoCloud[1] - wind.z * ak) % ATMO_CLOUD_PERIOD; if (atmoCloud[1] < 0) atmoCloud[1] += ATMO_CLOUD_PERIOD;
 
       ocean.advance(dt, wind, 1);
 
@@ -583,6 +643,7 @@ export function createSky(game) {
       cubeRT = pmremRT = pmrem = cubeCam = envScene = null;
       envHas = false;
       sky.ocean = null; sky.dome = null;
+      resetAtmosphere();
     },
   };
 

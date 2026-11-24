@@ -1,0 +1,74 @@
+// Authored sites of the Istanbul map shared by the road plan (layoutRoads.js), the city content (layoutCity.js),
+// the walk graph (layoutWalk.js), terrain and landmarks: the Boğaz Köprüsü (axis, deck profile, towers), piers,
+// mosque / tower / square sites and the roundabout. Pure data + tiny helpers; no three.js.
+import { euroX, coastX, euroInlandX, inlandX, marmaraZ } from './layoutCoast.js';
+
+const r2 = (v) => Math.round(v * 100) / 100;
+
+// ------------------------------------------------------------------------------------------- Boğaz Köprüsü
+// Straight east–west axis z = BRIDGE.z. Main span between the towers (parabolic crown), then ramps with a smooth
+// vertical curve, a constant ≤ 5.6 % grade and a second vertical curve down to the at-grade expressway.
+export const BRIDGE = (() => {
+  const z = -440, tw = euroX(z) - 18, te = coastX(z) + 18, xm = (tw + te) * 0.5, Dm = (te - tw) * 0.5;
+  const ytop = 27, ytow = 24.5, g0 = 2 * (ytop - ytow) / Dm, gmax = 0.056, L1 = 70, L2 = 90;
+  const Lc = (ytow - L1 * (g0 + gmax) * 0.5 - L2 * gmax * 0.5) / gmax, ramp = L1 + Lc + L2;
+  /** Deck height at a horizontal distance d from mid-span. */
+  const Y = (d) => {
+    d = Math.abs(d);
+    if (d <= Dm) return ytop - (ytop - ytow) * (d / Dm) * (d / Dm);
+    let r = d - Dm;
+    if (r >= ramp) return 0;
+    let y = ytow;
+    const t1 = Math.min(r, L1); y -= g0 * t1 + (gmax - g0) * t1 * t1 / (2 * L1); r -= t1; if (r <= 0) return y;
+    const t2 = Math.min(r, Lc); y -= gmax * t2; r -= t2; if (r <= 0) return y;
+    return Math.max(0, y - (gmax * r - gmax * r * r / (2 * L2)));
+  };
+  // stations (distance from mid-span, ≥ 0): fine on the curves, sparse on the constant grade
+  const ds = [];
+  for (let d = 0; d < Dm - 1; d += Dm / 8) ds.push(d);
+  for (let r = 0; r < L1; r += 10) ds.push(Dm + r);
+  const n = Math.max(1, Math.round(Lc / 100));
+  for (let i = 0; i < n; i++) ds.push(Dm + L1 + (Lc * i) / n);
+  for (let r = 0; r <= L2 + 1e-6; r += 10) ds.push(Dm + L1 + Lc + r);
+  const stations = [...ds.slice(1).reverse().map((d) => -d), ...ds];          // signed, west → east
+  return Object.freeze({
+    z, xm, Dm, towerW: tw, towerE: te, ytop, ytow, gmax, ramp, footW: xm - Dm - ramp, footE: xm + Dm + ramp, Y,
+    stations: stations.map((d) => [r2(xm + d), r2(Y(d))]),
+    towerHeight: 78,                         // tower top above the ground
+    legOffset: 17.5,                         // tower legs: ± this from the axis
+    anchorW: xm - Dm - 125, anchorE: xm + Dm + 125,
+  });
+})();
+
+// ------------------------------------------------------------------------------------------- piers
+/** Pier axis: base point on the shore road side + unit vector out to sea. */
+const anPier = (z) => { const m = (coastX(z + 1) - coastX(z - 1)) * 0.5, l = Math.hypot(1, m); return { base: [inlandX(z, 58), z], n: [-1 / l, m / l] }; };
+const euPier = (z) => { const m = (euroX(z + 1) - euroX(z - 1)) * 0.5, l = Math.hypot(1, m); return { base: [euroInlandX(z, 34), z], n: [1 / l, -m / l] }; };
+export const PIERS = Object.freeze({
+  uskudar: { ...anPier(-205), name: 'Üsküdar İskelesi', inland: 58 },
+  kadikoy: { ...anPier(520), name: 'Kadıköy İskelesi', inland: 58 },
+  besiktas: { ...euPier(-215), name: 'Beşiktaş İskelesi', inland: 34 },
+  eminonu: { ...euPier(345), name: 'Eminönü İskelesi', inland: 34 },
+});
+
+// ------------------------------------------------------------------------------------------- sites
+export const ROUNDABOUT = Object.freeze({ x: 640, z: 560, radius: 24, name: 'Altıyol Meydanı' });
+export const KIZ_KULESI = Object.freeze({ x: 112, z: 40 });
+export const CAUSEWAY_Z = 40;
+/** Mosques: x, z, dome radius (m), minarets, name, court (courtyard w × d), yaw. */
+export const MOSQUES = Object.freeze([
+  { id: 'sultanahmet', name: 'Sultanahmet Camii', x: -360, z: 488, dome: 17, minarets: 6, court: [92, 112], yaw: 0 },
+  { id: 'suleymaniye', name: 'Süleymaniye Camii', x: -540, z: 318, dome: 16, minarets: 4, court: [84, 104], yaw: 0 },
+  { id: 'yenicami', name: 'Yeni Cami', x: -268, z: 300, dome: 11, minarets: 2, court: [54, 62], yaw: Math.PI / 2 },
+  { id: 'fatih', name: 'Fatih Camii', x: -760, z: 420, dome: 13, minarets: 2, court: [66, 80], yaw: 0 },
+  { id: 'ortakoy', name: 'Ortaköy Camii', x: -282, z: -386, dome: 7, minarets: 2, court: [30, 26], yaw: -Math.PI / 2 },
+  { id: 'mihrimah', name: 'Mihrimah Sultan Camii', x: 345, z: -150, dome: 10, minarets: 2, court: [50, 56], yaw: -Math.PI / 2 },
+]);
+export const GALATA = Object.freeze({ x: -420, z: 30, name: 'Galata Kulesi' });
+export const CLOCK_SQUARE = Object.freeze({ x: -278, z: -112, w: 52, d: 46, name: 'Dolmabahçe Meydanı' });
+export const BAZAAR = Object.freeze({ x: -470, z: 440, w: 96, d: 56, name: 'Kapalıçarşı' });
+export const LIGHTHOUSE_SITE = Object.freeze({ x: -420, z: r2(marmaraZ(-420) - 9), name: 'Ahırkapı Feneri' });
+export const ORTAKOY_PLAZA = Object.freeze({ x: -282, z: -386, w: 64, d: 44, name: 'Ortaköy Meydanı' });
+
+/** Haliç bridge (low, at sea level): x of its axis. */
+export const GALATA_BRIDGE_X = -232;

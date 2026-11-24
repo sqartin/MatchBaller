@@ -382,6 +382,15 @@ function suv(def) {
   s.mirror = { z: cowl - 0.2, y: 1.17, size: 1.15 };
   s.interior = { seat: 0x3a3229, rows: 2, seatZ: [bp + 0.14, ra + 0.4], seatX: 0.4, floor: 0.46 };
   s.exhaust = { x: [-0.55, 0.55], y: 0.4, r: 0.04, flat: true };
+  if (def.livery === 'police') {                       // 'police_suv': white body, navy doors, light bar, push bar
+    s.extras.police = { z: bp + 0.04 };
+    s.extras.pushbar = true;
+    s.front[0].frame = 'black';
+    const d0 = cowl + 0.16, d1 = ra + 0.58;
+    s.tone = (zc) => zc < d0 && zc > d1;
+    s.tone2 = 0x10245a;
+    s.stations.push(d0, d1);
+  }
   return s;
 }
 
@@ -492,6 +501,12 @@ function van(def) {
   s.mirror = { z: cowl - 0.36, y: 1.3, size: 1.3, tall: true };
   s.interior = { seat: 0x34363a, rows: 1, seatZ: [bp + 0.22], seatX: 0.42, floor: 0.5, bulkhead: bp - 0.2 };
   s.exhaust = { x: [-0.6], y: 0.3, r: 0.035 };
+  if (def.livery === 'police') {                       // 'swat' armoured van: light bar, push bar, lettering, steel wheels
+    s.extras.police = { z: bp - 0.3 };
+    s.extras.pushbar = true;
+    s.front[0].frame = 'black';
+    s.wheel = WHEELS.police;
+  }
   return s;
 }
 

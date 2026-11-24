@@ -1,51 +1,112 @@
-// Coast, sea bed and island model of Lodos Körfezi. Pure analytic functions (no tables), shared by the layout
-// generator and — through layout.heightAt / isWater / waterDepthAt — by every other system.
+// Coast, sea bed, islet and bridge-deck model of the Istanbul map ("Boğaz"). Pure analytic functions (no tables),
+// shared by the layout generator and — through layout.heightAt / isWater / waterDepthAt — by every other system.
 //
-// The mainland waterline is a single-valued curve x = coastX(z): the sea is WEST of it. `offshore(x, z)` is the signed
-// distance to that curve (+ = out at sea, − = inland). Shore profile by offshore distance u:
-//   beach   u ≤ −14 → 0 · smooth slope through −0.5 at u = 0 (waterline) to −3 at u = 45 · −4 sea bed from u = 80
-//   quay    0 on land, vertical wall, −4 in the water (port in the north, marina in the south; blended over 60 / 30 m)
-// Fener Adası is an ellipse with a short rocky slope. Decks (piers, the causeway) are flat at y = 0 over the water.
+// GEOGRAPHY (North = −Z, East = +X)
+//   A strait (Boğaz) runs north → south through the middle of the map. The European bank x = euroX(z) has the land
+//   WEST of it ("Avrupa Yakası"); the Anatolian bank x = coastX(z) has the land EAST of it ("Anadolu Yakası"). In the
+//   south the strait opens into the Marmara sea: the European land ends at z = marmaraZ(x). An inlet (Haliç) cuts
+//   into the European side from the strait. Kız Kulesi stands on a small islet (ISLAND) off the Anatolian shore.
+//   `offshore(x, z)` is an approximate signed distance to the nearest waterline (+ = out at sea, − = inland),
+//   built as a CSG of the single curves (exact away from corners).
+//   Shore profiles by offshore distance u:
+//     quay (rıhtım, almost everywhere)  0 on land, vertical stone wall, −4 in the water
+//     beach (Moda, Anatolian south)     u ≤ −14 → 0 · smooth slope through −0.5 at u = 0 to −3 at u = 45 · −4 from u = 80
+//     islet                             short rocky slope
+//   Decks (piers, the low Galata bridge, the Kız Kulesi causeway) are flat at y = 0 over the water.
+//   Spans (the elevated Boğaz Köprüsü + its ramps) are corridors whose height follows a piecewise-linear profile.
+//
+// LEGACY EXPORTS (kept for consumers): coastX / inlandX / offshore-style helpers describe the ANATOLIAN bank (sea to
+// the west of coastX(z), exactly like the old bay coast); ISLAND = the Kız Kulesi islet; BEACH_WIDTH / KORDON_OFFSET
+// describe the Anatolian seaside promenade strip (waterline → 45.4 m inland is promenade, boulevard centre at 58 m).
 import { pointInRect } from './layoutGeom.js';
 
 export const SEA_LEVEL = -0.5;
 export const SEA_BED = -4;
 export const BEACH_TOP = 14;        // m inland of the waterline where the sand starts to fall
-export const BEACH_WIDTH = 30;      // m of sand inland of the waterline
-export const KORDON_OFFSET = 58;    // boulevard centre line, m inland of the waterline
-export const PALM_OFFSET = 163;     // "Palmiye Sokağı" (back street of the beach strip), m inland of the waterline
-export const QUAY_X = -720;         // straight port quay line
-export const PORT_Z0 = -400, PORT_Z1 = -340;      // port quay fully formed north of PORT_Z0, natural shore south of PORT_Z1
-export const MARINA_Z0 = 590, MARINA_Z1 = 620;    // marina quay fully formed south of MARINA_Z1
-export const ISLAND = Object.freeze({ x: -890, z: 60, rx: 62, rz: 50 });
+export const BEACH_WIDTH = 30;      // m of sand inland of the waterline (Moda beach) / promenade lawn elsewhere
+export const KORDON_OFFSET = 58;    // Anatolian shore boulevard centre line, m inland of the waterline
+export const EURO_OFFSET = 34;      // European shore road centre line, m inland of the waterline
+export const PALM_OFFSET = 163;     // legacy
+export const ISLAND = Object.freeze({ x: 112, z: 40, rx: 20, rz: 20 });
+export const BEACH_Z0 = 585, BEACH_Z1 = 700;       // Moda beach (Anatolian shore), fully formed between these
+export const PORT_Z0 = 190, PORT_Z1 = 440;         // Haydarpaşa container quay (straight, x = PORT_X)
+export const PORT_X = 318;
 
 const sstep = (a, b, v) => { let t = (v - a) / (b - a); t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); };
 
-/** Waterline x for a given z (sea to the west). */
+/** Catmull-Rom (Hermite) interpolation through [[t, v]] sorted by t; linear beyond the ends. Allocation-free. */
+function spline(pts) {
+  const n = pts.length, T = pts.map((p) => p[0]), V = pts.map((p) => p[1]);
+  const M = V.map((v, i) => (i === 0 ? (V[1] - V[0]) / (T[1] - T[0]) : i === n - 1 ? (V[n - 1] - V[n - 2]) / (T[n - 1] - T[n - 2]) : (V[i + 1] - V[i - 1]) / (T[i + 1] - T[i - 1])));
+  return (t) => {
+    if (!(t > T[0])) return V[0] + M[0] * ((t === t ? t : T[0]) - T[0]);
+    if (t >= T[n - 1]) return V[n - 1] + M[n - 1] * (t - T[n - 1]);
+    let i = 0; while (t > T[i + 1]) i++;
+    const h = T[i + 1] - T[i], s = (t - T[i]) / h, s2 = s * s, s3 = s2 * s;
+    return (2 * s3 - 3 * s2 + 1) * V[i] + (s3 - 2 * s2 + s) * h * M[i] + (-2 * s3 + 3 * s2) * V[i + 1] + (s3 - s2) * h * M[i + 1];
+  };
+}
+
+/** European waterline (land WEST of it), z → x. */
+export const euroX = spline([[-820, -228], [-640, -246], [-440, -262], [-300, -238], [-160, -214], [0, -192], [120, -178], [250, -150], [380, -136], [470, -150], [560, -200]]);
+/** European Marmara coast (land NORTH of it), x → z. */
+export const marmaraZ = spline([[-1200, 650], [-950, 636], [-700, 618], [-480, 604], [-330, 586], [-220, 556], [-150, 512], [-100, 470]]);
+const anatolX = spline([[-820, 206], [-640, 194], [-440, 182], [-300, 204], [-150, 232], [0, 250], [120, 266], [160, 292], [PORT_Z0, PORT_X], [PORT_Z1, PORT_X],
+  [480, 352], [530, 396], [580, 380], [640, 334], [700, 360], [760, 430], [830, 520]]);
+/** Anatolian waterline x (sea to the WEST of it) for a given z. The port quay is straight between PORT_Z0 and PORT_Z1. */
 export function coastX(z) {
-  const g = (z - 60) / 340;
-  const natural = -800 + 190 * Math.exp(-g * g) + 10 * Math.sin(z / 95 + 1);
-  const port = 1 - sstep(PORT_Z0, PORT_Z1, z);
-  return natural + (QUAY_X - natural) * port;
+  if (z >= PORT_Z0 && z <= PORT_Z1) return PORT_X;
+  return anatolX(z);
+}
+// Haliç: a curved inlet from the strait into the European side (centre polyline + half width, rounded head)
+export const HALIC = Object.freeze({ pts: [[-90, 200], [-300, 186], [-480, 162], [-640, 132], [-736, 118]], hw0: 66, hw1: 42 });
+const HL = (() => { let s = 0; const acc = [0]; for (let i = 1; i < HALIC.pts.length; i++) { s += Math.hypot(HALIC.pts[i][0] - HALIC.pts[i - 1][0], HALIC.pts[i][1] - HALIC.pts[i - 1][1]); acc.push(s); } return acc; })();
+
+/** Signed distance to the Haliç channel (− inside the water). */
+export function halicSdf(x, z) {
+  if (x > -40 || x < -800 || z < 30 || z > 290) return 200;
+  const P = HALIC.pts, total = HL[HL.length - 1];
+  let best = Infinity, bs = 0;
+  for (let i = 0; i < P.length - 1; i++) {
+    const ax = P[i][0], az = P[i][1], dx = P[i + 1][0] - ax, dz = P[i + 1][1] - az, l2 = dx * dx + dz * dz;
+    let t = ((x - ax) * dx + (z - az) * dz) / l2; t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const ex = ax + dx * t - x, ez = az + dz * t - z, d = ex * ex + ez * ez;
+    if (d < best) { best = d; bs = HL[i] + t * Math.sqrt(l2); }
+  }
+  const f = bs / total;
+  return Math.sqrt(best) - (HALIC.hw0 + (HALIC.hw1 - HALIC.hw0) * f * f);
 }
 
-/** Signed distance to the mainland waterline: + at sea, − inland. */
+const slopeN = (f, t) => { const d = (f(t + 1) - f(t - 1)) * 0.5; return Math.sqrt(1 + d * d); };
+/** Distance to the European bank (+ east of it, i.e. in the strait). */
+export const euroOff = (x, z) => (x - euroX(z)) / slopeN(euroX, z);
+const marmaraOff = (x, z) => (z - marmaraZ(x)) / slopeN(marmaraZ, x);
+/** Distance to the Anatolian bank (+ west of it, i.e. in the strait). */
+export const anatolOff = (x, z) => (coastX(z) - x) / slopeN(coastX, z);
+
+/** Signed distance to the nearest waterline (+ at sea, − inland). */
 export function offshore(x, z) {
-  const slope = (coastX(z + 1) - coastX(z - 1)) * 0.5;
-  return (coastX(z) - x) / Math.sqrt(1 + slope * slope);
+  let eu = euroOff(x, z);
+  if (z > 380) { const m = marmaraOff(x, z); if (m > eu) eu = m; }
+  if (eu < 300) { const h = -halicSdf(x, z); if (h > eu) eu = h; }
+  const an = anatolOff(x, z);
+  const dx = x - ISLAND.x, dz = z - ISLAND.z, isl = Math.sqrt(dx * dx + dz * dz) - ISLAND.rx;
+  return eu < an ? (eu < isl ? eu : isl) : (an < isl ? an : isl);
 }
 
-/** Point `dist` metres inland of the waterline at z (dist < 0 = out at sea). Returns x; the curve stays single-valued. */
+/** Point `dist` metres inland of the ANATOLIAN waterline at z (dist < 0 = out at sea). Returns x. */
 export function inlandX(z, dist) {
-  const slope = (coastX(z + 1) - coastX(z - 1)) * 0.5;
-  return coastX(z) + dist * Math.sqrt(1 + slope * slope);
+  return coastX(z) + dist * slopeN(coastX, z);
+}
+/** Point `dist` metres inland of the EUROPEAN waterline at z. Returns x. */
+export function euroInlandX(z, dist) {
+  return euroX(z) - dist * slopeN(euroX, z);
 }
 
-/** 0 = natural beach, 1 = vertical quay wall. */
-export function quayFactor(z) {
-  const port = 1 - sstep(PORT_Z0, PORT_Z1, z);
-  const marina = sstep(MARINA_Z0, MARINA_Z1, z);
-  return port > marina ? port : marina;
+/** 0 = natural beach, 1 = vertical quay wall (sea wall). */
+export function quayFactor(z, x = 1) {
+  if (x < 0) return 1;
+  return 1 - sstep(BEACH_Z0 - 25, BEACH_Z0, z) * (1 - sstep(BEACH_Z1, BEACH_Z1 + 25, z));
 }
 
 function beachProfile(u) {
@@ -56,56 +117,92 @@ function beachProfile(u) {
 }
 
 function islandHeight(x, z) {
-  const dx = (x - ISLAND.x) / ISLAND.rx, dz = (z - ISLAND.z) / ISLAND.rz;
-  const e = Math.sqrt(dx * dx + dz * dz);
-  if (e > 1.8) return SEA_BED;
-  const u = (e - 1) * ISLAND.rz;            // approx. metres outside the island rim
-  if (u <= -6) return 0;
-  if (u >= 26) return SEA_BED;
-  if (u <= 0) return SEA_LEVEL * sstep(-6, 0, u);
-  return SEA_LEVEL + (SEA_BED - SEA_LEVEL) * sstep(0, 26, u);
+  const u = Math.hypot(x - ISLAND.x, z - ISLAND.z) - ISLAND.rx;
+  if (u <= -4) return 0;
+  if (u >= 16) return SEA_BED;
+  if (u <= 0) return SEA_LEVEL * sstep(-4, 0, u);
+  return SEA_LEVEL + (SEA_BED - SEA_LEVEL) * sstep(0, 16, u);
+}
+
+/** Ground height ignoring decks and spans. */
+export function groundAt(x, z) {
+  if (!(x === x) || !(z === z)) return 0;
+  const u = offshore(x, z);
+  if (u <= -BEACH_TOP) return 0;
+  const dx = x - ISLAND.x, dz = z - ISLAND.z;
+  if (dx * dx + dz * dz < 60 * 60) return islandHeight(x, z);
+  const q = quayFactor(z, x);
+  if (q >= 1) return u < 0 ? 0 : SEA_BED;
+  const b = beachProfile(u);
+  return b + ((u < 0 ? 0 : SEA_BED) - b) * q;
 }
 
 /**
- * Builds the terrain query functions for a given set of decks (oriented rects { x, z, w, d, yaw } lying at y = 0).
+ * Builds the terrain query functions for decks (oriented rects { x, z, w, d, yaw } lying at y = 0) and spans
+ * (elevated corridors { ax, az, dirX, dirZ, length, half, profile: [[s, y]] } — y piecewise linear in s).
  * Returned functions are pure and allocation-free.
  */
-export function createCoastQueries(decks) {
+export function createCoastQueries(decks, spans = []) {
   let deckMinX = Infinity, deckMaxX = -Infinity;
   for (const d of decks) {
     const r = Math.hypot(d.w, d.d) * 0.5;
     deckMinX = Math.min(deckMinX, d.x - r); deckMaxX = Math.max(deckMaxX, d.x + r);
   }
+  const SP = spans.map((s) => ({ ax: s.ax, az: s.az, dx: s.dirX, dz: s.dirZ, len: s.length, half: s.half, S: Float64Array.from(s.profile.map((p) => p[0])), Y: Float64Array.from(s.profile.map((p) => p[1])) }));
   const onDeck = (x, z) => {
     if (x < deckMinX || x > deckMaxX) return false;
     for (let i = 0; i < decks.length; i++) if (pointInRect(x, z, decks[i])) return true;
     return false;
   };
-  const groundAt = (x, z) => {
-    if (!(x === x) || !(z === z)) return 0;
-    const u = offshore(x, z);
-    if (u <= -BEACH_TOP) return 0;
-    const q = quayFactor(z);
-    let h = beachProfile(u);
-    if (q > 0) h += ((u < 0 ? 0 : SEA_BED) - h) * q;
-    if (x < ISLAND.x + ISLAND.rx * 1.9) { const hi = islandHeight(x, z); if (hi > h) h = hi; }
-    return h;
+  /** Height of the elevated deck at (x, z), or −1e9 when not on a span. */
+  const spanAt = (x, z) => {
+    for (let i = 0; i < SP.length; i++) {
+      const p = SP[i], rx = x - p.ax, rz = z - p.az, s = rx * p.dx + rz * p.dz;
+      if (s < 0 || s > p.len) continue;
+      const l = -rx * p.dz + rz * p.dx;
+      if (l > p.half || l < -p.half) continue;
+      const S = p.S, Y = p.Y;
+      let lo = 0, hi = S.length - 1;
+      while (hi - lo > 1) { const m = (lo + hi) >> 1; if (S[m] <= s) lo = m; else hi = m; }
+      const f = (s - S[lo]) / (S[hi] - S[lo] || 1);
+      return Y[lo] + (Y[hi] - Y[lo]) * (f < 0 ? 0 : f > 1 ? 1 : f);
+    }
+    return -1e9;
   };
   /** Ground / deck height (what a wheel or a foot stands on). */
   const heightAt = (x, z) => {
-    const h = groundAt(x, z);
+    const h = groundAt(x, z), sp = SP.length ? spanAt(x, z) : -1e9;
+    if (sp > -1e8 && sp >= h - 0.001) return sp;
     return h < 0 && onDeck(x, z) ? 0 : h;
   };
-  const isWater = (x, z) => groundAt(x, z) < SEA_LEVEL && !onDeck(x, z);
+  const covered = (x, z) => onDeck(x, z) || (SP.length > 0 && spanAt(x, z) > -1e8);
+  const isWater = (x, z) => groundAt(x, z) < SEA_LEVEL && !covered(x, z);
   const waterDepthAt = (x, z) => {
     const h = groundAt(x, z);
-    return h < SEA_LEVEL && !onDeck(x, z) ? SEA_LEVEL - h : 0;
+    return h < SEA_LEVEL && !covered(x, z) ? SEA_LEVEL - h : 0;
   };
-  return { heightAt, groundAt, isWater, waterDepthAt, onDeck };
+  /** Sea surface present (ignores decks and spans): for the ocean renderer. */
+  const isSea = (x, z) => groundAt(x, z) < SEA_LEVEL;
+  return { heightAt, groundAt, isWater, waterDepthAt, onDeck, spanAt, isSea };
 }
 
-/** True on the island (above the waterline). */
+/** True on the islet (above the waterline). */
 export function onIsland(x, z) {
-  const dx = (x - ISLAND.x) / ISLAND.rx, dz = (z - ISLAND.z) / ISLAND.rz;
-  return dx * dx + dz * dz <= 1;
+  const dx = x - ISLAND.x, dz = z - ISLAND.z;
+  return dx * dx + dz * dz <= ISLAND.rx * ISLAND.rx;
+}
+
+/** Mountain backdrop height outside the playable rectangle (0 inside). Used by terrain and the TV-tower landmark. */
+export function hillHeight(x, z, B) {
+  const dx = Math.max(B.minX - x, x - B.maxX, 0), dz = Math.max(B.minZ - z, z - B.maxZ, 0), d = Math.hypot(dx, dz);
+  if (d <= 0) return 0;
+  const n1 = Math.sin(x * 0.0061 + 1.3) * Math.cos(z * 0.0053 - 0.4) * 0.5 + Math.sin((x + z) * 0.0127) * 0.3 + Math.sin(x * 0.021 - z * 0.017) * 0.2;
+  const n2 = Math.sin(x * 0.043 + z * 0.031) * 0.5 + Math.sin(x * 0.071 - z * 0.083 + 2) * 0.3 + Math.sin(x * 0.13 + z * 0.11) * 0.2;
+  const sm = (t) => { t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); };
+  let h = 7 * sm(d / 16) + (80 + 50 * n1) * Math.pow(sm((d - 6) / 430), 1.15) + 14 * sm(d / 140) * n2;
+  // the hills sink into the water where the strait / Marmara leave the map
+  const wet = offshore(Math.min(B.maxX, Math.max(B.minX, x)), Math.min(B.maxZ, Math.max(B.minZ, z)));
+  h *= 1 - sstep(-60, 40, wet);
+  if (wet > 0) h -= sstep(0, 80, wet) * 7;
+  return h;
 }
