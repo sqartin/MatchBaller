@@ -49,7 +49,7 @@ const drive = async (dir, label) => {
   car.teleport(x0, 0.9, laneZ, dir > 0 ? Math.PI / 2 : -Math.PI / 2); game.advance(1);
   const rec = { minClear: 9, maxDy: 0, maxSpeed: 0, speedOnDeck: [], yMax: -9, airborne: 0, lateralMax: 0, ok: true };
   let prevY = car.position.y;
-  for (let i = 0; i < 1200; i++) {
+  for (let i = 0; i < 2600; i++) {
     const v = car.speed, want = 33.3;
     car.controls.throttle = v < want - 0.5 ? 1 : v < want ? 0.4 : 0;
     car.controls.brake = v > want + 1.5 ? 0.3 : 0;
@@ -62,7 +62,7 @@ const drive = async (dir, label) => {
     if (x > br.ax && x < br.bx) { rec.minClear = Math.min(rec.minClear, y - g); rec.lateralMax = Math.max(rec.lateralMax, Math.abs(car.position.z - laneZ)); if (car.wheelsOnGround < 2) rec.airborne++; if (i % 90 === 0) rec.speedOnDeck.push(r2(v)); }
     if (y < g - 2 || !(y === y)) { rec.ok = false; break; }
     if (dir > 0 ? x > br.bx + 60 : x < br.ax - 60) break;
-    if (i === 520) await shot(label + '_deck', [x - dir * 14, y + 4, car.position.z + dir * 6], [x + dir * 10, y + 1, car.position.z]);
+    if (i === 900) await shot(label + '_deck', [x - dir * 14, y + 4, car.position.z + dir * 6], [x + dir * 10, y + 1, car.position.z]);
   }
   rec.endX = r2(car.position.x); rec.endY = r2(car.position.y); rec.crossed = dir > 0 ? car.position.x > br.bx : car.position.x < br.ax;
   rec.minClear = r2(rec.minClear); rec.maxDy = r2(rec.maxDy); rec.maxSpeed = r2(rec.maxSpeed); rec.yMax = r2(rec.yMax); rec.lateralMax = r2(rec.lateralMax);

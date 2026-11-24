@@ -59,7 +59,12 @@ try {
   check('first shot head (full game)', head === true, head);
   await shot('after_shot');
   // into a vehicle and out again
-  const v = game.vehicles.list && game.vehicles.list.find((x) => x && x.alive !== false && x.position.distanceTo(p) < 60);
+  let v = game.vehicles.list && game.vehicles.list.find((x) => x && x.alive !== false && x.position.distanceTo(p) < 60);
+  if (!v && typeof game.vehicles.spawn === 'function') {
+    const ids = Object.keys(game.vehicles.defs || {}); const id = ids.includes('sedan') ? 'sedan' : ids[0] || 'sedan';
+    v = game.vehicles.spawn(id, { position: [p.x - f.z * 4, p.y + 0.3, p.z + f.x * 4], yaw: Math.atan2(f.x, f.z) });
+    adv(0.6);
+  }
   if (v) {
     player.enterVehicle(v, { instant: true }); adv(0.6);
     check('crosshair hidden in vehicle', !crossOn() && !player.weaponDrawn);
@@ -67,6 +72,30 @@ try {
     check('still holstered after exit', !player.weaponDrawn && !(player.inventory.model && player.inventory.model.parent), [player.weaponDrawn]);
   } else R.noVehicle = true;
   if (prevMY) Object.defineProperty(mv, 'moveY', prevMY); else delete mv.moveY;
+  // ---- camera against a wall: back the player up to the nearest building face, camera looking at the wall side
+  {
+    const a = new THREE.Vector3(), bb = new THREE.Vector3(), opts = { mask: game.physics.groups.STATIC };
+    let best = null;
+    for (let r = 0; r < 120 && !best; r += 15) for (let k = 0; k < 16 && !best; k++) {
+      const ang = (k / 16) * Math.PI * 2, cx = p.x + Math.cos(ang) * r, cz = p.z + Math.sin(ang) * r;
+      for (let j = 0; j < 8; j++) {
+        const da = (j / 8) * Math.PI * 2;
+        a.set(cx, p.y + 1.2, cz); bb.set(cx + Math.sin(da) * 12, p.y + 1.2, cz + Math.cos(da) * 12);
+        const h = game.physics.raycast(a, bb, opts);
+        if (h && h.distance > 3 && Math.abs(h.normal.y) < 0.2) { best = { x: h.point.x + h.normal.x * 0.9, z: h.point.z + h.normal.z * 0.9, yaw: Math.atan2(h.normal.x, h.normal.z), nx: h.normal.x, nz: h.normal.z }; break; }
+      }
+    }
+    if (best) {
+      player.teleport(best.x, undefined, best.z, best.yaw); rig.snap(true); adv(0.3);
+      rig.yaw = best.yaw; rig.pitch = -0.2; adv(0.8);                         // camera behind = towards the wall
+      const pivot = player.position.clone(); pivot.y += 1.5;
+      const camPos = game.camera.position.clone();
+      const through = game.physics.raycast(pivot, camPos, opts);
+      R.wall = { boom: +rig.distance.toFixed(2), blocked: !!through };
+      check('camera stays in front of the wall', rig.distance < 1.2 && !through, R.wall);
+      await shot('camera_wall');
+    } else R.wall = 'no wall found';
+  }
   R.errors = game.errors.length;
   R.firstError = game.errors[0] ? String(game.errors[0].error && game.errors[0].error.stack || game.errors[0].error || JSON.stringify(game.errors[0])).slice(0, 400) : null;
   check('no game errors', game.errors.length === 0, R.firstError);
