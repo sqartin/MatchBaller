@@ -16,6 +16,7 @@ import { createRequire } from 'node:module';
 import { mkdir, readFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
+import { serveWithAssets } from './assetManifest.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -45,7 +46,7 @@ const context = await browser.newContext({
   userAgent: mobile ? 'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36' : undefined,
 });
 const page = await context.newPage();
-await page.route('**/*', (route) => (route.request().url().startsWith('file:') ? route.continue() : route.abort()));
+await page.route('**/*', (route) => { const u = route.request().url(); return (u.startsWith('file:') || u.startsWith('http://127.0.0.1')) ? route.continue() : route.abort(); });
 const logs = []; const errors = [];
 page.on('console', (m) => { const t = m.type(); const line = `[${t}] ${m.text()}`; if (!/GPU stall due to ReadPixels/.test(line)) logs.push(line); if (t === 'error' && !/net::ERR_FAILED/.test(line)) errors.push(line); });
 page.on('pageerror', (e) => { errors.push(`[pageerror] ${e.message}\n${e.stack || ''}`); });
@@ -66,7 +67,8 @@ if (quality) settings.quality = quality;
 if (!flag('keep-save')) await page.addInitScript((s) => { try { localStorage.setItem('lodos.settings.v1', JSON.stringify(s)); } catch (e) {} }, settings);
 
 const t0 = Date.now();
-await page.goto(pathToFileURL(path.join(root, 'dist', pageFile)).href);
+const srv = await serveWithAssets(path.join(root, 'dist'), path.join(root, 'assets'));
+await page.goto(srv.url + pageFile);
 let result = null; let failures = [];
 try {
   await page.waitForFunction(() => window.__LODOS && window.__LODOS.ready, null, { timeout: 60000 });
@@ -94,6 +96,7 @@ try {
   try { await page.screenshot({ path: path.join(outDir, 'failure.png') }); saved.push(path.join(outDir, 'failure.png')); } catch (e) { /* ignore */ }
 }
 await browser.close();
+await srv.close();
 
 console.log(`[e2e] ${name}  ${width}x${height}${mobile ? ' mobile' : ''}  ${((Date.now() - t0) / 1000).toFixed(1)}s`);
 const MAXLOG = 80;

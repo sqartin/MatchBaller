@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { Events } from './events.js';
 import { Save } from './save.js';
 import { RNG } from './rng.js';
+import { createAssets } from './assets.js';
 import {
   QUALITY, QUALITY_ORDER, DEFAULT_SETTINGS, FIXED_DT, MAX_SUBSTEPS, SAVE_KEY, SETTINGS_KEY, VERSION, detectQualityName,
 } from './config.js';
@@ -46,6 +47,7 @@ export class Game {
 
     this.quality = this._resolveQuality();
     this._createRenderer();
+    this.assets = createAssets(this); // photographic textures / skies / models (assets/manifest.json), optional
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x0a1a26);
@@ -160,6 +162,7 @@ export class Game {
 
   /** Call init() of every system in order. Reports progress through 'loading:progress'. */
   async init() {
+    await this.assets.ready;
     const n = this.systems.length;
     for (let i = 0; i < n; i++) {
       const sys = this.systems[i];

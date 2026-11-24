@@ -4,11 +4,13 @@
 //   lodos.html     single self-contained file (JS inlined) — works from file:// and offline
 //   artifact.html  page fragment for publishing (loads ./game.js as a sibling file)
 import { build } from 'esbuild';
-import { mkdir, writeFile, readFile, stat } from 'node:fs/promises';
+import { mkdir, writeFile, readFile, stat, cp, readdir, rm } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { artifactHTML, standaloneHTML } from './tools/shell.mjs';
 import { inlineFontCSS } from './tools/fonts.mjs';
+import { buildAssetManifest } from './tools/assetManifest.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const dev = process.argv.includes('--dev');
@@ -36,3 +38,17 @@ const inline = js.replace(/<\/script/gi, '<\\/script').replace(/<!--/g, '<\\!--'
 await writeFile(path.join(dist, 'lodos.html'), standaloneHTML(`<script>${inline}</script>`, { fontCSS }));
 const size = (await stat(path.join(dist, 'game.js'))).size;
 console.log(`[build] ${dev ? 'dev' : 'prod'} game.js ${(size / 1024).toFixed(0)} KB in ${Date.now() - t0} ms`);
+
+// ---- photographic assets (Poly Haven CC0): copy + manifest. Missing folder = procedural-only build.
+const assetsSrc = path.join(root, 'assets');
+const assetsOut = path.join(dist, 'assets');
+await rm(assetsOut, { recursive: true, force: true });
+const manifest = await buildAssetManifest(assetsSrc);
+if (manifest) {
+  for (const d of ['textures', 'sky', 'models']) {
+    if (existsSync(path.join(assetsSrc, d))) await cp(path.join(assetsSrc, d), path.join(assetsOut, d), { recursive: true, filter: (p) => !p.endsWith('.json') || p.endsWith('index.json') });
+  }
+  if (existsSync(path.join(assetsSrc, 'CREDITS.md'))) await cp(path.join(assetsSrc, 'CREDITS.md'), path.join(assetsOut, 'CREDITS.md'));
+  await writeFile(path.join(assetsOut, 'manifest.json'), JSON.stringify(manifest));
+  console.log(`[build] assets: ${Object.keys(manifest.textures).length} texture sets, ${manifest.skies.length} skies, ${Object.keys(manifest.models).length} models`);
+}

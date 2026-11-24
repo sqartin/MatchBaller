@@ -18,6 +18,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { standaloneHTML } from './shell.mjs';
+import { serveWithAssets } from './assetManifest.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -57,7 +58,7 @@ const context = await browser.newContext({
   userAgent: mobile ? 'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36' : undefined,
 });
 const page = await context.newPage();
-await page.route('**/*', (route) => (route.request().url().startsWith('file:') ? route.continue() : route.abort()));
+await page.route('**/*', (route) => { const u = route.request().url(); return (u.startsWith('file:') || u.startsWith('http://127.0.0.1')) ? route.continue() : route.abort(); });
 const logs = []; const errors = [];
 page.on('console', (m) => { const t = m.type(); const line = `[${t}] ${m.text()}`; logs.push(line); if (t === 'error') errors.push(line); });
 page.on('pageerror', (e) => { errors.push(`[pageerror] ${e.message}\n${e.stack || ''}`); });
@@ -79,7 +80,8 @@ if (quality) await page.addInitScript((q) => { try { localStorage.setItem('lodos
 else await page.addInitScript(() => { try { if (!localStorage.getItem('lodos.settings.v1')) localStorage.setItem('lodos.settings.v1', JSON.stringify({ adaptiveResolution: false })); } catch (e) {} });
 
 const t0 = Date.now();
-await page.goto(pathToFileURL(path.join(outDir, 'index.html')).href);
+const srv = await serveWithAssets(outDir, path.join(root, 'assets'));
+await page.goto(srv.url + 'index.html');
 const deadline = t0 + seconds * 1000;
 let nextShot = shots > 1 ? t0 + (seconds * 1000) / shots : Infinity;
 while (Date.now() < deadline) {
@@ -97,6 +99,7 @@ const result = await page.evaluate(() => {
   };
 }).catch((e) => ({ result: null, gameErrors: [{ message: 'evaluate failed: ' + e.message }], stats: null }));
 await browser.close();
+await srv.close();
 
 const MAXLOG = 60;
 console.log(`[harness] ${name}  ${width}x${height}${mobile ? ' mobile' : ''}  ran ${((Date.now() - t0) / 1000).toFixed(1)}s`);

@@ -1,0 +1,47 @@
+// Builds the asset manifest (assets/manifest.json shape) from the lodos/assets folder. Shared by build.mjs and the harnesses.
+import { readdir, readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+
+export async function buildAssetManifest(assetsSrc) {
+  const manifest = { version: 1, textures: {}, skies: [], models: {} };
+  if (!existsSync(path.join(assetsSrc, 'textures'))) return null;
+  for (const slot of (await readdir(path.join(assetsSrc, 'textures'))).sort()) {
+    const files = {};
+    for (const k of ['albedo', 'normal', 'arm']) if (existsSync(path.join(assetsSrc, 'textures', slot, k + '.jpg'))) files[k] = `textures/${slot}/${k}.jpg`;
+    if (files.albedo) manifest.textures[slot] = files;
+  }
+  if (existsSync(path.join(assetsSrc, 'sky'))) {
+    for (const f of (await readdir(path.join(assetsSrc, 'sky'))).filter((x) => x.endsWith('.json')).sort()) {
+      const key = f.replace(/\.json$/, '');
+      const meta = JSON.parse(await readFile(path.join(assetsSrc, 'sky', f), 'utf8'));
+      manifest.skies.push({ key, file: `sky/${key}.png`, hour: meta.hour, maxValue: meta.maxValue, sunAzimuth: meta.sunAzimuth, sunElevation: meta.sunElevation, meanLuminance: meta.meanLuminance });
+    }
+  }
+  const idx = path.join(assetsSrc, 'models', 'index.json');
+  if (existsSync(idx)) manifest.models = JSON.parse(await readFile(idx, 'utf8'));
+  return manifest;
+}
+
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.glb': 'model/gltf-binary', '.map': 'application/json', '.md': 'text/plain; charset=utf-8' };
+
+/** Tiny static server: `pageDir` at /, lodos/assets at /assets/ (with a generated manifest.json). Returns { url, close }. */
+export async function serveWithAssets(pageDir, assetsSrc) {
+  const http = await import('node:http');
+  const manifest = JSON.stringify(await buildAssetManifest(assetsSrc));
+  const server = http.createServer(async (req, res) => {
+    try {
+      let p = decodeURIComponent((req.url || '/').split('?')[0]);
+      if (p.endsWith('/')) p += 'index.html';
+      let file;
+      if (p === '/assets/manifest.json') { res.writeHead(manifest === 'null' ? 404 : 200, { 'content-type': 'application/json' }); res.end(manifest); return; }
+      if (p.startsWith('/assets/')) file = path.join(assetsSrc, path.normalize(p.slice(8)).replace(/^(\.\.[/\\])+/, ''));
+      else file = path.join(pageDir, path.normalize(p).replace(/^(\.\.[/\\])+/, ''));
+      const buf = await readFile(file);
+      res.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' });
+      res.end(buf);
+    } catch (e) { res.writeHead(404); res.end('not found'); }
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  return { url: `http://127.0.0.1:${server.address().port}/`, close: () => new Promise((r) => server.close(r)) };
+}

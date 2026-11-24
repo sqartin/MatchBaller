@@ -161,6 +161,8 @@ public class MainActivity extends Activity {
         if (p.endsWith(".svg")) return "image/svg+xml";
         if (p.endsWith(".woff2")) return "font/woff2";
         if (p.endsWith(".wasm")) return "application/wasm";
+        if (p.endsWith(".glb")) return "model/gltf-binary";
+        if (p.endsWith(".hdr")) return "application/octet-stream";
         return "application/octet-stream";
     }
 

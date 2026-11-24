@@ -1,0 +1,255 @@
+{
+ "Barrel_01": {
+  "file": "models/Barrel_01.glb",
+  "triangles": 900,
+  "size": [
+   0.562,
+   0.879,
+   0.563
+  ],
+  "bytes": 183572,
+  "name": "Barrel_01"
+ },
+ "WetFloorSign_01": {
+  "file": "models/WetFloorSign_01.glb",
+  "triangles": 228,
+  "size": [
+   0.3,
+   0.63,
+   0.359
+  ],
+  "bytes": 84500,
+  "name": "Wet Floor Sign 01"
+ },
+ "barrel_03": {
+  "file": "models/barrel_03.glb",
+  "triangles": 800,
+  "size": [
+   0.634,
+   0.93,
+   0.639
+  ],
+  "bytes": 153104,
+  "name": "Barrel 03"
+ },
+ "concrete_road_barrier_02": {
+  "file": "models/concrete_road_barrier_02.glb",
+  "triangles": 596,
+  "size": [
+   1.562,
+   1.094,
+   0.437
+  ],
+  "bytes": 162728,
+  "name": "Concrete Road Barrier 02"
+ },
+ "covered_car": {
+  "file": "models/covered_car.glb",
+  "triangles": 1966,
+  "size": [
+   1.743,
+   1.351,
+   4.285
+  ],
+  "bytes": 225052,
+  "name": "Covered Car"
+ },
+ "exterior_aircon_unit": {
+  "file": "models/exterior_aircon_unit.glb",
+  "triangles": 818,
+  "size": [
+   1.796,
+   0.588,
+   0.374
+  ],
+  "bytes": 598872,
+  "name": "Exterior Aircon Unit"
+ },
+ "fire_hydrant": {
+  "file": "models/fire_hydrant.glb",
+  "triangles": 1000,
+  "size": [
+   0.873,
+   0.799,
+   0.317
+  ],
+  "bytes": 274592,
+  "name": "Fire Hydrant"
+ },
+ "metal_trash_can": {
+  "file": "models/metal_trash_can.glb",
+  "triangles": 1173,
+  "size": [
+   1.777,
+   0.906,
+   0.546
+  ],
+  "bytes": 380204,
+  "name": "Metal Trash Can"
+ },
+ "modular_street_seating": {
+  "file": "models/modular_street_seating.glb",
+  "triangles": 8018,
+  "size": [
+   4.34,
+   0.95,
+   0.76
+  ],
+  "bytes": 849560,
+  "name": "Modular Street Seating"
+ },
+ "old_tyre": {
+  "file": "models/old_tyre.glb",
+  "triangles": 700,
+  "size": [
+   0.6,
+   0.6,
+   0.165
+  ],
+  "bytes": 158540,
+  "name": "Old Tyre"
+ },
+ "outdoor_table_chair_set_01": {
+  "file": "models/outdoor_table_chair_set_01.glb",
+  "triangles": 4653,
+  "size": [
+   0.74,
+   0.847,
+   1.695
+  ],
+  "bytes": 494512,
+  "name": "Outdoor Table Chair Set 01"
+ },
+ "painted_wooden_bench": {
+  "file": "models/painted_wooden_bench.glb",
+  "triangles": 630,
+  "size": [
+   1.165,
+   0.889,
+   0.497
+  ],
+  "bytes": 134940,
+  "name": "Painted Wooden Bench"
+ },
+ "planter_pot_clay": {
+  "file": "models/planter_pot_clay.glb",
+  "triangles": 500,
+  "size": [
+   0.264,
+   0.222,
+   0.263
+  ],
+  "bytes": 113488,
+  "name": "Planter Pot Clay"
+ },
+ "plastic_crate_02": {
+  "file": "models/plastic_crate_02.glb",
+  "triangles": 1034,
+  "size": [
+   0.506,
+   0.25,
+   0.406
+  ],
+  "bytes": 200188,
+  "name": "Plastic Crate 02"
+ },
+ "plastic_monobloc_chair_01": {
+  "file": "models/plastic_monobloc_chair_01.glb",
+  "triangles": 700,
+  "size": [
+   0.642,
+   0.88,
+   0.628
+  ],
+  "bytes": 185604,
+  "name": "Plastic Monobloc Chair 01"
+ },
+ "security_light": {
+  "file": "models/security_light.glb",
+  "triangles": 549,
+  "size": [
+   0.303,
+   0.531,
+   0.376
+  ],
+  "bytes": 189992,
+  "name": "Security Light"
+ },
+ "street_lamp_01": {
+  "file": "models/street_lamp_01.glb",
+  "triangles": 1971,
+  "size": [
+   0.701,
+   3.866,
+   0.386
+  ],
+  "bytes": 154480,
+  "name": "Street Lamp 01"
+ },
+ "street_lamp_02": {
+  "file": "models/street_lamp_02.glb",
+  "triangles": 1667,
+  "size": [
+   0.385,
+   1.671,
+   0.805
+  ],
+  "bytes": 158296,
+  "name": "Street Lamp 02"
+ },
+ "trashbag": {
+  "file": "models/trashbag.glb",
+  "triangles": 500,
+  "size": [
+   0.519,
+   0.568,
+   0.463
+  ],
+  "bytes": 149440,
+  "name": "Trashbag"
+ },
+ "utility_box_01": {
+  "file": "models/utility_box_01.glb",
+  "triangles": 600,
+  "size": [
+   0.516,
+   1.118,
+   0.429
+  ],
+  "bytes": 151408,
+  "name": "Utility Box 01"
+ },
+ "wooden_barrels_01": {
+  "file": "models/wooden_barrels_01.glb",
+  "triangles": 4640,
+  "size": [
+   4.374,
+   0.923,
+   3.337
+  ],
+  "bytes": 680268,
+  "name": "Wooden Barrels 01"
+ },
+ "wooden_crate_01": {
+  "file": "models/wooden_crate_01.glb",
+  "triangles": 600,
+  "size": [
+   0.824,
+   0.347,
+   0.404
+  ],
+  "bytes": 160748,
+  "name": "Wooden Crate 01"
+ },
+ "wooden_crate_02": {
+  "file": "models/wooden_crate_02.glb",
+  "triangles": 599,
+  "size": [
+   0.529,
+   0.463,
+   1.163
+  ],
+  "bytes": 168880,
+  "name": "Wooden Crate 02"
+ }
+}

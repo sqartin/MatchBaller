@@ -396,3 +396,26 @@ container port *Liman*, beach strip *Kordon* (palms, hotels, lighthouse *Fener*)
 - **Komiser Aydan Tekin** — a commissioner who is not entirely clean, not entirely dirty.
 
 Tone: sun-bleached crime drama with dry humour. No real brands, places, songs or people.
+
+## 6. Photographic assets (Poly Haven, CC0) — `game.assets` (src/core/assets.js)
+
+Real PBR textures, HDR sky panoramas and prop models downloaded by `tools/fetch-assets.py` + `tools/pack-models.mjs` into
+`lodos/assets/` (committed; credits in `assets/CREDITS.md`). Served next to the page under `assets/` (dist, Android, and
+the harness/e2e servers — both now serve over http, so `fetch` works in tests). `await game.assets.ready` happens before any
+system init. **Every use must keep a procedural fallback** for when `game.assets.available` is false (single-file build).
+
+- Texture slots (1024², `albedo` sRGB / `normal` GL / `arm` = AO·roughness·metalness in R·G·B): asphalt, asphalt_worn,
+  sidewalk, plaza, cobble, concrete, sand, grass, dirt, rock, plaster, plaster_old, brick, roof_tiles, metal_corrugated, concrete_wall.
+  `const t = await game.assets.texture('asphalt', { repeat: [u, v] })` → `{ albedo, normal, arm }`. Use with
+  MeshStandardMaterial `{ map: albedo, normalMap: normal, aoMap/roughnessMap/metalnessMap: arm }` (aoMap needs uv1 — or skip AO).
+- Skies: `game.assets.skyKeys` → keyframes `night 0, dawn 5.6, sunrise 6.6, morning 8.5, noon 12.5, afternoon 15.5, late 17.8,
+  sunset 19.2, dusk 20.1` (+ `overcast`, hour −1) — one location photographed through a day. `await game.assets.sky(key)` →
+  equirect RGBM texture (linear rgb = tex.rgb * tex.a * meta.maxValue), with sunAzimuth / sunElevation measured per key.
+- Models (`game.assets.modelIds`, `modelInfo(id)` → triangles / size in metres): painted_wooden_bench, Barrel_01, barrel_03,
+  old_tyre, wooden_crate_01/02, plastic_monobloc_chair_01, outdoor_table_chair_set_01, planter_pot_clay, metal_trash_can,
+  street_lamp_01 (3.9 m), street_lamp_02 (1.7 m wall/short lamp), fire_hydrant, concrete_road_barrier_02, utility_box_01,
+  exterior_aircon_unit, modular_street_seating, covered_car, WetFloorSign_01, trashbag, plastic_crate_02, wooden_barrels_01,
+  security_light. `await game.assets.modelParts(id)` → `[{ geometry, material }]` (origin at base centre) for InstancedMesh;
+  `await game.assets.model(id)` → a Group clone.
+- Adding more: edit the lists in `tools/fetch-assets.py`, run it, then `node tools/pack-models.mjs`. Only the hosts
+  api.polyhaven.com / dl.polyhaven.org (and ambientcg.com) are reachable from this environment. Keep everything CC0.

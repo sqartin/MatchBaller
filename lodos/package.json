@@ -13,8 +13,12 @@
   "devDependencies": {
     "@fontsource/barlow": "5.3.0",
     "@fontsource/barlow-condensed": "5.3.0",
+    "@gltf-transform/core": "4.2.1",
+    "@gltf-transform/extensions": "4.2.1",
+    "@gltf-transform/functions": "4.2.1",
     "cannon-es": "0.20.0",
     "esbuild": "0.28.2",
+    "meshoptimizer": "0.25.0",
     "three": "0.172.0"
   }
 }

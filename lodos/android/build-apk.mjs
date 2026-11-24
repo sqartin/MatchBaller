@@ -55,6 +55,7 @@ const www = path.join(work, 'assets', 'www');
 await mkdir(www, { recursive: true });
 await cp(path.join(root, 'dist', 'index.html'), path.join(www, 'index.html'));
 await cp(path.join(root, 'dist', 'game.js'), path.join(www, 'game.js'));
+if (existsSync(path.join(root, 'dist', 'assets'))) await cp(path.join(root, 'dist', 'assets'), path.join(www, 'assets'), { recursive: true });
 
 const aapt2 = path.join(tools, 'aapt2_64');
 const framework = path.join(tools, 'android-framework.jar');
