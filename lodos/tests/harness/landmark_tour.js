@@ -16,7 +16,7 @@ const S = async (label, hour) => { out.shots[label] = await shot(label, hour); }
 void view0;
 const br = L.bridges[0];
 view([br.xm + 60, 70, br.z + 330], [br.xm, 25, br.z]); await S('bridge_day', 15); await S('bridge_night', 21.5);
-view([br.towerW + 40, 32, br.z + 40], [br.xm, 30, br.z]); await S('bridge_deck_level', 11);
+view([br.towers[0].x + 40, 32, br.z + 40], [br.xm, 30, br.z]); await S('bridge_deck_level', 11);
 view([br.towers[1].x + 70, 6, br.z - 60], [br.towers[1].x, 40, br.z]); await S('bridge_tower_shore', 17.5);
 view([330, 30, 150], [-380, 40, 400]); await S('skyline_from_uskudar', 17.2); await S('skyline_night', 21);
 let l = of('mosque', 'sultanahmet'); view([l.x + 70, 30, l.z + 90], [l.x, 25, l.z]); await S('sultanahmet_day', 12); await S('sultanahmet_night', 22);

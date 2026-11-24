@@ -18,7 +18,7 @@ rows.push(await shot('port', [380, 14, 160], [330, 0, 300]));
 rows.push(await shot('tunnel', [1020, 3, -436], [1100, 2.5, -436]));
 rows.push(await shot('ramp_street', [-560, 1.8, -400], [-680, 5, -440]));
 rows.push(await shot('under_viaduct', [-420, 2, -410], [-330, 12, -440]));
-rows.push(await shot('deck_drive', [br.towerW - 120, br.profile ? layout.heightAt(br.towerW - 120, br.z + 7) + 1.6 : 26, br.z + 7], [br.towerW + 60, 26, br.z + 7]));
+rows.push(await shot('deck_drive', [br.towers[0].x - 120, br.profile ? layout.heightAt(br.towers[0].x - 120, br.z + 7) + 1.6 : 26, br.z + 7], [br.towers[0].x + 60, 26, br.z + 7]));
 rows.push(await shot('hills', [600, 12, 600], [1100, 40, 700]));
 rows.push(await shot('marina', [470, 10, 700], [390, 0, 760]));
 game.sky.setWeather('rain', 0); game.sky.setTime(21.5); game.advance(90);

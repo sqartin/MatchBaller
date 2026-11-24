@@ -40,7 +40,8 @@ export function createWorld(game) {
         if (p.update) { try { p.update(dt); } catch (err) { game._report('world.part' + i, 'update', err); } }
       }
     },
-    heightAt: data.heightAt, isWater: data.isWater, waterDepthAt: data.waterDepthAt,
+    heightAt: data.heightAt, isWater: data.isWater,
+    groundAt: data.groundAt || data.heightAt, isSea: data.isSea || data.isWater, waterDepthAt: data.waterDepthAt,
     surfaceAt: data.surfaceAt, isRoad: data.isRoad, districtAt: data.districtAt,
     poi(name) { return layout.poi(name) || null; },
     getMinimapData: data.getMinimapData,
