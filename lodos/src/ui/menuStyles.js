@@ -13,7 +13,7 @@ export const MENU_CSS = `
   linear-gradient(180deg, rgba(7, 8, 11, 0.4) 0%, rgba(7, 8, 11, 0) 16%); }
 .lm-col { position: relative; display: flex; flex-direction: column; justify-content: center; min-height: 0; height: 100%; width: min(100%, 600px);
   padding: calc(var(--safe-t) + clamp(16px, 6vmin, 64px)) 16px calc(var(--safe-b) + clamp(44px, 11vmin, 96px)) var(--col-x); }
-.lm-logo { flex: none; width: clamp(210px, 33vw, 460px); max-width: 100%; color: var(--text); filter: drop-shadow(0 8px 28px rgba(0, 0, 0, 0.5)); margin-bottom: clamp(14px, 5.5vmin, 54px); }
+.lm-logo { flex: none; width: clamp(210px, 33vw, 460px); max-width: 100%; color: var(--text); margin-bottom: clamp(14px, 5.5vmin, 54px); }
 #ui-root .lm-logo svg { width: 100%; height: auto; }
 .lm-list { display: flex; flex-direction: column; align-items: flex-start; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; scrollbar-width: none;
   padding: 2px 0; margin-left: calc(-1 * var(--ix)); }
@@ -26,7 +26,7 @@ export const MENU_CSS = `
 .lm-item:hover::before, .lm-kb .lm-item:focus::before, .lm-item:focus-visible::before { transform: none; }
 .lm-item:active { color: var(--accent); }
 .lm-item.quiet, .lm-item.dev { font-size: clamp(15px, 3.3vmin, 22px); color: var(--muted); }
-.lm-item.quiet { margin-top: .5em; }
+.lm-item.quiet, .lm-item.dev { margin-top: .35em; }
 .lm-title.intro .lm-logo { animation: lm-logo .9s var(--ease) .1s both; }
 .lm-title.intro .lm-item { animation: lm-rise .6s var(--ease) backwards; animation-delay: calc(.35s + var(--i, 0) * .06s); }
 .lm-title.intro .lm-foot { animation: lm-in .8s ease .7s both; }

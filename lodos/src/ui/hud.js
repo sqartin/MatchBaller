@@ -335,7 +335,7 @@ export function createHud(game, layer) {
       if (st.fpsT <= 0) {
         st.fpsT = 0.5;
         const s = game.stats;
-        fpsTxt.set(`${Math.round(num(s.fps, 0))} FPS · ${num(s.drawCalls, 0)} çizim · ${Math.round(num(s.triangles, 0) / 1000)}k üçgen`);
+        fpsTxt.set(`${Math.round(num(s.fps, 0))} FPS · ${str(game.quality && game.quality.name, '')} · ${num(s.drawCalls, 0)} çizim · ${Math.round(num(s.triangles, 0) / 1000)}k üçgen`);
       }
     }
 

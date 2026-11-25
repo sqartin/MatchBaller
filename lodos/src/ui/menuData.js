@@ -1,11 +1,12 @@
 // Static tables behind the menus: settings tabs, about credits, the control sheet (one table → touch / keyboard / gamepad columns),
 // map legend, gameplay tips. Pure data, no DOM.
+import { QUALITY_ORDER, QUALITY_LABELS } from '../core/config.js';
 
 /** Settings, one tab per topic. key = game.settings key ('@fullscreen' is the Fullscreen API pseudo-setting).
  *  UI-owned keys (not in core DEFAULT_SETTINGS; absent = default): healthBars (bool, default true), hudScale ('s'|'m'|'l', default 'm'). */
 export const SETTINGS_TABS = [
   { id: 'gfx', label: 'Grafik', icon: 'display', rows: [
-    { key: 'quality', label: 'Grafik kalitesi', type: 'seg', options: [['auto', 'Otomatik'], ['low', 'Düşük'], ['medium', 'Orta'], ['high', 'Yüksek'], ['ultra', 'Ultra']] },
+    { key: 'quality', label: 'Grafik kalitesi', type: 'seg', options: ['auto', ...QUALITY_ORDER].map((q) => [q, QUALITY_LABELS[q] || q]), hint: 'Otomatik: cihazına göre seçer, kare hızı düşerse kendiliğinden bir kademe iner.' },
     { key: 'adaptiveResolution', label: 'Uyarlanabilir çözünürlük', hint: 'Kare hızı düşünce çözünürlüğü kendiliğinden azaltır.', type: 'toggle' },
     { key: 'occlusion', label: 'Gizli nesneleri çizme', hint: 'Binaların arkasında kalanları çizmeyerek kare hızını artırır.', type: 'toggle' },
     { key: 'showFps', label: 'FPS göstergesi', type: 'toggle' },

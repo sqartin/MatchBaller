@@ -35,7 +35,7 @@ body {
 #boot-art { position: absolute; inset: 0; animation: boot-push 24s linear both; transform-origin: 66% 72%; }
 #boot-art svg { width: 100%; height: 100%; display: block; }
 #boot-logo { position: absolute; left: var(--bx); top: max(6vh, env(safe-area-inset-top, 0px)); width: clamp(200px, 32vw, 460px); color: var(--boot-text);
-  filter: drop-shadow(0 6px 24px rgba(0, 0, 0, .45)); }
+}
 #boot-logo svg { width: 100%; height: auto; display: block; }
 #boot-foot { position: absolute; left: var(--bx); right: var(--bxr); bottom: max(5vh, calc(env(safe-area-inset-bottom, 0px) + 14px)); }
 #boot-tip { margin: 0 0 18px; max-width: 34em; font-size: clamp(13px, 2.2vmin, 16px); line-height: 1.45; color: var(--boot-text); text-shadow: 0 1px 3px rgba(0, 0, 0, .8); min-height: 2.9em;

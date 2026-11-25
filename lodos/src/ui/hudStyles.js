@@ -57,6 +57,7 @@ export const HUD_CSS = `
 .lh-wanted { display: flex; gap: .16em; height: 1.45em; margin-bottom: .2em; visibility: hidden; }
 .lh-wanted.show { visibility: visible; }
 .lh-wanted i { width: 1.45em; height: 1.45em; color: rgba(236, 229, 216, 0.2); filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.9)); transition: color .2s; }
+.lh-wanted svg { fill: currentColor; }
 .lh-wanted i.on { color: var(--text); animation: lh-star-in .35s var(--ease) both; }
 .lh-wanted.show:not(.search) { animation: lh-siren 1s steps(1, end) infinite; }
 .lh-wanted.search i.on { animation: lh-blink .8s steps(1, end) infinite; }

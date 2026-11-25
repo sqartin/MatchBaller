@@ -11,6 +11,7 @@
 //                                  (a ui blip { type: 'objective', route: true, tag: 'waypoint' }; removed on arrival within 14 m)
 //   range                          current radar range in metres (player → top edge); widens with speed
 import { injectCSS } from './theme.js';
+import { isLowEnd } from '../core/config.js';
 import { readColors, buildChart, sprite, BLIP_COLOR, BLIP_RANK, POI_STYLE } from './minimapChart.js';
 import { createRoutes, resolveTarget } from './minimapRoute.js';
 import { createFullMap, FULLMAP_CSS } from './minimapFull.js';
@@ -50,8 +51,7 @@ export function createMinimap(game, container) {
     core.data = data;
     core.decks = w.layout && Array.isArray(w.layout.decks) ? w.layout.decks : null;
     const b = data.bounds, span = Math.max(b.maxX - b.minX, b.maxZ - b.minZ);
-    const q = game.quality && game.quality.name;
-    const cap = q === 'low' ? 1536 : game.isMobile ? 1792 : 2048;
+    const cap = isLowEnd(game.quality) ? (game.quality.name === 'potato' ? 1280 : 1536) : game.isMobile ? 1792 : 2048;
     try { core.chart = buildChart(data, core.decks, Math.min(1, cap / span)); } catch (e) { core.chart = null; console.error('[minimap] chart failed', e); }
     // static icons
     const pois = Array.isArray(w.pois) ? w.pois : [];

@@ -94,14 +94,14 @@ try {
     await run(0.5);
     p.kill({ type: 'fall' });
     await run(4);
-    const car = spawnCar('suv', bx - 14, p.position.z);
+    const car = spawnCar('suv', bx - 14, p.position.z + 0.81);
     await run(0.5);
     const n0 = p.runOverCount;
     push = { car, v: 25 / 3.6, untilX: bx - 2.5 };
     for (let t = 0; t < 4 && car.position.x < bx + 6; t += 0.1) await run(0.1);
     push = null;
     R.notes.overCorpse = { passed: car.position.x > bx + 5, speed: r2(Math.hypot(car.velocity.x, car.velocity.z)), wheels: p.runOverCount - n0, state: p.state };
-    check('car rolls over a corpse (no wall)', R.notes.overCorpse.passed && R.notes.overCorpse.speed > 3, R.notes.overCorpse);
+    check('car rolls over a corpse (no wall)', R.notes.overCorpse.passed && R.notes.overCorpse.speed > 3 && R.notes.overCorpse.wheels >= 1, R.notes.overCorpse);
     vehicles.despawn(car); characters.remove(p);
   }
   // ---- a cop at 20 km/h, the player at 30 km/h and then run over

@@ -6,7 +6,7 @@
 // Off when game.mode !== 'play', while the HUD is hidden (cutscenes, menus) or when settings.healthBars === false.
 import * as THREE from 'three';
 
-const SLOTS = 16, HOLD = 3.2, FADE = 0.6, DEAD_HOLD = 0.9, MAX_DIST = 70, HEAD = 0.42;
+const SLOTS = 16, HOLD = 3.2, FADE = 0.6, DEAD_HOLD = 0.9, MAX_DIST = 70, HEAD = 0.3;
 const COL = { police: '#4d8dff', enemy: '#e0464b', ally: '#6cc27d', civ: '#b9b3a8' };
 const num = (v, d = 0) => (typeof v === 'number' && v === v && v !== Infinity && v !== -Infinity ? v : d);
 
