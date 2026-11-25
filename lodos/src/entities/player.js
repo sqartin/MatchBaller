@@ -22,6 +22,7 @@
 // Water: deep water is swum in (characters.js). A vehicle that sinks (vehicle.sinking) is left at once — the player
 //   swims up while the car is lost. Last resorts: out of the world (y < FALL_LIMIT), or swimming without getting
 //   anywhere (< SWIM_STUCK_DIST in SWIM_STUCK_TIME s) → fade + teleport to the nearest shore ('player:rescued').
+//   A world without the sea model (no isSea / groundAt, e.g. test grounds) keeps the old fade-and-rescue for deep water.
 // Events beyond the contract: 'player:damaged' { amount, info, health, armor }, 'player:carjack' { vehicle, victim },
 //   'player:spawned' { position }, 'player:rescued' { position } (stuck in water / out-of-world), 'player:character' { character }
 //   (the Character object was replaced: the characters system has no revive, so a dead body is swapped for a new one).
@@ -213,14 +214,16 @@ export function createPlayer(game) {
     const w = game.world;
     const depth = typeof w.waterDepthAt === 'function' ? num(w.waterDepthAt(position.x, position.z)) : 0;
     const ch = state.character, v = state.vehicle;
-    if (v && (v.sinking === true || (typeof v.sinking !== 'boolean' && depth > WATER_DEPTH && position.y < -0.6)) && ch) { abandonSinking(v); return; }
+    // worlds without the sea model (isSea / groundAt) cannot be swum in: the old rescue applies there
+    const seaModel = typeof w.isSea === 'function' && typeof w.groundAt === 'function';
+    if (v && seaModel && (v.sinking === true || (typeof v.sinking !== 'boolean' && depth > WATER_DEPTH && position.y < -0.6)) && ch) { abandonSinking(v); return; }
     // swimming: the character handles it; only a swimmer that gets nowhere for a minute is helped out
     const swimming = !!(ch && !v && ch.swimming);
     if (swimming) {
       swimT += 0.2;
       if (swimT <= 0.2 || Math.hypot(position.x - swimAnchor.x, position.z - swimAnchor.z) > SWIM_STUCK_DIST) { swimAnchor.copy(position); swimT = 0.2; }
     } else swimT = 0;
-    if (position.y < FALL_LIMIT || (swimming && swimT > SWIM_STUCK_TIME) || (!ch && depth > WATER_DEPTH)) {
+    if (position.y < FALL_LIMIT || (swimming && swimT > SWIM_STUCK_TIME) || ((!ch || !seaModel) && depth > WATER_DEPTH)) {
       rescueT = 0;
       drive.cancel(); foot.rest();
       game.ui.fade(1, 0.25);

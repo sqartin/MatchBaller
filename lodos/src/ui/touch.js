@@ -56,14 +56,14 @@ const CSS = `
   background: radial-gradient(circle at 50% 30%, rgba(92, 28, 34, 0.42), rgba(20, 13, 18, 0.52) 74%); }
 #touch-layer .tc-b.sea { border-color: var(--sea); color: var(--sea); }
 /* states */
-#touch-layer .tc-b.tog { border-color: var(--sea); color: #06111b;
-  background: radial-gradient(circle at 50% 30%, rgba(120, 240, 228, 0.92), rgba(31, 214, 199, 0.80) 74%);
-  box-shadow: 0 0 0 3px rgba(31, 214, 199, 0.20), 0 2px 10px rgba(0, 0, 0, 0.30); }
+#touch-layer .tc-b.tog { border-color: var(--sea); color: var(--ink, #0b0d10);
+  background: radial-gradient(circle at 50% 30%, rgba(120, 240, 228, 0.92), rgba(214, 178, 110, 0.80) 74%);
+  box-shadow: 0 0 0 3px rgba(214, 178, 110, 0.20), 0 2px 10px rgba(0, 0, 0, 0.30); }
 #touch-layer .tc-b.tog svg { filter: none; }
-#touch-layer .tc-b.hint { border-color: var(--sea); box-shadow: 0 0 0 3px rgba(31, 214, 199, 0.22), 0 2px 10px rgba(0, 0, 0, 0.30); }
+#touch-layer .tc-b.hint { border-color: var(--sea); box-shadow: 0 0 0 3px rgba(214, 178, 110, 0.22), 0 2px 10px rgba(0, 0, 0, 0.30); }
 #touch-layer .tc-b.on { transform: scale(.93); border-color: #bff6ef; color: #ffffff;
   background: radial-gradient(circle at 50% 30%, rgba(78, 226, 212, 0.62), rgba(20, 120, 126, 0.58) 74%);
-  box-shadow: 0 0 0 4px rgba(31, 214, 199, 0.22), 0 2px 12px rgba(0, 0, 0, 0.34); }
+  box-shadow: 0 0 0 4px rgba(214, 178, 110, 0.22), 0 2px 12px rgba(0, 0, 0, 0.34); }
 #touch-layer .tc-b.sun.on { border-color: #ffe2ae; color: #fff6e6;
   background: radial-gradient(circle at 50% 30%, rgba(255, 196, 104, 0.74), rgba(196, 118, 22, 0.62) 74%);
   box-shadow: 0 0 0 4px rgba(255, 178, 62, 0.24), 0 2px 12px rgba(0, 0, 0, 0.34); }
@@ -77,7 +77,7 @@ const CSS = `
 /* contextual interact */
 #touch-layer .tc-cap { position: absolute; white-space: nowrap; pointer-events: none; padding: .32em .8em .3em; border-radius: 999px;
   font-style: italic; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; line-height: 1; font-size: calc(var(--tu) * .25);
-  color: #06111b; background: var(--sea); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35); display: none; }
+  color: var(--ink, #0b0d10); background: var(--sea); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35); display: none; }
 #touch-layer .tc-cap.vis { display: block; }
 #touch-layer .tc-cap.top { left: 50%; bottom: 100%; transform: translate(-50%, -28%); }
 #touch-layer .tc-cap.side { right: 100%; top: 50%; transform: translate(-18%, -50%); }
@@ -93,7 +93,7 @@ const CSS = `
   transition: opacity .16s ease-out, border-color .12s ease-out, box-shadow .12s ease-out; will-change: transform; }
 #touch-layer .tc-stick.vis { display: block; }
 #touch-layer .tc-stick.act { opacity: 1; }
-#touch-layer .tc-stick.edge { border-color: var(--sea); box-shadow: 0 0 0 4px rgba(31, 214, 199, 0.22), inset 0 0 18px rgba(31, 214, 199, 0.26); }
+#touch-layer .tc-stick.edge { border-color: var(--sea); box-shadow: 0 0 0 4px rgba(214, 178, 110, 0.22), inset 0 0 18px rgba(214, 178, 110, 0.26); }
 #touch-layer .tc-stick .tc-ax { position: absolute; inset: 0; display: none; align-items: center; justify-content: space-between; padding: 0 9%; color: rgba(234, 246, 247, 0.72); }
 #touch-layer .tc-stick .tc-ax svg { width: 20%; height: 20%; }
 #touch-layer .tc-stick.h .tc-ax { display: flex; }
@@ -106,7 +106,7 @@ const CSS = `
 #touch-layer .tc-stick .tc-eye { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: rgba(255, 226, 180, 0.55); }
 #touch-layer .tc-stick .tc-eye svg { width: 30%; height: 30%; }
 #touch-layer .tc-knob { position: absolute; left: 50%; top: 50%; border-radius: 50%; will-change: transform;
-  background: radial-gradient(circle at 50% 30%, rgba(150, 215, 230, 0.50), rgba(31, 214, 199, 0.30) 74%);
+  background: radial-gradient(circle at 50% 30%, rgba(150, 215, 230, 0.50), rgba(214, 178, 110, 0.30) 74%);
   border: 1.5px solid rgba(190, 240, 240, 0.70); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35); }
 @media (prefers-reduced-motion: reduce) {
   #touch-layer .tc-b, #touch-layer .tc-stick { transition: none; }

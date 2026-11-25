@@ -10,29 +10,39 @@
 //   Right-hand traffic: for travel direction d the right side is (−d.z, d.x).
 //   Ids are array indices: layout.nodes[id].id === id (same for edges, buildings, walk.nodes, walk.edges, parkingSpots, blocks).
 //
-// GEOGRAPHY (≈ 2250 × 1600 m)
-//   The Boğaz (strait, 440–480 m wide) runs north → south through the middle and opens into the Marmara in the south.
-//   WEST = Avrupa Yakası: Levent (business towers, NW) · Bebek · Şişli · Beşiktaş / Ortaköy (Ortaköy Camii by the bridge,
-//   Dolmabahçe clock tower) · Beyoğlu (Galata Kulesi, old streets) · Kasımpaşa shipyards on the Haliç inlet · the
-//   historic peninsula (Sultanahmet / Fatih: domed mosques with minarets, Kapalıçarşı, Ahırkapı Feneri). The low
-//   Galata Köprüsü crosses the Haliç. EAST = Anadolu Yakası: Beylerbeyi yalıları · Üsküdar (ferry pier = game start,
-//   Mihrimah Camii, Kız Kulesi on an islet reached by a causeway) · Altunizade · Haydarpaşa container port · Hasanpaşa
-//   industry · Kadıköy (ferry pier, Altıyol roundabout, stadium) · Moda (beach, seaside park, Kalamış marina).
-//   "Çevre Yolu" expressway: west tunnel → Avrupa ramp → BOĞAZ KÖPRÜSÜ (suspension bridge, deck 24.5–27 m above the
-//   ground, ramps ≤ 5.6 % grade) → Anadolu ramp → east tunnel, all along z = −440. The bridge is the only fixed link
-//   between the two sides. The Çamlıca TV tower stands on the eastern hills outside the playable rectangle.
+// GEOGRAPHY (2850 × 2500 m, bounds x −1450…1400, z −1400…1100; ≈ 2× the first 2250 × 1600 m map, whose core is unchanged)
+//   The Boğaz (strait, 340–600 m wide) runs north → south through the middle and opens into the Marmara in the south.
+//   WEST = Avrupa Yakası: Sarıyer (north: wooded hills — Belgrad Ormanı, Emirgan / Maslak korusu —, villas, Rumeli
+//   Hisarı fortress at the narrows) · Levent (business towers, NW) · Bebek · Şişli · Beşiktaş / Ortaköy (Ortaköy
+//   Camii by the bridge, Dolmabahçe clock tower) · Beyoğlu (Galata Kulesi, old streets) · Kasımpaşa shipyards on the
+//   Haliç inlet · the historic peninsula (Sultanahmet / Fatih: domed mosques with minarets, Kapalıçarşı, Ahırkapı
+//   Feneri) · Yenikapı (west: Marmara shore, square, lot). The low Galata Köprüsü crosses the Haliç. Offshore in the
+//   Marmara: three Adalar islands (scenery: woods + köşk houses, no road). EAST = Anadolu Yakası: Kandilli (north: woods,
+//   villas, Anadolu Hisarı on the waterfront) · Beylerbeyi yalıları · Üsküdar (ferry pier = game start, Mihrimah Camii,
+//   Kız Kulesi on an islet reached by a causeway) · Altunizade · Çamlıca (east: wooded hill loop road) · Haydarpaşa
+//   container port · Hasanpaşa industry · Kadıköy (ferry pier, Altıyol roundabout, stadium) · Moda (beach, seaside park,
+//   Kalamış marina) · Fenerbahçe (the point, park, lighthouse) · Caddebostan / Bostancı (Marmara coast road).
+//   Expressway RING: "Çevre Yolu" (z = −440) crosses the BOĞAZ KÖPRÜSÜ, "Kuzey Otoyolu" (z = −1180) the FATIH SULTAN
+//   MEHMET KÖPRÜSÜ (both suspension bridges, deck 24.5–27 m above the ground, ramps ≤ 5.6 % grade); the at-grade links
+//   Hasdal Bağlantı Yolu (x = −1250) and Kavacık Bağlantı Yolu (x = 1200) close the loop; all four arms end in tunnels.
+//   The two bridges are the only fixed links between the two sides. The Çamlıca TV tower stands on the eastern hills
+//   outside the playable rectangle. Coastal drives: Rumeli Hisarı / Bebek / Çırağan / Kennedy Caddesi (European shore
+//   and the Marmara), Anadolu Hisarı / Beylerbeyi Caddesi, Üsküdar Sahil Yolu, Caddebostan Sahil Yolu (Marmara);
+//   winding hill roads: Hisarüstü Yolu, Emirgan Korusu Yolu, Kandilli Yolu, Çamlıca Tepesi Yolu. The ground is flat
+//   (y = 0) everywhere except decks and the elevated bridges.
 //
 // LAYOUT FIELDS
 //   seed, name
 //   bounds { minX, maxX, minZ, maxZ }      playable extent incl. the water; invisible walls go on this rectangle
 //   districts [{ id, name, type, side }]  id = unique district KEY (levent, bebek, sisli, besiktas, ortakoy, beyoglu,
-//       kasimpasa, fatih, sultanahmet, beylerbeyi, uskudar, altunizade, haydarpasa, hasanpasa, kadikoy, moda);
+//       kasimpasa, fatih, sultanahmet, beylerbeyi, uskudar, altunizade, haydarpasa, hasanpasa, kadikoy, moda, sariyer,
+//       yenikapi, adalar, kandilli, camlica, fenerbahce, bostanci);
 //       type = one of the six legacy district TYPES merkez | eski_carsi | kordon | liman | sanayi | yamaclar that drive
 //       look, traffic mix and pedestrians; side 'avrupa' | 'anadolu'.
 //       NOTE: the `district` field of edges / buildings / blocks / pois and districtAt(x, z).id are the TYPE;
 //       districtAt(x, z).key is the unique key (getMinimapData().blocks carry the key so district labels stay apart).
 //   nodes [{ id, x, z, y, kind: 'junction'|'bend'|'end'|'roundabout', signal: bool, edges: [edge ids], radius, end }]
-//       y = road surface height (0 at grade; > 0 on the elevated Boğaz Köprüsü and its ramps, which only have bends).
+//       y = road surface height (0 at grade; > 0 on the elevated bridges and their ramps, which only have bends).
 //       radius = half width of the widest road here (+2 at junctions): the junction box for AI and paving.
 //       'roundabout' = node on the ring of Altıyol Meydanı. end: null | 'tunnel' | 'barrier' | 'culdesac' | 'pier' (kind 'end' only).
 //   edges [{ id, a, b, ax, az, bx, bz, ya, yb, length, dirX, dirZ, yaw, kind, name, width, lanes, laneWidth, oneWay, median,
@@ -43,35 +53,41 @@
 //       median (m, 0 = none), sidewalk (m each side, 0 = none), parking: 'none'|'left'|'right'|'both' relative to a→b (a 2.2 m
 //       strip at the kerb, inside width). speedLimit m/s. district = TYPE at the mid point. rank 1..5 (alley..expressway).
 //       ring = true on the one-way roundabout carriageway (its pavement exists on the outer side only).
-//       'bridge' = the low decks at sea level (Galata Köprüsü, Kız Kulesi Yolu); the suspension bridge is kind
-//       'expressway' named "Boğaz Köprüsü" (ramps: "Çevre Yolu") with ya / yb > 0.
+//       'bridge' = the low decks at sea level (Galata Köprüsü, Kız Kulesi Yolu); the suspension bridges are kind
+//       'expressway' named "Boğaz Köprüsü" (ramps: "Çevre Yolu") and "Fatih Sultan Mehmet Köprüsü" (ramps: "Kuzey
+//       Otoyolu") with ya / yb > 0.
 //       One-way roads are the old-town alleys ("… Geçidi") and the ring; an alley segment that would trap traffic is two-way.
 //       Lane centre lines (see nav.laneCenter): two-way: lane i (0 = next to the centre line / median) lies
 //       median/2 + (i + 0.5)·laneWidth to the right of the travel direction; one-way: (i + 0.5 − lanes/2)·laneWidth, 0 = leftmost.
 //       Road corridor (never touched by buildings) = width/2 + sidewalk on both sides.
 //   bridges [{ id, name, type: 'suspension', ax, az, bx, bz, dirX, dirZ, length, width, half, z, xm, towers: [{ x, z }],
 //            towerHeight, legOffset, mainSpan: [x0, x1], anchors: [x0, x1], profile: [[s, y]] }]
+//       south → north: [0] = 'bogaz' (Boğaz Köprüsü, z = −440), [1] = 'fsm' (Fatih Sultan Mehmet Köprüsü, z = −1180).
 //       The elevated corridor from the west ramp foot (a) to the east one (b): s = metres from a along (dirX, dirZ);
 //       profile = piecewise-linear deck height (same stations as the road nodes). half = corridor half width where
 //       heightAt returns the deck. Terrain builds deck / ramps / railings / piers, landmarks the towers and cables.
-//   buildings [{ id, x, z, w, d, yaw, height, floors, style, roof, district, seed, poi }]   (500–800)
+//   buildings [{ id, x, z, w, d, yaw, height, floors, style, roof, district, seed, poi }]   (500–900)
 //       style: 'tower'|'office'|'apartment'|'oldtown'|'hotel'|'villa'|'warehouse'|'workshop'|'shop'|'civic';
 //       roof: 'flat'|'gable'|'hip' (ridge along local X); height = eaves height (m); seed = per-building int for variation;
 //       poi = POI name this building houses, or null.
 //   blocks [{ id, nodes: [node ids], points: [[x, z]], x, z, area, district }]   city blocks along road centre lines
 //   areas [{ id, type, name, surface, shape, reserved, ... }]   type: 'beach'|'promenade'|'island'|'quay'|'container_yard'|
-//       'parking'|'truck_park'|'plaza'|'park'|'stadium'|'scrapyard'|'tank_farm'|'garden'. shape 'rect' { x, z, w, d, yaw } | 'circle'
+//       'parking'|'truck_park'|'plaza'|'park'|'stadium'|'scrapyard'|'tank_farm'|'garden'|'woods' (scenery forest: sparse trees,
+//       no paths, no buildings unless reserved = false; terrain draws no underlay, the district ground is grass). shape 'rect' { x, z, w, d, yaw } | 'circle'
 //       { x, z, radius } | 'poly' { points: [[x, z]], x, z }. surface = what surfaceAt returns there. Roads override areas.
 //       Mosque courtyards are plazas named "… Avlusu".
 //   decks [{ id, type: 'bridge'|'pier'|'jetty', name, x, z, w, d, yaw }]   flat platforms at y = 0 above the water
 //       (galata_bridge, causeway, ferry_pier / ferry_head (Üsküdar), kadikoy_*, besiktas_*, eminonu_*, jetty_*)
 //   landmarks [{ id, type, name, x, z, yaw, size, radius, w?, d?, y?, minarets?, dome? }]   type: 'mosque' (dome radius,
 //       minaret count, court [w, d] local; w / d = world-aligned courtyard extent) | 'galata_tower' | 'maiden_tower' |
-//       'bridge_tower' | 'bridge_anchor' (cable anchorages, clearance only) | 'tv_tower' (outside the bounds, on the hills)
+//       'bridge_tower' | 'bridge_anchor' (cable anchorages, clearance only; both carry bridge: 'bogaz' | 'fsm') | 'tv_tower'
+//       (outside the bounds, on the hills) | 'fortress' (key 'rumeli' | 'anadolu'; w / d world-aligned extent)
 //       | 'lighthouse' | 'clock_tower' | 'crane' | 'oil_tank' | 'stadium' | 'fountain' | 'gate' | 'billboard' | 'bazaar';
 //       size = height (m), radius = footprint clearance (m), y = base height when not 0.
-//   coast { seaLevel, seaBed, coastline: [[x, z]] (ANATOLIAN waterline, north → south), euroCoastline: [[x, z]] (European
-//           waterline incl. the Haliç and the Marmara coast), island: [[x, z]] (Kız Kulesi islet), water: [polygon] }
+//   coast { seaLevel, seaBed, coastline: [[x, z]] (ANATOLIAN waterline, north → south to the Fenerbahçe point, then east
+//           along the Marmara; land on the left of travel), euroCoastline: [[x, z]] (European waterline incl. the Haliç and
+//           the Marmara coast, followed by the closed Adalar loops; land on the right of travel), island: [[x, z]] (Kız
+//           Kulesi islet), adalar: [[[x, z]]] (the three Adalar polygons), water: [polygon] (islands not cut out) }
 //   boundary { walls: [[x, z]] (closed), hills: [[x, z]], portals: [{ node, type: 'tunnel'|'barrier', name, x, z, yaw (out of the city) }] }
 //   pois [{ name, label (Turkish), type, x, z, yaw, district, edge, building }]   edge = road edge id the POI sits on (−1 for
 //       hidden packages), building = id or −1. Driving POIs sit at the kerb (or in the lane for race grids / expressway
@@ -79,7 +95,9 @@
 //       hospital, hospital_2, police_station, gun_shop, gun_shop_2, burger_shop_1..3 (type 'food'), clothing_store_1..2
 //       (type 'clothes'), respray, marina_workshop, baron_villa, port_gate, warehouse_13, container_yard, lighthouse
 //       (Kız Kulesi), clock_square, scrapyard, stadium_or_terminal, beach_club, viewpoint, expressway_start,
-//       expressway_end, package_1..12 (type 'package'), race_1..6 (type 'race'). Both sides have POIs; many missions cross the bridge.
+//       expressway_end, package_1..12 (type 'package'), race_1..6 (type 'race'); added with the enlarged map: hospital_3
+//       (Sarıyer), police_station_2 (Kandilli), viewpoint_2 (Rumeli Hisarı terrace), viewpoint_3 (Fenerbahçe point).
+//       Both sides have POIs; many missions cross the bridge.
 //   parkingSpots [{ id, x, z, yaw, kind: 'kerb'|'lot', edge (id | −1), area (id | null) }]   5.6 × 2.2 m kerb slots, 2.7 × 5.2 m bays
 //   signals [{ node, cycle, offset, green: [g0, g1], yellow, allRed, groups: { edgeId: 0|1 } }]   two-phase plans, seconds;
 //       timeline of (time + offset) mod cycle: group 0 green g0 · yellow · all red · group 1 green g1 · yellow · all red.
@@ -92,13 +110,13 @@
 //       (self-validation; empty when the layout is sound)
 //   FUNCTIONS (pure, allocation-free unless noted)
 //   heightAt(x, z)       ground / deck height: 0 inland, quay walls down to the sea bed −4, Moda beach slopes, decks 0,
-//                        and the DECK height on the Boğaz Köprüsü and its ramps (whole corridor, incl. where it is over water)
+//                        and the DECK height on both suspension bridges and their ramps (whole corridor, incl. over water)
 //   isWater(x, z), waterDepthAt(x, z)      water = sea surface above the ground and no deck / bridge; depth in m (0 on land)
 //   groundAt(x, z)       terrain height ignoring decks and the bridge;  isSea(x, z)  sea surface present, ignoring decks / bridge
 //   surfaceAt(x, z) → 'asphalt'|'sidewalk'|'grass'|'sand'|'dirt'|'water'
 //   isRoad(x, z) → bool                    inside a carriageway (kerb to kerb)
 //   districtAt(x, z) → { id (TYPE), key, name, type, side }        shared frozen objects
-//   poi(name) → POI | null;   getMinimapData() → { bounds, roads, blocks, water, landmarks, islands, areas } (cached)
+//   poi(name) → POI | null;   getMinimapData() → { bounds, roads, blocks, water, landmarks, islands (Kız Kulesi + Adalar), areas } (cached)
 //
 // Extra exports: getMinimapData(layout), signalStateOf(signal, edgeId, time), corridorHalf(edge), DISTRICTS, SEA_LEVEL.
 import { WORLD_SEED } from '../core/config.js';

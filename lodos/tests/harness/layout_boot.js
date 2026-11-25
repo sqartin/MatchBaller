@@ -39,6 +39,13 @@ try {
   if (game.player && game.player.spawn) { const sp = game.world.findSpawn({ x: -420, z: 420 }, { kind: 'foot', max: 120 }); if (sp) game.player.spawn({ x: sp.x, z: sp.z, yaw: sp.yaw }); }
   game.advance(6);
   await shot('peninsula_street');
+  // the enlarged map: Rumeli Hisarı terrace, Kandilli hills, the Caddebostan coast road
+  for (const [label, poi, x, z] of [['rumeli_street', 'viewpoint_2'], ['kandilli_street', null, 640, -1076], ['caddebostan_street', null, 900, 905]]) {
+    const p0 = poi ? game.world.poi(poi) : { x, z };
+    if (game.player && game.player.spawn) { const sp = game.world.findSpawn({ x: p0.x, z: p0.z }, { kind: 'foot', max: 120 }); if (sp) game.player.spawn({ x: sp.x, z: sp.z, yaw: sp.yaw }); }
+    game.advance(6);
+    await shot(label);
+  }
   out.renderer = game.renderer.info.render ? { calls: game.renderer.info.render.calls, triangles: game.renderer.info.render.triangles } : null;
   out.worldStats = game.world.stats || null;
 } catch (err) { out.exception = String(err && err.stack || err).slice(0, 600); }

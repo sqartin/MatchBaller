@@ -4,10 +4,12 @@
 // GEOGRAPHY (North = −Z, East = +X)
 //   A strait (Boğaz) runs north → south through the middle of the map. The European bank x = euroX(z) has the land
 //   WEST of it ("Avrupa Yakası"); the Anatolian bank x = coastX(z) has the land EAST of it ("Anadolu Yakası"). In the
-//   south the strait opens into the Marmara sea: the European land ends at z = marmaraZ(x). An inlet (Haliç) cuts
-//   into the European side from the strait. Kız Kulesi stands on a small islet (ISLAND) off the Anatolian shore.
+//   south the strait opens into the Marmara sea: the European land ends at z = marmaraZ(x), the Anatolian land east of
+//   the Fenerbahçe point at z = anMarmaraZ(x). An inlet (Haliç) cuts into the European side from the strait. Kız
+//   Kulesi stands on a small islet (ISLAND) off the Anatolian shore; three Adalar islands (ADALAR, convex polygons,
+//   quay-walled) lie in the Marmara. The strait narrows to ≈ 340 m at Rumeli Hisarı (z ≈ −1100).
 //   `offshore(x, z)` is an approximate signed distance to the nearest waterline (+ = out at sea, − = inland),
-//   built as a CSG of the single curves (exact away from corners).
+//   built as a CSG of the single curves (exact away from corners); adalarSdf(x, z) is the islands' part.
 //   Shore profiles by offshore distance u:
 //     quay (rıhtım, almost everywhere)  0 on land, vertical stone wall, −4 at its foot
 //     open water                        deepens from −4 (50 m offshore) to −10 (130 m offshore) in the strait
@@ -238,7 +240,8 @@ export function onIsland(x, z) {
 /** Mountain backdrop height outside the playable rectangle (0 inside). Used by terrain and the TV-tower landmark. */
 export function hillHeight(x, z, B) {
   const dx = Math.max(B.minX - x, x - B.maxX, 0), dz = Math.max(B.minZ - z, z - B.maxZ, 0), d = Math.hypot(dx, dz);
-  if (d <= 0) return 0;
+  if (d <= 0 && x > B.minX && x < B.maxX && z > B.minZ && z < B.maxZ) return 0;
+  // on the edge itself the backdrop already sinks where the water leaves the map (no lip of ground above the sea)
   const n1 = Math.sin(x * 0.0061 + 1.3) * Math.cos(z * 0.0053 - 0.4) * 0.5 + Math.sin((x + z) * 0.0127) * 0.3 + Math.sin(x * 0.021 - z * 0.017) * 0.2;
   const n2 = Math.sin(x * 0.043 + z * 0.031) * 0.5 + Math.sin(x * 0.071 - z * 0.083 + 2) * 0.3 + Math.sin(x * 0.13 + z * 0.11) * 0.2;
   const sm = (t) => { t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); };

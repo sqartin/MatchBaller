@@ -189,6 +189,7 @@ export const MENU_CSS = `
 .lm-tip > i { width: 1.3em; height: 1.3em; color: var(--accent); flex: none; }
 .lm-tip button { appearance: none; border: 0; background: none; color: var(--muted); width: 36px; height: 36px; padding: 9px; cursor: pointer; flex: none; }
 @media (orientation: landscape) { .lm-tip { display: none; } }
+#menu-layer:has(.lm-sub, .lm-dialog-screen, .lm-modal) .lm-tip { display: none; }
 
 @keyframes lm-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes lm-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }

@@ -8,38 +8,33 @@ const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-// 108x108 design grid (adaptive icon); the inner 72 is always visible.
+// 108x108 design grid (adaptive icon); the inner 72 is always visible, the inner 66 circle survives every mask.
+// Art direction matches the game's wordmark: night ink, a dusk band on the horizon, the chamfered "L" of LODOS cut by
+// a wind slit, and the brass skyline rule (mosque, minarets, bridge) from the logo.
 const BG = `
 <defs>
   <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
-    <stop offset="0" stop-color="#0d3550"/><stop offset=".55" stop-color="#1a5a6e"/><stop offset=".62" stop-color="#e98a3c"/><stop offset=".66" stop-color="#ffb23e"/>
+    <stop offset="0" stop-color="#07080b"/><stop offset=".55" stop-color="#151320"/><stop offset=".74" stop-color="#4a2638"/><stop offset=".86" stop-color="#b4522e"/><stop offset="1" stop-color="#e98d3c"/>
   </linearGradient>
-  <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#127f86"/><stop offset="1" stop-color="#06111b"/></linearGradient>
-  <radialGradient id="sun" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#fff3c9"/><stop offset=".55" stop-color="#ffc45c"/><stop offset="1" stop-color="#ffb23e" stop-opacity="0"/></radialGradient>
 </defs>
-<rect width="108" height="108" fill="url(#sky)"/>
-<circle cx="70" cy="66" r="26" fill="url(#sun)"/>
-<rect y="66" width="108" height="42" fill="url(#sea)"/>
-<g stroke="#ffd58a" stroke-linecap="round" opacity=".55">
-  <line x1="58" y1="71" x2="82" y2="71" stroke-width="1.4"/><line x1="62" y1="76" x2="78" y2="76" stroke-width="1.2"/><line x1="66" y1="81" x2="75" y2="81" stroke-width="1"/>
-</g>`;
+<rect width="108" height="108" fill="url(#sky)"/>`;
 const FG = `
-<g transform="translate(54 54) skewX(-10) translate(-54 -54)">
-  <path d="M35 28 h13 v39 h25 v13 h-38 z" fill="#f4fbfb"/>
-  <path d="M35 28 h13 v39 h25 v13 h-38 z" fill="none" stroke="#06111b" stroke-opacity=".28" stroke-width="1.2"/>
+<defs><mask id="cut" maskUnits="userSpaceOnUse" x="0" y="0" width="108" height="108"><rect width="108" height="108" fill="#fff"/><path d="M0 45.4H58L74 46.4L58 47.4H0Z" fill="#000"/></mask></defs>
+<g transform="translate(54 54) scale(.8) translate(-54 -52)"><path d="M37 22H48V53H71V63H37Z" fill="#ece5d8" mask="url(#cut)"/>
+<g transform="translate(0 6)"><g fill="#e2a640">
+  <path d="M33 80V76H75V80Z"/>
+  <path d="M43 76V70.5A5 5 0 0 1 53 70.5V76Z M39 76V73.4A2.6 2.6 0 0 1 44.2 73.4V76Z M51.8 76V73.4A2.6 2.6 0 0 1 57 73.4V76Z"/>
+  <path d="M36.6 76V64.5L37.3 61L38 64.5V76Z M58 76V64.5L58.7 61L59.4 64.5V76Z"/>
+  <path d="M64 76V66H65.2V76Z M72 76V66H73.2V76Z M61 73.4H76V74.2H61Z"/>
 </g>
-<g stroke-linecap="round" fill="none">
-  <path d="M55 36 h24" stroke="#1fd6c7" stroke-width="4"/>
-  <path d="M58 45 h17" stroke="#1fd6c7" stroke-width="4" opacity=".8"/>
-  <path d="M56 54 h10" stroke="#ffb23e" stroke-width="4"/>
-</g>`;
+<path d="M61 72L64.6 66.3Q68.6 73.5 72.6 66.3L76 72" fill="none" stroke="#e2a640" stroke-width=".6"/></g></g>`;
 const svg = (inner, clip) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="100%" height="100%">${clip ? `<defs><clipPath id="c"><rect x="18" y="18" width="72" height="72" rx="16"/></clipPath></defs><g clip-path="url(#c)">${inner}</g>` : inner}</svg>`;
 
 const browser = await chromium.launch();
 const page = await browser.newPage();
 async function render(file, size, html, transparent) {
   await page.setViewportSize({ width: size, height: size });
-  await page.setContent(`<body style="margin:0;background:${transparent ? 'transparent' : '#06111b'}"><div style="width:${size}px;height:${size}px">${html}</div></body>`);
+  await page.setContent(`<body style="margin:0;background:${transparent ? 'transparent' : '#07080b'}"><div style="width:${size}px;height:${size}px">${html}</div></body>`);
   await mkdir(path.dirname(file), { recursive: true });
   await page.screenshot({ path: file, omitBackground: !!transparent });
 }

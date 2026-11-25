@@ -79,7 +79,7 @@ try {
     let shotDone = false;
     for (let t = 0; t < 6 && car.position.x < bx + 7; t += 0.1) {
       await run(0.1);
-      if (!shotDone && car.position.x > bx - 1.2) { shotDone = true; view(bx, Z, 7); await shot('over_body'); game.cameraRig.endCinematic(0); }
+      if (!shotDone && car.position.x > bx - 1.2) { shotDone = true; view(bx, Z, 7); await run(0.1); await shot('over_body'); game.cameraRig.endCinematic(0); }
     }
     push = null;
     R.notes.overDowned = { lie, passed: car.position.x > bx + 6, carX: r2(car.position.x), speed: r2(Math.hypot(car.velocity.x, car.velocity.z)), damage: r2(h0 - p.health), wheels: p.runOverCount - n0, alive: p.alive, state: p.state };
