@@ -11,6 +11,13 @@
 //   impostorMaterial(uniforms) → MeshLambertMaterial for impostorGeometry() (instanced attribute aImp = cell rect).
 //   impostorGeometry() → crossed quads, x/z −0.5…0.5, y 0…1, uv.x 0…2 (second quad samples the second view).
 //   grassRect: atlas uv rect of the grass-tuft card (world/groundCover.js), textures: [atlas, impostors] (owner disposes) }>
+//   uniforms.lodFade (optional, { value: Vector4 }) — distance fades (wave 3 fog pass, screen-door dithering, no
+//        blending / sorting cost): x..y horizontal camera distance over which instances dither OUT (the far end of the
+//        visible radius, ahead of the CPU window cut); z..w the mesh → impostor crossfade band (the mesh materials
+//        dither out while the impostor batch dithers in with the complementary pattern; props.js draws both copies
+//        inside the band). x ≥ y / z ≥ w = off.
+//   patchLodFade(shader, uniform, mode 'far' | 'out' | 'in') (module export) — the same fade for other instanced
+//        Lambert / Standard materials (props.js vegetation).
 // Geometry attribute `tdata` (vec4): ao, sway weight, bark tile origin u, v (−1 = card uv is an atlas uv).
 // Texture size: the @512 atlases when game.quality.textureSize ≤ 512 (potato / low), else the 1024² originals.
 import * as THREE from 'three';
@@ -30,6 +37,31 @@ const SWAY_VS = `
   float swS = sin( uTime * 1.25 + swPh ) * 0.6 + sin( uTime * 2.7 + swPh * 1.7 + mvPosition.y * 0.6 ) * 0.4;
   mvPosition.xz += swD * ( swS * swA + swA * 0.6 ) + vec2( -swD.y, swD.x ) * ( sin( uTime * 1.9 + swPh * 2.3 ) * swA * 0.35 );
   mvPosition.y += tLeaf * tSway * sin( uTime * 3.3 + swPh * 3.1 + mvPosition.x * 1.7 + mvPosition.z * 1.3 ) * 0.035 * ( 0.4 + swW * 0.12 );`;
+
+/** Distance dither fade for an instanced (or plain) built-in material: see the header (uniforms.lodFade). */
+export function patchLodFade(sh, u, mode = 'far') {
+  if (!u) return;
+  sh.uniforms.uLodFade = u;
+  sh.vertexShader = sh.vertexShader
+    .replace('#include <common>', '#include <common>\nvarying float vLodD;')
+    .replace('#include <fog_vertex>', `#include <fog_vertex>
+#ifdef USE_INSTANCING
+  vLodD = length( ( modelMatrix * instanceMatrix[ 3 ] ).xz - cameraPosition.xz );
+#else
+  vLodD = length( modelMatrix[ 3 ].xz - cameraPosition.xz );
+#endif`);
+  const test = mode === 'in' ? 'ldN < ldF || ldN >= ldX' : mode === 'out' ? 'ldN < max( ldF, ldX )' : 'ldN < ldF';
+  const def = mode === 'in' ? '1.0' : '0.0';
+  sh.fragmentShader = sh.fragmentShader
+    .replace('#include <common>', '#include <common>\nuniform vec4 uLodFade;\nvarying float vLodD;')
+    .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+  {
+    float ldN = fract( 52.9829189 * fract( dot( floor( gl_FragCoord.xy ), vec2( 0.06711056, 0.00583715 ) ) ) );
+    float ldF = uLodFade.y > uLodFade.x ? smoothstep( uLodFade.x, uLodFade.y, vLodD ) : 0.0;
+    float ldX = uLodFade.w > uLodFade.z ? smoothstep( uLodFade.z, uLodFade.w, vLodD ) : ${def};
+    if ( ${test} ) discard;
+  }`);
+}
 
 function patchTree(sh, uniforms, depth) {
   sh.uniforms.uTime = uniforms.time; sh.uniforms.uWind = uniforms.wind; sh.uniforms.uNight = uniforms.night || { value: 0 };
@@ -137,8 +169,8 @@ export async function loadTreeModels(game) {
     textures: [atlas, impTex],
     treeMaterial(uniforms) {
       const m = new THREE.MeshLambertMaterial({ map: atlas, alphaTest: 0.5, side: THREE.DoubleSide });
-      m.onBeforeCompile = (sh) => patchTree(sh, uniforms, false);
-      m.customProgramCacheKey = () => 'lodos-tree';
+      m.onBeforeCompile = (sh) => { patchTree(sh, uniforms, false); patchLodFade(sh, uniforms.lodFade, 'out'); };
+      m.customProgramCacheKey = () => 'lodos-tree' + (uniforms.lodFade ? '-fade' : '');
       const dm = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: atlas, alphaTest: 0.5, side: THREE.DoubleSide });
       dm.onBeforeCompile = (sh) => patchTree(sh, uniforms, true);
       dm.customProgramCacheKey = () => 'lodos-tree-depth';
@@ -165,8 +197,9 @@ export async function loadTreeModels(game) {
 ${SWAY_VS}
   mvPosition = modelViewMatrix * mvPosition;
   gl_Position = projectionMatrix * mvPosition;`);
+        patchLodFade(sh, uniforms.lodFade, 'in');
       };
-      m.customProgramCacheKey = () => 'lodos-tree-imp';
+      m.customProgramCacheKey = () => 'lodos-tree-imp' + (uniforms.lodFade ? '-fade' : '');
       return m;
     },
     impostorGeometry,

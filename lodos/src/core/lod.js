@@ -19,9 +19,11 @@
 //     distance, ter beyond the marking distance, lm beyond the largest landmark far distance inside. The largest
 //     active node wins (a parent hides its children), so a far district is 1 draw call per type instead of 4 chunks
 //     + 4 terrain chunks + n landmarks. No popping: proxy and members are identical geometry with the same material.
-//     Building proxies stay visible up to profile.skyline metres (beyond the fog far plane they are fog-coloured
-//     silhouettes), so the skyline across the strait is always there — also on potato, where the per-chunk path hid
-//     every building beyond 260 m. Landmark proxies have no distance limit (as before), terrain stops at drawDistance.
+//     Building proxies stay visible up to profile.skyline metres (beyond the fog far plane they are faint, fog-capped
+//     silhouettes that reach full fog at 0.85 × skyline — atmoSkyCap, skyAtmo.js — so the cut is invisible), so the
+//     skyline across the strait is there — also on potato, where the per-chunk path hid every building beyond 260 m.
+//     (Fog pass: skyline pulled in from 1100 / 1300 / 1700 / 2100 / 2400 m to ~2 × drawDistance after the map fill
+//     quadrupled the buildings; far shells never cast shadows.) Landmark proxies have no distance limit (as before), terrain stops at drawDistance.
 //     L1 terrain proxies keep the markings (sorted last, dropped by draw range beyond the marking distance), so terrain
 //     merges into 400 m cells early (0.15 × drawDistance); there are no bigger terrain nodes. The mountain
 //     backdrop strips (always drawn) are merged once per side.
@@ -56,11 +58,11 @@
 import * as THREE from 'three';
 
 export const LOD_PROFILES = Object.freeze({
-  potato: { scale: 0.6, pxMin: 5, hyst: 0.12, near: 0.7, mid: 1.3, hlod: 0.5, skyline: 1100, lmPx: 70, veh2: 40, charHide: 0.42, charFreeze: 45, fxNear: 0.3, fxFar: 0.6, treeImp: 45, mark: 0.4 },
-  low: { scale: 0.75, pxMin: 4, hyst: 0.1, near: 0.7, mid: 1.3, hlod: 0.58, skyline: 1300, lmPx: 56, veh2: 55, charHide: 0.5, charFreeze: 60, fxNear: 0.33, fxFar: 0.66, treeImp: 60, mark: 0.4 },
-  medium: { scale: 1, pxMin: 3, hyst: 0.1, near: 0.7, mid: 1.3, hlod: 0.7, skyline: 1700, lmPx: 44, veh2: 80, charHide: 0.6, charFreeze: 90, fxNear: 0.38, fxFar: 0.75, treeImp: 90, mark: 0.42 },
-  high: { scale: 1.25, pxMin: 2, hyst: 0.08, near: 0.7, mid: 1.3, hlod: 0.8, skyline: 2100, lmPx: 32, veh2: 110, charHide: 0.6, charFreeze: 130, fxNear: 0.42, fxFar: 0.8, treeImp: 130, mark: 0.45 },
-  ultra: { scale: 1.5, pxMin: 1.5, hyst: 0.08, near: 0.7, mid: 1.3, hlod: 0.88, skyline: 2400, lmPx: 24, veh2: 140, charHide: 0.6, charFreeze: 170, fxNear: 0.45, fxFar: 0.85, treeImp: 170, mark: 0.5 },
+  potato: { scale: 0.6, pxMin: 5, hyst: 0.12, near: 0.7, mid: 1.3, hlod: 0.5, skyline: 520, lmPx: 70, veh2: 40, charHide: 0.42, charFreeze: 45, fxNear: 0.3, fxFar: 0.6, treeImp: 45, mark: 0.4 },
+  low: { scale: 0.75, pxMin: 4, hyst: 0.1, near: 0.7, mid: 1.3, hlod: 0.58, skyline: 640, lmPx: 56, veh2: 55, charHide: 0.5, charFreeze: 60, fxNear: 0.33, fxFar: 0.66, treeImp: 60, mark: 0.4 },
+  medium: { scale: 1, pxMin: 3, hyst: 0.1, near: 0.7, mid: 1.3, hlod: 0.7, skyline: 980, lmPx: 44, veh2: 80, charHide: 0.6, charFreeze: 90, fxNear: 0.38, fxFar: 0.75, treeImp: 90, mark: 0.42 },
+  high: { scale: 1.25, pxMin: 2, hyst: 0.08, near: 0.7, mid: 1.3, hlod: 0.8, skyline: 1350, lmPx: 32, veh2: 110, charHide: 0.6, charFreeze: 130, fxNear: 0.42, fxFar: 0.8, treeImp: 130, mark: 0.45 },
+  ultra: { scale: 1.5, pxMin: 1.5, hyst: 0.08, near: 0.7, mid: 1.3, hlod: 0.88, skyline: 1750, lmPx: 24, veh2: 140, charHide: 0.6, charFreeze: 170, fxNear: 0.45, fxFar: 0.85, treeImp: 170, mark: 0.5 },
 });
 export function lodProfile(q) { return LOD_PROFILES[q && q.name] || LOD_PROFILES.medium; }
 
@@ -167,9 +169,13 @@ export function mergeGeometries(parts, names) {
   return out;
 }
 
-/** Fog-factor cap of the skyline materials (HLOD proxies, landmark far meshes): beyond the fog far plane they keep this
- *  much of their own colour instead of turning into flat fog-coloured cut-outs (the far shore read as saturated blue
- *  boxes on potato / low, whose fog ends at a few hundred metres). Identical to the source material below the cap. */
+/** Fog-factor cap of the skyline materials (HLOD proxies, landmark far meshes): beyond the fog far plane they keep up to
+ *  1 − SKYLINE_FOG_CAP of their own colour instead of turning into flat fog-coloured cut-outs (the far shore read as
+ *  saturated blue boxes on potato / low, whose fog ends at a few hundred metres). Identical to the source material below
+ *  the cap. Wave 3 fog pass: the cap is atmoSkyCap() (world/skyAtmo.js, driven by sky.js from fog.far and
+ *  profile.skyline): it rises to 1 with distance, so a proxy is fully fogged (invisible against the sky dome's haze band)
+ *  before it is dropped at profile.skyline, and with low height, so building bases sink into the ground haze where the
+ *  terrain beyond the draw distance is not drawn. */
 export const SKYLINE_FOG_CAP = 0.8;
 const skyMats = new WeakMap();
 /** A copy of `base` whose (atmosphere / legacy) fog factors are capped at SKYLINE_FOG_CAP; cached per base material. */
@@ -183,8 +189,10 @@ export function skylineMaterial(base, tag) {
   m.onBeforeCompile = (sh, r) => {
     if (inner) inner.call(m, sh, r);
     let chunk = THREE.ShaderChunk.fog_fragment, n = 0;
-    chunk = chunk.replace(/float fogFactor = ([^;]+);/g, (a, e) => { n++; return 'float fogFactor = min( ' + e + ', ' + SKYLINE_FOG_CAP.toFixed(3) + ' );'; });
-    chunk = chunk.replace(/float aHf = ([^;]+);/, (a, e) => { n++; return 'float aHf = min( ' + e + ', ' + SKYLINE_FOG_CAP.toFixed(3) + ' );'; });
+    // atmoSkyCap() exists where the atmosphere chunks are installed (skyAtmo.js); else the constant cap
+    const cap = chunk.includes('vAtmoW') && THREE.ShaderChunk.fog_pars_fragment.includes('atmoSkyCap') ? 'atmoSkyCap()' : SKYLINE_FOG_CAP.toFixed(3);
+    chunk = chunk.replace(/float fogFactor = ([^;]+);/g, (a, e) => { n++; return 'float fogFactor = min( ' + e + ', ' + cap + ' );'; });
+    chunk = chunk.replace(/float aHf = ([^;]+);/, (a, e) => { n++; return 'float aHf = min( ' + e + ', ' + cap + ' );'; });
     if (n) sh.fragmentShader = sh.fragmentShader.replace('#include <fog_fragment>', chunk);
   };
   m.customProgramCacheKey = () => (key ? key() : base.type + (inner ? inner.toString().length : 0)) + '-skyline-' + tag;
@@ -247,6 +255,9 @@ export function createLod(game) {
         for (const c of bld.chunks) {
           const cell = nodeAt(0, (c.minX + c.maxX) / 2, (c.minZ + c.maxZ) / 2);
           const it = { chunk: c, cell, level: -1, ver: -1 };
+          // far shells only ever draw beyond the mid distance (> shadowDistance on every preset): keep them out of the
+          // shadow pass (fog pass / map-fill follow-up — 4× the buildings)
+          if (c.far) c.far.castShadow = false;
           cell.bld.push(it); grow(cell, c.minX, c.minZ, c.maxX, c.maxZ); bChunks.push(it);
         }
       }
@@ -455,7 +466,9 @@ export function createLod(game) {
         if (lv === 0) { for (let k = 0; k < n.lm.length; k++) if (n.lm[k].farD > t) t = n.lm[k].farD; } else for (let k = 0; k < n.kids.length; k++) if (n.kids[k].lmT > t) t = n.kids[k].lmT;
         n.lmT = t;
         n.d = boxDist(n);
-        n.act.bld = hy(n.act.bld, n.d, Tb, h); n.act.ter = hy(n.act.ter, n.d, lv === 0 ? Tt1 : Math.max(Tt, hl), h); n.act.lm = hy(n.act.lm, n.d, t, h);
+        // a big node only merges what lies (mostly) inside the skyline radius: else its children draw (fewer triangles
+        // beyond the fog for a few more draw calls)
+        n.act.bld = hy(n.act.bld, n.d, Tb, h) && (lv === 0 || n.d + LEVELS[lv] * 0.5 < sky); n.act.ter = hy(n.act.ter, n.d, lv === 0 ? Tt1 : Math.max(Tt, hl), h); n.act.lm = hy(n.act.lm, n.d, t, h);
         // L1 terrain proxies keep their markings (sorted last) and drop them by draw range beyond the marking distance
         if (lv === 0 && n.mesh.ter) { const f = n.d > Tt; if (f !== n.terFar) { n.terFar = f; n.mesh.ter.geometry.setDrawRange(0, f ? n.terFarCount : Infinity); } }
       }

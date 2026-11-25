@@ -45,6 +45,12 @@
 // Atmosphere (skyAtmo.js): every built-in / onBeforeCompile material gets aerial perspective with a sun-tinted,
 // per-direction horizon colour, height fog with in-scattering, night city glow, drifting cloud shadows and a soft
 // edge on the sun's shadow map. Cloud shadows are off on 'low'.
+// Fog pass (wave 3): fog.far = game.quality.drawDistance every frame (so it follows the quality governor; shorter in
+// haze / rain / fog banks), measured as RADIAL distance (skyAtmo.js), so every cut-off at drawDistance + 10…15 m
+// (terrain / building chunks, vehicles) is fully fogged in every screen direction; the fog target is tone-mapped like
+// the dome; the dome's horizon haze band (skyDome.js uHazeBand) and the ocean land on the same colour, so far
+// silhouettes melt into the sky; skyline HLOD proxies / landmark far meshes fade out before profile.skyline and sink
+// into the ground haze (ATMO.sky). Night haze keeps its blue (less desaturation by night).
 import * as THREE from 'three';
 import { clamp, clamp01, lerp, smoothstep, DEG } from '../core/util.js';
 import { isLowEnd } from '../core/config.js';
@@ -56,6 +62,7 @@ import { createWeather, WEATHER_TYPES } from './weather.js';
 import { createRain } from './weatherRain.js';
 import { createSkyPhoto } from './skyPhoto.js';
 import { installAtmosphere, resetAtmosphere, ATMO, ATMO_CLOUD_PERIOD } from './skyAtmo.js';
+import { SKYLINE_FOG_CAP as SKYLINE_CAP } from '../core/lod.js';
 import { installCityLights, createCityLights } from '../fx/cityLights.js';
 
 const SUNRISE = 5.8;                 // hours: the sun crosses the horizon due east
@@ -243,7 +250,8 @@ export function createSky(game) {
       evalHorizon(_fwd.x, _fwd.z, fog.color);
       // the procedural horizon is a saturated sky blue; real haze over a city is greyer — desaturate it so the
       // far shore / skyline fades into a believable haze instead of flat blue cut-outs (low-end sky path)
-      const fc = fog.color, lum = fc.r * 0.2126 + fc.g * 0.7152 + fc.b * 0.0722, k = 0.45;
+      // (wave 3 fog pass: less at night, so the night haze stays a deep blue instead of turning grey)
+      const fc = fog.color, lum = fc.r * 0.2126 + fc.g * 0.7152 + fc.b * 0.0722, k = 0.3 * (1 - 0.7 * night);
       fc.r += (lum - fc.r) * k; fc.g += (lum - fc.g) * k; fc.b += (lum - fc.b) * k;
     }
     fog.color.add(uniforms.cityGlow.value);
@@ -251,7 +259,7 @@ export function createSky(game) {
     const far = wp.haze > 1e-6 ? Math.min(dd, 1 / wp.haze) : dd;
     const clear = 1 - clamp01(wp.fog);
     fog.far = far;
-    fog.near = far * (0.01 + 0.13 * clear * clear);
+    fog.near = far * (0.01 + 0.32 * clear * clear);   // (fog pass: later start, still opaque at far — honest, tone-mapped fog read too milky)
 
     // --- exposure
     sky.exposure = palette.exposure;
@@ -369,6 +377,21 @@ export function createSky(game) {
     A.cloud.x = atmoCloud[0]; A.cloud.y = atmoCloud[1];
     A.misc.y = sun.castShadow ? 0.40 : 0.5;
     uniforms.cloudShadow.value = A.cloud.z;
+    // skyline proxies (core/lod.js): fully fogged before they are dropped, bases sink into the ground haze
+    const lod = game.lod, pr = lod && !lod.isStub && lod.profile ? lod.profile : null;
+    const skyEnd = Math.max(fog.far * 1.6, (pr && pr.skyline ? Math.max(pr.skyline, q.drawDistance || 0) : 1700) * 0.85);
+    A.sky.x = atmoOn ? fog.far : 0; A.sky.y = atmoOn ? skyEnd : 0;
+    A.sky.z = SKYLINE_CAP; A.sky.w = 18 + 60 * Math.max(wp.fog, wp.rain * 0.5);
+    // sky dome horizon haze band (skyDome.js skyHaze): as high as the far silhouettes, thicker in rain / fog banks
+    if (skyU) {
+      const hb = skyU.uHazeBand.value;
+      hb.x = 0.03 + 0.05 * wp.rain + 0.18 * wp.fog + 0.015 * mist;
+      hb.y = atmoOn ? 1 : 0;
+      skyU.uSkyAlpha.value = q.postfx ? 0 : 1;   // sky marker only where postfx reads it (composer tiers)
+      const camY = Math.max(game.camera.position.y, -2);
+      const hz = 1 - Math.exp(-Math.min(30, A.toward.w * fog.far * 2 * Math.exp(-A.away.w * camY)));
+      hb.z = Number.isFinite(hz) ? hz : 0;
+    }
   }
 
   // ------------------------------------------------------------------ shadows

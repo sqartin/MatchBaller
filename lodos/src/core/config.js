@@ -1,5 +1,5 @@
 // Global constants. Keep this file dependency-free.
-export const VERSION = '2.10.0';
+export const VERSION = '2.11.0';
 export const GAME_TITLE = 'LODOS İstanbul';
 export const SAVE_KEY = 'lodos.save.v1';
 export const SETTINGS_KEY = 'lodos.settings.v1';
@@ -50,7 +50,7 @@ export const QUALITY = Object.freeze({
     name: 'potato', lowEnd: true, lambert: true, pixelRatioMax: 1.0, renderScale: 0.7, maxPixels: 420000, antialias: false,
     shadows: false, shadowMapSize: 0, shadowDistance: 0,
     postfx: false, bloom: false, fxaa: false,
-    drawDistance: 260, detailDistance: 60,
+    drawDistance: 240, detailDistance: 60,
     trafficMax: 4, parkedMax: 3, pedsMax: 4, particlesMax: 180, skidMax: 60, decalsMax: 12,
     dynamicLights: 0, envMapSize: 32, envMapUpdate: false,
     cloudLayers: 1, oceanDetail: 0, rainDrops: 220, vegetation: 0.3, propDensity: 0.3, windowLights: true,

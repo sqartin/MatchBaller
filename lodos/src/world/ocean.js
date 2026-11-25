@@ -1,7 +1,8 @@
 // Ocean: one flat disc at sea level that is re-centred on the camera inside the vertex shader (64 m snaps, world-space
 // wave coordinates, so nothing swims). All detail is per-pixel: layered scrolling slope maps, fresnel blend of deep teal
 // water and the analytic sky, sun / moon glitter path, foam flecks, optional shallow-water tint + shore foam baked
-// from the world's depth queries, and a fog fade that lands exactly on the sky dome's horizon colour.
+// from the world's depth queries, and a fog fade (radial distance) that lands exactly on the sky dome's horizon colour
+// (incl. the dome's horizon haze band, skyDome.js skyHaze()).
 // Wave 3: depth-graded colour (dark channel → turquoise over sand → sandy bottom in the last half metre, so a strait
 // reads as a deep blue channel between bright shallows), breaker lines rolling in over the shelf (detail ≥ 1), night
 // city glow (skyDome.js cityGlow) in the reflection and the horizon fade, a 384² shore map on detail 2.
@@ -35,7 +36,7 @@ void main() {
   vec3 wp = vec3(position.x + snap.x, uLevel, position.z + snap.y);
   vWorld = wp;
   vec4 mv = viewMatrix * vec4(wp, 1.0);
-  vDepth = -mv.z;
+  vDepth = length(mv.xyz);   // radial: the same fog distance as skyAtmo.js
   gl_Position = projectionMatrix * mv;
 }
 `;
@@ -170,9 +171,9 @@ void main() {
   vec3 hd = vec3(-V.x, 0.0, -V.z);
   hd *= inversesqrt(max(dot(hd, hd), 1e-5));
 #ifdef SKY_PHOTO
-  if (fogF > 0.0) col = mix(col, photoHorizon(hd) + cityGlow(hd), fogF);
+  if (fogF > 0.0) col = mix(col, skyHaze(hd, photoHorizon(hd) + cityGlow(hd)), fogF);
 #else
-  col = mix(col, skyBase(hd) + cityGlow(hd), fogF);
+  col = mix(col, skyHaze(hd, skyBase(hd) + cityGlow(hd)), fogF);
 #endif
   col += glitter * (1.0 - 0.72 * fogF);
 

@@ -9,12 +9,20 @@
 //   createSkyDome(uniforms, { layers })   → { mesh, envMesh, setLayers(n), dispose() }
 //        mesh     main dome (renderOrder -1000, no depth test / write: drawn first, behind everything)
 //        envMesh  simplified variant for the sky-only reflection scene (no stars, tamed sun disc, ground below the horizon)
-//        Alpha: the main dome writes 0 (sky marker for the postfx light shafts), the env pass writes 1.
+//        Alpha: the main dome writes uSkyAlpha (0 = sky marker for the postfx light shafts on composer tiers, 1 when
+//        rendering straight to the canvas — sky.js sets it), the env pass writes 1.
 //        uCityGlow (SKY_GLSL, `vec3 cityGlow(dir)`): night city glow on the haze, added by the dome and the ocean.
 //        setPhoto(bool)   switch both materials to the photographic base (skyPhoto.js: blended HDR panoramas instead of
 //                         the gradient + procedural clouds; sun disc / halo, moon, stars and lightning stay procedural)
+//        Horizon haze band (wave 3 fog pass, SKY_GLSL `vec3 skyHaze(vec3 dir, vec3 col)`): near and below the horizon the
+//        dome blends into exactly the colour fully fogged geometry takes (skyAtmo.js aerial perspective: per-azimuth
+//        toward / away colours, sun glow, city offset, in-scattered height haze), so far silhouettes and the edge of
+//        the drawn world melt into the sky instead of reading as cut-outs. uHazeBand: x band height (direction y,
+//        exponential falloff), y strength at the horizon (0 = off), z height-haze amount, w unused. The ocean fogs to
+//        the same colour. Values are the shared skyAtmo ATMO objects (by reference), written by sky.js.
 import * as THREE from 'three';
 import { PHOTO_GLSL, createPhotoUniforms } from './skyPhoto.js';
+import { ATMO } from './skyAtmo.js';
 
 export const SKY_GLSL = /* glsl */`
 uniform vec3 uZenith;
@@ -29,6 +37,35 @@ uniform vec2 uSunAz;
 uniform vec3 uMoonDir;
 uniform vec3 uMoonGlow;
 uniform vec3 uCityGlow;
+uniform vec4 uAtmoSun;
+uniform vec4 uAtmoToward;
+uniform vec4 uAtmoAway;
+uniform vec4 uAtmoGlow;
+uniform vec4 uAtmoScatter;
+uniform vec4 uAtmoCity;
+uniform vec4 uHazeBand;
+
+// the colour fully fogged geometry takes in direction d (mirrors skyAtmo.js FRAGMENT)
+vec3 hazeColor(vec3 d) {
+  vec2 aH = d.xz * inversesqrt(max(dot(d.xz, d.xz), 1e-6));
+  vec2 aS = uAtmoSun.xz * inversesqrt(max(dot(uAtmoSun.xz, uAtmoSun.xz), 1e-6));
+  float aAz = dot(aH, aS) * 0.5 + 0.5;
+  aAz = aAz * aAz * (0.35 + 0.65 * aAz);
+  float aSd = max(dot(vec3(aH.x, 0.0, aH.y), uAtmoSun.xyz), 0.0);
+  float s2 = aSd * aSd; float s4 = s2 * s2; float s8 = s4 * s4; float s16 = s8 * s8; float s64 = s16 * s16 * s16 * s16;
+  vec3 c = mix(uAtmoAway.rgb, uAtmoToward.rgb, aAz) + uAtmoGlow.rgb * (s8 * 0.085 + s64 * 0.20) + uAtmoCity.rgb;
+  float aMu = max(dot(d, uAtmoSun.xyz), 0.0);
+  float m2 = aMu * aMu; float m4 = m2 * m2; float m8 = m4 * m4; float m32 = m8 * m8 * m8 * m8;
+  return c + uAtmoScatter.rgb * ((0.04 + m8 * 0.5 + m32 * 1.1) * uHazeBand.z);
+}
+// horizon haze band: col → hazeColor near / below the horizon
+vec3 skyHaze(vec3 d, vec3 col) {
+  if (uHazeBand.y <= 0.0) return col;
+  float b = uHazeBand.y * exp(-max(d.y, 0.0) / max(uHazeBand.x, 1e-3));
+  vec3 hc = hazeColor(d);
+  if (!(hc.r + hc.g + hc.b < 1e4)) return col;   // never let a bad value blacken the sky
+  return mix(col, max(hc, vec3(0.0)), b);
+}
 
 // night city lights reflected by the haze / low cloud base: a band that hugs the horizon
 vec3 cityGlow(vec3 d) {
@@ -78,6 +115,7 @@ uniform vec3 uMoonDisc;
 uniform vec4 uFlash;       // xyz direction of the lightning, w intensity
 uniform vec3 uStars;       // x visibility, y star radius in cell units, z sun disc radius (chord)
 uniform vec3 uEnvGround;
+uniform float uSkyAlpha;
 varying vec3 vDir;
 
 #ifndef ENV_PASS
@@ -203,6 +241,13 @@ void main() {
 
   col = mix(col, ccol, alpha);
   col += cityGlow(d) * (1.0 + alpha * 1.5);
+#ifndef ENV_PASS
+  // horizon haze band (the setting sun keeps most of its disc)
+  {
+    vec3 hz = skyHaze(d, col);
+    col = mix(hz, col, clamp(disc * clear * above * 0.75, 0.0, 1.0));
+  }
+#endif
 
 #ifdef ENV_PASS
   col = mix(col, uEnvGround, smoothstep(0.02, -0.10, h));
@@ -212,7 +257,8 @@ void main() {
   gl_FragColor = vec4(col, 1.0);
 #else
   // alpha 0 marks sky pixels in the HDR scene buffer (everything drawn later writes 1): postfx light shafts use it
-  gl_FragColor = vec4(col, 0.0);
+  // (uSkyAlpha = 1 when rendering straight to the canvas: an alpha-0 sky let some compositors show the page through)
+  gl_FragColor = vec4(col, uSkyAlpha);
 #endif
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -240,6 +286,9 @@ export function createSkyUniforms(noiseTex) {
     uFlash: { value: new THREE.Vector4(0, 1, 0, 0) },
     uStars: { value: new THREE.Vector3(0, 0.14, 0.0215) },
     uEnvGround: col(), uCityGlow: col(),
+    uAtmoSun: { value: ATMO.sun }, uAtmoToward: { value: ATMO.toward }, uAtmoAway: { value: ATMO.away }, uAtmoGlow: { value: ATMO.glow },
+    uAtmoScatter: { value: ATMO.scatter }, uAtmoCity: { value: ATMO.city },
+    uHazeBand: { value: new THREE.Vector4(0.04, 0, 0, 0) }, uSkyAlpha: { value: 0 },
     ...createPhotoUniforms(),
   };
 }

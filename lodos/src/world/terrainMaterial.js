@@ -274,7 +274,16 @@ export async function createTerrainMaterial(game) {
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(tRough, 0.03, 1.0);')
         .replace('#include <normal_fragment_maps>', cheap ? '' : FRAG_NORMAL);
       // the mountain backdrop lies beyond the fog range: it gets a fixed aerial haze instead, so it keeps its shading
-      if (backdrop) shader.fragmentShader = shader.fragmentShader.replace('#include <fog_fragment>', 'gl_FragColor.rgb = mix(gl_FragColor.rgb, uTFog, 0.5 + 0.34 * smoothstep(300.0, 1800.0, length(vViewPosition)));');
+      // (wave 3 fog pass: uTFog is scene-linear and this runs after tone mapping + output encoding — convert it like
+      // skyAtmo.js does, or the mountains turn into saturated dark-blue cut-outs on the presets without postfx)
+      if (backdrop) shader.fragmentShader = shader.fragmentShader.replace('#include <fog_fragment>', `{
+  vec3 tFogOut = uTFog;
+  #ifdef TONE_MAPPING
+  tFogOut = toneMapping( tFogOut );
+  #endif
+  tFogOut = linearToOutputTexel( vec4( tFogOut, 1.0 ) ).rgb;
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, tFogOut, 0.5 + 0.34 * smoothstep(300.0, 1800.0, length(vViewPosition)));
+}`);
     };
     material.customProgramCacheKey = () => (backdrop ? 'lodos-terrain-backdrop' : 'lodos-terrain') + (cheap ? '-cheap' : '');
     return material;

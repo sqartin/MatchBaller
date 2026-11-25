@@ -38,13 +38,17 @@
 //   crossed-quad impostors (trunk + crown polygon, per-kind size / crown colour baked into the instance matrix / tint)
 //   — ONE InstancedMesh 'treeImp' for every tree kind; each kind's visible radius is also capped where the prop would
 //   cover fewer than game.lod.profile.pxMin pixels (game.lod.tinyPropDist(size)): bollards, cones, bags … vanish first.
+// Fog pass (wave 3): no hard pops at the tree ranges — vegetation / baked tree / impostor materials dither out (screen-
+//   door, treeModels.js patchLodFade) over 0.72 … 1 × the far radius (− 14 m: the window is rebuilt every 12 m), and
+//   baked trees crossfade mesh ↔ impostor over impostorDist ± 12 % on high / ultra (both copies are drawn inside that
+//   band, with complementary dither patterns; too many extra triangles for the mobile presets). Additive light pools fade with the fog and the far radius.
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { clamp, smoothstep } from '../core/util.js';
 import { placeProps } from './propPlace.js';
 import { buildFurniture, buildVegetation, buildSign, buildBillboard, buildPoster, TL_HEADS } from './propGeo.js';
 import { createPropAtlas, createRadialTexture } from './propAtlas.js';
-import { loadTreeModels } from './treeModels.js';
+import { loadTreeModels, patchLodFade } from './treeModels.js';
 import { createGroundCover } from './groundCover.js';
 
 const CELL = 32;
@@ -144,9 +148,15 @@ export function createProps(game, data) {
   const kinds = {}, kindList = [], meshes = {}, meshList = [], disposables = [], offs = [];
   const live = [], restores = [], hits = [], waters = [], bodyFree = {}, colliderKinds = [];
   const stats = { visible: 0, near: 0, nearTriangles: 0, live: 0, colliders: 0, meshes: 0 };
-  const uniforms = { time: { value: 0 }, wind: { value: new THREE.Vector3(2.5, 0, 1.2) }, night: { value: 0 } };
+  const uniforms = { time: { value: 0 }, wind: { value: new THREE.Vector3(2.5, 0, 1.2) }, night: { value: 0 }, lodFade: null };
   const found = { index: -1, x: 0, y: 0, z: 0 };
   const poolNear = { value: 0 };
+  // wave 3 fog pass: distance dither fades (treeModels.js patchLodFade) — x..y far end of the tree radius, z..w the
+  // mesh → impostor crossfade band; light pools: x..y the same far fade, z..w fog near / far (additive glow fades
+  // into the fog like the lit surfaces do)
+  const lodFade = { value: new THREE.Vector4(0, 0, 0, 0) }, poolFar = { value: new THREE.Vector4(0, 0, 0, 0) };
+  let xIn2 = Infinity, xOut2 = -1;
+  uniforms.lodFade = lodFade;
   const knockEvent = { kind: '', position: new THREE.Vector3(), by: null, speed: 0 };
   const last = { x: 1e9, z: 1e9, cx: 1e9, cz: 1e9 };
   let ownClock = true, dirty = true, colDirty = true, stamp = 1, signalT = 0, radiusFar = 300, radiusNear = 130, nearBudget = 42000;
@@ -175,6 +185,7 @@ export function createProps(game, data) {
   mvPosition.xz += swD * ( swS * swA + swA * 0.6 ) + vec2( -swD.y, swD.x ) * ( sin( uTime * 1.9 + swPh * 2.3 ) * swA * 0.35 );
   mvPosition = modelViewMatrix * mvPosition;
   gl_Position = projectionMatrix * mvPosition;`);
+      patchLodFade(sh, lodFade, 'far');
     };
     const atlasMat = new THREE.MeshLambertMaterial({ vertexColors: true, map: atlas.texture, alphaTest: 0.5 });
     atlasMat.onBeforeCompile = (sh) => {
@@ -190,11 +201,11 @@ export function createProps(game, data) {
     // the painted pools hand over to the real city lights (fx/cityLights.js) near the camera: they stay as the cheap
     // distant look only (uPoolNear = 0 → everywhere, as before, when the clustered lights are off)
     poolMat.onBeforeCompile = (sh) => {
-      sh.uniforms.uPoolNear = poolNear;
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vPoolD;')
-        .replace('#include <project_vertex>', '#include <project_vertex>\nvPoolD = -mvPosition.z;');
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vPoolD;\nuniform float uPoolNear;')
-        .replace('#include <alphamap_fragment>', '#include <alphamap_fragment>\ndiffuseColor.a *= smoothstep( uPoolNear * 0.8, uPoolNear, vPoolD );');
+      sh.uniforms.uPoolNear = poolNear; sh.uniforms.uPoolFar = poolFar;
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vPoolD;\nvarying float vPoolR;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvPoolD = -mvPosition.z;\nvPoolR = length( mvPosition.xyz );');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vPoolD;\nvarying float vPoolR;\nuniform float uPoolNear;\nuniform vec4 uPoolFar;')
+        .replace('#include <alphamap_fragment>', '#include <alphamap_fragment>\ndiffuseColor.a *= smoothstep( uPoolNear * 0.8, uPoolNear, vPoolD );\nif ( uPoolFar.y > uPoolFar.x ) diffuseColor.a *= 1.0 - smoothstep( uPoolFar.x, uPoolFar.y, vPoolR );\nif ( uPoolFar.w > uPoolFar.z ) diffuseColor.a *= 1.0 - smoothstep( uPoolFar.z, uPoolFar.w, vPoolR );');
     };
     poolMat.customProgramCacheKey = () => 'lodos-prop-pool';
     const shadow = new THREE.MeshBasicMaterial({ map: radial, color: 0x000000, transparent: true, opacity: 0.42, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
@@ -649,13 +660,28 @@ export function createProps(game, data) {
     }
   }
 
+  /** Distance fades for this window (see lodFade): the far fade ends 14 m inside the radius (the window is rebuilt
+   *  every 12 m of camera travel), the crossfade copies cover the band ± 13 m for the same reason. */
+  function setFades(impR) {
+    const R = radiusFar, f = lodFade.value;
+    f.x = R * 0.72; f.y = R - 14;
+    // the crossfade draws both copies of every tree in a ring ~2 × 13 m wide (+25…35 % scene triangles measured on
+    // potato / medium): only the strong presets pay for it; the others keep the hard mesh → impostor swap
+    const qn = (game.quality && game.quality.name) || '';
+    if (treeKinds.length && Number.isFinite(impR) && (qn === 'high' || qn === 'ultra')) {
+      const xf = clamp(impR * 0.12, 4, 12);
+      f.z = impR - xf; f.w = impR + xf;
+      const a = Math.max(0, f.z - 13), b = f.w + 13; xIn2 = a * a; xOut2 = b * b;
+    } else { f.z = f.w = 0; xIn2 = Infinity; xOut2 = -1; }
+  }
+
   function rebuild(fx, fz) {
     const now = game.time.elapsed;
     for (let i = 0; i < meshList.length; i++) { const r = meshList[i]; r.n = 0; r.x0 = r.z0 = 1e9; r.x1 = r.z1 = -1e9; }
     for (let w = 0; w < nWin; w++) touched[winCells[w]] = 0;
     nWin = 0;
     nVisPoles = 0;
-    { const l = game.lod; const r = l && !l.isStub && typeof l.treeImpostorDist === 'function' ? l.treeImpostorDist() : Infinity; impR2 = r * r; }
+    { const l = game.lod; const r = l && !l.isStub && typeof l.treeImpostorDist === 'function' ? l.treeImpostorDist() : Infinity; impR2 = r * r; setFades(r); }
     let nearTris = 0, nearCount = 0, visible = 0;
     if (treeKinds.length) selectNear(fx, fz);
     for (let ki = 0; ki < kindList.length; ki++) {
@@ -672,8 +698,15 @@ export function createProps(game, data) {
           }
           if (d2 > R2) continue;
           if (kd.ownK && kd.ownK[i] && kd.ownK[i].state[kd.ownI[i]] !== ALIVE) continue;
-          if (kd.imp && d2 > impR2) { if (kd.impV) copyImpV(kd, i); else copyImp(kd, i); visible++; continue; }
-          if (kd.farV) { const v = i % kd.V; if (kd.nearSel[i] !== selStamp || copyTo(kd.nearV[v], kd, i) < 0) copyTo(kd.farV[v], kd, i); visible++; continue; }
+          if (kd.imp && d2 > impR2) {
+            if (kd.impV) { copyImpV(kd, i); if (d2 < xOut2 && kd.farV) copyTo(kd.farV[i % kd.V], kd, i); } else copyImp(kd, i);
+            visible++; continue;
+          }
+          if (kd.farV) {
+            const v = i % kd.V; if (kd.nearSel[i] !== selStamp || copyTo(kd.nearV[v], kd, i) < 0) copyTo(kd.farV[v], kd, i);
+            if (d2 > xIn2 && kd.impV) copyImpV(kd, i);   // inside the crossfade band: both copies, complementary dither
+            visible++; continue;
+          }
           if (d2 < N2 && kd.near.n < kd.near.cap && (kd.nearFree || nearTris + kd.near.tris <= nearBudget)) { copyTo(kd.near, kd, i); if (!kd.nearFree) { nearTris += kd.near.tris; nearCount++; } }
           else copyTo(kd.far, kd, i);
           visible++;
@@ -965,6 +998,7 @@ export function createProps(game, data) {
     glowMat.color.setRGB(0.82 + on * 3.6, 0.8 + on * 2.5, 0.72 + on * 1.0);
     poolMat.opacity = on * 0.5;
     { const cl = game.sky && !game.sky.isStub && game.sky.cityLights; poolNear.value = cl && cl.stats && cl.stats.lights > 0 && cl.level > 0.004 ? (game.quality.cityLightRange || 120) * 0.75 : 0; }
+    { const pf = poolFar.value, fg = game.scene.fog; pf.x = radiusFar * 0.72; pf.y = radiusFar - 14; pf.z = fg && fg.isFog ? fg.near : 0; pf.w = fg && fg.isFog ? fg.far : 0; }
     const pool = meshes.pool; if (pool) pool.im.visible = on > 0.01 && pool.shown > 0;
   }
 

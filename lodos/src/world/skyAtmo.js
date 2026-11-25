@@ -28,7 +28,17 @@
 //             ahead, so the view direction matches three's fog incl. the night city glow), w unused
 //     cloud   xy noise offset (wrapped, cells), z shadow strength 0..1, w coverage threshold 0..1
 //     misc    x cloud noise scale (cells per metre), y shadow-edge fade start (0.5 = off), zw unused
+//     sky     skyline fog cap (core/lod.js skylineMaterial → atmoSkyCap()): x distance where the cap starts (fog far),
+//             y distance where it reaches 1 (fully fogged, before the skyline proxies are dropped), z cap at x (keep
+//             1 − z of the own colour), w height band (m): parts below it sink into the haze (cap → 1 at y = 0).
+//             y ≤ x = legacy constant cap 0.8.
 //   ATMO_CLOUD_PERIOD              noise period in cells (wrap cloud.xy with it)
+// Colour space (wave 3 fog pass): three applies fog after tone mapping + output encoding; the atmosphere colours are
+// scene-linear like the dome, so the fog target is tone-mapped / encoded here the same way (composer presets render
+// linear to a target: then both are identities and the post pass maps everything alike).
+// Fog distance (wave 3 fog pass): vFogDepth is the RADIAL eye distance (length of the view-space position), not the view
+// depth, so the fog reaches full density at the same distance in every screen direction — what is cut off at a distance
+// (terrain / building chunks at drawDistance + 10…15 m) is fully fogged at the screen edges too, not only in the centre.
 import * as THREE from 'three';
 
 export const ATMO_CLOUD_PERIOD = 64;
@@ -36,9 +46,11 @@ export const ATMO_CLOUD_PERIOD = 64;
 const v4 = () => ({ x: 0, y: 0, z: 0, w: 0 });
 export const ATMO = {
   sun: v4(), toward: v4(), away: v4(), glow: v4(), scatter: v4(), city: v4(), cloud: v4(), misc: { x: 1 / 260, y: 0.5, z: 0, w: 0 },
+  sky: { x: 0, y: 0, z: 0.8, w: 40 },
 };
 const NAMES = {
   atmoSun: 'sun', atmoToward: 'toward', atmoAway: 'away', atmoGlow: 'glow', atmoScatter: 'scatter', atmoCity: 'city', atmoCloud: 'cloud', atmoMisc: 'misc',
+  atmoSky: 'sky',
 };
 
 const PARS_VERTEX = /* glsl */`
@@ -50,7 +62,7 @@ const PARS_VERTEX = /* glsl */`
 
 const VERTEX = /* glsl */`
 #ifdef USE_FOG
-	vFogDepth = - mvPosition.z;
+	vFogDepth = length( mvPosition.xyz );
 	// world position from the view-space one (the view matrix is a rigid transform): works for instancing / skinning
 	vAtmoW = ( mvPosition.xyz - viewMatrix[ 3 ].xyz ) * mat3( viewMatrix );
 #endif
@@ -76,6 +88,16 @@ const PARS_FRAGMENT = /* glsl */`
 	uniform vec4 atmoCity;
 	uniform vec4 atmoCloud;
 	uniform vec4 atmoMisc;
+	uniform vec4 atmoSky;
+
+	// fog-factor cap of the skyline materials (core/lod.js): far silhouettes keep a little of their own colour beyond
+	// the fog far plane, fade out completely before they are dropped, and their lower parts sink into the ground haze
+	float atmoSkyCap() {
+		if ( atmoSky.y <= atmoSky.x ) return 0.8;
+		float t = smoothstep( atmoSky.x, atmoSky.y, vFogDepth );
+		float low = 1.0 - smoothstep( 0.0, atmoSky.w, vAtmoW.y );
+		return mix( atmoSky.z, 1.0, max( t * t, low * low * 0.7 ) );
+	}
 
 	float atmoHash( vec2 p ) {
 		vec3 p3 = fract( vec3( p.xyx ) * 0.1031 );
@@ -118,7 +140,6 @@ const FRAGMENT = /* glsl */`
 		float aSd = max( dot( vec3( aH.x, 0.0, aH.y ), atmoSun.xyz ), 0.0 );
 		float s2 = aSd * aSd; float s4 = s2 * s2; float s8 = s4 * s4; float s16 = s8 * s8; float s64 = s16 * s16 * s16 * s16;
 		vec3 aFog = mix( atmoAway.rgb, atmoToward.rgb, aAz ) + atmoGlow.rgb * ( s8 * 0.085 + s64 * 0.20 ) + atmoCity.rgb;
-		gl_FragColor.rgb = mix( gl_FragColor.rgb, aFog, fogFactor );
 		// height fog: density d0 * exp(-k y), integrated from the camera to the fragment
 		float aK = atmoAway.w;
 		float aKy = aK * aRay.y;
@@ -127,7 +148,17 @@ const FRAGMENT = /* glsl */`
 		float aMu = max( dot( aDir, atmoSun.xyz ), 0.0 );
 		float m2 = aMu * aMu; float m4 = m2 * m2; float m8 = m4 * m4; float m32 = m8 * m8 * m8 * m8;
 		vec3 aHaze = aFog + atmoScatter.rgb * ( 0.04 + m8 * 0.5 + m32 * 1.1 );
-		gl_FragColor.rgb = mix( gl_FragColor.rgb, aHaze, aHf );
+		// both layers in one blend: mix(mix(c, aFog, f), aHaze, h) = mix(c, T, w). The fog colours are scene-linear
+		// radiance (like the sky dome) while this chunk runs after three's tone mapping + output encoding: convert the
+		// target the same way, so fogged geometry lands exactly on the dome / ocean horizon (without it, presets that
+		// render straight to the screen — potato / low — got raw linear values: saturated dark-blue silhouettes)
+		float aW = 1.0 - ( 1.0 - fogFactor ) * ( 1.0 - aHf );
+		vec3 aT = ( aFog * ( fogFactor * ( 1.0 - aHf ) ) + aHaze * aHf ) / max( aW, 1e-4 );
+		#ifdef TONE_MAPPING
+			aT = toneMapping( aT );
+		#endif
+		aT = linearToOutputTexel( vec4( aT, 1.0 ) ).rgb;
+		gl_FragColor.rgb = mix( gl_FragColor.rgb, aT, aW );
 	} else {
 		gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );
 	}
@@ -178,4 +209,5 @@ export function installAtmosphere() {
 export function resetAtmosphere() {
   for (const k in ATMO) { const o = ATMO[k]; if (k !== 'misc') { o.x = o.y = o.z = o.w = 0; } }
   ATMO.misc.y = 0.5;
+  ATMO.sky.z = 0.8; ATMO.sky.w = 40;
 }
