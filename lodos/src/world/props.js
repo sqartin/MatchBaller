@@ -20,6 +20,9 @@
 //   refresh()                  re-fill the instance window now        usesModels: bool, modelsReady: Promise<bool>
 //   initMs, timing { place, build, models }   (models arrive in the background after init)
 //   signalHeads                [{ x, z, node, edge }] of every traffic-light pole
+//   broadleafGeometry(src, sxz, sy, crownMul, trunkMul) (module export) → oak / beech variants of a tree geometry
+//   kinds 'oak' / 'beech' (wave 3 forests): broadleaf stands, same veg material / hi LOD / impostors as the other trees;
+//                              potato keeps every other tree of the big forest kinds (oak, beech, pine, plane > 1500)
 //   cull(culling | null, occlude) called by core/culling.js before every render: the instance window is kept in CPU
 //                              staging buffers and only instances whose 32 m cell is on screen (frustum; occlusion for
 //                              meshes that cast no shadow; casters use the sun-swept box) are uploaded, count =
@@ -86,6 +89,9 @@ const KINDS = {
   cypress: K({ geo: 'cypress', mat: 'veg', hi: 12, far: true, tint: true, col: [0.34, 3, 0.34] }),
   olive: K({ geo: 'olive', mat: 'veg', hi: 12, far: true, tint: true, col: [0.3, 1.1, 0.3] }),
   plane: K({ geo: 'plane', mat: 'veg', hi: 12, far: true, tint: true, col: [0.26, 2.4, 0.26] }),
+  // broadleaf forest stands (Belgrad, Polonezköy …): derived from the plane-tree geometry in props.js (see broadleaf())
+  oak: K({ geo: 'oak', mat: 'veg', hi: 12, far: true, tint: true, col: [0.3, 2.2, 0.3] }),
+  beech: K({ geo: 'beech', mat: 'veg', hi: 12, far: true, tint: true, col: [0.24, 2.6, 0.24] }),
   shrub: K({ geo: 'shrub', mat: 'veg', hi: 12, tint: true }),
 };
 
@@ -104,6 +110,22 @@ const LAMP_LIGHT = {
   billboard: { r: 0.9, g: 0.9, b: 1.0, i: 3.5, radius: 15, y: 5.5, out: 1.5, reach: 140 },
 };
 const LIT_KINDS = ['poster', 'billboard'];
+
+/** Broadleaf variant of a tree geometry: crown (upper 45 %) scaled sideways / vertically and recoloured, trunk tinted. */
+export function broadleafGeometry(src, sxz, sy, crownMul, trunkMul) {
+  const g = src.clone();
+  if (!g.boundingBox) g.computeBoundingBox();
+  const top = g.boundingBox.max.y, P = g.attributes.position, C = g.attributes.color;
+  for (let i = 0; i < P.count; i++) {
+    const y = P.getY(i), crown = y > top * 0.42;
+    const k = crown ? sxz : 1 + (sxz - 1) * 0.5;
+    P.setXYZ(i, P.getX(i) * k, crown ? top * 0.42 + (y - top * 0.42) * sy : y, P.getZ(i) * k);
+    if (C) { const m = crown ? crownMul : trunkMul; C.setXYZ(i, Math.min(1, C.getX(i) * m[0]), Math.min(1, C.getY(i) * m[1]), Math.min(1, C.getZ(i) * m[2])); }
+  }
+  P.needsUpdate = true; if (C) C.needsUpdate = true;
+  g.computeBoundingBox(); g.computeBoundingSphere();
+  return g;
+}
 
 export function createProps(game, data) {
   const { layout, nav } = data;
@@ -196,12 +218,19 @@ export function createProps(game, data) {
     const sky = game.sky;
     if (sky && !sky.isStub && sky.uniforms) { uniforms.time = sky.uniforms.time; uniforms.wind = sky.uniforms.wind; uniforms.night = sky.uniforms.night; ownClock = false; }
     const placed = placeProps(data, { density: q.propDensity ?? 1, vegetation: q.vegetation ?? 1 });
+    // potato: the dense woods place ~20k trees; keep every other tree of the forest kinds (impostors / near budget stay cheap)
+    if (q.lambert) for (const k of ['oak', 'beech', 'pine', 'plane']) { const a = placed.items[k]; if (a && a.length > 1500) placed.items[k] = a.filter((it, i) => (i & 1) === 0); }
     props.timing.place = Math.round(performance.now() - t0);
     const atlas = createPropAtlas(), radial = createRadialTexture();
     disposables.push(atlas.texture, radial);
     const mats = makeMaterials(atlas, radial);
     const geos = { ...buildFurniture(), ...buildVegetation(false), sign: buildSign(), billboard: buildBillboard(), poster: buildPoster() };
     const geosHi = buildVegetation(true);
+    // oak: wide, low, dark-green crown on a stout trunk; beech: taller, narrower, fresher green, smooth grey trunk
+    for (const set of [geos, geosHi]) if (set.plane) {
+      set.oak = broadleafGeometry(set.plane, 1.3, 0.82, [0.62, 0.78, 0.5], [0.9, 0.85, 0.8]);
+      set.beech = broadleafGeometry(set.plane, 0.92, 1.12, [0.9, 1.08, 0.62], [1.15, 1.15, 1.2]);
+    }
     for (const k in geos) disposables.push(geos[k]);
     for (const k in geosHi) disposables.push(geosHi[k]);
     const realShadows = !!q.shadows, vegShadows = realShadows && (q.shadowDistance || 0) >= 100;

@@ -471,7 +471,8 @@ export function placeProps(data, opts = {}) {
       }
       if (!forestFree(x, z, 2.4) || !clearOfTrunks(x, z, MIN_GAP)) continue;
       const st = valueNoise2(x / 150, z / 150, 47);
-      const kind = st > 0.6 ? (r1 < 0.8 ? 'pine' : 'cypress') : st < 0.34 ? (r1 < 0.88 ? 'plane' : 'olive') : r1 < 0.5 ? 'plane' : r1 < 0.85 ? 'pine' : 'cypress';
+      // broadleaf stands: oak + beech (Belgrad / Polonezköy woods), mixed stands blend them with pine and cypress
+      const kind = st > 0.6 ? (r1 < 0.8 ? 'pine' : 'cypress') : st < 0.34 ? (r1 < 0.46 ? 'oak' : r1 < 0.9 ? 'beech' : 'olive') : r1 < 0.25 ? 'oak' : r1 < 0.5 ? 'beech' : r1 < 0.85 ? 'pine' : 'cypress';
       const sc = (0.92 + r2 * 0.45) * (kind === 'cypress' ? 0.9 : 1);
       put(kind, x, z, r1 * 997 % TAU, sc, { sy: sc * (0.95 + r0 * 0.2), tint: LEAF_TINTS[(r2 * 50 | 0) % LEAF_TINTS.length] });
       if (!inRelief && r2 < 0.5) put('shadow', x + 0.4, z + 0.3, 0, (kind === 'cypress' ? 2.6 : kind === 'olive' ? 5 : 7.5) * sc, { y: gy(x, z) + 0.04 });
