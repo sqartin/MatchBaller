@@ -1,5 +1,5 @@
 // Global constants. Keep this file dependency-free.
-export const VERSION = '2.3.0';
+export const VERSION = '2.4.0';
 export const GAME_TITLE = 'LODOS İstanbul';
 export const SAVE_KEY = 'lodos.save.v1';
 export const SETTINGS_KEY = 'lodos.settings.v1';
@@ -39,6 +39,8 @@ export const TEAMS = Object.freeze({ PLAYER: 'player', CIVILIAN: 'civilian', POL
  *   textureSize   max texture edge for photographic surfaces and prop textures (assets.js picks the mobile variant)
  *   maxPixels     hard cap on the drawing-buffer pixel count (tablets / 3x phones), applied after renderScale
  *   maxSubsteps   fixed 60 Hz physics steps per frame before the backlog is dropped (slow motion, no spiral)
+ *   audio         { tier: 'low'|'high' } audio cost tier (audio/audio.js): low = delay-based reverb instead of the
+ *                 convolver, fewer one-shot / AI-engine voices, 32 kHz music renders. settings.audioQuality overrides.
  */
 export const QUALITY = Object.freeze({
   potato: {
@@ -51,6 +53,7 @@ export const QUALITY = Object.freeze({
     cloudLayers: 1, oceanDetail: 0, rainDrops: 220, vegetation: 0.3, propDensity: 0.3, windowLights: true,
     godRays: false, ssao: false, lensFx: false,
     textureSize: 256, maxSubsteps: 2,
+    audio: { tier: 'low' },
   },
   low: {
     name: 'low', lowEnd: true, lambert: false, pixelRatioMax: 1.0, renderScale: 0.75, maxPixels: 900000, antialias: false,
@@ -62,6 +65,7 @@ export const QUALITY = Object.freeze({
     cloudLayers: 1, oceanDetail: 0, rainDrops: 350, vegetation: 0.5, propDensity: 0.5, windowLights: true,
     godRays: false, ssao: false, lensFx: false,
     textureSize: 512, maxSubsteps: 2,
+    audio: { tier: 'low' },
   },
   medium: {
     name: 'medium', lowEnd: false, lambert: false, pixelRatioMax: 1.5, renderScale: 0.9, maxPixels: 2100000, antialias: false,
@@ -73,6 +77,7 @@ export const QUALITY = Object.freeze({
     cloudLayers: 1, oceanDetail: 1, rainDrops: 900, vegetation: 0.8, propDensity: 0.8, windowLights: true,
     godRays: true, ssao: false, lensFx: false,
     textureSize: 1024, maxSubsteps: 3,
+    audio: { tier: 'high' },
   },
   high: {
     name: 'high', lowEnd: false, lambert: false, pixelRatioMax: 2.0, renderScale: 1.0, maxPixels: 6000000, antialias: true,
@@ -84,6 +89,7 @@ export const QUALITY = Object.freeze({
     cloudLayers: 2, oceanDetail: 2, rainDrops: 1800, vegetation: 1, propDensity: 1, windowLights: true,
     godRays: true, ssao: true, lensFx: true,
     textureSize: 1024, maxSubsteps: 3,
+    audio: { tier: 'high' },
   },
   ultra: {
     name: 'ultra', lowEnd: false, lambert: false, pixelRatioMax: 2.0, renderScale: 1.0, maxPixels: 10000000, antialias: true,
@@ -95,6 +101,7 @@ export const QUALITY = Object.freeze({
     cloudLayers: 2, oceanDetail: 2, rainDrops: 3000, vegetation: 1, propDensity: 1, windowLights: true,
     godRays: true, ssao: true, lensFx: true,
     textureSize: 1024, maxSubsteps: 3,
+    audio: { tier: 'high' },
   },
 });
 export const QUALITY_ORDER = ['potato', 'low', 'medium', 'high', 'ultra'];
@@ -124,6 +131,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   showFps: false,
   subtitles: true,
   cameraShake: true,
+  audioQuality: 'auto',     // 'auto' | 'low' | 'high' (audio tier: low = lighter reverb / fewer voices)
   occlusion: true,          // CPU occlusion culling (core/culling.js): skip what buildings hide
 });
 

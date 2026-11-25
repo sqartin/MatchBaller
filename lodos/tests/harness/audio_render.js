@@ -3,11 +3,11 @@
 //   node tools/harness.mjs tests/harness/audio_render.js --seconds 240 --width 1600 --height 1000 --shots 0
 import { SFX, SFX_NAMES } from '../../src/audio/sfx.js';
 import { LOOP_NAMES } from '../../src/audio/loops.js';
-import { ENGINE_PROFILES, profileFor, createPlayerVoice, createAiVoice } from '../../src/audio/engineSound.js';
+import { ENGINE_PROFILES, profileFor, createPlayerVoice, createAiVoice, renderEngineLayers, createBufferedPlayerVoice, prerenderRolling } from '../../src/audio/engineSound.js';
 import { STATIONS, CUES, createKit } from '../../src/audio/music.js';
-import { createAmbience } from '../../src/audio/ambient.js';
+import { createAmbience, prerenderBeds } from '../../src/audio/ambient.js';
 import { VEHICLE_DEFS } from '../../src/entities/vehicleDefs.js';
-import { measureMakeup } from '../../src/audio/synth.js';
+import { measureMakeup, spatialGain } from '../../src/audio/synth.js';
 import { offlineRig, renderShot, renderLoop, analyze, row, check, drawGrid } from './audio_util.js';
 
 const out = { problems: [], oneShots: [], loops: [], engines: [], music: [], ambience: [], balance: {} };
@@ -43,12 +43,27 @@ for (const id of Object.keys(ENGINE_PROFILES)) {
   for (let f = 0; f < 8 * 60; f++) { const t = f / 60; voice.apply(sweepAt(t), t); if (f === 210) voice.shiftDip(t, 0.32, ENGINE_PROFILES[id].shift); }
   note('engines', 'engine_' + id, await o.render());
 }
-{ // cheap spatial AI voice, 12 m away
+{ // cheap spatial AI voice, 12 m away (JS distance gain + stereo pan, 20 Hz updates)
   const o = await offlineRig(6);
   const voice = createAiVoice(o.rig, o.rig.buses.engine);
-  voice.setProfile(ENGINE_PROFILES.sedan); voice.setPosition(8, 0, 9);
-  for (let f = 0; f < 6 * 60; f++) { const t = f / 60; voice.apply(sweepAt(t + 0.5), 1, 0, t); }
+  const L = { x: 0, y: 0, z: 0, fx: 0, fy: 0, fz: -1, ux: 0, uy: 1, uz: 0 }, sg = { gain: 0, pan: 0, dist: 0 };
+  voice.setProfile(ENGINE_PROFILES.sedan); spatialGain(L, 8, 0, 9, 7, 1.5, sg); voice.spatial.snap(0, sg.pan);
+  for (let f = 0; f < 6 * 20; f++) { const t = f / 20; voice.apply(sweepAt(t + 0.5), sg.gain, sg.pan, 0, t); }
   note('engines', 'engine_ai_sedan_12m', await o.render());
+}
+// pre-rendered (buffered) player voice: same sweep at 20 Hz parameter updates; must match the live voice's level and colour
+await prerenderRolling();
+out.bufferedEngines = [];
+for (const id of Object.keys(ENGINE_PROFILES)) {
+  const set = await renderEngineLayers(ENGINE_PROFILES[id]);
+  if (!set) { out.problems.push('engine layers did not render: ' + id); continue; }
+  const o = await offlineRig(8);
+  const voice = createBufferedPlayerVoice(o.rig, o.rig.buses.engine, set);
+  voice.setProfile(ENGINE_PROFILES[id]);
+  for (let f = 0; f < 8 * 20; f++) { const t = f / 20; voice.apply(sweepAt(t), t); if (f === 70) voice.shiftDip(t, 0.32, ENGINE_PROFILES[id].shift); }
+  const m = note('engines', 'engineB_' + id, await o.render()), live = M['engine_' + id];
+  out.bufferedEngines.push(`${id}: rms ${m.rms} vs live ${live.rms}, centroid ${m.cent} vs ${live.cent}`);
+  if (!(m.rms > live.rms * 0.6 && m.rms < live.rms * 1.6)) out.problems.push(`buffered engine ${id} level ${m.rms} differs from live ${live.rms}`);
 }
 for (const id of Object.keys(VEHICLE_DEFS)) if (!profileFor(VEHICLE_DEFS[id])) out.problems.push(`no engine profile for ${id}`);
 out.engineMap = Object.keys(VEHICLE_DEFS).map((id) => `${id}→${profileFor(VEHICLE_DEFS[id]).id}`).join(' ');
@@ -82,6 +97,7 @@ const scenes = {
   amb_park_night: { sea: 0, city: 0.15, park: 1, night: 1, rain: 0, wind: 1.5, inCar: 0 },
   amb_storm: { sea: 0.3, city: 0.5, park: 0, night: 0.6, rain: 1, wind: 14, inCar: 0 },
 };
+await prerenderBeds();
 for (const name of Object.keys(scenes)) {
   const o = await offlineRig(8);
   const amb = createAmbience(o.rig, o.rig.buses.ambient, { play() {}, listener: { x: 0, y: 0, z: 0 } });
@@ -124,6 +140,8 @@ drawGrid(pick(['engine_start', 'door_close', 'horn_tap', 'siren_chirp', 'footste
 await __shot('2_world_stingers');
 drawGrid(pick(engNames.concat(['engine_ai_sedan_12m', 'loop_skid'])), 3);
 await __shot('3_engines');
+drawGrid(pick(Object.keys(ENGINE_PROFILES).map((id) => 'engineB_' + id).concat(['engine_sedan', 'engine_muscle'])), 3);
+await __shot('3b_engines_buffered');
 drawGrid(pick(musicNames), 3);
 await __shot('4_music');
 drawGrid(pick(['loop_siren', 'loop_horn', 'loop_alarm', 'loop_rain', 'loop_fire', 'loop_wind_rush', ...ambNames]), 4);

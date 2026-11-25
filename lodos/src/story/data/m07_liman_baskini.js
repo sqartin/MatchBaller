@@ -10,10 +10,10 @@ export default {
     const sel = selin(m, stand(m, gate, 5, 2));
     await m.intro([
       talkShot(sel, [
-        { who: SELIN, text: 'Geçiş kartları işe yaradı. Konteyner Sahası\'nda dört Hamal var; Baron bu gece onlarla "sigortasız elektronik" taşıyacak.' },
-        { who: DENIZ, text: 'Polise haber versek?' },
-        { who: SELIN, text: 'Komiser Tekin\'in masasına üç dosya bıraktım. Üçü de çekmecede duruyor. Dördüncüyü sen yazacaksın. Yüksek sesle.' },
-        { who: SELIN, text: 'Arı-45. Vızıltısı kötü, sokması beter. Kamyonetleri uçur, sonra kaybol.' },
+        { who: SELIN, text: 'Geçiş kartları işe yaradı. Konteyner Sahası\'nda dört Hamal var; Baron bu gece onlarla "sigortasız elektronik" taşıyacak.', emotion: 'calm', intensity: 0.4 },
+        { who: DENIZ, text: 'Polise haber versek?', emotion: 'worried', intensity: 0.3 },
+        { who: SELIN, text: 'Komiser Tekin\'in masasına üç dosya bıraktım. Üçü de çekmecede duruyor. Dördüncüyü sen yazacaksın. Yüksek sesle.', emotion: 'threatening', intensity: 0.4 },
+        { who: SELIN, text: 'Arı-45. Vızıltısı kötü, sokması beter. Kamyonetleri uçur, sonra kaybol.', emotion: 'amused', intensity: 0.5 },
       ]),
     ]);
     m.give('smg', 240);
@@ -37,15 +37,15 @@ export default {
     off(); m.counter('Hamal', null);
     m.wanted.suppress(false);
     m.wanted.set(3);
-    m.say(SELIN, 'Dört üzerinden dört. Haydarpaşa güvenliği bu sefer gerçekten polisi aradı. Kaybol.');
+    m.say(SELIN, 'Dört üzerinden dört. Haydarpaşa güvenliği bu sefer gerçekten polisi aradı. Kaybol.');  // emotion: urgent 0.7
     m.objective('Polisi atlat ve limandan uzaklaş');
     await m.wanted.untilClear();
     await m.until(() => m.dist(m.player.position, yard) > 220, { solve: () => m.putPlayer('respray') });   // the port gate is only ~150 m from the yard on the İstanbul map
     m.objective(null); m.music(null);
     await m.phone([
-      { who: SELIN, text: 'Baron sigortasını arıyor. Sigortası da onu arıyor. Kimse açmıyor.' },
-      { who: DENIZ, text: 'Komiser dördüncü dosyayı okur mu dersin?' },
-      { who: SELIN, text: 'Okumak zorunda kalmayacak. Boğaz\'ın iki yakasından da görünüyordu.' },
+      { who: SELIN, text: 'Baron sigortasını arıyor. Sigortası da onu arıyor. Kimse açmıyor.', emotion: 'laughing', intensity: 0.6 },
+      { who: DENIZ, text: 'Komiser dördüncü dosyayı okur mu dersin?', emotion: 'sarcastic', intensity: 0.3 },
+      { who: SELIN, text: 'Okumak zorunda kalmayacak. Boğaz\'ın iki yakasından da görünüyordu.', emotion: 'amused', intensity: 0.6 },
     ]);
   },
 };

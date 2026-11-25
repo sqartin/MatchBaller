@@ -3,8 +3,14 @@
 // Everything here works on ANY BaseAudioContext, so the same code drives the live AudioContext and
 // OfflineAudioContext renders (one-shot bank pre-rendering, automated tests).
 //
-//   createRig(ctx, opts)      mixer graph: buses { sfx, music, ambient, engine, ui } → master → rumble filter → compressor → output gain → soft clipper
-//                             plus the outdoor reverb send (rig.reverbIn) and volume / pause / duck helpers
+//   createRig(ctx, opts)      mixer graph: buses { sfx, music, ambient, engine, ui } → master → rumble filter → limiter-style
+//                             compressor (6 ms look-ahead) → output gain → safety soft clipper (transparent below 0.9)
+//                             plus the outdoor reverb send (rig.reverbIn: convolver, or a cheap ping-pong delay with
+//                             opts.reverb 'delay' for low-end phones) and volume / pause / duck helpers
+//   spatialGain(L, x,y,z, ref, roll, max, out)   JS distance + equal-power pan (replaces PannerNode + AudioListener:
+//                             no sample-accurate panner path, no zipper from per-frame position jumps). out = { gain, pan, dist }
+//   SpatialOut                Gain → StereoPanner pair driven by spatialGain with smoothed (setTargetAtTime) updates
+//   renderLoop(build, opts)   offline render of any live recipe into a seamless looping AudioBuffer
 //   Patch                     tracked bundle of nodes (one voice / instrument / bed); dispose() stops + disconnects all
 //                             patch.tone() / patch.hit() / patch.ring() / patch.bell() are the one-shot building blocks
 //   noiseBuffer(ctx, kind)    cached loopable noise: 'white' | 'pink' | 'brown' | 'crackle' | 'patter'
@@ -15,12 +21,18 @@ const W = typeof window !== 'undefined' ? window : {};
 export const AudioContextClass = W.AudioContext || W.webkitAudioContext || null;
 export const OfflineContextClass = W.OfflineAudioContext || W.webkitOfflineAudioContext || null;
 
-/** Master dynamics settings (shared by the live rig, offline rigs and the make-up calibration). */
-export const COMP = Object.freeze({ threshold: -12, knee: 10, ratio: 5, attack: 0.004, release: 0.22 });
-/** Gain after the compressor: quiet material (music, ambience) is lifted for phone speakers, peaks meet the soft clipper. */
-export const OUTPUT_GAIN = 2.6;
+/**
+ * Master dynamics (shared by the live rig, offline rigs and the make-up calibration). A limiter-style setting: the
+ * compressor (which has a 6 ms look-ahead in every engine) holds peaks; the soft clipper after it is only a safety net.
+ * Before wave 3 a gentle compressor fed a +8 dB output gain straight into a clipper that started at 0.6, so every loud
+ * moment (voices, engines, music peaks) was saturated — audible as crackle / distortion on phone speakers.
+ */
+export const COMP = Object.freeze({ threshold: -14, knee: 8, ratio: 12, attack: 0.002, release: 0.25 });
+/** Gain after the compressor: quiet material (music, ambience) is lifted for phone speakers; the compressor's steady
+ *  ceiling × this ≈ -4 dBFS, leaving ~5 dB for transients that outrun the 2 ms attack before the safety clipper. */
+export const OUTPUT_GAIN = 2.5;
 /** Make-up gain Chromium / WebKit / Gecko apply for COMP (measured); refined at runtime by measureMakeup(). */
-export const COMP_MAKEUP_DEFAULT = 1.5171;
+export const COMP_MAKEUP_DEFAULT = 2.01;
 
 // ------------------------------------------------------------------------------------------ random
 /** Small deterministic PRNG → () => [0,1). */
@@ -150,13 +162,14 @@ export function asymCurve(amount) {
   }
   return c;
 }
-export const CLIP_CEILING = 0.97;
+export const CLIP_CEILING = 0.99;
 const CLIP_RANGE = 2;           // shaper input ±1 represents signal ±2 (the rig feeds it through a 0.5 gain)
-/** Master soft clipper: transparent below 0.6, then smoothly saturating; never exceeds CLIP_CEILING. */
+const CLIP_KNEE = 0.9;
+/** Master safety clipper: exactly linear below 0.9 (where the limited mix lives), then smoothly saturating; never exceeds CLIP_CEILING. */
 export function softClipCurve() {
   let c = curveCache.get('clip');
   if (!c) {
-    const n = 4097, T = 0.6, L = CLIP_CEILING; c = new Float32Array(n);
+    const n = 8193, T = CLIP_KNEE, L = CLIP_CEILING; c = new Float32Array(n);
     for (let i = 0; i < n; i++) {
       const x = ((i / (n - 1)) * 2 - 1) * CLIP_RANGE, ax = Math.abs(x);
       const y = ax <= T ? ax : T + (L - T) * Math.tanh((ax - T) / (L - T));
@@ -259,12 +272,13 @@ function applyCompSettings(comp) {
 
 // ------------------------------------------------------------------------------------------ rig
 /** Bus trims: the house mix. Gunshots stay on top, music sits under dialogue. */
-export const BUS_TRIM = Object.freeze({ sfx: 0.8, ui: 0.8, engine: 0.18, ambient: 0.55, music: 0.34 });
+export const BUS_TRIM = Object.freeze({ sfx: 0.8, ui: 0.8, engine: 0.18, ambient: 0.55, music: 0.31 });
 const perceptual = (v) => { v = Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0; return v * v; };
 
 /**
  * Builds the mixer on `ctx`.
- * opts: { makeup?: number, reverbSeconds?: number (0 = no reverb), seed?: number, bare?: bool (no mixer: buses all = destination) }
+ * opts: { makeup?: number, reverbSeconds?: number (0 = no reverb), reverb?: 'convolver'|'delay', seed?: number,
+ *         bare?: bool (no mixer: buses all = destination) }
  */
 export function createRig(ctx, opts = {}) {
   const rig = {
@@ -292,12 +306,28 @@ export function createRig(ctx, opts = {}) {
   rig.master = master; rig.world = world; rig.duckGain = duck; rig.musicLP = musicLP; rig.comp = comp; rig.post = post; rig.output = clip;
   rig.nodeCount = 12;
   const seconds = opts.reverbSeconds === undefined ? 1.7 : opts.reverbSeconds;
-  if (seconds > 0) {
+  if (seconds > 0 && opts.reverb === 'delay') {
+    // cheap outdoor send for low-end phones: two cross-fed facade echoes (no FFT convolution on the audio thread)
+    const send = ctx.createGain();
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2800; lp.Q.value = 0.5;
+    const dL = ctx.createDelay(0.5), dR = ctx.createDelay(0.5);
+    dL.delayTime.value = 0.067; dR.delayTime.value = 0.103;
+    const fbL = ctx.createGain(), fbR = ctx.createGain();
+    const fb = Math.min(0.55, 0.22 + seconds * 0.16);
+    fbL.gain.value = fb; fbR.gain.value = fb;
+    const merger = ctx.createChannelMerger(2);
+    const ret = ctx.createGain(); ret.gain.value = 0.42;
+    send.connect(lp); lp.connect(dL); lp.connect(dR);
+    dL.connect(fbL); fbL.connect(dR); dR.connect(fbR); fbR.connect(dL);
+    dL.connect(merger, 0, 0); dR.connect(merger, 0, 1); merger.connect(ret); ret.connect(rig.buses.sfx);
+    rig.reverbIn = send; rig.convolver = null; rig.reverbKind = 'delay';
+    rig.nodeCount += 9;
+  } else if (seconds > 0) {
     const conv = ctx.createConvolver(); conv.normalize = false; conv.buffer = makeImpulse(ctx, seconds);
     const ret = ctx.createGain(); ret.gain.value = 0.5;
     const send = ctx.createGain();
     send.connect(conv); conv.connect(ret); ret.connect(rig.buses.sfx);   // wet follows sfx volume + pause
-    rig.reverbIn = send; rig.convolver = conv;
+    rig.reverbIn = send; rig.convolver = conv; rig.reverbKind = 'convolver';
     rig.nodeCount += 3;
   }
   rig.setMakeup = (m) => { if (Number.isFinite(m) && m > 0) post.gain.value = (OUTPUT_GAIN / m) / CLIP_RANGE; };
@@ -324,7 +354,8 @@ export function createRig(ctx, opts = {}) {
     const t = ctx.currentTime, g = duck.gain;
     const a = Math.min(1, Math.max(0, Number.isFinite(amount) ? amount : 0));
     const s = Math.max(0.05, Number.isFinite(seconds2) ? seconds2 : 1);
-    if (g.cancelScheduledValues) g.cancelScheduledValues(t);
+    // hold the current (possibly mid-ramp) value so a re-duck never jumps: no zipper / click on the music bus
+    if (g.cancelAndHoldAtTime) g.cancelAndHoldAtTime(t); else { const v = g.value; g.cancelScheduledValues(t); g.setValueAtTime(v, t); }
     g.setTargetAtTime(1 - a * 0.85, t, 0.07);
     g.setTargetAtTime(1, t + s, 0.35);
   };
@@ -525,4 +556,81 @@ export function finishBuffer(buf, level) {
     for (let i = 0; i < fade; i++) d[n - 1 - i] *= i / fade;
   }
   return peak;
+}
+
+// ------------------------------------------------------------------------------------------ cheap spatialisation
+/**
+ * Distance attenuation (inverse model, like PannerNode 'inverse') and equal-power pan of a point source for the
+ * listener L { x, y, z, fx, fy, fz, ux, uy, uz }. Writes out.gain, out.pan (-1..1), out.dist; returns out.
+ * Used instead of PannerNode + AudioListener automation: the panner's sample-accurate path (forced by listener
+ * automation) is expensive on phones and per-frame position jumps step its gains (zipper / crackle).
+ */
+export function spatialGain(L, x, y, z, ref, roll, out) {
+  const dx = x - L.x, dy = y - L.y, dz = z - L.z;
+  const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+  out.dist = d;
+  out.gain = ref / (ref + roll * (Math.max(d, ref) - ref));
+  if (d < 1e-3) { out.pan = 0; return out; }
+  // right = forward × up
+  const rx = L.fy * L.uz - L.fz * L.uy, ry = L.fz * L.ux - L.fx * L.uz, rz = L.fx * L.uy - L.fy * L.ux;
+  let pan = (dx * rx + dy * ry + dz * rz) / d;
+  if (d < 2) pan *= d / 2;                       // very close sources sit in the middle
+  out.pan = pan < -1 ? -1 : pan > 1 ? 1 : pan;
+  return out;
+}
+
+/** Gain → StereoPanner (→ dest). update(gain, pan, t) glides both (no zipper), skipping changes below ~0.2 dB / 0.02 pan. */
+export class SpatialOut {
+  constructor(ctx, dest, rig) {
+    this.ctx = ctx;
+    this.g = ctx.createGain(); this.g.gain.value = 0;
+    this.p = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
+    if (this.p) { this.g.connect(this.p); this.p.connect(dest); } else this.g.connect(dest);
+    this.input = this.g; this.lastG = 0; this.lastP = 0;
+    if (rig) rig.nodeCount += this.p ? 2 : 1;
+  }
+  /** Immediate (use when a voice starts). */
+  snap(gain, pan) {
+    const t = this.ctx.currentTime;
+    this.g.gain.cancelScheduledValues(t); this.g.gain.setValueAtTime(gain, t); this.lastG = gain;
+    if (this.p) { this.p.pan.cancelScheduledValues(t); this.p.pan.setValueAtTime(pan, t); } this.lastP = pan;
+  }
+  update(gain, pan, t, tau = 0.06) {
+    const lg = this.lastG;
+    if (Math.abs(gain - lg) > 0.025 * (lg + 0.02)) { this.lastG = gain; this.g.gain.setTargetAtTime(gain, t, tau); }
+    if (this.p && Math.abs(pan - this.lastP) > 0.02) { this.lastP = pan; this.p.pan.setTargetAtTime(pan, t, tau); }
+  }
+  disconnect() { try { this.g.disconnect(); } catch (err) { /* gone */ } if (this.p) { try { this.p.disconnect(); } catch (err) { /* gone */ } } }
+}
+
+// ------------------------------------------------------------------------------------------ loop pre-rendering
+/**
+ * Renders a live recipe offline into a seamless looping buffer.
+ *   build(patch, out, ctx)   builds the graph into `out` (the offline destination); may schedule automation
+ *   opts { seconds, warm=0.4, xfade=0.15, sampleRate=32000, channels=1, seed=1, power=true (equal-power cross-fade,
+ *          for noisy material; false = linear, for exactly periodic material) }
+ * Resolves to an AudioBuffer of `seconds` (null when offline rendering is unavailable).
+ */
+export async function renderLoop(build, opts) {
+  const sr = opts.sampleRate || 32000, ch = opts.channels || 1;
+  const warm = opts.warm === undefined ? 0.4 : opts.warm, X = Math.max(1, Math.floor((opts.xfade || 0.15) * sr));
+  const N = Math.max(X + 1, Math.round(opts.seconds * sr)), W = Math.floor(warm * sr);
+  const ctx = newOfflineContext(ch, (W + N + X + 64) / sr, sr);
+  if (!ctx) return null;
+  const rig = createRig(ctx, { bare: true });
+  const p = new Patch(rig, opts.seed || 1);
+  build(p, ctx.destination, ctx);
+  const src = await renderOffline(ctx);
+  const out = newBuffer(ctx, ch, N, sr);
+  const power = opts.power !== false;
+  for (let c = 0; c < ch; c++) {
+    const a = src.getChannelData(c), o = out.getChannelData(c);
+    for (let i = 0; i < N; i++) o[i] = a[W + i];
+    for (let i = 0; i < X; i++) {
+      const w = i / X;
+      const ga = power ? Math.sin(w * 1.5707963) : w, gb = power ? Math.cos(w * 1.5707963) : 1 - w;
+      o[i] = a[W + i] * ga + a[W + N + i] * gb;
+    }
+  }
+  return out;
 }

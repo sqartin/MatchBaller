@@ -11,10 +11,10 @@ export default {
     const truck = m.spawnVehicle('pickup', m.offset(garage, 0, 9), { color: 0x9aa3ab, plate: '34 TRS 02', critical: 'Kamyonet de gitti, turşu da. Rıza Usta\'nın annesi mezarında dönüyor.' });
     await m.intro([
       talkShot(usta, [
-        { who: RIZA, text: 'Moda\'da, Kalamış marinasında Selin Aksoy diye biri var. Tekne tamircisi. En azından tabelada öyle yazıyor.' },
-        { who: RIZA, text: 'Yörük\'ün kasasında siparişi duruyor: yenilenmiş bir enjeksiyon pompası. Yanında da annemin tarifinden bir kasa turşu.' },
-        { who: DENIZ, text: 'Hangisi daha kırılgan?' },
-        { who: RIZA, text: 'Pompa sigortalı. Turşu değil.' },
+        { who: RIZA, text: 'Moda\'da, Kalamış marinasında Selin Aksoy diye biri var. Tekne tamircisi. En azından tabelada öyle yazıyor.', emotion: 'amused', intensity: 0.4 },
+        { who: RIZA, text: 'Yörük\'ün kasasında siparişi duruyor: yenilenmiş bir enjeksiyon pompası. Yanında da annemin tarifinden bir kasa turşu.', emotion: 'calm', intensity: 0.4 },
+        { who: DENIZ, text: 'Hangisi daha kırılgan?', emotion: 'sarcastic', intensity: 0.4 },
+        { who: RIZA, text: 'Pompa sigortalı. Turşu değil.', emotion: 'calm', intensity: 0.6 },
       ]),
     ]);
     await m.title();
@@ -28,9 +28,9 @@ export default {
     m.aside(async () => {
       await m.wait(18);
       await m.phone([
-        { who: SELIN, text: 'Deniz Karaca? Rıza Usta\'nın çırağı. Ben Selin. Pompam nerede?' },
-        { who: DENIZ, text: 'Yolda. Turşularla birlikte.' },
-        { who: SELIN, text: 'Turşu mu? Rıza Usta beni seviyor galiba. Süren işliyor; köprüde sirkeyi sarsma.' },
+        { who: SELIN, text: 'Deniz Karaca? Rıza Usta\'nın çırağı. Ben Selin. Pompam nerede?', emotion: 'annoyed', intensity: 0.4 },
+        { who: DENIZ, text: 'Yolda. Turşularla birlikte.', emotion: 'sarcastic', intensity: 0.4 },
+        { who: SELIN, text: 'Turşu mu? Rıza Usta beni seviyor galiba. Süren işliyor; köprüde sirkeyi sarsma.', emotion: 'amused', intensity: 0.6 },
       ]);
     });
     const sel = selin(m, stand(m, marina, 5, 2));
@@ -40,10 +40,10 @@ export default {
     const intact = load >= 80;
     await m.cutscene([
       talkShot(sel, [
-        { who: SELIN, text: intact ? 'Tam vaktinde. Kavanozlar da tek parça. Rallicilerin hepsi böyle nazik mi sürer?' : 'Vaktinde geldin. Kavanozların yarısı gelmemiş ama. Kasadan sirke damlıyor.' },
-        { who: DENIZ, text: intact ? 'Sadece yük turşuysa.' : 'Yol bozuktu.' },
-        { who: SELIN, text: 'Bu şehirde nazik sürülmesi gereken çok yük var. Çoğu da turşu değil.' },
-        { who: SELIN, text: 'Baron\'un muhasebecisi yarın akşam bir bagaj dolusu evrak taşıyacak. Onu uzaktan izleyecek biri lazım. Bir düşün.' },
+        { who: SELIN, text: intact ? 'Tam vaktinde. Kavanozlar da tek parça. Rallicilerin hepsi böyle nazik mi sürer?' : 'Vaktinde geldin. Kavanozların yarısı gelmemiş ama. Kasadan sirke damlıyor.', emotion: 'sarcastic', intensity: 0.5 },
+        { who: DENIZ, text: intact ? 'Sadece yük turşuysa.' : 'Yol bozuktu.', emotion: 'sarcastic', intensity: 0.4 },
+        { who: SELIN, text: 'Bu şehirde nazik sürülmesi gereken çok yük var. Çoğu da turşu değil.', emotion: 'calm', intensity: 0.5 },
+        { who: SELIN, text: 'Baron\'un muhasebecisi yarın akşam bir bagaj dolusu evrak taşıyacak. Onu uzaktan izleyecek biri lazım. Bir düşün.', emotion: 'whisper', intensity: 0.3 },
       ]),
     ]);
     if (intact) { m.bonus(150); m.notify('Hasarsız teslimat primi: +150 ₺'); }

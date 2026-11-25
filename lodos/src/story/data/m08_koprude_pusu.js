@@ -15,14 +15,14 @@ export default {
     const van = m.spawnVehicle('van', m.offset(garage, 0, 10), { color: 0xe8e6df, plate: '34 SLN 34', health: 1500, locked: true, critical: 'Kamyonet yandı. Defterler de, Selin\'in sabrı da.' });
     await m.intro([
       talkShot(sel, [
-        { who: SELIN, text: 'Depodan çıkan defterler bu kasada. Baron\'un on yıllık muhasebesi. Kız Kulesi\'ndeki eski telsiz odasına saklayacağım.' },
-        { who: RIZA, text: 'Kızım, o Hamal\'ın balataları benden yaşlı. Yavaş git.' },
-        { who: SELIN, text: 'Yavaş gideceğim. O yüzden Deniz arkamda olacak.' },
+        { who: SELIN, text: 'Depodan çıkan defterler bu kasada. Baron\'un on yıllık muhasebesi. Kız Kulesi\'ndeki eski telsiz odasına saklayacağım.', emotion: 'calm', intensity: 0.5 },
+        { who: RIZA, text: 'Kızım, o Hamal\'ın balataları benden yaşlı. Yavaş git.', emotion: 'worried', intensity: 0.5 },
+        { who: SELIN, text: 'Yavaş gideceğim. O yüzden Deniz arkamda olacak.', emotion: 'warm', intensity: 0.4 },
       ], { from: [-0.6, 1.6, 4.2], fov: 44 }),
       talkShot(usta, [
-        { who: RIZA, text: 'Poyraz 12. Tavşan için almıştım. Tavşanlar şanslıydı. Bunlar olmasın.' },
-        { who: DENIZ, text: 'Karayel\'in tamponu da sayılır mı?' },
-        { who: RIZA, text: 'Tampon sarf malzemesidir. Sen değilsin.' },
+        { who: RIZA, text: 'Poyraz 12. Tavşan için almıştım. Tavşanlar şanslıydı. Bunlar olmasın.', emotion: 'sad', intensity: 0.4 },
+        { who: DENIZ, text: 'Karayel\'in tamponu da sayılır mı?', emotion: 'sarcastic', intensity: 0.4 },
+        { who: RIZA, text: 'Tampon sarf malzemesidir. Sen değilsin.', emotion: 'warm', intensity: 0.6 },
       ]),
     ]);
     m.give('shotgun', 48);
@@ -57,8 +57,8 @@ export default {
     let away = 0, wave = 0;
     m.every((dt) => {
       const prog = 1 - m.dist(van, isle) / total;
-      if (wave === 0 && prog > 0.3) { wave = 1; ambush([['sedan', 0, -55], ['sedan', -3.5, -68]]); m.say(SELIN, 'Aynada iki siyah Meltem. Baron selam yollamış.'); }
-      if (wave === 1 && prog > 0.72) { wave = 2; ambush([['suv', 0, -50], ['sedan', -3.5, -62], ['suv', 0, 95]]); m.say(SELIN, 'Köprünün öbür ucunda bekliyorlar! Pusu bu, Deniz!'); }
+      if (wave === 0 && prog > 0.3) { wave = 1; ambush([['sedan', 0, -55], ['sedan', -3.5, -68]]); m.say(SELIN, 'Aynada iki siyah Meltem. Baron selam yollamış.'); }  // emotion: urgent 0.6
+      if (wave === 1 && prog > 0.72) { wave = 2; ambush([['suv', 0, -50], ['sedan', -3.5, -62], ['suv', 0, 95]]); m.say(SELIN, 'Köprünün öbür ucunda bekliyorlar! Pusu bu, Deniz!'); }  // emotion: scared 0.8
       for (const f of pack) {
         if (!f.v.alive || beaten.has(f.v)) { if (f.mark) { f.mark.remove(); f.mark = null; } continue; }
         if (m.dist(f.v, van) < 17) {
@@ -84,10 +84,10 @@ export default {
     m.objective(null); m.counter('Kamyonet', null); m.music(null);
     await m.cutscene([
       { at: van, from: [5, 2.2, 9], lookUp: 1.4, fov: 42, move: [-0.3, 0, 0], lines: [
-        { who: SELIN, text: 'Köprüde pusu. Klasik. Baron\'un hayal gücü de muhasebesi gibi: eksik.' },
-        { who: DENIZ, text: 'Defterler?' },
-        { who: SELIN, text: 'Tek parça. Senin tampon için aynısını söyleyemem.' },
-        { who: SELIN, text: 'Bunları Komiser Tekin\'e götürmeden önce bir sigorta lazım. O sigortanın parası da Baron\'un kendi kasasında duruyor.' },
+        { who: SELIN, text: 'Köprüde pusu. Klasik. Baron\'un hayal gücü de muhasebesi gibi: eksik.', emotion: 'sarcastic', intensity: 0.6 },
+        { who: DENIZ, text: 'Defterler?', emotion: 'tired', intensity: 0.4 },
+        { who: SELIN, text: 'Tek parça. Senin tampon için aynısını söyleyemem.', emotion: 'amused', intensity: 0.5 },
+        { who: SELIN, text: 'Bunları Komiser Tekin\'e götürmeden önce bir sigorta lazım. O sigortanın parası da Baron\'un kendi kasasında duruyor.', emotion: 'calm', intensity: 0.5 },
       ] },
     ]);
   },

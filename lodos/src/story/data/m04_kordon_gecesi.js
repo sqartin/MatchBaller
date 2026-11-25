@@ -14,11 +14,11 @@ export default {
     const car = m.spawnVehicle('sport', m.offset(club, -2.4, 0), { color: 0xd9482b, plate: '34 PYZ 04', critical: 'Poyraz GT pert. Selin\'e bunu sen söyleyeceksin.' });
     await m.intro([
       talkShot(sel, [
-        { who: SELIN, text: 'Boğaz Gecesi. Ayda bir, belediyenin ışıkları "arızalanır", Moda\'dan Üsküdar\'a bütün sahil yolu piste döner.' },
-        { who: DENIZ, text: 'Ve sen beni buraya manzara için çağırmadın.' },
-        { who: SELIN, text: 'Birincilik ödülünü Baron\'un yeğeni koyuyor. Parayı ondan almak hoşuma gider. Poyraz GT senin, ödülün yarısı benim.' },
-        { who: DENIZ, text: 'Arabanın geri kalanı?' },
-        { who: SELIN, text: 'Çizilirse o da senin.' },
+        { who: SELIN, text: 'Boğaz Gecesi. Ayda bir, belediyenin ışıkları "arızalanır", Moda\'dan Üsküdar\'a bütün sahil yolu piste döner.', emotion: 'excited', intensity: 0.5 },
+        { who: DENIZ, text: 'Ve sen beni buraya manzara için çağırmadın.', emotion: 'sarcastic', intensity: 0.5 },
+        { who: SELIN, text: 'Birincilik ödülünü Baron\'un yeğeni koyuyor. Parayı ondan almak hoşuma gider. Poyraz GT senin, ödülün yarısı benim.', emotion: 'amused', intensity: 0.6 },
+        { who: DENIZ, text: 'Arabanın geri kalanı?', emotion: 'sarcastic', intensity: 0.4 },
+        { who: SELIN, text: 'Çizilirse o da senin.', emotion: 'amused', intensity: 0.5 },
       ]),
     ]);
     await m.title();
@@ -34,9 +34,9 @@ export default {
     });
     m.objective(null); m.music(null);
     await m.phone([
-      { who: SELIN, text: 'Yeğenin suratını görmeliydin. Amcasına telefon ediyor, ağlamaklı.' },
-      { who: DENIZ, text: `${Math.round(res.time)} saniye. Poyraz fena değilmiş.` },
-      { who: SELIN, text: 'Para temiz, araba neredeyse temiz. Bu arada artık seni bu şehirde tanıyorlar; yarış arayan seni bulur.' },
+      { who: SELIN, text: 'Yeğenin suratını görmeliydin. Amcasına telefon ediyor, ağlamaklı.', emotion: 'laughing', intensity: 0.8 },
+      { who: DENIZ, text: `${Math.round(res.time)} saniye. Poyraz fena değilmiş.`, emotion: 'excited', intensity: 0.4 },
+      { who: SELIN, text: 'Para temiz, araba neredeyse temiz. Bu arada artık seni bu şehirde tanıyorlar; yarış arayan seni bulur.', emotion: 'warm', intensity: 0.5 },
     ]);
     m.notify('Sokak yarışları açıldı: haritadaki yarış noktalarına git.', 7);
   },

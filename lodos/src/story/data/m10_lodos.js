@@ -18,11 +18,11 @@ export default {
     ramBonus(m, [tail], 34);
     if (!m.isRetry) await m.title();
     await m.phone([
-      { who: TEKIN, text: 'Karaca. Defterlerin kopyası masamda. Bu sefer çekmeceye sığmadı.' },
-      { who: DENIZ, text: 'Yani Baron\'u alıyorsunuz.' },
-      { who: TEKIN, text: 'Alacaktım. Biri haber uçurmuş; Kız Kulesi\'nin önündeki teknesine gidiyor. Bu fırtınada ekiplerim köprüyü kırk dakikadan önce tutamaz.' },
-      { who: DENIZ, text: 'Benden ne istiyorsunuz Komiser?' },
-      { who: TEKIN, text: 'Resmî olarak hiçbir şey. Gayriresmî olarak: Boğaz Köprüsü\'nde hız sınırı bu gece uygulanmıyor.' },
+      { who: TEKIN, text: 'Karaca. Defterlerin kopyası masamda. Bu sefer çekmeceye sığmadı.', emotion: 'calm', intensity: 0.5 },
+      { who: DENIZ, text: 'Yani Baron\'u alıyorsunuz.', emotion: 'calm', intensity: 0.4 },
+      { who: TEKIN, text: 'Alacaktım. Biri haber uçurmuş; Kız Kulesi\'nin önündeki teknesine gidiyor. Bu fırtınada ekiplerim köprüyü kırk dakikadan önce tutamaz.', emotion: 'urgent', intensity: 0.6 },
+      { who: DENIZ, text: 'Benden ne istiyorsunuz Komiser?', emotion: 'worried', intensity: 0.3 },
+      { who: TEKIN, text: 'Resmî olarak hiçbir şey. Gayriresmî olarak: Boğaz Köprüsü\'nde hız sınırı bu gece uygulanmıyor.', emotion: 'sarcastic', intensity: 0.35 },
     ]);
     m.objective('Bir araca bin');
     await m.until(() => m.player.inVehicle, { solve: () => m.seatPlayer(mine) });
@@ -40,8 +40,8 @@ export default {
     });
     const offLost = m.failIf(() => lost > 12, 'Baron teknesine ulaştı. Lodos onu da aldı götürdü.');
     m.aside(async () => { await m.wait(12); await m.dialogue([
-      { who: DENIZ, text: 'Zırhlı Bozkır. Tabii ki zırhlı.' },
-      { who: TEKIN, text: 'Durdurmaya çalışma, sadece gözden kaçırma. Kız Kulesi\'nde yol biter.' },
+      { who: DENIZ, text: 'Zırhlı Bozkır. Tabii ki zırhlı.', emotion: 'sarcastic', intensity: 0.6 },
+      { who: TEKIN, text: 'Durdurmaya çalışma, sadece gözden kaçırma. Kız Kulesi\'nde yol biter.', emotion: 'urgent', intensity: 0.6 },
     ]); });
     await m.until(() => drv.arrived === true || m.dist(limo, isle) < 18, { solve: () => {
       limo.teleport(isle.x, m.groundY(isle.x, isle.z) + 0.5, isle.z, isle.yaw);
@@ -58,16 +58,16 @@ export default {
     const men = [[3, -2, 'smg'], [6, 12, 'rifle'], [2, 16, 'smg']].map((s, i) => gang(m, stand(m, isle, s[0], s[1]), i, { weapon: s[2], health: 100, accuracy: 0.4, behavior: 'idle' }));
     await m.cutscene([
       talkShot(boss, [
-        { who: BARON, text: 'Karaca\'nın çocuğu. Baban da inatçıydı. O da bir tamirhane uğruna gitti sayılır.' },
-        { who: DENIZ, text: 'Babam borcundan gitti. Borcu da sanaydı.' },
-        { who: BARON, text: 'Bu şehirde herkes bana borçlu evlat. Lodos bile benden izin alıp eser.' },
+        { who: BARON, text: 'Karaca\'nın çocuğu. Baban da inatçıydı. O da bir tamirhane uğruna gitti sayılır.', emotion: 'threatening', intensity: 0.7 },
+        { who: DENIZ, text: 'Babam borcundan gitti. Borcu da sanaydı.', emotion: 'angry', intensity: 0.7 },
+        { who: BARON, text: 'Bu şehirde herkes bana borçlu evlat. Lodos bile benden izin alıp eser.', emotion: 'threatening', intensity: 0.9 },
       ], { from: [1.2, 1.5, 3.4], move: [-0.12, 0, 0] }),
     ]);
     if (boss.character) boss.character.invulnerable = false;
     let beaten = false;
     m.every(() => {
       const c = boss.character;
-      if (!beaten && c && c.health <= 160) { beaten = true; c.invulnerable = true; boss.setBehavior('cower'); m.say(BARON, 'Yeter! Yeter… Dur.'); }
+      if (!beaten && c && c.health <= 160) { beaten = true; c.invulnerable = true; boss.setBehavior('cower'); m.say(BARON, 'Yeter! Yeter… Dur.'); }  // emotion: scared 0.9
     });
     const pack = m.hostiles([...men, boss]);
     pack.attack();
@@ -82,13 +82,13 @@ export default {
     m.setWeather('rain', 10);
     await m.cutscene([
       talkShot(cop, [
-        { who: BARON, text: 'Tekin… Sen de mi? Sana kaç maaş ödedim ben?' },
-        { who: TEKIN, text: 'On bir. Hepsi dosyada Haldun Bey. Kendi el yazımla.' },
+        { who: BARON, text: 'Tekin… Sen de mi? Sana kaç maaş ödedim ben?', emotion: 'angry', intensity: 0.7 },
+        { who: TEKIN, text: 'On bir. Hepsi dosyada Haldun Bey. Kendi el yazımla.', emotion: 'calm', intensity: 0.7 },
       ], { from: [2.4, 1.7, 5], fov: 44 }),
       talkShot(cop, [
-        { who: TEKIN, text: 'Karaca. Sen bu gece burada değildin. Ben geldiğimde her şey böyleydi. Anlaştık mı?' },
-        { who: DENIZ, text: 'Ben zaten hiç dönmedim Komiser.' },
-        { who: TEKIN, text: 'Güzel. Dönmemiş biri için fena iş çıkardın.' },
+        { who: TEKIN, text: 'Karaca. Sen bu gece burada değildin. Ben geldiğimde her şey böyleydi. Anlaştık mı?', emotion: 'calm', intensity: 0.5 },
+        { who: DENIZ, text: 'Ben zaten hiç dönmedim Komiser.', emotion: 'tired', intensity: 0.5 },
+        { who: TEKIN, text: 'Güzel. Dönmemiş biri için fena iş çıkardın.', emotion: 'warm', intensity: 0.4 },
       ]),
     ]);
     // ---- epilogue
@@ -101,14 +101,14 @@ export default {
     m.fade(0, 1.6);
     await m.cutscene([
       { at: garage, from: [-6, 3.5, -12], lookUp: 2, fov: 48, move: [0.4, 0, 0.3], seconds: 4, lines: [
-        { who: RIZA, text: 'Tapu geri geldi. Postayla. İçinde bir de not: "Garanti kapsamında." Selin\'in yazısı.' },
+        { who: RIZA, text: 'Tapu geri geldi. Postayla. İçinde bir de not: "Garanti kapsamında." Selin\'in yazısı.', emotion: 'warm', intensity: 0.7 },
       ] },
       talkShot(usta, [
-        { who: DENIZ, text: 'Dükkân senin usta.' },
-        { who: RIZA, text: 'Bizim. Tabelaya adını yazdırdım. Yanlış yazmışlar, "Deniz Kraca". Düzelttirmedim, indirimli oldu.' },
-        { who: RIZA, text: 'Lodos dindi. İstanbul\'da lodos esince herkesin maskesi düşer derler. Seninki düşmedi, çünkü hiç takmamışsın.' },
-        { who: DENIZ, text: 'Çay var mı?' },
-        { who: RIZA, text: 'Demliyorum. Sen şu Sardalya\'nın balatalarına bak.' },
+        { who: DENIZ, text: 'Dükkân senin usta.', emotion: 'warm', intensity: 0.6 },
+        { who: RIZA, text: 'Bizim. Tabelaya adını yazdırdım. Yanlış yazmışlar, "Deniz Kraca". Düzelttirmedim, indirimli oldu.', emotion: 'laughing', intensity: 0.7 },
+        { who: RIZA, text: 'Lodos dindi. İstanbul\'da lodos esince herkesin maskesi düşer derler. Seninki düşmedi, çünkü hiç takmamışsın.', emotion: 'warm', intensity: 0.6 },
+        { who: DENIZ, text: 'Çay var mı?', emotion: 'warm', intensity: 0.4 },
+        { who: RIZA, text: 'Demliyorum. Sen şu Sardalya\'nın balatalarına bak.', emotion: 'warm', intensity: 0.5 },
       ]),
     ]);
     await m.banner({ kind: 'info', title: 'LODOS', subtitle: 'Bir Deniz Karaca hikâyesi  ·  Oynadığın için teşekkürler', seconds: 7 });

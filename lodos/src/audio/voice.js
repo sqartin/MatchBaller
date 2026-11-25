@@ -13,14 +13,21 @@
 //       handle { id, speaker, text, duration (s, from the index), playing, pending (still loading), done, stop(fade=0.08) }
 //   game.audio.voices  { ready: Promise<bool>, available, count, entry(ref), find(speaker, text), pick(speaker, tag) → entry|null,
 //                        preload(refs | [{ who|speaker, text }]), stopAll(fade?), active (live voice count), stats() }
-// Routing: voice gain → (panner) → sfx bus (follows the SFX volume and the world pause fade). While the game is paused
+// Routing: voice gain → (SpatialOut: distance gain + stereo pan from JS, no PannerNode) → sfx bus (follows the SFX volume
+// and the world pause fade). Starts / stops use short linear ramps (no clicks). While the game is paused
 // voices are suspended and resume from the same offset. Decoded buffers are cached (LRU, ≤ CACHE_SECONDS of audio).
+import { SpatialOut, spatialGain } from './synth.js';
+
 const CACHE_SECONDS = 80;
+/** Dialogue level into the sfx bus. Was 1.7 (+4.6 dB): loud lines were pushed into the master clipper (distortion). */
+const DIALOGUE_GAIN = 1.25, SPATIAL_GAIN = 1.2;
 const MAX_VOICES = 6;
 const BASE = 'assets/';
 
 const num = (v, d) => (typeof v === 'number' && v === v && v !== Infinity && v !== -Infinity ? v : d);
 const noop = () => {};
+
+const _sg = { gain: 0, pan: 0, dist: 0 };
 
 export function createVoice(game, host) {
   const byId = new Map(), byKey = new Map(), bySet = new Map();
@@ -127,14 +134,18 @@ export function createVoice(game, host) {
       const ctx = host.ctx();
       if (this.src && ctx) {
         const t = ctx.currentTime, f = Math.max(0.01, num(fade, 0.08));
-        try { this.gain.gain.setTargetAtTime(0, t, f / 3); this.src.stop(t + f); } catch (err) { this.release(); }
+        try {
+          const g = this.gain.gain;
+          if (g.cancelAndHoldAtTime) g.cancelAndHoldAtTime(t); else { const v = g.value; g.cancelScheduledValues(t); g.setValueAtTime(v, t); }
+          g.linearRampToValueAtTime(0, t + f); this.src.stop(t + f + 0.01);
+        } catch (err) { this.release(); }
       } else this.release();
       if (!this.spatial && this.duckAmount > 0) { const rig = host.rig(); if (rig && rig.duck) rig.duck(this.duckAmount, 0.15); }
     }
     release() {
       if (this.src) { this.src.onended = null; try { this.src.disconnect(); } catch (err) { /* gone */ } this.src = null; }
       if (this.gain) { try { this.gain.disconnect(); } catch (err) { /* gone */ } this.gain = null; }
-      if (this.panner) { try { this.panner.disconnect(); } catch (err) { /* gone */ } this.panner = null; }
+      if (this.panner) { this.panner.disconnect(); this.panner = null; }
       this.done = true;
       const i = active.indexOf(this);
       if (i >= 0) active.splice(i, 1);
@@ -147,14 +158,13 @@ export function createVoice(game, host) {
       if (!this.gain) {
         this.gain = ctx.createGain();
         if (this.spatial) {
-          const p = ctx.createPanner();
-          p.panningModel = 'equalpower'; p.distanceModel = 'inverse'; p.refDistance = 2.5; p.rolloffFactor = 1.1; p.maxDistance = 200;
-          this.panner = p; this.gain.connect(p); p.connect(rig.buses.sfx);
-          this.place();
+          this.panner = new SpatialOut(ctx, rig.buses.sfx);
+          this.gain.connect(this.panner.input);
+          this.place(t, true);
         } else this.gain.connect(rig.buses.sfx);
       }
       const g = this.gain.gain;
-      g.cancelScheduledValues(t); g.setValueAtTime(0, t); g.linearRampToValueAtTime((this.spatial ? 1.5 : 1.7) * this.volume, t + 0.02);
+      g.cancelScheduledValues(t); g.setValueAtTime(0, t); g.linearRampToValueAtTime((this.spatial ? SPATIAL_GAIN : DIALOGUE_GAIN) * this.volume, t + 0.02);
       const src = ctx.createBufferSource();
       src.buffer = this.buf; src.connect(this.gain);
       src.onended = () => { if (this.src === src) { this.release(); } };
@@ -169,13 +179,15 @@ export function createVoice(game, host) {
       const s = this.src; this.src = null; s.onended = null;
       try { s.stop(); s.disconnect(); } catch (err) { /* gone */ }
     }
-    place() {
-      if (!this.panner) return;
+    place(t, snap) {
+      if (!this.panner || !host.listener) return;
       let x, y, z;
       const c = this.character;
       if (c && c.position) { x = c.position.x; y = c.position.y + 1.6; z = c.position.z; } else if (this.pos) { x = this.pos.x; y = this.pos.y; z = this.pos.z; } else return;
-      const p = this.panner;
-      if (p.positionX) { p.positionX.value = x; p.positionY.value = y; p.positionZ.value = z; } else p.setPosition(x, y, z);
+      if (!(x === x && y === y && z === z)) return;
+      spatialGain(host.listener, x, y, z, 2.5, 1.1, _sg);
+      const gain = _sg.dist > 200 ? 0 : _sg.gain;
+      if (snap) this.panner.snap(gain, _sg.pan); else this.panner.update(gain, _sg.pan, t, 0.05);
     }
   }
 
@@ -224,8 +236,9 @@ export function createVoice(game, host) {
     }
   }
 
-  function update() {
-    for (let i = 0; i < active.length; i++) if (active[i].spatial && active[i].src) active[i].place();
+  /** ≤ 20 Hz from audio.frameUpdate: spatial voices follow their speaker and the listener. */
+  function update(t) {
+    for (let i = 0; i < active.length; i++) if (active[i].spatial && active[i].src) active[i].place(t, false);
   }
 
   function stopAll(fade) { for (let i = active.length - 1; i >= 0; i--) active[i].stop(fade); }

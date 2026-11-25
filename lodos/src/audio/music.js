@@ -12,9 +12,13 @@
 //   CUES       ['menu', 'tension', 'chase', 'calm', 'finale']
 //   STYLES     id → style data
 //   createKit(rig, styleId, dest, { seed?, startSection?, radio? }) → Kit { schedule(until, now?), start(t, fadeIn?), fade(t, level, seconds), dispose(), info() }
+//   Kit also renders in segments (rig = null, then rebind / scheduleSteps / closeSegment per segment): musicStream.js
+//   streams a station as offline-rendered buffers so the live audio thread plays 1-2 BufferSources instead of ~25
+//   oscillators, ~20 filters and ~150 automation events per second.
 import { Patch, mulberry, hashString, driveCurve } from './synth.js';
 
 const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
+const SEAM = 0.04;                     // cross-fade (s) of the continuous parts at streamed-segment joins
 const mod7 = (n) => ((n % 7) + 7) % 7;
 
 // ------------------------------------------------------------------------------------------ scales
@@ -306,7 +310,7 @@ function makeBass(p, out, cfg, level) {
   };
 }
 
-function makePad(p, out, cfg, level) {
+function makePad(p, out, cfg, level, continued) {
   const g = p.gain(0, out);
   const lp = p.filter('lowpass', cfg.cut, 0.7, g);
   const lfo = p.osc('sine', 0.09); lfo.connect(p.gain(cfg.cut * 0.3, lp.frequency));
@@ -317,17 +321,20 @@ function makePad(p, out, cfg, level) {
     a.detune.value = -cfg.detune; b.detune.value = cfg.detune;
     voices.push(a, b);
   }
-  let on = false;
+  let on = false, fresh = !!continued;     // a continued segment starts exactly where the previous one sustained
   return {
     chord(t, midis, n) {
       for (let i = 0; i < cfg.voices; i++) {
         const m = cfg.drone ? midis[0] + (i === 1 ? 7 : i === 2 ? 12 : 0) : midis[i % n] + (i >= n ? 12 : 0);
         const f = mtof(m);
-        voices[i * 2].frequency.setTargetAtTime(f, t, 0.05); voices[i * 2 + 1].frequency.setTargetAtTime(f, t, 0.05);
+        if (fresh) { voices[i * 2].frequency.setValueAtTime(f, t); voices[i * 2 + 1].frequency.setValueAtTime(f, t); } else { voices[i * 2].frequency.setTargetAtTime(f, t, 0.05); voices[i * 2 + 1].frequency.setTargetAtTime(f, t, 0.05); }
       }
-      if (on) { g.gain.setTargetAtTime(level * 0.72, t, 0.03); g.gain.setTargetAtTime(level, t + 0.09, 0.4); }
+      if (on && !fresh) { g.gain.setTargetAtTime(level * 0.72, t, 0.03); g.gain.setTargetAtTime(level, t + 0.09, 0.4); }
     },
-    gate(t, open) { if (open !== on) { on = open; g.gain.setTargetAtTime(open ? level : 0, t, open ? 0.5 : 0.35); } },
+    gate(t, open) {
+      if (fresh) { fresh = false; on = open; g.gain.setValueAtTime(open ? level : 0, t); return; }
+      if (open !== on) { on = open; g.gain.setTargetAtTime(open ? level : 0, t, open ? 0.5 : 0.35); }
+    },
   };
 }
 
@@ -397,12 +404,37 @@ function makeLead(p, out, cfg, level, send) {
 export class Kit {
   constructor(rig, id, dest, opts = {}) {
     const st = STYLES[id];
-    this.id = id; this.style = st; this.rig = rig;
+    this.id = id; this.style = st; this.rig = rig; this.opts = opts;
     const seed = opts.seed === undefined ? hashString(id) : opts.seed;
+    this.seed = seed;
     this.rnd = mulberry(seed);
-    const p = this.p = new Patch(rig, seed ^ 0x51ed);
     const beat = 60 / st.bpm;
     this.stepDur = beat / 4;
+    this.base = 0;                     // music time → context time offset (segment renders)
+    if (rig) this._bind(rig, dest, false);
+
+    // ---- arranger state
+    this.step = 0; this.bar = 0; this.nextTime = 0; this.started = false;
+    this.secIndex = (opts.startSection || 0) - 1; this.sec = null; this.secStart = 0; this.secCount = 0;
+    this.on = { k: false, s: false, h: false, d: false, b: false, p: false, e: false, a: false, l: false };
+    this.scale = SCALES[st.scale]; this.micro = MICRO[st.scale] || NO_MICRO; this.progs = st.progs;
+    this.prog = st.progs[0]; this.lastProg = -1; this.chordDeg = 0; this.nextDeg = 0;
+    this.chord = [0, 0, 0, 0]; this.chordN = st.chordSize;
+    this.pk = this.ps = this.ph = this.pd = '................';
+    this.pb = this.pe = this.pa = '................';
+    this.phrase = null; this.phrasePtr = 0; this.motif = [0, 0, 0]; this.motifRh = ['wide', 'wide']; this.leadHeld = false; this.lastBassRest = true;
+    this.themeTurn = 0;
+  }
+
+  /**
+   * Build the band on `rig` (any BaseAudioContext). `continued` = this is a later segment of a streamed render: the
+   * pad starts at its sustained level and the continuous parts (pad, vinyl noise) come in through a short seam fade.
+   */
+  _bind(rig, dest, continued) {
+    const st = this.style, opts = this.opts;
+    this.rig = rig;
+    const p = this.p = new Patch(rig, this.seed ^ 0x51ed);
+    const beat = 60 / st.bpm;
 
     // ---- output chain: sum → (radio speaker colouring / lo-fi) → fade → dest
     this.fadeGain = p.gain(0, dest);
@@ -414,6 +446,9 @@ export class Kit {
     } else if (st.lofi) head = p.filter('lowpass', st.lofi, 0.6, head);
     const sum = p.gain(st.gain * 0.5, head);
     const mus = this.pumpGain = p.gain(1, sum);       // everything the kick ducks
+    // continuous parts (pad → pumped mix, vinyl noise → plain mix) pass a seam gain: streamed segments cross-fade there
+    const seam = p.gain(continued ? 0 : 1, mus), seamSum = p.gain(continued ? 0 : 1, sum);
+    this.seams = [seam, seamSum];
     const mix = st.mix;
 
     // ---- ping-pong delay
@@ -429,14 +464,14 @@ export class Kit {
     // ---- band
     this.drums = makeDrums(p, sum, st.drums, mix);
     this.bass = makeBass(p, mus, st.bass, mix.bass);
-    this.pad = st.pad ? makePad(p, mus, st.pad, mix.pad) : null;
+    this.pad = st.pad ? makePad(p, seam, st.pad, mix.pad, continued) : null;
     this.keys = st.keys ? makeKeys(p, mus, st.keys, mix.keys, send(st.keys.delay)) : null;
     this.arp = st.arp ? makePluck(p, mus, st.arp, mix.arp, send(st.arp.delay)) : null;
     const L = st.lead;
     this.lead = L ? (L.pluck ? makePluck(p, sum, L, mix.lead, send(L.delay)) : makeLead(p, sum, L, mix.lead, send(L.delay))) : null;
-    if (st.crackle) {                       // vinyl dust
-      const c = p.noise('crackle'); c.connect(p.filter('bandpass', 2400, 0.6, p.gain(st.crackle * 6, sum)));
-      const hiss = p.noise('pink'); hiss.connect(p.filter('highpass', 2500, 0.5, p.gain(st.crackle * 0.5, sum)));
+    if (st.crackle) {                       // vinyl dust (through the seam: no doubled noise at segment joins)
+      const c = p.noise('crackle'); c.connect(p.filter('bandpass', 2400, 0.6, p.gain(st.crackle * 6, seamSum)));
+      const hiss = p.noise('pink'); hiss.connect(p.filter('highpass', 2500, 0.5, p.gain(st.crackle * 0.5, seamSum)));
     }
     if (st.wow) {                           // tape wow on the pitched voices
       const lfo = p.osc('sine', 0.37), wg = p.gain(st.wow);
@@ -444,19 +479,33 @@ export class Kit {
       const targets = [].concat(this.keys ? this.keys.oscs : [], this.lead ? this.lead.oscs : [], this.arp ? this.arp.oscs : []);
       for (const o of targets) wg.connect(o.detune);
     }
-
-    // ---- arranger state
-    this.step = 0; this.bar = 0; this.nextTime = 0; this.started = false;
-    this.secIndex = (opts.startSection || 0) - 1; this.sec = null; this.secStart = 0; this.secCount = 0;
-    this.on = { k: false, s: false, h: false, d: false, b: false, p: false, e: false, a: false, l: false };
-    this.scale = SCALES[st.scale]; this.micro = MICRO[st.scale] || NO_MICRO; this.progs = st.progs;
-    this.prog = st.progs[0]; this.lastProg = -1; this.chordDeg = 0; this.nextDeg = 0;
-    this.chord = [0, 0, 0, 0]; this.chordN = st.chordSize;
-    this.pk = this.ps = this.ph = this.pd = '................';
-    this.pb = this.pe = this.pa = '................';
-    this.phrase = null; this.phrasePtr = 0; this.motif = [0, 0, 0]; this.motifRh = ['wide', 'wide']; this.leadHeld = false; this.lastBassRest = true;
-    this.themeTurn = 0;
   }
+
+  /**
+   * Render-segment helpers (musicStream.js): rebind the band to a fresh offline context whose time 0 is music time
+   * `base`, then schedule whole steps up to step index `stepEnd`.
+   */
+  rebind(rig, dest, base, continued) {
+    this._bind(rig, dest, continued);
+    this.base = base;
+    this.fadeGain.gain.value = 1;
+    this.started = true;
+    if (continued) for (const g of this.seams) { g.gain.setValueAtTime(0, 0); g.gain.linearRampToValueAtTime(1, SEAM); }
+    this.leadHeld = false;
+  }
+  scheduleSteps(stepEnd) {
+    while (this.step < stepEnd) {
+      this._tick(this.step * this.stepDur - this.base);
+      this.step++;
+    }
+    this.nextTime = this.step * this.stepDur;
+  }
+  /** Close a segment at local time `end`: seam fade-out of the continuous parts, release a held lead note. */
+  closeSegment(end) {
+    for (const g of this.seams) { g.gain.setValueAtTime(1, end); g.gain.linearRampToValueAtTime(0, end + SEAM); }
+    if (this.leadHeld && this.lead && this.lead.off) { this.lead.off(end); this.leadHeld = false; }
+  }
+  get barSteps() { return 16; }
 
   /** Begin at context time t (fades in over `fadeIn` seconds). */
   start(t, fadeIn = 0.6) {

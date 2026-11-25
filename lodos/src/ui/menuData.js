@@ -16,6 +16,7 @@ export const SETTINGS_TABS = [
     { key: 'masterVolume', label: 'Ana ses', type: 'slider', min: 0, max: 1, step: 0.05, format: 'percent' },
     { key: 'musicVolume', label: 'Müzik', type: 'slider', min: 0, max: 1, step: 0.05, format: 'percent' },
     { key: 'sfxVolume', label: 'Efektler', type: 'slider', min: 0, max: 1, step: 0.05, format: 'percent' },
+    { key: 'audioQuality', label: 'Ses kalitesi', hint: 'Düşük: zayıf telefonlarda cızırtıyı önler. Değişiklik oyunu yeniden açınca tam uygulanır.', type: 'seg', options: [['auto', 'Otomatik'], ['low', 'Düşük'], ['high', 'Yüksek']], def: 'auto' },
   ] },
   { id: 'controls', label: 'Kontroller', icon: 'pad', rows: [
     { key: 'lookSensitivity', label: 'Bakış hassasiyeti', type: 'slider', min: 0.3, max: 2.5, step: 0.1, format: 'factor' },

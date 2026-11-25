@@ -12,11 +12,11 @@ export default {
     const guards = m.hostiles([gang(m, stand(m, villa, 4, 3), 0), gang(m, stand(m, villa, 5, 12), 1)], { blips: false });
     if (!m.isRetry) await m.title();
     await m.phone([
-      { who: SELIN, text: 'Baron\'un yeğeni kaybettiği yarışı hazmedememiş. Yeni oyuncağıyla Beylerbeyi\'ndeki yalıda hava atıyor: sarı bir Fırtına.' },
-      { who: DENIZ, text: 'Ve sen o oyuncağı istiyorsun.' },
-      { who: SELIN, text: 'Torpido gözünde amcasının Haydarpaşa Limanı geçiş kartları var. Arabayı al, Gökkuşağı Oto Boya\'ya götür. Rengi değişsin, kartlar bana gelsin.' },
-      { who: DENIZ, text: 'Yalının korumaları?' },
-      { who: SELIN, text: 'İki kişi. Biri sürekli telefonda. Öbürü maalesef değil.' },
+      { who: SELIN, text: 'Baron\'un yeğeni kaybettiği yarışı hazmedememiş. Yeni oyuncağıyla Beylerbeyi\'ndeki yalıda hava atıyor: sarı bir Fırtına.', emotion: 'amused', intensity: 0.5 },
+      { who: DENIZ, text: 'Ve sen o oyuncağı istiyorsun.', emotion: 'sarcastic', intensity: 0.4 },
+      { who: SELIN, text: 'Torpido gözünde amcasının Haydarpaşa Limanı geçiş kartları var. Arabayı al, Gökkuşağı Oto Boya\'ya götür. Rengi değişsin, kartlar bana gelsin.', emotion: 'calm', intensity: 0.4 },
+      { who: DENIZ, text: 'Yalının korumaları?', emotion: 'worried', intensity: 0.3 },
+      { who: SELIN, text: 'İki kişi. Biri sürekli telefonda. Öbürü maalesef değil.', emotion: 'sarcastic', intensity: 0.5 },
     ]);
     await m.reach(villa, 60, { text: 'Beylerbeyi\'ndeki Baron\'un Yalısı\'na git' });
     m.aside(async () => { await m.until(() => m.dist(m.player.position, villa) < 24); guards.attack(); });
@@ -29,9 +29,9 @@ export default {
     m.aside(async () => {
       await m.wait(3);
       await m.phone([
-        { who: SELIN, text: 'Alarm doğrudan Emniyet\'e bağlıymış. Küçük bir ayrıntı. Kusura bakma.' },
-        { who: DENIZ, text: 'Küçük ayrıntı arkamda üç ekip arabası olarak duruyor Selin.' },
-        { who: SELIN, text: 'Boyahaneye polisle girme. Usta misafir sevmez.' },
+        { who: SELIN, text: 'Alarm doğrudan Emniyet\'e bağlıymış. Küçük bir ayrıntı. Kusura bakma.', emotion: 'amused', intensity: 0.4 },
+        { who: DENIZ, text: 'Küçük ayrıntı arkamda üç ekip arabası olarak duruyor Selin.', emotion: 'angry', intensity: 0.6 },
+        { who: SELIN, text: 'Boyahaneye polisle girme. Usta misafir sevmez.', emotion: 'urgent', intensity: 0.5 },
       ]);
       if (alarm && alarm.stop) alarm.stop(1.5);
     });
@@ -47,9 +47,9 @@ export default {
     await m.fade(0, 0.7);
     m.freeze(false); m.music(null);
     await m.phone([
-      { who: SELIN, text: 'Mavi. Cesur seçim. Kartlar torpidoda mı?' },
-      { who: DENIZ, text: 'Kartlar, bir güneş gözlüğü ve yarım simit.' },
-      { who: SELIN, text: 'Simit senin. Haydarpaşa\'nın kapıları artık bize de açık.' },
+      { who: SELIN, text: 'Mavi. Cesur seçim. Kartlar torpidoda mı?', emotion: 'amused', intensity: 0.4 },
+      { who: DENIZ, text: 'Kartlar, bir güneş gözlüğü ve yarım simit.', emotion: 'sarcastic', intensity: 0.4 },
+      { who: SELIN, text: 'Simit senin. Haydarpaşa\'nın kapıları artık bize de açık.', emotion: 'warm', intensity: 0.5 },
     ]);
   },
 };

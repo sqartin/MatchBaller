@@ -14,10 +14,10 @@ export default {
       driver: { preset: 'civilian', team: 'civilian', seed: 77 }, critical: 'Muhasebecinin arabası yandı. Evraklar da.' });
     await m.intro([
       talkShot(sel, [
-        { who: SELIN, text: 'Siyah Meltem, plakası VRL 13. Dolmabahçe\'deki saat kulesinin dibindeki kahvede her akşam aynı masada oturur, sonra evrakları bir yere götürür.' },
-        { who: DENIZ, text: 'Nereye?' },
-        { who: SELIN, text: 'Bilsem seni çağırmazdım. Gri Meltem senin; şehrin en sıkıcı arabası, kimse dönüp bakmaz.' },
-        { who: SELIN, text: 'Dibine girme, fark eder. Fazla da kopma, kaybedersin. İlişkiler gibi düşün.' },
+        { who: SELIN, text: 'Siyah Meltem, plakası VRL 13. Dolmabahçe\'deki saat kulesinin dibindeki kahvede her akşam aynı masada oturur, sonra evrakları bir yere götürür.', emotion: 'calm', intensity: 0.4 },
+        { who: DENIZ, text: 'Nereye?', emotion: 'calm', intensity: 0.3 },
+        { who: SELIN, text: 'Bilsem seni çağırmazdım. Gri Meltem senin; şehrin en sıkıcı arabası, kimse dönüp bakmaz.', emotion: 'sarcastic', intensity: 0.5 },
+        { who: SELIN, text: 'Dibine girme, fark eder. Fazla da kopma, kaybedersin. İlişkiler gibi düşün.', emotion: 'amused', intensity: 0.5 },
       ]),
     ]);
     await m.title();
@@ -43,9 +43,9 @@ export default {
     m.aside(async () => {
       await m.wait(20);
       await m.phone([
-        { who: SELIN, text: 'Nasıl gidiyor?' },
-        { who: DENIZ, text: 'Köprüye çıktı, sinyal vermeden şerit değiştiriyor. Muhasebeci olduğuna emin misin?' },
-        { who: SELIN, text: 'Baron\'un muhasebecisi. Kurallar onlara ayrı işler.' },
+        { who: SELIN, text: 'Nasıl gidiyor?', emotion: 'calm', intensity: 0.4 },
+        { who: DENIZ, text: 'Köprüye çıktı, sinyal vermeden şerit değiştiriyor. Muhasebeci olduğuna emin misin?', emotion: 'sarcastic', intensity: 0.5 },
+        { who: SELIN, text: 'Baron\'un muhasebecisi. Kurallar onlara ayrı işler.', emotion: 'sarcastic', intensity: 0.4 },
       ]);
     });
     await m.until(() => drv.arrived === true || m.dist(target, depot) < 14, { solve: () => {
@@ -58,10 +58,10 @@ export default {
     gang(m, stand(m, depot, 6, 9), 0, { behavior: 'idle' }); gang(m, stand(m, depot, 6, 3), 1, { behavior: 'idle' });
     await m.cutscene([
       { at: boss.character || depot, from: [2, 2.2, 15], lookUp: 1.4, fov: 26, move: [0.25, 0, 0], lines: [
-        { who: SELIN, text: 'Gördün mü? Gri takım elbiseli. Haldun Vural. Nam-ı diğer Baron.' },
-        { who: DENIZ, text: 'Muhasebecisini depoda mı karşılıyor?' },
-        { who: SELIN, text: 'Haydarpaşa\'da on üç numaralı depo. Resmî kayıtlarda boş. Gayriresmî kayıtlarda… işte onu öğreneceğiz.' },
-        { who: SELIN, text: 'Fotoğrafı aldım. Şimdi kimse plakanı ezberlemeden uzaklaş.' },
+        { who: SELIN, text: 'Gördün mü? Gri takım elbiseli. Haldun Vural. Nam-ı diğer Baron.', emotion: 'whisper', intensity: 0.6 },
+        { who: DENIZ, text: 'Muhasebecisini depoda mı karşılıyor?', emotion: 'whisper', intensity: 0.5 },
+        { who: SELIN, text: 'Haydarpaşa\'da on üç numaralı depo. Resmî kayıtlarda boş. Gayriresmî kayıtlarda… işte onu öğreneceğiz.', emotion: 'whisper', intensity: 0.5 },
+        { who: SELIN, text: 'Fotoğrafı aldım. Şimdi kimse plakanı ezberlemeden uzaklaş.', emotion: 'urgent', intensity: 0.6 },
       ] },
     ]);
     await m.reach('port_gate', 9, { text: 'Liman Kapısı\'ndan sessizce çık' });

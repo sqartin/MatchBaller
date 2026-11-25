@@ -3,6 +3,7 @@ package com.lodos.korfezi;
 import android.app.Activity;
 import android.content.res.AssetManager;
 import android.graphics.Color;
+import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -50,6 +51,8 @@ public class MainActivity extends Activity {
             lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
             window.setAttributes(lp);
         }
+        // hardware volume keys drive the media stream the game's Web Audio plays on (not the ringer)
+        setVolumeControlStream(AudioManager.STREAM_MUSIC);
         createWebView();
         hideSystemUi();
     }

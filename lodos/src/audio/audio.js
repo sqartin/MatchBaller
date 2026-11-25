@@ -23,7 +23,10 @@
 //   cue                     current score cue (string|null)
 //   ready                   Promise resolved when the one-shot bank has finished rendering
 //   names / loopNames       the contract name lists;  has(name) → bool
-//   stats()                 { state, nodes, shots, loopVoices, loopHandles, engines, engineVoices, kits, fading, bank, bankCount, bankTotal, bankBytes }
+//   stats()                 { state, nodes, shots, loopVoices, loopHandles, engines, engineVoices, kits, fading, bank, bankCount, bankTotal,
+//                             bankBytes, tier, latencyHint, sampleRate, baseLatency, ambienceSources, musicSources, engineBuffered, streamed }
+//   context                 the live AudioContext (null before unlock) — tests / debug only
+//   tier                    'low' | 'high' audio tier (see AUDIO_TIER below; settings key 'audioQuality': 'auto'|'low'|'high')
 //   meter()                 { peak, rms } of the last ~46 ms of the master output (debug HUD, tests)
 //   dispose()
 //   events: 'audio:unlocked' {} (first time the context runs)
@@ -37,12 +40,25 @@
 //                                       speak(character, tag), voiceSet(character) } → 'voice:bark' { character, tag, id, text }
 // The system installs its own gesture listeners (pointerdown / touchend / keydown), so unlock() from other modules
 // is welcome but not required; they also recover an iOS 'interrupted' context.
-import { AudioContextClass, createRig, measureMakeup, Patch, silentBuffer, driveCurve, glide, makeImpulse } from './synth.js';
+//
+// Wave 3 — phone crackle fix (Android WebView reported constant crackling):
+//   * the context is created with latencyHint 'playback' on phones (bigger device buffer: no underruns while the
+//     GPU / main thread are busy) and the device sample rate (never forced);
+//   * no PannerNode / AudioListener automation any more: spatial sounds are Gain + StereoPanner driven from JS
+//     (synth.spatialGain), updated at most 20 times per second with smoothed ramps;
+//   * ambience beds, loops, the player's engine and the radio / score are rendered OFFLINE (OfflineAudioContext, off the
+//     audio thread) into looping / streamed buffers: the live graph is a handful of BufferSources instead of
+//     ~130 always-running oscillators / noise sources;
+//   * master: limiter-style compressor + safety clipper that is linear below 0.9 (no constant saturation);
+//   * low tier (potato / low presets, or settings.audioQuality 'low'): delay-based reverb instead of the convolver,
+//     fewer one-shot / AI-engine voices, 24 / 32 kHz music renders.
+import { AudioContextClass, OfflineContextClass, createRig, measureMakeup, Patch, silentBuffer, driveCurve, glide, makeImpulse, spatialGain, SpatialOut } from './synth.js';
 import { SFX, SFX_NAMES, BANK_ORDER, resolveSfxName, renderSfx, buildSfx } from './sfx.js';
-import { LOOPS, LOOP_NAMES } from './loops.js';
+import { LOOPS, LOOP_NAMES, prerenderLoops, loopBuffer } from './loops.js';
 import { EngineManager } from './engineSound.js';
 import { STATIONS, CUES, createKit } from './music.js';
-import { createAmbience } from './ambient.js';
+import { MusicStream } from './musicStream.js';
+import { createAmbience, prerenderBeds } from './ambient.js';
 import { createVoice } from './voice.js';
 import { createBarks } from './voiceBarks.js';
 
@@ -51,8 +67,17 @@ const num = (v, d) => (typeof v === 'number' && v === v && v !== Infinity && v !
 const noop = () => {};
 
 /** Polyphony budgets per quality preset: [simultaneous world one-shots, spatial AI engine voices, reverb seconds]. */
-const BUDGET = { low: [12, 3, 1.1], medium: [16, 4, 1.7], high: [20, 5, 1.7], ultra: [20, 5, 1.7] };
+const BUDGET = { potato: [10, 2, 1.0], low: [12, 3, 1.1], medium: [16, 4, 1.7], high: [20, 5, 1.7], ultra: [20, 5, 1.7] };
 const SFX_SLOTS = 20, UI_SLOTS = 6;
+const PARAM_DT = 0.05;            // spatial / loop parameter updates: at most 20 per second (smoothed ramps in between)
+const IS_MOBILE = typeof navigator !== 'undefined' && (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '') || (navigator.maxTouchPoints > 1 && /Mac/i.test(navigator.userAgent || '')));
+/** Audio tier for a quality preset (preset.audio.tier from config.js when present) and the user setting. */
+function tierFor(q, setting) {
+  if (setting === 'low' || setting === 'high') return setting;
+  if (q && q.audio && (q.audio.tier === 'low' || q.audio.tier === 'high')) return q.audio.tier;
+  const n = q && q.name;
+  return n === 'potato' || n === 'low' || (q && q.lowEnd) ? 'low' : 'high';
+}
 const LOOKAHEAD = 0.3;            // music scheduling horizon (s)
 const RADIO_OFF_NAME = 'Radyo kapalı';
 
@@ -65,25 +90,19 @@ class Shot {
   setPosition(p) { if (this.playing && p) this.slot.setPosition(num(+p.x, NaN), num(+p.y, NaN), num(+p.z, NaN)); }
 }
 
-function setPannerPosition(panner, x, y, z) {
-  if (panner.positionX) { panner.positionX.value = x; panner.positionY.value = y; panner.positionZ.value = z; } else panner.setPosition(x, y, z);
-}
-
-/** Persistent voice: in → (panner | dry) → bus, in → reverb send. One BufferSource is plugged in per shot. */
-function createSlot(rig, bus, spatial) {
+/** Persistent voice: in → SpatialOut (distance gain + stereo pan, or unity / centre) → bus, in → reverb send. */
+function createSlot(rig, bus, spatial, listener) {
   const ctx = rig.ctx;
   const g = ctx.createGain(); g.gain.value = 0;
   const send = ctx.createGain(); send.gain.value = 0;
   g.connect(send); if (rig.reverbIn) send.connect(rig.reverbIn);
-  let panner = null, wet = null, dry = null;
-  if (spatial) {
-    panner = ctx.createPanner(); panner.panningModel = 'equalpower'; panner.distanceModel = 'inverse'; panner.maxDistance = 10000;
-    wet = ctx.createGain(); wet.gain.value = 0; dry = ctx.createGain();
-    g.connect(panner); panner.connect(wet); wet.connect(bus); g.connect(dry); dry.connect(bus);
-    rig.nodeCount += 5;
-  } else { g.connect(bus); rig.nodeCount += 2; }
+  let sp = null;
+  rig.nodeCount += 2;
+  if (spatial) { sp = new SpatialOut(ctx, bus, rig); g.connect(sp.input); } else g.connect(bus);
+  const sg = { gain: 0, pan: 0, dist: 0 };
   const slot = {
     gen: 0, busy: false, src: null, patch: null, prio: 0, start: 0, end: 0,
+    isSpatial: false, x: 0, y: 0, z: 0, ref: 1, roll: 1,
     release() {
       if (slot.src) { try { slot.src.disconnect(); } catch (err) { /* gone */ } slot.src = null; }
       if (slot.patch) { slot.patch.dispose(); slot.patch = null; }
@@ -100,16 +119,26 @@ function createSlot(rig, bus, spatial) {
       slot.end = t + fade + 0.01;
     },
     setVolume(v) { g.gain.setTargetAtTime(v, ctx.currentTime, 0.02); },
-    setPosition(x, y, z) { if (panner && wet.gain.value > 0 && x === x && y === y && z === z) setPannerPosition(panner, x, y, z); },
+    setPosition(x, y, z) { if (slot.isSpatial && x === x && y === y && z === z) { slot.x = x; slot.y = y; slot.z = z; } },
+    /** Follow listener / source motion (≤ 20 Hz, smoothed). */
+    track(t) {
+      if (!sp || !slot.isSpatial) return;
+      spatialGain(listener, slot.x, slot.y, slot.z, slot.ref, slot.roll, sg);
+      sp.update(sg.gain, sg.pan, t, 0.04);
+    },
     /** Level and routing for the next shot. */
     configure(def, volume, when, stolen, x, y, z, isSpatial, sendLevel) {
       const t = ctx.currentTime, gain = g.gain;
       gain.cancelScheduledValues(t);
       if (stolen) { gain.setTargetAtTime(0, t, 0.004); gain.setValueAtTime(volume, when); } else gain.setValueAtTime(volume, t);
-      send.gain.setValueAtTime(sendLevel, stolen ? when : t);
-      if (panner) {
-        wet.gain.value = isSpatial ? 1 : 0; dry.gain.value = isSpatial ? 0 : 1;
-        if (isSpatial) { panner.refDistance = def.ref; panner.rolloffFactor = def.roll; setPannerPosition(panner, x, y, z); }
+      send.gain.cancelScheduledValues(t); send.gain.setValueAtTime(sendLevel, stolen ? when : t);
+      slot.isSpatial = isSpatial;
+      if (sp) {
+        if (isSpatial) {
+          slot.x = x; slot.y = y; slot.z = z; slot.ref = def.ref; slot.roll = def.roll;
+          spatialGain(listener, x, y, z, def.ref, def.roll, sg);
+          sp.snap(sg.gain, sg.pan);
+        } else sp.snap(1, 0);
       }
     },
     connectSource(node) { node.connect(g); },
@@ -142,11 +171,13 @@ class LoopHandle {
 // ------------------------------------------------------------------------------------------ system
 export function createAudio(game) {
   const listener = { x: 0, y: 0, z: 0, fx: 0, fy: 0, fz: 1, ux: 0, uy: 1, uz: 0 };
-  const lcache = new Float32Array(9).fill(1e9);
   let ctx = null, rig = null, running = false, everRan = false, hidden = false, paused = false, disposed = false;
+  let latencyHint = 'interactive', paramAcc = 0, resumeTimer = 0;
   let makeup = 0, pumpTimer = 0, analyser = null, meterData = null;
   const meterOut = { peak: 0, rms: 0 };
   let budget = BUDGET[game.quality && game.quality.name] || BUDGET.medium;
+  const tierSetting = () => { try { return game.settings && game.settings.audioQuality; } catch (err) { return undefined; } };
+  let tier = tierFor(game.quality, tierSetting());
   const offs = [];
   const rand = Math.random;
 
@@ -194,10 +225,11 @@ export function createAudio(game) {
     listener,
     play: (name, opts) => play(name, opts),
     get aiVoices() { return budget[1]; },
+    get buffered() { return true; },
   });
 
   // ---- voice-over (bundled mp3 lines) + world barks
-  const voiceSys = createVoice(game, { ctx: () => ctx, rig: () => rig, running: () => running && !disposed });
+  const voiceSys = createVoice(game, { ctx: () => ctx, rig: () => rig, running: () => running && !disposed, listener });
   let barks = null;
 
   // ============================================================================ context / unlock
@@ -208,12 +240,12 @@ export function createAudio(game) {
   }
 
   function buildRig() {
-    rig = createRig(ctx, { makeup: makeup || undefined, reverbSeconds: budget[2], seed: (rand() * 0x7fffffff) | 0 });
+    rig = createRig(ctx, { makeup: makeup || undefined, reverbSeconds: budget[2], reverb: tier === 'low' ? 'delay' : 'convolver', seed: (rand() * 0x7fffffff) | 0 });
     applyVolumes();
     rig.setPaused(paused);
     sfxSlots = []; uiSlots = [];
-    for (let i = 0; i < SFX_SLOTS; i++) sfxSlots.push(createSlot(rig, rig.buses.sfx, true));
-    for (let i = 0; i < UI_SLOTS; i++) uiSlots.push(createSlot(rig, rig.buses.ui, false));
+    for (let i = 0; i < SFX_SLOTS; i++) sfxSlots.push(createSlot(rig, rig.buses.sfx, true, listener));
+    for (let i = 0; i < UI_SLOTS; i++) uiSlots.push(createSlot(rig, rig.buses.ui, false, listener));
     ambience = createAmbience(rig, rig.buses.ambient, { play: (name, opts) => play(name, opts), listener });
     pumpTimer = setInterval(pumpMusic, 90);
   }
@@ -224,7 +256,6 @@ export function createAudio(game) {
     if (now === running) return;
     running = now;
     if (running) {
-      lcache.fill(1e9);
       syncMusic();
       if (!everRan) { everRan = true; game.events.emit('audio:unlocked', {}); }
     }
@@ -234,11 +265,14 @@ export function createAudio(game) {
     if (disposed || !AudioContextClass) return;
     try {
       if (!ctx) {
-        try { ctx = new AudioContextClass({ latencyHint: 'interactive' }); } catch (err) { ctx = new AudioContextClass(); }
+        // phones: a larger device buffer ('playback') — the small 'interactive' buffer underruns (crackles) whenever the
+        // audio thread is starved by GPU / main-thread work. The device sample rate is used (no forced resampling).
+        latencyHint = IS_MOBILE || tier === 'low' ? 'playback' : 'interactive';
+        try { ctx = new AudioContextClass({ latencyHint }); } catch (err) { latencyHint = 'default'; ctx = new AudioContextClass(); }
         ctx.onstatechange = onState;
         buildRig();
       }
-      if (ctx.state !== 'running' && !hidden) {
+      if (ctx.state !== 'running' && ctx.state !== 'closed' && !hidden) {
         const p = ctx.resume();
         if (p && typeof p.then === 'function') p.then(onState, noop);
         // iOS only starts the clock after a source was started inside the gesture
@@ -364,15 +398,24 @@ export function createAudio(game) {
     return h;
   }
 
+  const _lsp = { gain: 0, pan: 0, dist: 0 };
   function buildLoopVoice(h) {
     const def = h.def;
     const p = new Patch(rig, (rand() * 0x7fffffff) | 0);
     const out = p.gain(0);
-    let panner = null;
-    if (h.spatial) { panner = p.panner(def.ref, def.roll, rig.buses.sfx); out.connect(panner); setPannerPosition(panner, h.x, h.y, h.z); } else out.connect(rig.buses.sfx);
+    let sp = null;
+    if (h.spatial) { sp = new SpatialOut(ctx, rig.buses.sfx, rig); out.connect(sp.input); spatialGain(listener, h.x, h.y, h.z, def.ref, def.roll, _lsp); sp.snap(_lsp.gain, _lsp.pan); } else out.connect(rig.buses.sfx);
     if (def.reverb > 0 && rig.reverbIn) out.connect(p.gain(def.reverb, rig.reverbIn));
-    const ctl = def.build(p, out, p.rand);
-    h.voice = { patch: p, out, panner, ctl, spatial: h.spatial, c: new Float32Array([-1, -1]) };
+    const buf = loopBuffer(h.name);
+    let ctl;
+    if (buf) {
+      // pre-rendered loop: one BufferSource, pitch / doppler through playbackRate (slight per-voice detune for variety)
+      const k = 0.98 + rand() * 0.04;
+      const src = p.buffer(buf, out, 0, true, rand() * (buf.duration - 0.01));
+      src.playbackRate.value = k;
+      ctl = { pitch(v, t, tau) { src.playbackRate.setTargetAtTime(v * k, t, tau); } };
+    } else ctl = def.build(p, out, p.rand);
+    h.voice = { patch: p, out, sp, ctl, spatial: h.spatial, c: new Float32Array([-1, -1]) };
   }
 
   function releaseLoopVoice(h, fade) {
@@ -381,10 +424,10 @@ export function createAudio(game) {
     v.out.gain.cancelScheduledValues(t);
     v.out.gain.setTargetAtTime(0, t, fade / 4);
     v.patch.dispose(t + fade + 0.05);
-    graveyard.push({ item: v.patch, at: t + fade + 0.1, kit: false });
+    graveyard.push({ item: v.patch, at: t + fade + 0.1, kit: false, sp: v.sp });
   }
 
-  function updateLoops(dt, t) {
+  function updateLoops(dt, t, params) {
     for (let k = 0; k < LOOP_NAMES.length; k++) {
       const list = loops[LOOP_NAMES[k]];
       if (list.length === 0) continue;
@@ -408,14 +451,15 @@ export function createAudio(game) {
         if (voiced < def.cap) buildLoopVoice(nearest);
         else if (farthest && nearest.dist < farthest.dist * 0.8) releaseLoopVoice(farthest, 0.15);
       }
+      if (!params) continue;
       for (let i = 0; i < list.length; i++) {
         const h = list[i], v = h.voice;
         if (!v) continue;
         const edge = clamp((h.dist - def.max * 0.7) / (def.max * 0.3), 0, 1);
-        glide(v.out.gain, v.c, 0, def.gain * h.volume * (1 - edge * edge), t, 0.05, 0.01);
+        glide(v.out.gain, v.c, 0, def.gain * h.volume * (1 - edge * edge), t, 0.06, 0.02);
         const pitch = h.pitch * h.doppler;
-        if (Math.abs(pitch - v.c[1]) > 0.002) { v.c[1] = pitch; v.ctl.pitch(pitch, t, 0.06); }
-        if (v.panner) setPannerPosition(v.panner, h.x, h.y, h.z);
+        if (Math.abs(pitch - v.c[1]) > 0.003) { v.c[1] = pitch; v.ctl.pitch(pitch, t, 0.06); }
+        if (v.sp) { spatialGain(listener, h.x, h.y, h.z, def.ref, def.roll, _lsp); v.sp.update(_lsp.gain, _lsp.pan, t, 0.06); }
       }
     }
   }
@@ -433,7 +477,16 @@ export function createAudio(game) {
   }
   function startKit(id, isRadio, fadeIn) {
     const form = isRadio ? 1 + ((rand() * 3) | 0) : 0;         // tuning in mid-programme vs. a cue's composed opening
-    const kit = createKit(rig, id, rig.buses.music, { seed: (rand() * 0x7fffffff) | 0, startSection: form, radio: isRadio });
+    const seed = (rand() * 0x7fffffff) | 0;
+    if (OfflineContextClass) {
+      // streamed: rendered ahead offline in whole-bar segments, played back as 1-2 BufferSources
+      // low tier: the radio's car-speaker voicing tops out at 7.6 kHz → 24 kHz renders; score cues 32 kHz
+      const sr = tier === 'low' ? (isRadio ? 24000 : 32000) : Math.min(48000, ctx.sampleRate);
+      const st = new MusicStream(ctx, rig.buses.music, id, { seed, startSection: form, radio: isRadio, sampleRate: sr });
+      st.start(ctx.currentTime, fadeIn);
+      return st;
+    }
+    const kit = createKit(rig, id, rig.buses.music, { seed, startSection: form, radio: isRadio });
     const t = ctx.currentTime;
     kit.start(t + 0.03, fadeIn);
     kit.schedule(t + LOOKAHEAD, t);
@@ -464,7 +517,7 @@ export function createAudio(game) {
     for (let i = graveyard.length - 1; i >= 0; i--) {
       const g = graveyard[i];
       if (t < g.at) continue;
-      if (g.kit) g.item.dispose(); else g.item.disconnect();
+      if (g.kit) g.item.dispose(); else { g.item.disconnect(); if (g.sp) g.sp.disconnect(); }
       graveyard[i] = graveyard[graveyard.length - 1]; graveyard.pop();
     }
   }
@@ -506,20 +559,6 @@ export function createAudio(game) {
       if (l > 1e-4 && l < 1e6) { listener.ux = x / l; listener.uy = y / l; listener.uz = z / l; }
     }
   }
-  function applyListener(t) {
-    const L = ctx.listener, l = listener, c = lcache;
-    if (L.positionX) {
-      glide(L.positionX, c, 0, l.x, t, 0.02, 1e-5); glide(L.positionY, c, 1, l.y, t, 0.02, 1e-5); glide(L.positionZ, c, 2, l.z, t, 0.02, 1e-5);
-      glide(L.forwardX, c, 3, l.fx, t, 0.02, 1e-4); glide(L.forwardY, c, 4, l.fy, t, 0.02, 1e-4); glide(L.forwardZ, c, 5, l.fz, t, 0.02, 1e-4);
-      glide(L.upX, c, 6, l.ux, t, 0.02, 1e-4); glide(L.upY, c, 7, l.uy, t, 0.02, 1e-4); glide(L.upZ, c, 8, l.uz, t, 0.02, 1e-4);
-    } else {
-      if (c[0] !== l.x || c[1] !== l.y || c[2] !== l.z) { c[0] = l.x; c[1] = l.y; c[2] = l.z; L.setPosition(l.x, l.y, l.z); }
-      if (c[3] !== l.fx || c[4] !== l.fy || c[5] !== l.fz || c[6] !== l.ux || c[7] !== l.uy || c[8] !== l.uz) {
-        c[3] = l.fx; c[4] = l.fy; c[5] = l.fz; c[6] = l.ux; c[7] = l.uy; c[8] = l.uz;
-        L.setOrientation(l.fx, l.fy, l.fz, l.ux, l.uy, l.uz);
-      }
-    }
-  }
   /** Pull the surroundings from world / sky (either may be an absorbing stub). */
   function sampleEnvironment() {
     const world = game.world, sky = game.sky;
@@ -538,6 +577,8 @@ export function createAudio(game) {
   // ============================================================================ system object
   const audio = {
     get unlocked() { return everRan; },
+    get context() { return ctx; },
+    get tier() { return tier; },
     unlock, play, loop, setListener, radio, music, setPaused,
     get cue() { return cue; },
     createEngine(def) { return engines.create(def); },
@@ -553,12 +594,17 @@ export function createAudio(game) {
       for (let i = 0; i < sfxSlots.length; i++) if (sfxSlots[i].busy) shots++;
       for (let i = 0; i < uiSlots.length; i++) if (uiSlots[i].busy) shots++;
       for (let k = 0; k < LOOP_NAMES.length; k++) { const l = loops[LOOP_NAMES[k]]; loopHandles += l.length; for (let i = 0; i < l.length; i++) if (l[i].voice) loopVoices++; }
-      let kits = (radioKit ? 1 : 0) + (scoreKit ? 1 : 0);
+      let kits = (radioKit ? 1 : 0) + (scoreKit ? 1 : 0), musicSources = 0;
       for (let i = 0; i < graveyard.length; i++) if (graveyard[i].kit) kits++;
+      if (radioKit && radioKit.sources !== undefined) musicSources += radioKit.sources;
+      if (scoreKit && scoreKit.sources !== undefined) musicSources += scoreKit.sources;
       return {
         state: ctx ? ctx.state : 'locked', nodes: rig ? rig.nodeCount : 0, shots, loopVoices, loopHandles,
         engines: engines.handles.length, engineVoices: engines.voiceCount, kits, fading: graveyard.length,
         bank: bankState, bankCount, bankTotal, bankBytes,
+        tier, latencyHint, sampleRate: ctx ? ctx.sampleRate : 0, baseLatency: ctx && ctx.baseLatency !== undefined ? ctx.baseLatency : null,
+        ambienceSources: ambience ? ambience.sources : 0, musicSources, engineBuffered: engines.playerBuffered,
+        streamed: !!((radioKit && radioKit.sources !== undefined) || (scoreKit && scoreKit.sources !== undefined)),
       };
     },
 
@@ -575,9 +621,13 @@ export function createAudio(game) {
 
     init() {
       const ev = game.events;
-      offs.push(ev.on('settings:changed', (e) => { if (e && (e.key === 'masterVolume' || e.key === 'musicVolume' || e.key === 'sfxVolume')) applyVolumes(); }));
+      offs.push(ev.on('settings:changed', (e) => {
+        if (e && (e.key === 'masterVolume' || e.key === 'musicVolume' || e.key === 'sfxVolume')) applyVolumes();
+        if (e && e.key === 'audioQuality') tier = tierFor(game.quality, tierSetting());     // takes full effect on the next start
+      }));
       offs.push(ev.on('quality:changed', (q) => {
         const next = BUDGET[q && q.name] || BUDGET.medium;
+        tier = tierFor(q, tierSetting());
         // the reverb tail length is part of the preset: swap the impulse response when it changes
         if (rig && rig.convolver && next[2] !== budget[2]) { try { rig.convolver.buffer = makeImpulse(ctx, next[2]); } catch (err) { /* keep the old tail */ } }
         budget = next;
@@ -597,8 +647,11 @@ export function createAudio(game) {
       barks = createBarks(game, audio);
       barks.init();
       // background work that needs no user gesture: compressor make-up calibration, then the one-shot bank
+      // then the always-needed loops (ambience beds, sustained loops), then the one-shot bank — one render at a time
       audio.ready = measureMakeup()
         .then((m) => { makeup = m; if (rig) rig.setMakeup(m); })
+        .then(() => (OfflineContextClass ? prerenderBeds() : null))
+        .then(() => (OfflineContextClass ? prerenderLoops() : null))
         .then(renderBank)
         .catch(() => { bankState = 'unavailable'; });
     },
@@ -607,13 +660,22 @@ export function createAudio(game) {
     frameUpdate(realDt) {
       if (!ctx) return;
       if ((ctx.state === 'running') !== running) onState();
-      if (!running) return;
+      if (!running) {
+        // interrupted (phone call, audio focus loss, Android WebView pause) while visible: retry resume about once a second
+        if (everRan && !hidden && !paused && ctx.state !== 'closed' && (resumeTimer -= realDt) <= 0) {
+          resumeTimer = 1;
+          try { const p = ctx.resume(); if (p && p.then) p.then(onState, noop); } catch (err) { /* needs a gesture */ }
+        }
+        return;
+      }
       const t = ctx.currentTime;
-      applyListener(t);
+      paramAcc += realDt;
+      const params = paramAcc >= PARAM_DT;
+      if (params) paramAcc = Math.min(paramAcc - PARAM_DT, PARAM_DT);
       sweepSlots(sfxSlots, t); sweepSlots(uiSlots, t);
-      voiceSys.update();
+      if (params) { for (let i = 0; i < sfxSlots.length; i++) if (sfxSlots[i].busy) sfxSlots[i].track(t); voiceSys.update(t); }
       sweepGraveyard(t);
-      updateLoops(realDt, t);
+      updateLoops(realDt, t, params);
       pumpMusic();
       if (!paused && ambience) {
         ambTimer -= realDt;

@@ -4,7 +4,10 @@
 //
 //   LOOPS[name]   { gain, ref, roll, max, cap, reverb, doppler, build(patch, out, rand) → { pitch(p, t, tau) } }
 //   LOOP_NAMES    contract list: siren horn skid rain fire alarm wind_rush
-import { controlBuffer, driveCurve, asymCurve } from './synth.js';
+//   prerenderLoops() → Promise   renders every recipe once into a seamless looping AudioBuffer (wave 3: the live
+//                 voice is then one BufferSource whose playbackRate carries pitch / doppler instead of a 6-12 node
+//                 synth graph per voice); loopBuffer(name) → AudioBuffer|null once rendered
+import { controlBuffer, driveCurve, asymCurve, renderLoop } from './synth.js';
 
 const cents = (p) => 1200 * Math.log2(Math.max(0.05, p));
 
@@ -161,3 +164,36 @@ export const LOOPS = {
   },
 };
 export const LOOP_NAMES = Object.freeze(['siren', 'horn', 'skid', 'rain', 'fire', 'alarm', 'wind_rush']);
+
+/** Offline render settings per loop (seconds = loop length; the siren / alarm lengths are whole contour periods). */
+const RENDER = {
+  siren: { seconds: 9, sr: 32000, xfade: 0.25 },
+  horn: { seconds: 2, sr: 32000, xfade: 0.3 },
+  skid: { seconds: 2, sr: 32000, xfade: 0.3 },
+  rain: { seconds: 4, sr: 22050, xfade: 0.4 },
+  fire: { seconds: 4, sr: 22050, xfade: 0.5 },
+  alarm: { seconds: 2, sr: 32000, xfade: 0.04 },
+  wind_rush: { seconds: 4, sr: 22050, xfade: 0.6 },
+};
+const loopReady = {};
+let loopsPromise = null;
+export function loopBuffer(name) { return loopReady[name] || null; }
+export function prerenderLoops() {
+  if (loopsPromise) return loopsPromise;
+  loopsPromise = (async () => {
+    for (let i = 0; i < LOOP_NAMES.length; i++) {
+      const name = LOOP_NAMES[i], r = RENDER[name], def = LOOPS[name];
+      await new Promise((res) => setTimeout(res, 0));
+      try {
+        // the contour sources start at offset 0 when rendered: build with a fixed rand so the loop is reproducible
+        const buf = await renderLoop((p, out) => {
+          const rnd = () => 0.5;
+          def.build(p, out, rnd);
+        }, { seconds: r.seconds, sampleRate: r.sr, xfade: r.xfade, warm: name === 'siren' || name === 'alarm' ? 0 : 0.5, seed: 4040 + i });
+        if (buf) loopReady[name] = buf;
+      } catch (err) { /* live synthesis stays in use */ }
+    }
+    return loopReady;
+  })();
+  return loopsPromise;
+}

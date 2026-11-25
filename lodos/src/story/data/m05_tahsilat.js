@@ -10,14 +10,14 @@ export default {
     m.spawnVehicle('hatch', m.offset(garage, 0, 9), { color: 0x7c8f6a, plate: '34 RZA 61' });
     await m.intro([
       talkShot(usta, [
-        { who: RIZA, text: 'Baron\'un tahsilatçıları dün geldi. Kasadaki parayı "koruma bedeli" diye aldılar. Fiş de kesmediler.' },
-        { who: DENIZ, text: 'Para şimdi nerede?' },
-        { who: RIZA, text: 'Haydarpaşa\'da, on üç numaralı depoda sayıyorlarmış. Selin öyle diyor. O kız her şeyi biliyor, ürkütücü.' },
+        { who: RIZA, text: 'Baron\'un tahsilatçıları dün geldi. Kasadaki parayı "koruma bedeli" diye aldılar. Fiş de kesmediler.', emotion: 'angry', intensity: 0.5 },
+        { who: DENIZ, text: 'Para şimdi nerede?', emotion: 'angry', intensity: 0.4 },
+        { who: RIZA, text: 'Haydarpaşa\'da, on üç numaralı depoda sayıyorlarmış. Selin öyle diyor. O kız her şeyi biliyor, ürkütücü.', emotion: 'amused', intensity: 0.4 },
       ]),
       talkShot(usta, [
-        { who: RIZA, text: 'Al şunu. Kırlangıç. Ben hiç kullanmadım; sen de mecbur kalmadıkça kullanma.' },
-        { who: DENIZ, text: 'Mecbur kalacağım gibi duruyor usta.' },
-        { who: RIZA, text: 'O zaman ıskalama. Mermi pahalı.' },
+        { who: RIZA, text: 'Al şunu. Kırlangıç. Ben hiç kullanmadım; sen de mecbur kalmadıkça kullanma.', emotion: 'worried', intensity: 0.5 },
+        { who: DENIZ, text: 'Mecbur kalacağım gibi duruyor usta.', emotion: 'tired', intensity: 0.4 },
+        { who: RIZA, text: 'O zaman ıskalama. Mermi pahalı.', emotion: 'calm', intensity: 0.5 },
       ], { from: [-1.5, 1.7, 4], fov: 46 }),
     ]);
     m.give('pistol', 84);
@@ -39,16 +39,16 @@ export default {
     m.objective('Parayı topla');
     await m.until(() => got >= bags.filter(Boolean).length, { solve: () => { for (const b of bags) if (b && b.active !== false) m.game.pickups.collect(b); } });
     for (const h of marks) h.remove();
-    m.say(DENIZ, 'Üç çanta. Fişini de ben keseyim bari.');
+    m.say(DENIZ, 'Üç çanta. Fişini de ben keseyim bari.');  // emotion: sarcastic 0.6
     const backup = m.hostiles([0, 1, 2].map((i) => gang(m, stand(m, depot, 3 + i * 2, 48 + i * 3), i, { weapon: i === 1 ? 'smg' : 'pistol', behavior: 'attack' })));
     backup.attack();
     m.notify('Takviye geliyor! Haydarpaşa Limanı\'ndan çık.');
     await m.reach('port_gate', 10, { text: 'Liman Kapısı\'ndan çık' });
     m.objective(null); m.music(null);
     await m.phone([
-      { who: RIZA, text: 'Ses seda yok. Yaşıyor musun?' },
-      { who: DENIZ, text: 'Yaşıyorum. Para da tamam. Faiziyle.' },
-      { who: RIZA, text: 'Faizi istemem, haramdır. Onu Selin\'e ver, o hayır işlerine harcar. Yani kendine.' },
+      { who: RIZA, text: 'Ses seda yok. Yaşıyor musun?', emotion: 'worried', intensity: 0.7 },
+      { who: DENIZ, text: 'Yaşıyorum. Para da tamam. Faiziyle.', emotion: 'tired', intensity: 0.5 },
+      { who: RIZA, text: 'Faizi istemem, haramdır. Onu Selin\'e ver, o hayır işlerine harcar. Yani kendine.', emotion: 'amused', intensity: 0.5 },
     ]);
   },
 };
