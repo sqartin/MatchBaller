@@ -35,7 +35,7 @@ import { createPropAtlas, createRadialTexture } from './propAtlas.js';
 const CELL = 32;
 const ALIVE = 0, LIVE = 1, DEAD = 2;
 const MAX_LIVE = 24, LIVE_SECONDS = 14, RESPAWN_SECONDS = 40, RESPAWN_DIST = 150, COLLIDER_RADIUS = 46;
-const NEAR_BUDGET = { low: 14000, medium: 30000, high: 70000, ultra: 110000 };
+const NEAR_BUDGET = { potato: 6000, low: 14000, medium: 30000, high: 70000, ultra: 110000 };
 
 // mat: solid | veg | atlas | glow | pool | shadow.  far: true = visible to the far radius (tall things), false = detail radius.
 // col: static box half extents [hx, hy, hz].  knock: { mass, speed (m/s threshold), fx }.  model: photographic near LOD.

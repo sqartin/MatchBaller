@@ -2,9 +2,12 @@
 """Downloads the game's photographic assets from Poly Haven (all CC0) and converts them for mobile.
 
     python3 -I tools/fetch-assets.py            (run from lodos/; then: node tools/pack-models.mjs)
+    python3 -I tools/fetch-assets.py --variants (offline: only (re)build the mobile texture variants below)
 
 Output (committed, so builds work offline):
   assets/textures/<slot>/{albedo,normal,arm}.jpg   1024² (arm = AO / roughness / metalness in R/G/B)
+  assets/textures/<slot>/{albedo,normal,arm}@512.jpg, @256.jpg   mobile variants (game.assets picks by
+                                                    game.quality.textureSize / the size a module asks for)
   assets/sky/<key>.png                              1024x512 RGBM-encoded HDR sky panoramas (decode: rgb * a * 8)
   assets/sky/<key>.json                             { maxValue, sunAzimuth, sunElevation } measured from the HDR
   assets/models-src/<id>/...                        raw glTF + 512² textures (input for tools/pack-models.mjs)
@@ -178,7 +181,28 @@ def process_sky(key, hdr_path):
     return meta
 
 
+VARIANT_SIZES = (512, 256)
+
+
+def make_variants():
+    """Half / quarter resolution copies of every texture slot map (decode 4-16x less on phones)."""
+    root = os.path.join(OUT, 'textures')
+    n = 0
+    for slot in sorted(os.listdir(root)):
+        for name in ('albedo', 'normal', 'arm'):
+            src = os.path.join(root, slot, name + '.jpg')
+            if not os.path.exists(src):
+                continue
+            for size in VARIANT_SIZES:
+                save_jpg(src, os.path.join(root, slot, f'{name}@{size}.jpg'), size, 85 if name == 'albedo' else 82)
+                n += 1
+    print('texture variants:', n)
+
+
 def main():
+    if '--variants' in sys.argv:
+        make_variants()
+        return 0
     os.makedirs(CACHE, exist_ok=True)
     tex_cat = api('/assets?t=textures')
     hdr_cat = api('/assets?t=hdris')
@@ -201,6 +225,8 @@ def main():
             save_jpg(src, os.path.join(OUT, 'textures', slot, name + '.jpg'), 1024, 84 if name == 'albedo' else 80)
         credits.append(f'- textures/{slot}: "{tex_cat[tid]["name"]}" (polyhaven.com/a/{tid})')
         print('texture', slot, '<-', tid)
+
+    make_variants()
 
     for key, hour, ids in SKIES:
         hid = first_existing(ids, hdr_cat)

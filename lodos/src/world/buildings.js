@@ -18,7 +18,11 @@
 //   · One static box collider per building (physics.addStaticBox with yaw).
 // Beyond the contract: stats { buildings, chunks, colliders, triangles, farTriangles, initMs, photo, layers },
 //   chunks (array, read-only), material, setNight(v | null) (override the night uniform for tools; null = follow the sky).
+// Mobile (wave 3): low-end presets (isLowEnd) use 256² surface arrays (the 256 file variants), 128² facade tiles and no
+//   wall normal map; quality.lambert (potato) shades the city with MeshLambertMaterial (no PBR / env-map reflections,
+//   glass stays a dark tile that lights up at night) and skips the grime fetch.
 import * as THREE from 'three';
+import { isLowEnd } from '../core/config.js';
 import { createFacadeTexture, createSurfaceArrays, SLOTS, LAYER_COUNT } from './buildingAtlas.js';
 import { MeshWriter, genBuilding, colliderHeight } from './buildingGeom.js';
 
@@ -59,7 +63,11 @@ float bRough = 0.85;
   vec4 bPh = texture(uSurfA, vec3(vSuv, bSlot));
   if (vFx.w >= 0.0) {
     // large-scale weathering from the old-plaster set breaks up the tiling and flat colour
+#ifdef B_CHEAP
+    float bGrime = 0.62;
+#else
     float bGrime = dot(texture(uSurfA, vec3(vSuv * 0.173 + 0.31, 1.0)).rgb, vec3(0.34));
+#endif
     bPhoto = bTm * (1.0 - bGlass); bTint *= mix(vec3(1.0), bPh.rgb * (0.62 + 0.42 * bGrime), 1.0 - bGlass); bRough = bPh.a;
   }
 #endif
@@ -80,6 +88,10 @@ if (bMode >= 0.0) {
 } else {
   bEmis = diffuseColor.rgb * bTile.a * ((-bMode - 1.0) * 0.9 + smoothstep(0.05, 0.45, uNight) * 1.7);
 }
+#ifdef B_CHEAP
+// no environment map on the Lambert path: a flat sky tint stands in for the daytime reflection of the glass
+bEmis += bGlass * (1.0 - uNight) * vec3(0.16, 0.24, 0.34) * (0.7 + 0.3 * smoothstep(0.0, 30.0, vBy));
+#endif
 `;
 const FRAG_NORMAL = `
 #ifdef B_PHOTO
@@ -123,17 +135,20 @@ export function createBuildings(game, data) {
     try {
       if (!assets || assets.isStub || !assets.ready) return null;
       if (!(await assets.ready) || !SLOTS.every((s) => assets.hasTexture(s))) return null;
-      const sets = await Promise.all(SLOTS.map((s) => assets.texture(s)));
+      const size = isLowEnd(game.quality) ? 256 : 512;
+      const sets = await Promise.all(SLOTS.map((s) => assets.texture(s, { size })));
       if (sets.some((s) => !s || !s.albedo || !s.albedo.image)) return null;
-      const q = game.quality ? game.quality.name : 'medium';
-      return createSurfaceArrays(sets, q === 'low' ? 256 : 512);
+      return createSurfaceArrays(sets, size);
     } catch (err) { return null; }
   }
 
   function makeMaterial(photo) {
-    const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0 });
+    const lambert = !!(game.quality && game.quality.lambert);
+    const m = lambert ? new THREE.MeshLambertMaterial({ vertexColors: true })
+      : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0 });
     m.defines = {};
-    if (photo) { m.defines.B_PHOTO = ''; if (!game.quality || game.quality.name !== 'low') m.defines.B_NORMAL = ''; }
+    if (photo) { m.defines.B_PHOTO = ''; if (!isLowEnd(game.quality)) m.defines.B_NORMAL = ''; }
+    if (lambert) m.defines.B_CHEAP = '';
     m.onBeforeCompile = (sh) => {
       sh.uniforms.uTiles = { value: tiles };
       sh.uniforms.uNight = nightRef;
@@ -148,7 +163,7 @@ export function createBuildings(game, data) {
         .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + FRAG_NORMAL)
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += bEmis;');
     };
-    m.customProgramCacheKey = () => 'lodos-buildings' + (photo ? '-photo' : '') + (m.defines.B_NORMAL !== undefined ? '-n' : '');
+    m.customProgramCacheKey = () => 'lodos-buildings' + (photo ? '-photo' : '') + (m.defines.B_NORMAL !== undefined ? '-n' : '') + (lambert ? '-l' : '');
     return m;
   }
 
@@ -181,9 +196,9 @@ export function createBuildings(game, data) {
       const photo = !!surf, q = game.quality || {};
       stats.photo = photo;
       nightRef = own;
-      tiles = createFacadeTexture(q.name === 'low' ? 128 : 256, photo);
+      tiles = createFacadeTexture(isLowEnd(q) ? 128 : 256, photo);
       let aniso = 4;
-      try { aniso = Math.min(q.name === 'low' ? 2 : 8, game.renderer.capabilities.getMaxAnisotropy()); } catch (e) { aniso = 1; }
+      try { aniso = Math.min(q.lambert ? 1 : isLowEnd(q) ? 2 : 8, game.renderer.capabilities.getMaxAnisotropy()); } catch (e) { aniso = 1; }
       tiles.anisotropy = aniso;
       if (surf) { surf.albedo.anisotropy = aniso; surf.normal.anisotropy = Math.min(aniso, 4); }
       material = makeMaterial(photo);

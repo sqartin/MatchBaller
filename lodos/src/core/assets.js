@@ -17,8 +17,18 @@
 //   model(id) → Promise<THREE.Group | null>   (cached template; returns a clone() sharing geometry and materials)
 //   modelParts(id) → Promise<[{ geometry, material }] | null>   world-baked geometry per material, ready for InstancedMesh
 //   preload({ textures?: slots[], skies?: keys[], models?: ids[] }, onProgress?(0..1)) → Promise
+// Mobile (wave 3):
+//   texture(slot, { size }) loads the smallest variant whose edge is ≥ size (manifest sizes 512 / 256, made by
+//        tools/fetch-assets.py --variants); default size = game.quality.textureSize (1024 = originals). Cached per
+//        slot and size.
+//   releaseTextures()   drop the texture cache (the decoded photos): Game calls it after every system's init, once
+//        terrain / buildings have baked their texture arrays. A later texture() call simply loads again.
+//   Prop models on low-end presets: normal / roughness / metalness maps are dropped (isLowEnd), on quality.lambert
+//        (potato) materials become MeshLambertMaterial; base-colour maps are downscaled to game.quality.textureSize.
+//        Decided when a model is first loaded (a later preset change keeps the loaded materials).
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { isLowEnd } from './config.js';
 
 export function createAssets(game, base = 'assets/') {
   const texLoader = new THREE.TextureLoader();
@@ -45,9 +55,13 @@ export function createAssets(game, base = 'assets/') {
 
     texture(slot, opts = {}) {
       if (!assets.hasTexture(slot)) return Promise.resolve(null);
-      let p = texCache.get(slot);
+      const entry = assets.manifest.textures[slot];
+      const want = opts.size || (game && game.quality && game.quality.textureSize) || 1024;
+      let files = entry, edge = 1024;
+      if (entry.sizes) for (const k of Object.keys(entry.sizes)) { const e = +k; if (e >= want && e < edge && entry.sizes[k].albedo) { edge = e; files = entry.sizes[k]; } }
+      const ck = slot + '@' + edge;
+      let p = texCache.get(ck);
       if (!p) {
-        const files = assets.manifest.textures[slot];
         const load = (file, srgb) => new Promise((resolve) => {
           texLoader.load(base + file, (t) => {
             t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -60,7 +74,7 @@ export function createAssets(game, base = 'assets/') {
         });
         p = Promise.all([load(files.albedo, true), load(files.normal, false), load(files.arm, false)])
           .then(([albedo, normal, arm]) => (albedo ? { albedo, normal, arm } : null));
-        texCache.set(slot, p);
+        texCache.set(ck, p);
       }
       if (!opts.repeat) return p;
       return p.then((set) => {
@@ -115,6 +129,7 @@ export function createAssets(game, base = 'assets/') {
                 if (m && m.map) m.map.anisotropy = maxAniso();
               }
             });
+            try { simplifyModel(root); } catch (e) { /* keep the original materials */ }
             resolve(root);
           }, undefined, () => resolve(null));
         });
@@ -150,6 +165,9 @@ export function createAssets(game, base = 'assets/') {
       return p;
     },
 
+    /** Forget the decoded texture sets (see header). */
+    releaseTextures() { texCache.clear(); },
+
     async preload(list = {}, onProgress) {
       const jobs = [];
       for (const s of list.textures || []) jobs.push(assets.texture(s));
@@ -160,6 +178,59 @@ export function createAssets(game, base = 'assets/') {
       await Promise.all(jobs.map((j) => j.then(() => { done++; if (onProgress) onProgress(done / n); })));
     },
   };
+
+  // ---- low-end prop materials
+  const shrunk = new WeakSet();
+  function shrink(tex, edge) {
+    const img = tex && tex.image;
+    if (!img || shrunk.has(tex) || typeof document === 'undefined') return;
+    const w = img.width || 0, h = img.height || 0;
+    if (!(w > edge || h > edge)) return;
+    const k = edge / Math.max(w, h);
+    const cv = document.createElement('canvas');
+    cv.width = Math.max(1, Math.round(w * k)); cv.height = Math.max(1, Math.round(h * k));
+    cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+    if (typeof img.close === 'function') { try { img.close(); } catch (e) { /* not a bitmap */ } }
+    tex.image = cv;
+    tex.needsUpdate = true;
+    shrunk.add(tex);
+  }
+  function simplifyModel(root) {
+    const q = game && game.quality;
+    if (!isLowEnd(q)) return;
+    const edge = Math.max(64, (q && q.textureSize) || 512);
+    const done = new Map();
+    root.traverse((o) => {
+      if (!o.isMesh || !o.material || Array.isArray(o.material)) return;
+      const m = o.material;
+      let n = done.get(m);
+      if (!n) {
+        if (m.map) shrink(m.map, edge);
+        if (q.lambert) {
+          n = new THREE.MeshLambertMaterial({
+            name: m.name, color: m.color, map: m.map || null, transparent: m.transparent, opacity: m.opacity,
+            alphaTest: m.alphaTest, side: m.side, vertexColors: m.vertexColors, emissive: m.emissive, emissiveMap: m.emissiveMap || null,
+          });
+          for (const k of ['normalMap', 'roughnessMap', 'metalnessMap', 'aoMap']) if (m[k] && m[k] !== m.map) m[k].dispose();
+          m.dispose();
+        } else {
+          // the maps' factors are usually 1 (the map carries the value): replace them by plausible constants
+          if (m.metalnessMap && m.metalness !== undefined) m.metalness *= 0.4;
+          if (m.roughnessMap && m.roughness !== undefined) m.roughness = Math.min(1, Math.max(0.5, m.roughness * 0.75));
+          for (const k of ['normalMap', 'roughnessMap', 'metalnessMap']) {
+            const t = m[k];
+            if (!t) continue;
+            m[k] = null;
+            if (t !== m.map && t !== m.normalMap && t !== m.roughnessMap && t !== m.metalnessMap) t.dispose();
+          }
+          m.needsUpdate = true;
+          n = m;
+        }
+        done.set(m, n);
+      }
+      o.material = n;
+    });
+  }
 
   assets.ready = (async () => {
     try {

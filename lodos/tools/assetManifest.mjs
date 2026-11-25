@@ -1,4 +1,5 @@
 // Builds the asset manifest (assets/manifest.json shape) from the lodos/assets folder. Shared by build.mjs and the harnesses.
+// textures[slot] = { albedo, normal, arm, sizes?: { 512: {...}, 256: {...} } } (1024² originals + mobile variants).
 import { readdir, readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -9,6 +10,12 @@ export async function buildAssetManifest(assetsSrc) {
   for (const slot of (await readdir(path.join(assetsSrc, 'textures'))).sort()) {
     const files = {};
     for (const k of ['albedo', 'normal', 'arm']) if (existsSync(path.join(assetsSrc, 'textures', slot, k + '.jpg'))) files[k] = `textures/${slot}/${k}.jpg`;
+    // mobile variants (tools/fetch-assets.py --variants): sizes[edge] = { albedo, normal, arm } at that resolution
+    for (const size of [512, 256]) {
+      const v = {};
+      for (const k of ['albedo', 'normal', 'arm']) if (existsSync(path.join(assetsSrc, 'textures', slot, `${k}@${size}.jpg`))) v[k] = `textures/${slot}/${k}@${size}.jpg`;
+      if (v.albedo) (files.sizes || (files.sizes = {}))[size] = v;
+    }
     if (files.albedo) manifest.textures[slot] = files;
   }
   if (existsSync(path.join(assetsSrc, 'sky'))) {

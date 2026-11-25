@@ -13,18 +13,18 @@ export const FULLMAP_CSS = `
 .mm-full.drag { cursor: grabbing; }
 .mm-full canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .mm-ctl { position: absolute; right: 8px; top: 8px; display: flex; flex-direction: column; gap: 6px; }
-.mm-ctl button, .mm-leg-btn { width: 40px; height: 40px; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: rgba(6, 17, 27, 0.86); color: var(--text);
+.mm-ctl button, .mm-leg-btn { width: 40px; height: 40px; padding: 0; border: 1px solid var(--line); border-radius: 2px; background: rgba(11, 13, 17, 0.86); color: var(--text);
   font: 600 22px/1 var(--font-display); display: flex; align-items: center; justify-content: center; cursor: pointer; touch-action: manipulation; }
-.mm-ctl button:active, .mm-leg-btn:active { background: rgba(31, 214, 199, 0.28); }
+.mm-ctl button:active, .mm-leg-btn:active { background: rgba(226, 166, 64, 0.3); }
 .mm-ctl svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; }
 .mm-leg-btn { position: absolute; left: 8px; bottom: 8px; width: auto; padding: 0 12px; height: 36px; font-size: 15px; letter-spacing: .08em; text-transform: uppercase; }
 .mm-leg-btn.on { color: var(--sun); border-color: var(--sun); }
 .mm-legend { position: absolute; left: 8px; bottom: 50px; max-width: min(64%, 300px); display: none; grid-template-columns: 1fr 1fr; gap: 5px 14px; padding: 9px 11px;
-  border: 1px solid var(--line); border-radius: 4px; background: rgba(6, 17, 27, 0.9); font-size: 12.5px; color: var(--text); pointer-events: none; }
+  border: 1px solid var(--line); border-radius: 2px; background: rgba(11, 13, 17, 0.9); font-size: 12.5px; color: var(--text); pointer-events: none; }
 .mm-legend.on { display: grid; }
 .mm-legend span { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
 .mm-legend img { width: 17px; height: 17px; flex: none; }
-.mm-info { position: absolute; left: 8px; top: 8px; max-width: calc(100% - 64px); padding: 5px 10px; border: 1px solid var(--line); border-radius: 4px; background: rgba(6, 17, 27, 0.86);
+.mm-info { position: absolute; left: 8px; top: 8px; max-width: calc(100% - 64px); padding: 5px 10px; border: 1px solid var(--line); border-radius: 2px; background: rgba(11, 13, 17, 0.86);
   font: 600 14px/1.25 var(--font-display); letter-spacing: .06em; color: var(--muted); pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mm-info b { color: var(--sun); font-weight: 600; }
 `;
@@ -93,7 +93,7 @@ export function createFullMap(core) {
     const data = core.data;
     if (!data) return;
     const s = k * dpr, chart = core.chart;
-    bctx.fillStyle = '#071421';
+    bctx.fillStyle = '#0b0e12';
     bctx.fillRect(0, 0, base.width, base.height);
     bctx.setTransform(s, 0, 0, s, base.width / 2 - cx * s, base.height / 2 - cz * s);
     if (chart && s <= chart.scale * 1.2) {
@@ -135,7 +135,7 @@ export function createFullMap(core) {
     for (const d of core.districts) {
       const x = d.x * s + ox, y = d.z * s + oz;
       c.lineWidth = 3 * dpr; c.strokeStyle = 'rgba(4, 12, 20, 0.55)'; c.strokeText(d.name, x, y);
-      c.fillStyle = 'rgba(234, 246, 247, 0.62)'; c.fillText(d.name, x, y);
+      c.fillStyle = 'rgba(236, 229, 216, 0.62)'; c.fillText(d.name, x, y);
     }
     if ('letterSpacing' in c) c.letterSpacing = '0px';
 
@@ -148,7 +148,7 @@ export function createFullMap(core) {
         prev = l.name;
         const x = l.x * s + ox, y = l.z * s + oz;
         if (x < 0 || y < 0 || x > OW || y > OH) continue;
-        label(l.name, x, y - 13 * dpr, 'rgba(255, 201, 120, 0.95)', 11, 'center');
+        label(l.name, x, y - 13 * dpr, 'rgba(232, 186, 100, 0.95)', 11, 'center');
       }
     }
 

@@ -5,11 +5,11 @@ import { euroX, coastX, euroInlandX, inlandX, marmaraZ } from './layoutCoast.js'
 
 const r2 = (v) => Math.round(v * 100) / 100;
 
-// ------------------------------------------------------------------------------------------- Boğaz Köprüsü
-// Straight east–west axis z = BRIDGE.z. Main span between the towers (parabolic crown), then ramps with a smooth
+// ------------------------------------------------------------------------------------------- the two Boğaz bridges
+// Each has a straight east–west axis z = bridge.z. Main span between the towers (parabolic crown), then ramps with a smooth
 // vertical curve, a constant ≤ 5.6 % grade and a second vertical curve down to the at-grade expressway.
-export const BRIDGE = (() => {
-  const z = -440, tw = euroX(z) - 18, te = coastX(z) + 18, xm = (tw + te) * 0.5, Dm = (te - tw) * 0.5;
+function makeBridge(id, name, z) {
+  const tw = euroX(z) - 18, te = coastX(z) + 18, xm = (tw + te) * 0.5, Dm = (te - tw) * 0.5;
   const ytop = 27, ytow = 24.5, g0 = 2 * (ytop - ytow) / Dm, gmax = 0.056, L1 = 70, L2 = 90;
   const Lc = (ytow - L1 * (g0 + gmax) * 0.5 - L2 * gmax * 0.5) / gmax, ramp = L1 + Lc + L2;
   /** Deck height at a horizontal distance d from mid-span. */
@@ -32,13 +32,22 @@ export const BRIDGE = (() => {
   for (let r = 0; r <= L2 + 1e-6; r += 10) ds.push(Dm + L1 + Lc + r);
   const stations = [...ds.slice(1).reverse().map((d) => -d), ...ds];          // signed, west → east
   return Object.freeze({
-    z, xm, Dm, towerW: tw, towerE: te, ytop, ytow, gmax, ramp, footW: xm - Dm - ramp, footE: xm + Dm + ramp, Y,
+    id, name, z, xm, Dm, towerW: tw, towerE: te, ytop, ytow, gmax, ramp, footW: xm - Dm - ramp, footE: xm + Dm + ramp, Y,
     stations: stations.map((d) => [r2(xm + d), r2(Y(d))]),
     towerHeight: 78,                         // tower top above the ground
     legOffset: 17.5,                         // tower legs: ± this from the axis
     anchorW: xm - Dm - 125, anchorE: xm + Dm + 125,
   });
-})();
+}
+/** Both suspension bridges, south → north: the Boğaz Köprüsü (Çevre Yolu) and the Fatih Sultan Mehmet Köprüsü (Kuzey Otoyolu). */
+export const BRIDGES = Object.freeze([makeBridge('bogaz', 'Boğaz Köprüsü', -440), makeBridge('fsm', 'Fatih Sultan Mehmet Köprüsü', -1180)]);
+/** Legacy: the (southern) Boğaz Köprüsü. */
+export const BRIDGE = BRIDGES[0];
+/** True when (x, z) lies within `pad` metres of an elevated bridge corridor (deck + ramps). */
+export function nearBridge(x, z, pad) {
+  for (const b of BRIDGES) if (Math.abs(z - b.z) < pad && x > b.footW - 30 && x < b.footE + 30) return true;
+  return false;
+}
 
 // ------------------------------------------------------------------------------------------- piers
 /** Pier axis: base point on the shore road side + unit vector out to sea. */
@@ -72,3 +81,11 @@ export const ORTAKOY_PLAZA = Object.freeze({ x: -282, z: -386, w: 64, d: 44, nam
 
 /** Haliç bridge (low, at sea level): x of its axis. */
 export const GALATA_BRIDGE_X = -262;
+
+// ------------------------------------------------------------------------------------------- the northern Boğaz + Fenerbahçe
+/** Rumeli Hisarı: fortress on the European hillside at the narrows (inland of the shore road). w × d world-aligned. */
+export const RUMELI_HISARI = Object.freeze({ x: r2(euroInlandX(-1035, 92)), z: -1035, w: 84, d: 100, radius: 54, name: 'Rumeli Hisarı' });
+/** Anadolu Hisarı: the small fortress on the Asian waterfront, between the water and the shore road. */
+export const ANADOLU_HISARI = Object.freeze({ x: r2(inlandX(-1000, 38)), z: -1000, w: 40, d: 44, radius: 26, name: 'Anadolu Hisarı' });
+/** Fenerbahçe Feneri at the tip of the Fenerbahçe point. */
+export const FENER_SITE = Object.freeze({ x: 545, z: 1036, name: 'Fenerbahçe Feneri' });

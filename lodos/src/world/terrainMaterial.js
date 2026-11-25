@@ -9,9 +9,13 @@
 //   LAYER                         { asphalt, asphalt_worn, sidewalk, plaza, cobble, concrete, sand, grass, dirt, rock }
 //   createTerrainMaterial(game) → Promise<{ material, backdrop (same look, fixed aerial haze instead of scene fog — for the
 //                                 mountains beyond the draw distance), photographic: bool, textureSize, dispose() }>
+//   Mobile (wave 3): texture arrays are 256² on potato, 512² on phones / low / medium (the 512 / 256 file variants are
+//   loaded, see core/assets.js); quality.lambert (potato) uses a MeshLambertMaterial with a single-layer, normal-map-free
+//   variant of the shader (one array fetch instead of four, two noise evaluations instead of six, no PBR / env map).
 //   Vertex attributes expected:   position, normal, aTint (u8 ×4 normalised: rgb = tint / 4, a = wettable 0..1),
 //                                 aMat (u8 ×4: layerA, layerB, blend 0..255, flags = bias level 0..3 | 4 = paint)
 import * as THREE from 'three';
+import { isLowEnd } from '../core/config.js';
 
 export const LAYER = Object.freeze({ asphalt: 0, asphalt_worn: 1, sidewalk: 2, plaza: 3, cobble: 4, concrete: 5, sand: 6, grass: 7, dirt: 8, rock: 9 });
 const SLOTS = ['asphalt', 'asphalt_worn', 'sidewalk', 'plaza', 'cobble', 'concrete', 'sand', 'grass', 'dirt', 'rock'];
@@ -96,7 +100,7 @@ function drawFallback(layer, ctx, S) {
 }
 
 // ---------------------------------------------------------------- array textures
-async function buildArrays(game, S) {
+async function buildArrays(game, S, cheap) {
   const n = SLOTS.length, alb = new Uint8Array(S * S * 4 * n), nrm = new Uint8Array(S * S * 4 * n);
   const cv = document.createElement('canvas'); cv.width = cv.height = S;
   const ctx = cv.getContext('2d', { willReadFrequently: true });
@@ -104,7 +108,7 @@ async function buildArrays(game, S) {
   const assets = game.assets;
   let photo = 0;
   if (assets && assets.ready) { try { await assets.ready; } catch (e) { /* fallback */ } }
-  const sets = await Promise.all(SLOTS.map((slot) => (assets && assets.available && assets.hasTexture(slot) ? assets.texture(slot).catch(() => null) : null)));
+  const sets = await Promise.all(SLOTS.map((slot) => (assets && assets.available && assets.hasTexture(slot) ? assets.texture(slot, { size: S }).catch(() => null) : null)));
   for (let l = 0; l < n; l++) {
     const off = l * S * S * 4, set = sets[l];
     let ok = false;
@@ -137,7 +141,7 @@ async function buildArrays(game, S) {
     t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true;
-    let aniso = 1; try { aniso = Math.min(game.quality.name === 'low' ? 2 : 4, game.renderer.capabilities.getMaxAnisotropy()); } catch (e) { /* headless */ }
+    let aniso = 1; try { aniso = Math.min(cheap ? 1 : isLowEnd(game.quality) ? 2 : 4, game.renderer.capabilities.getMaxAnisotropy()); } catch (e) { /* headless */ }
     t.anisotropy = aniso; t.needsUpdate = true;
     return t;
   };
@@ -218,6 +222,20 @@ tAlb *= 1.0 - 0.42 * tWet - 0.2 * tPuddle;
 tRough = mix(mix(tRough, tRough * 0.42, tWet), 0.035, tPuddle);
 diffuseColor.rgb *= tAlb;
 `;
+// potato: one layer (A or B by the blend weight), one fetch, no paint wear / puddle noise
+const FRAG_MAP_CHEAP = /* glsl */`
+float tUp = clamp(vTN.y, 0.0, 1.0);
+vec2 tBase = tUp > 0.5 ? vTW.xz : vec2(vTW.x + vTW.z, vTW.y);
+float tL = floor((vTMix > 0.5 ? vTLay.y : vTLay.x) + 0.5);
+vec4 tC = texture(uTAlb, vec3(tBase / uTScale[int(tL)], tL));
+float tMacro = tNoise(vTW.xz * 0.045) * 0.6 + tNoise(vTW.xz * 0.0117 + 7.3) * 0.4;
+vec3 tAlb = tC.rgb * (0.86 + 0.28 * tMacro);
+vec3 tTint = vTTint.rgb * 4.0;
+tAlb = vTLay.z > 0.5 ? tTint * (0.82 + 0.3 * tC.g) : tAlb * tTint;
+float tWet = uTWet * vTTint.a;
+tAlb *= 1.0 - 0.42 * tWet;
+diffuseColor.rgb *= tAlb;
+`;
 const FRAG_NORMAL = /* glsl */`
 vec2 tNxy = (tN.xy * 2.0 - 1.0) * uTNormal * (1.0 - tPuddle);
 vec3 tWN = normalize(vec3(vTN.x + tNxy.x, max(vTN.y, 0.001), vTN.z + tNxy.y));
@@ -227,13 +245,15 @@ normal = normalize(mix(normal, normalize((viewMatrix * vec4(tWN, 0.0)).xyz), tUp
 /** @returns {Promise<{material: THREE.MeshStandardMaterial, photographic: boolean, textureSize: number, dispose: Function}>} */
 export async function createTerrainMaterial(game) {
   const q = game.quality || {};
-  const S = (q.name === 'high' || q.name === 'ultra') && !game.isMobile ? 1024 : 512;     // 27 MB vs 107 MB of GPU memory
-  const tex = await buildArrays(game, S);
+  const cheap = !!q.lambert;
+  const S = cheap ? 256 : (q.name === 'high' || q.name === 'ultra') && !game.isMobile ? 1024 : 512;     // 7 / 27 / 107 MB of GPU memory
+  const tex = await buildArrays(game, S, cheap);
   const sky = game.sky;
   const wetRef = sky && !sky.isStub && sky.uniforms && sky.uniforms.wetness ? sky.uniforms.wetness : { value: 0 };
   const fogRef = sky && !sky.isStub && sky.uniforms && sky.uniforms.fogColor ? sky.uniforms.fogColor : { value: new THREE.Color(0x9fc4e4) };
   const make = (backdrop) => {
-    const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0, fog: !backdrop });
+    const material = cheap ? new THREE.MeshLambertMaterial({ color: 0xffffff, fog: !backdrop })
+      : new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0, fog: !backdrop });
     material.name = backdrop ? 'terrain-backdrop' : 'terrain';
     material.onBeforeCompile = (shader) => {
       shader.uniforms.uTAlb = { value: tex.albedo };
@@ -248,13 +268,13 @@ export async function createTerrainMaterial(game) {
         .replace('#include <project_vertex>', '#include <project_vertex>\n' + VERT_MAIN);
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', '#include <common>\n' + FRAG_DECL)
-        .replace('#include <map_fragment>', FRAG_MAP)
+        .replace('#include <map_fragment>', cheap ? FRAG_MAP_CHEAP : FRAG_MAP)
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(tRough, 0.03, 1.0);')
-        .replace('#include <normal_fragment_maps>', FRAG_NORMAL);
+        .replace('#include <normal_fragment_maps>', cheap ? '' : FRAG_NORMAL);
       // the mountain backdrop lies beyond the fog range: it gets a fixed aerial haze instead, so it keeps its shading
       if (backdrop) shader.fragmentShader = shader.fragmentShader.replace('#include <fog_fragment>', 'gl_FragColor.rgb = mix(gl_FragColor.rgb, uTFog, 0.5 + 0.34 * smoothstep(300.0, 1800.0, length(vViewPosition)));');
     };
-    material.customProgramCacheKey = () => (backdrop ? 'lodos-terrain-backdrop' : 'lodos-terrain');
+    material.customProgramCacheKey = () => (backdrop ? 'lodos-terrain-backdrop' : 'lodos-terrain') + (cheap ? '-cheap' : '');
     return material;
   };
   const material = make(false), backdrop = make(true);

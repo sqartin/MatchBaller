@@ -1,5 +1,5 @@
 // Inlines the UI fonts (Barlow / Barlow Condensed, SIL OFL 1.1, from the @fontsource packages) as data: URIs
-// so the standalone page and the Android app look right offline.
+// so the standalone page and the Android app look right offline. Upright faces only: the art direction uses no italics.
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -12,7 +12,6 @@ const RANGES = {
 const FACES = [
   ['barlow', 'Barlow', 400, 'normal'], ['barlow', 'Barlow', 500, 'normal'], ['barlow', 'Barlow', 600, 'normal'], ['barlow', 'Barlow', 700, 'normal'],
   ['barlow-condensed', 'Barlow Condensed', 500, 'normal'], ['barlow-condensed', 'Barlow Condensed', 600, 'normal'], ['barlow-condensed', 'Barlow Condensed', 700, 'normal'],
-  ['barlow-condensed', 'Barlow Condensed', 600, 'italic'], ['barlow-condensed', 'Barlow Condensed', 700, 'italic'],
 ];
 
 /** @returns {Promise<string>} CSS with @font-face rules, or '' when the font packages are not installed. */

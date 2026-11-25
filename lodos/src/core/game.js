@@ -1,5 +1,13 @@
 // Core orchestrator: renderer, scene, main loop, system registry, settings, quality.
 // Systems plug in through src/systems.js. See ARCHITECTURE.md for the contract.
+// Mobile performance (wave 3), additions to the API:
+//   game.gpuInfo                  unmasked GPU renderer string ('' when the browser hides it)
+//   game.autoQuality              true while settings.quality === 'auto' (the governor may change the preset)
+//   game.setAutoQuality(name)     governor entry: switch the preset WITHOUT leaving 'auto' and persist it as
+//                                 settings.autoQuality (next launch starts there). Ignored unless quality is 'auto'.
+//   game.deviceQuality            the preset detectQualityName() picked for this device (governor's ceiling on phones)
+//   quality.maxPixels caps the drawing buffer; quality.maxSubsteps caps fixed steps per frame.
+//   After init() the decoded source images of the photographic texture sets are released (assets.releaseTextures).
 import * as THREE from 'three';
 import { Events } from './events.js';
 import { Save } from './save.js';
@@ -45,8 +53,11 @@ export class Game {
     this.stats = { fps: 60, frameMs: 16.7, drawCalls: 0, triangles: 0 };
     this._fpsAcc = 0; this._fpsN = 0;
 
-    this.quality = this._resolveQuality();
     this._createRenderer();
+    this.gpuInfo = this._gpuString();
+    this.deviceQuality = detectQualityName(this.gpuInfo);
+    this.quality = this._resolveQuality();
+    this._applyRendererQuality();
     this.assets = createAssets(this); // photographic textures / skies / models (assets/manifest.json), optional
 
     this.scene = new THREE.Scene();
@@ -79,20 +90,49 @@ export class Game {
   // ---------------------------------------------------------------- renderer / quality
   _resolveQuality() {
     let name = this.settings.quality;
-    if (!QUALITY[name]) name = detectQualityName();
+    if (!QUALITY[name]) name = QUALITY[this.settings.autoQuality] ? this.settings.autoQuality : (this.deviceQuality || detectQualityName(this.gpuInfo));
     return { ...QUALITY[name] };
   }
 
+  get autoQuality() { return !QUALITY[this.settings.quality]; }
+
+  /** Governor entry (fx/postfxGovernor.js): change the preset while staying on 'auto'; persisted for the next launch. */
+  setAutoQuality(name) {
+    if (!QUALITY[name] || !this.autoQuality) return false;
+    if (this.settings.autoQuality !== name) { this.settings.autoQuality = name; this._settingsStore.set('autoQuality', name); }
+    if (this.quality && this.quality.name === name) return false;
+    this.setQuality('auto');
+    this.events.emit('settings:changed', { key: 'autoQuality', value: name });
+    return true;
+  }
+
+  _gpuString() {
+    try {
+      const gl = this.renderer.getContext();
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      return String((ext && gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) || gl.getParameter(gl.RENDERER) || '');
+    } catch (e) { return ''; }
+  }
+
+  _applyRendererQuality() {
+    const q = this.quality, r = this.renderer;
+    r.shadowMap.enabled = !!q.shadows;
+    // soft PCF costs 4x the taps of plain PCF: phones get the plain one (the atmosphere chunk softens the edge anyway)
+    r.shadowMap.type = this.isMobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    r.shadowMap.needsUpdate = true;
+  }
+
   _createRenderer() {
-    const q = this.quality;
+    // antialias is fixed at context creation; no preset uses the default framebuffer's MSAA (the composer tiers
+    // resolve their own), so the context is created before the preset is known (the GPU string feeds detection)
     const r = new THREE.WebGLRenderer({
-      canvas: this.canvas, antialias: !!q.antialias && !q.postfx, alpha: false, stencil: false,
-      powerPreference: 'high-performance',
+      canvas: this.canvas, antialias: false, alpha: false, stencil: false, depth: true,
+      powerPreference: 'high-performance', preserveDrawingBuffer: false,
     });
     r.outputColorSpace = THREE.SRGBColorSpace;
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.toneMappingExposure = 1.0;
-    r.shadowMap.enabled = !!q.shadows;
+    r.shadowMap.enabled = false;
     r.shadowMap.type = THREE.PCFSoftShadowMap;
     r.info.autoReset = false;
     this.renderer = r;
@@ -110,6 +150,8 @@ export class Game {
   /** Change a setting, persist it, notify listeners. */
   setSetting(key, value) {
     if (this.settings[key] === value) return;
+    // choosing "Otomatik" again restarts from the device default (forget what the governor settled on)
+    if (key === 'quality' && value === 'auto' && this.settings.autoQuality) { this.settings.autoQuality = ''; this._settingsStore.set('autoQuality', ''); }
     this.settings[key] = value;
     this._settingsStore.set(key, value);
     if (key === 'quality') this.setQuality(value);
@@ -120,8 +162,7 @@ export class Game {
   setQuality(name) {
     this.settings.quality = name;
     this.quality = this._resolveQuality();
-    this.renderer.shadowMap.enabled = !!this.quality.shadows;
-    this.renderer.shadowMap.needsUpdate = true;
+    this._applyRendererQuality();
     this.renderScale = 1;
     this.resize();
     this.events.emit('quality:changed', this.quality);
@@ -140,7 +181,9 @@ export class Game {
     const w = Math.max(1, Math.floor(el.clientWidth || window.innerWidth));
     const h = Math.max(1, Math.floor(el.clientHeight || window.innerHeight));
     const q = this.quality;
-    const pr = Math.min(window.devicePixelRatio || 1, q.pixelRatioMax) * q.renderScale * this.renderScale;
+    let pr = Math.min(window.devicePixelRatio || 1, q.pixelRatioMax) * q.renderScale * this.renderScale;
+    // hard pixel budget (big tablets, 3x phones on medium+): never shade more than quality.maxPixels per frame
+    if (q.maxPixels > 0 && w * h * pr * pr > q.maxPixels) pr = Math.sqrt(q.maxPixels / (w * h));
     const v = this.viewport;
     v.width = w; v.height = h; v.aspect = w / h; v.pixelRatio = pr;
     this.renderer.setPixelRatio(pr);
@@ -174,6 +217,8 @@ export class Game {
       if (i % 2 === 1) await new Promise((res) => setTimeout(res, 0));
     }
     this.events.emit('loading:progress', { progress: 1, label: '' });
+    // the texture arrays (terrain / buildings) are built: drop the decoded source photos (tens of MB on a phone)
+    try { if (this.assets && typeof this.assets.releaseTextures === 'function') this.assets.releaseTextures(); } catch (e) { /* optional */ }
     this.ready = true;
     this.events.emit('game:ready');
   }
@@ -250,7 +295,8 @@ export class Game {
       let n = 0;
       const physics = this.physics;
       const canStep = physics && typeof physics.stepFixed === 'function';
-      while (this._acc >= FIXED_DT && n < MAX_SUBSTEPS) {
+      const maxSub = this.quality.maxSubsteps > 0 ? this.quality.maxSubsteps : MAX_SUBSTEPS;
+      while (this._acc >= FIXED_DT && n < maxSub) {
         this._call('fixedUpdate', FIXED_DT);
         if (canStep) { try { physics.stepFixed(FIXED_DT); } catch (err) { this._report('physics', 'stepFixed', err); } }
         this._acc -= FIXED_DT; n++;

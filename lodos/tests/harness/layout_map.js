@@ -16,7 +16,7 @@ const g = canvas.getContext('2d');
 
 const ROAD = { expressway: '#e8a33a', avenue: '#f4f0e6', boulevard: '#fff6d8', street: '#d9d6cc', alley: '#b9b4a6', bridge: '#c9b28a', service: '#a9adb0' };
 const DISTRICT = { merkez: [96, 132, 190], eski_carsi: [196, 98, 70], kordon: [238, 190, 110], liman: [120, 130, 140], sanayi: [150, 128, 104], yamaclar: [232, 226, 210] };
-const AREA = { beach: '#ecd9a0', promenade: '#d8cdb8', island: '#7da35e', quay: '#b6b2a8', container_yard: '#7d8791', parking: '#5a6068', truck_park: '#5a6068', plaza: '#d6c7a8', park: '#6fa558', stadium: '#b9b9a4', scrapyard: '#8a6e4f', tank_farm: '#93805f', garden: '#86b06a' };
+const AREA = { beach: '#ecd9a0', promenade: '#d8cdb8', island: '#7da35e', quay: '#b6b2a8', container_yard: '#7d8791', parking: '#5a6068', truck_park: '#5a6068', plaza: '#d6c7a8', park: '#6fa558', stadium: '#b9b9a4', scrapyard: '#8a6e4f', tank_farm: '#93805f', garden: '#86b06a', woods: '#4f7d3a' };
 
 function draw(view, title) {
   const scale = Math.min(W / (view.maxX - view.minX), H / (view.maxZ - view.minZ));
@@ -92,14 +92,18 @@ function draw(view, title) {
   return { route: Math.round(nav.pathLength(route)), walk: Math.round(nav.pathLength(walk)) };
 }
 
+const B0 = layout.bounds;
 const VIEWS = {
-  city: { minX: -1160, maxX: 1110, minZ: -810, maxZ: 810 },
+  city: { minX: B0.minX - 10, maxX: B0.maxX + 10, minZ: B0.minZ - 10, maxZ: B0.maxZ + 10 },
+  north_bosphorus: { minX: -1450, maxX: 1400, minZ: -1400, maxZ: -760 },
+  hisarlar: { minX: -720, maxX: 640, minZ: -1260, maxZ: -860 },
   levent_bebek: { minX: -1140, maxX: -180, minZ: -800, maxZ: -380 },
   besiktas_galata: { minX: -1000, maxX: -120, minZ: -420, maxZ: 160 },
-  peninsula: { minX: -1140, maxX: -100, minZ: 100, maxZ: 680 },
+  peninsula_yenikapi: { minX: -1450, maxX: -100, minZ: 100, maxZ: 1100 },
   bridge: { minX: -820, maxX: 740, minZ: -560, maxZ: -320 },
-  beylerbeyi_uskudar: { minX: 120, maxX: 1100, minZ: -800, maxZ: 180 },
+  beylerbeyi_uskudar: { minX: 120, maxX: 1400, minZ: -800, maxZ: 180 },
   port_kadikoy_moda: { minX: 220, maxX: 1100, minZ: 150, maxZ: 800 },
+  fenerbahce_bostanci: { minX: 380, maxX: 1400, minZ: 640, maxZ: 1100 },
 };
 let lengths = null;
 for (const [name, view] of Object.entries(VIEWS)) {

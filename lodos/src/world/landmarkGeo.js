@@ -471,4 +471,66 @@ export function buildBazaar(w, d) {
   for (const s of [-1, 1]) g.box(0.4, 5.4, 4.2, s * (w / 2 + 0.1), 2.7, 0, 0x3b2a1e, { aux: 0.5 });
   return g.build();
 }
+// ------------------------------------------------------------------------------------------------ fortresses
+const FORT = 0xb9ad92, FORT_DARK = 0x9a8f78, FORT_TOP = 0xa89d84;
+/**
+ * A hisar (fortress) in its local frame (local +Z = towards the sea; lw = extent along local X, ld = along local Z).
+ * kind 'rumeli': three great towers (two round with conical lead caps, one twelve-sided) joined by crenellated curtain
+ * walls with three small towers and a gate on the sea side. kind 'anadolu': a square keep inside a small walled
+ * enclosure with four round corner towers. Returns { geometry, walls: [{ ax, az, bx, bz, h, t }], towers: [{ x, z, r, h }] }
+ * (local, for colliders). Stone faces glow faintly at night (floodlit).
+ */
+export function buildFortress(kind, lw, ld) {
+  const g = new Geo(), walls = [], towers = [], flood = 0.25;
+  const tower = (x, z, r, h, seg = 12, cap = true) => {
+    g.cyl(r + 0.6, r + 1.0, 2.2, seg, x, 0, z, FORT_DARK);
+    g.cyl(r, r + 0.4, h - 2.2, seg, x, 2.2, z, FORT, { aux: flood });
+    g.cyl(r + 0.5, r + 0.5, 1.1, seg, x, h - 1.1, z, FORT_TOP);
+    for (let i = 0; i < seg; i += 2) { const a = (i / seg) * TAU; g.box(1.2, 1.3, 0.9, x + Math.sin(a) * (r + 0.1), h + 0.65, z + Math.cos(a) * (r + 0.1), FORT_TOP, { ry: a }); }
+    for (let k = 0; k < 3; k++) { const a = k * 2.1 + x * 0.1; g.box(0.5, 1.6, 0.3, x + Math.sin(a) * (r + 0.42), h * (0.45 + k * 0.15), z + Math.cos(a) * (r + 0.42), 0x2a2e33, { ry: a, aux: 0.5 }); }
+    if (cap) g.cyl(0.15, r + 1.3, r * 1.25, seg, x, h, z, LEAD).cyl(0.05, 0.12, 1.6, 4, x, h + r * 1.25, z, GOLD);
+    towers.push({ x, z, r: r + 0.4, h });
+  };
+  const wall = (ax, az, bx, bz, h, t = 3, gap = 0) => {
+    const L = Math.hypot(bx - ax, bz - az), ux = (bx - ax) / L, uz = (bz - az) / L, ry = Math.atan2(ux, uz);
+    const parts = gap > 0 ? [[0, (L - gap) / 2], [(L + gap) / 2, L]] : [[0, L]];
+    for (const [s0, s1] of parts) {
+      const len = s1 - s0, mx = ax + ux * (s0 + s1) / 2, mz = az + uz * (s0 + s1) / 2;
+      g.box(t, h, len, mx, h / 2, mz, FORT, { ry, aux: flood }).box(t + 0.4, 0.5, len, mx, h + 0.25, mz, FORT_TOP, { ry });
+      for (let s = s0 + 1.5; s < s1 - 1; s += 3) for (const side of [-1, 1]) g.box(0.5, 1.2, 1.4, ax + ux * s - uz * side * (t / 2 - 0.1), h + 1.1, az + uz * s + ux * side * (t / 2 - 0.1), FORT_TOP, { ry });
+      walls.push({ ax: ax + ux * s0, az: az + uz * s0, bx: ax + ux * s1, bz: az + uz * s1, h, t });
+    }
+    if (gap > 0) {                                   // gate arch over the opening
+      const mx = (ax + bx) / 2, mz = (az + bz) / 2;
+      g.box(t + 1.2, 2.2, gap + 2, mx, h - 1.1, mz, FORT_DARK, { ry });
+    }
+  };
+  if (kind === 'rumeli') {
+    const X = lw / 2, Z = ld / 2;
+    const T1 = [-X * 0.78, Z * 0.62], T2 = [X * 0.74, Z * 0.58], T3 = [X * 0.06, -Z * 0.76];
+    const S1 = [0, Z * 0.86], S2 = [X * 0.86, -Z * 0.12], S3 = [-X * 0.88, -Z * 0.18];
+    const ring = [T1, S1, T2, S2, T3, S3];
+    for (let i = 0; i < ring.length; i++) { const a = ring[i], b = ring[(i + 1) % ring.length]; wall(a[0], a[1], b[0], b[1], 11, 3.2, i === 0 ? 7 : 0); }
+    tower(T1[0], T1[1], 10.5, 30, 14);
+    tower(T2[0], T2[1], 11.5, 32, 12, false);
+    g.cyl(11.8, 12.4, 1.6, 12, T2[0], 32, T2[1], FORT_DARK);
+    tower(T3[0], T3[1], 9, 27, 14);
+    for (const [x, z] of [S1, S2, S3]) tower(x, z, 4.2, 15, 10);
+    // the small mosque minaret stump and a few inner ruins
+    g.cyl(1.2, 1.4, 9, 10, -X * 0.15, 0, Z * 0.05, FORT).cyl(0.1, 1.5, 2.6, 10, -X * 0.15, 9, Z * 0.05, LEAD);
+    g.box(14, 3, 5, X * 0.2, 1.5, Z * 0.15, FORT_DARK).box(5, 2.2, 8, -X * 0.4, 1.1, -Z * 0.2, FORT_DARK);
+  } else {
+    const X = lw / 2 - 3, Z = ld / 2 - 3;
+    const C = [[-X, -Z], [X, -Z], [X, Z], [-X, Z]];
+    for (let i = 0; i < 4; i++) { const a = C[i], b = C[(i + 1) % 4]; wall(a[0], a[1], b[0], b[1], 8, 2.6, i === 2 ? 6 : 0); }
+    for (const [x, z] of C) tower(x, z, 3.6, 11, 10);
+    // the keep (square donjon) with a pyramid lead roof
+    g.box(11, 22, 11, 0, 11, -1, FORT, { aux: flood }).box(12, 0.8, 12, 0, 22.4, -1, FORT_TOP);
+    for (let i = -1; i <= 1; i++) for (const s of [-1, 1]) g.box(1.3, 1.3, 0.8, i * 4, 23.4, -1 + s * 5.6, FORT_TOP).box(0.8, 1.3, 1.3, s * 5.6, 23.4, -1 + i * 4, FORT_TOP);
+    const roof = new THREE.ConeGeometry(7.6, 6, 4, 1); roof.rotateY(Math.PI / 4); roof.translate(0, 3, 0); g.add(roof, 0, 22.8, -1, LEAD);
+    for (const y of [8, 15]) for (const s of [-1, 1]) g.box(0.6, 1.8, 0.3, 0, y, -1 + s * 5.6, 0x2a2e33, { aux: 0.6 });
+    towers.push({ x: 0, z: -1, r: 6.2, h: 22 });
+  }
+  return { geometry: g.build(), walls, towers };
+}
 export { WARM };

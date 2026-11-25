@@ -1,28 +1,38 @@
-// Shared design tokens for every DOM surface (HUD, menus, touch controls). FROZEN CONTRACT.
-// Single committed dark look: night sea + sodium/amber light. Inject once via injectTheme().
+// Shared design tokens for every DOM surface (HUD, menus, touch controls). Inject once via injectTheme().
+// Art direction "Lodos gecesi": near-black night, bone-white type, one brass accent (sodium lamps, Ottoman brass),
+// red only for danger, police blue only for the law. Sharp corners, hairline rules, no glass, no italics.
+// Token names are a contract (touch.js, crosshair, cutscene, sandbox read them): --ink --panel --panel-solid --line
+// --text --muted --sea --sun --coral --money --police --shadow --font-display --font-body --safe-* --pad.
+// Added: --accent (= --sun), --accent-ink (text on accent), --health, --armor, --radius, --ease.
 export const FONT_DISPLAY = `'Barlow Condensed', 'Arial Narrow', 'Roboto Condensed', system-ui, sans-serif`;
 export const FONT_BODY = `'Barlow', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif`;
 export const THEME_CSS = `
 #ui-root {
-  --ink: #06111b;            /* deepest background */
-  --panel: rgba(7, 19, 31, 0.74);
-  --panel-solid: #0b1d2c;
-  --line: rgba(150, 215, 230, 0.20);
-  --text: #eaf6f7;
-  --muted: #8eb0ba;
-  --sea: #1fd6c7;            /* primary accent: turquoise water */
-  --sun: #ffb23e;            /* secondary accent: sodium lamp / sunset amber */
-  --coral: #ff5a5f;          /* danger, damage, failure */
-  --money: #7fe27a;
-  --police: #3f8cff;
-  --shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+  --ink: #07080b;            /* deepest background */
+  --panel: rgba(11, 13, 17, 0.94);
+  --panel-solid: #0f1217;
+  --line: rgba(236, 229, 216, 0.14);
+  --text: #ece5d8;           /* bone */
+  --muted: #9a958c;
+  --accent: #e2a640;         /* brass / sodium lamp: the one accent */
+  --accent-ink: #120d04;
+  --sun: #e2a640;
+  --sea: #3fc9bb;            /* legacy secondary (touch highlights, friendly blips) */
+  --coral: #e0464b;          /* danger, damage, failure */
+  --money: #8fd07f;
+  --police: #4d8dff;
+  --health: #6cc27d;
+  --armor: #7fa9e3;
+  --shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  --radius: 2px;
+  --ease: cubic-bezier(.2, .8, .2, 1);
   --font-display: ${FONT_DISPLAY};
   --font-body: ${FONT_BODY};
   --safe-t: env(safe-area-inset-top, 0px);
   --safe-r: env(safe-area-inset-right, 0px);
   --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-l: env(safe-area-inset-left, 0px);
-  --pad: clamp(8px, 1.6vmin, 18px);
+  --pad: clamp(10px, 2vmin, 20px);
   color: var(--text);
   font-family: var(--font-body);
   font-size: clamp(12px, 1.9vmin, 16px);

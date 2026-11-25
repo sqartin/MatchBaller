@@ -177,7 +177,7 @@ export function createVehicleControl(game, player, state) {
 
   function stepEnter(dt) {
     const ch = state.character, v = seq.vehicle;
-    if (!ch || !v || v.alive === false || v.locked || ch.alive === false) { abort(); return; }
+    if (!ch || !v || v.alive === false || v.locked || ch.alive === false || ch.swimming || ch.state === 'ragdoll') { abort(); return; }
     seq.t += dt;
     door(v, seq.side, _door);
     const p = ch.position, dx = _door.x - p.x, dz = _door.z - p.z, d = Math.hypot(dx, dz);
@@ -272,6 +272,8 @@ export function createVehicleControl(game, player, state) {
     updateFoot(dt, control) {
       if (!control) { if (api.busy) abort(); candidate = null; setPrompt(null); return false; }
       if (api.busy) { stepEnter(dt); return api.busy; }
+      const ch = state.character;
+      if (ch && (ch.swimming || ch.state === 'ragdoll' || ch.state === 'dead')) { candidate = null; setPrompt(null); return false; }
       scanT -= dt;
       if (scanT <= 0) { scanT = SCAN_EVERY; scan(); }
       else if (candidate && candidate.alive === false) candidate = null;

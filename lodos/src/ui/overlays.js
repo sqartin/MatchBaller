@@ -6,7 +6,7 @@ import { formatMoney } from '../core/util.js';
 import { h, frag, num, str, sfx } from './uiDom.js';
 
 const BANNERS = {
-  title: { head: null, kicker: 'Görev', sound: 'objective', seconds: 4.5 },
+  title: { head: null, kicker: null, sound: 'objective', seconds: 4.5 },
   passed: { head: 'Görev Tamamlandı', kicker: null, sound: 'mission_passed', seconds: 5 },
   failed: { head: 'Görev Başarısız', kicker: null, sound: 'mission_failed', seconds: 4.5 },
   wasted: { head: 'Işıklar Söndü', kicker: null, sound: 'wasted', seconds: 4.5 },
@@ -14,6 +14,17 @@ const BANNERS = {
   info: { head: null, kicker: null, sound: 'ui_confirm', seconds: 4 },
 };
 const OUT_SEC = 0.5;
+
+/** Loading-screen tips (rotated every few seconds while the city builds). */
+const LOAD_TIPS = [
+  'Lodos estiğinde Boğaz kabarır, yollar ıslanır. Virajlara yavaş gir, el freniyle çık.',
+  'Aranma yıldızları yanıp sönüyorsa polis seni gözden kaybetti. Saklan, yıldızlar sönsün.',
+  'Boyahane aracını onarır ve aranma seviyeni sıfırlar.',
+  'Avrupa ile Anadolu yakasını tek yol bağlar: Çevre Yolu\'ndan Boğaz Köprüsü\'ne çık.',
+  'Vurulursan en yakın hastanede, yakalanırsan Emniyet\'te gözünü açarsın. İkisi de cüzdanına dokunur.',
+  'Hedefe kilitlenince karakterlerin üstünde can çubuğu görünür: kırmızı düşman, mavi polis, gri sivil.',
+  'Haritada bir noktaya dokun ya da tıkla: işaret koyduğun yere giden rota radara düşer.',
+];
 
 /** Turkish labels for the boot bar (system names come from core while it initialises). */
 const LOAD_LABELS = {
@@ -28,7 +39,6 @@ export function createOverlays(game, layer) {
   const fadeEl = h('div', 'lf-fade');
   const barT = h('div', 'lf-bar t'), barB = h('div', 'lf-bar b');
   const bannerEl = frag(`<div class="lf-banner" role="status" aria-live="polite">
-    <div class="lf-wind"><i></i><i></i><i></i><i></i><i></i></div>
     <div class="lf-in"><div class="lf-k"></div><div class="lf-h"></div><div class="lf-rule"></div><div class="lf-s"></div><div class="lf-r"></div></div>
   </div>`);
   // paint order: banner under the letterbox bars, fade above everything
@@ -79,7 +89,7 @@ export function createOverlays(game, layer) {
     // fixed headline kinds show the caller's title as a secondary line (unless it merely repeats the headline)
     const titleIsEcho = !!fixed && title.toLocaleLowerCase('tr') === fixed.toLocaleLowerCase('tr');
     hEl.textContent = fixed || title;
-    kEl.textContent = fixed ? (titleIsEcho ? '' : title) : (kind === 'title' ? (str(o.kicker, '') || def.kicker) : '');
+    kEl.textContent = fixed ? (titleIsEcho ? '' : title) : (kind === 'title' ? str(o.kicker, '') : '');
     sEl.textContent = sub;
     bn.reward = Math.max(0, num(o.reward, 0));
     bn.rewardT = 0; bn.rewardShown = -1;
@@ -94,23 +104,45 @@ export function createOverlays(game, layer) {
   function dismissBanner() { if (bn.on && !bn.out) bn.t = 0; }
 
   // ------------------------------------------------------------------ loading (drives the shell's #boot-screen)
+  // The shell plays the studio card for ~2.5 s while the bundle boots; the loading view must not vanish before it is seen
+  // (except in the dev harness, where screenshots should not wait).
   const boot = document.getElementById('boot-screen');
   const bootFill = document.getElementById('boot-fill');
   const bootLabel = document.getElementById('boot-label');
-  let bootTimer = 0;
+  const bootPct = document.getElementById('boot-pct');
+  const bootTip = document.getElementById('boot-tip');
+  const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const minShowMs = typeof window.__shot === 'function' || reduced ? 0 : 3800;
+  let bootTimer = 0, tipTimer = 0, tipIdx = 0, pctShown = -1;
+  function nextTip() {
+    if (!bootTip || boot.hidden) return;
+    tipIdx = (tipIdx + 1) % LOAD_TIPS.length;
+    bootTip.textContent = LOAD_TIPS[tipIdx];
+    tipTimer = setTimeout(nextTip, 5200);
+  }
+  if (boot && bootTip && !boot.hidden) tipTimer = setTimeout(nextTip, 5200);
+  function finishBoot() {
+    boot.classList.add('done');
+    clearTimeout(tipTimer);
+    bootTimer = setTimeout(() => { boot.hidden = true; }, 950);
+  }
   function loading(progress, label) {
     if (!boot) return;
     if (progress === null || progress === undefined) {
       if (boot.hidden || boot.classList.contains('done')) return;
       if (bootFill) bootFill.style.width = '100%';
-      boot.classList.add('done');
+      if (bootPct) bootPct.textContent = '100%';
       clearTimeout(bootTimer);
-      bootTimer = setTimeout(() => { boot.hidden = true; }, 700);
+      const wait = minShowMs - (typeof performance !== 'undefined' ? performance.now() : minShowMs);
+      if (wait > 0) bootTimer = setTimeout(finishBoot, wait); else finishBoot();
       return;
     }
     clearTimeout(bootTimer);
     if (boot.hidden || boot.classList.contains('done')) { boot.hidden = false; boot.classList.remove('done'); }
-    if (bootFill) bootFill.style.width = (Math.max(0, Math.min(1, num(progress, 0))) * 100).toFixed(1) + '%';
+    const k = Math.max(0, Math.min(1, num(progress, 0)));
+    if (bootFill) bootFill.style.width = (k * 100).toFixed(1) + '%';
+    const pct = Math.round(k * 100);
+    if (bootPct && pct !== pctShown) { pctShown = pct; bootPct.textContent = pct + '%'; }
     if (bootLabel && typeof label === 'string' && label) bootLabel.textContent = label;
   }
 
@@ -147,7 +179,7 @@ export function createOverlays(game, layer) {
 
   function dispose() {
     for (const off of offs) off();
-    clearTimeout(bootTimer);
+    clearTimeout(bootTimer); clearTimeout(tipTimer);
     if (fd.resolve) { const r = fd.resolve; fd.resolve = null; r(); }
     if (bn.on) endBanner();
     fadeEl.remove(); barT.remove(); barB.remove(); bannerEl.remove();

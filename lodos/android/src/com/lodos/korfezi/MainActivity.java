@@ -42,7 +42,8 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         Window window = getWindow();
-        window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
         if (Build.VERSION.SDK_INT >= 28) {
             // draw under the display cut-out; the game pads its HUD with CSS safe-area insets
             WindowManager.LayoutParams lp = window.getAttributes();
@@ -55,6 +56,10 @@ public class MainActivity extends Activity {
 
     private void createWebView() {
         web = new WebView(this);
+        // GPU composited layer for the WebGL canvas (the manifest also sets hardwareAccelerated); the game itself
+        // caps its pixel ratio per quality preset, so a 3x screen is not shaded at 3x
+        web.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        if (Build.VERSION.SDK_INT >= 26) web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true);
         web.setBackgroundColor(Color.rgb(6, 17, 27));
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
         web.setVerticalScrollBarEnabled(false);
@@ -81,6 +86,8 @@ public class MainActivity extends Activity {
         s.setTextZoom(100);
         s.setUseWideViewPort(true);
         s.setLoadWithOverviewMode(true);
+        s.setCacheMode(WebSettings.LOAD_DEFAULT);
+        if (Build.VERSION.SDK_INT >= 23) s.setOffscreenPreRaster(false);   // do not pre-raster an off-screen copy of the page
 
         web.setWebViewClient(new GameClient());
         web.setWebChromeClient(new WebChromeClient());

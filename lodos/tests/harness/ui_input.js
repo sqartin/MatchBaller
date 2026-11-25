@@ -60,6 +60,10 @@ if (!game.isTouch) {
   await key('ArrowDown'); await key('Enter');
   ok('kbOpensSettings', menus.current === 'settings');
   r.settingsFocus = focusText().slice(0, 30);
+  await key('KeyE'); const tab1 = document.querySelector('.lm-tabs [aria-selected="true"]').textContent;
+  await key('KeyQ'); const tab0 = document.querySelector('.lm-tabs [aria-selected="true"]').textContent;
+  ok('kbTabs', tab1 === 'Ses' && tab0 === 'Grafik');
+  await key('ArrowDown');
   const q0 = game.settings.quality;
   await key('ArrowRight'); const q1 = game.settings.quality; await key('ArrowLeft');
   ok('kbAdjustsSetting', q1 !== q0 && game.settings.quality === q0);
@@ -78,6 +82,8 @@ if (!game.isTouch) {
   await tap(items.find((e) => e.textContent.includes('Ayarlar')));
   ok('tapOpensSettings', menus.current === 'settings');
   const sub0 = game.settings.subtitles;
+  await tap([...document.querySelectorAll('.lm-tabs button')].find((e) => e.textContent.includes('Oynanış')));
+  ok('tapTab', document.querySelector('.lm-tabs [aria-selected="true"]').textContent === 'Oynanış');
   const row = [...document.querySelectorAll('.lm-row')].find((e) => e.textContent.includes('Altyazılar'));
   row.scrollIntoView({ block: 'center' }); await tap(row);
   ok('tapTogglesSetting', game.settings.subtitles !== sub0);

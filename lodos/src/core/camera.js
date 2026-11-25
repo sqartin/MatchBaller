@@ -23,6 +23,9 @@
 //   cinematic({ lookAt })        lookAt may be a Vector3-like / [x,y,z] (copied) or an entity with .position (tracked)
 //   orbit(center)                center may be a live Vector3 / entity (tracked) or [x,y,z]
 //   isCinematic, dispose()
+// Look sign: input.lookX > 0 means "turn right". Game yaw grows towards +X, which is the camera's LEFT
+// (yaw 0 faces +Z, right = (−cos yaw, 0, sin yaw)), so look input is SUBTRACTED from yaw / freeYaw.
+// input.lookY > 0 means "look up" and is added to pitch (pitch > 0 looks up).
 // The far plane is kept at max(2500, 1.6 × drawDistance): the ocean and sky dome are built for the 2500 m of core.
 import * as THREE from 'three';
 import { GROUPS } from './config.js';
@@ -128,7 +131,7 @@ export function createCameraRig(game) {
   // ------------------------------------------------------------------ third-person character boom
   function updateCharacter(dt, lx, ly, looking, pose) {
     const t = target;
-    if (looking) { yaw = wrapAngle(yaw + lx); pitch = clamp(pitch + ly, PITCH_MIN, PITCH_MAX); idleLook = 0; } else idleLook += dt;
+    if (looking) { yaw = wrapAngle(yaw - lx); pitch = clamp(pitch + ly, PITCH_MIN, PITCH_MAX); idleLook = 0; } else idleLook += dt;
     aimBlend = damp(aimBlend, aiming ? 1 : 0, 11, dt);
 
     const v = t.velocity;
@@ -204,7 +207,7 @@ export function createCameraRig(game) {
       vHead = wrapAngle(want + (change + temp) * e);
     }
 
-    if (looking) { freeYaw = wrapAngle(freeYaw + lx); freePitch = clamp(freePitch + ly, -0.5, 0.6); freeT = 0; }
+    if (looking) { freeYaw = wrapAngle(freeYaw - lx); freePitch = clamp(freePitch + ly, -0.5, 0.6); freeT = 0; }
     else {
       freeT += dt;
       if (freeT > (spd > 1.5 ? FREE_RETURN : FREE_RETURN_PARKED)) { freeYaw = dampAngle(freeYaw, 0, 4.5, dt); freePitch = damp(freePitch, 0, 4.5, dt); }

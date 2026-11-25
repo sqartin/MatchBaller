@@ -4,10 +4,15 @@
 // Contract: showMain, showPause, showSettings, showMap, showFailed({reason, onRetry, onQuit}), hide, isOpen.
 // Beyond the contract: showHowTo(), showMissions(), confirm({title, text, confirmLabel, cancelLabel, danger, onConfirm,
 // onCancel}), back() → bool (false when nothing was open), togglePause(), current (screen id | null), update(realDt),
-// setScheme(s), dispose(). Emits 'ui:menu' { open, screen } and, on "Ana Menüye Dön", 'ui:quitToMenu'.
+// setScheme(s), dispose(), showAbout(), titleCam. Emits 'ui:menu' { open, screen } and, on "Ana Menüye Dön", 'ui:quitToMenu'.
+// Title screen: while the main menu is the root in game mode 'menu', titleCam.js flies the camera around the bridge.
+// Settings are tabbed (Grafik / Ses / Kontroller / Oynanış): Q / E, LB / RB or ← → on the tab strip switch tabs.
+// Pause menu shows "Geliştirici" when game.devmenu is a real system (closes the pause menu, then devmenu.open()).
 import { formatMoney } from '../core/util.js';
 import { h, frag, num, str, sfx, setClass, ICONS } from './uiDom.js';
-import { SETTINGS, SCHEMES, CONTROLS, TIPS, LEGEND } from './menuData.js';
+import { SETTINGS_TABS, SCHEMES, CONTROLS, TIPS, LEGEND, CREDITS, LICENSES } from './menuData.js';
+import { logoSVG, COPYRIGHT, STUDIO_SVG, STUDIO_FULL } from './brand.js';
+import { createTitleCam } from './titleCam.js';
 
 const FS_KEY = '@fullscreen';
 const REPEAT_FIRST = 0.36, REPEAT_NEXT = 0.13;
@@ -25,12 +30,16 @@ export function createMenus(game, layer, deps) {
     prevContext: null,
     scheme: 'keyboard',
     howtoTab: null,
+    settingsTab: 'gfx',
+    tabSwitch: null,    // current screen: (dir) => switch tab
+    introDone: false,   // title screen entrance plays once
     refresh: null,      // settings screen: re-read values
     cleanup: null,      // current screen teardown
     afterMount: null,   // current screen hook, runs once the element is in the document
     lastBack: -1,
   };
-  const pad = { primed: false, held: 0, dir: 0, a: false, b: false };
+  const pad = { primed: false, held: 0, dir: 0, a: false, b: false, lb: false, rb: false };
+  const titleCam = createTitleCam(game, host);
 
   const flowReady = () => !!game.flow && !game.flow.isStub;
   const fsRoot = () => document.getElementById('game-root') || game.root;
@@ -68,6 +77,7 @@ export function createMenus(game, layer, deps) {
     closeModal();
     if (st.cleanup) { try { st.cleanup(); } catch (e) { /* screen teardown must never break navigation */ } st.cleanup = null; }
     st.refresh = null;
+    st.tabSwitch = null;
     if (st.el) { st.el.remove(); st.el = null; }
   }
 
@@ -168,6 +178,9 @@ export function createMenus(game, layer, deps) {
       case 'ArrowRight': case 'KeyD': if (!adjust(1)) used = false; break;
       case 'Enter': case 'NumpadEnter': case 'Space': if (!e.repeat) activate(); break;
       case 'Escape': case 'Backspace': if (!e.repeat) back(); break;
+      case 'KeyQ': case 'KeyE': case 'PageUp': case 'PageDown':
+        if (st.tabSwitch && !st.modal && !e.repeat) st.tabSwitch(e.code === 'KeyQ' || e.code === 'PageUp' ? -1 : 1); else used = false;
+        break;
       case 'Tab': setKb(true); used = false; break;
       default: used = false;
     }
@@ -195,7 +208,7 @@ export function createMenus(game, layer, deps) {
     const x = down(15) ? 1 : down(14) ? -1 : Math.abs(num(ax[0], 0)) > 0.6 ? Math.sign(ax[0]) : 0;
     const dir = y !== 0 ? y : x !== 0 ? x * 2 : 0;
     const a = down(0), bb = down(1);
-    if (!pad.primed) { pad.primed = true; pad.dir = dir; pad.held = -REPEAT_FIRST; pad.a = a; pad.b = bb; return; }
+    if (!pad.primed) { pad.primed = true; pad.dir = dir; pad.held = -REPEAT_FIRST; pad.a = a; pad.b = bb; pad.lb = down(4); pad.rb = down(5); return; }
     if (dir !== pad.dir) { pad.dir = dir; pad.held = 0; if (dir) step(dir); }
     else if (dir) {
       pad.held += realDt;
@@ -203,7 +216,9 @@ export function createMenus(game, layer, deps) {
     }
     if (a && !pad.a) activate();
     if (bb && !pad.b) back();
-    pad.a = a; pad.b = bb;
+    const lb = down(4), rb = down(5);
+    if (st.tabSwitch && !st.modal) { if (lb && !pad.lb) st.tabSwitch(-1); if (rb && !pad.rb) st.tabSwitch(1); }
+    pad.a = a; pad.b = bb; pad.lb = lb; pad.rb = rb;
   }
   function step(dir) { if (dir === 1 || dir === -1) move(dir); else adjust(dir / 2); }
 
@@ -218,22 +233,13 @@ export function createMenus(game, layer, deps) {
     return b;
   }
 
-  function hintsEl(withAdjust) {
+  function hintsEl(withAdjust, withTabs) {
     const el = h('div', 'lm-hints');
     const pairs = st.scheme === 'gamepad'
-      ? [['D-pad', 'Seç'], withAdjust ? ['← →', 'Değiştir'] : null, ['A', 'Onayla'], ['B', 'Geri']]
-      : [['↑ ↓', 'Seç'], withAdjust ? ['← →', 'Değiştir'] : null, ['Enter', 'Onayla'], ['Esc', 'Geri']];
+      ? [withTabs ? ['LB RB', 'Sekme'] : null, ['D-pad', 'Seç'], withAdjust ? ['← →', 'Değiştir'] : null, ['A', 'Onayla'], ['B', 'Geri']]
+      : [withTabs ? ['Q E', 'Sekme'] : null, ['↑ ↓', 'Seç'], withAdjust ? ['← →', 'Değiştir'] : null, ['Enter', 'Onayla'], ['Esc', 'Geri']];
     for (const p of pairs) if (p) { const s = h('span'); s.appendChild(h('kbd', null, p[0])); s.appendChild(document.createTextNode(p[1])); el.appendChild(s); }
     return el;
-  }
-
-  function column(cls, build) {
-    const scr = h('div', 'lm-screen ' + cls);
-    scr.appendChild(h('div', 'lm-scrim'));
-    const col = h('div', 'lm-col');
-    scr.appendChild(col);
-    build(col);
-    return scr;
   }
 
   function list(col, items) {
@@ -241,10 +247,10 @@ export function createMenus(game, layer, deps) {
     let n = 0;
     for (const it of items) {
       if (!it) continue;
-      const b = h('button', 'lm-item');
+      const b = h('button', 'lm-item' + (it[2] ? ' ' + it[2] : ''));
       b.type = 'button';
       b.setAttribute('data-nav', '');
-      b.appendChild(h('small', null, (++n < 10 ? '0' : '') + n));
+      b.style.setProperty('--i', String(n++));
       b.appendChild(h('span', null, it[0]));
       b.addEventListener('click', () => { sfx(game, 'ui_click'); it[1](); });
       b.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse' && document.activeElement !== b) { sfx(game, 'ui_hover', 0.5); focusEl(b); } });
@@ -268,13 +274,17 @@ export function createMenus(game, layer, deps) {
     const body = h('div', 'lm-body' + (o.bodyClass ? ' ' + o.bodyClass : ''));
     p.append(head, body);
     build(body, head);
-    p.appendChild(hintsEl(!!o.adjust));
+    p.appendChild(hintsEl(!!o.adjust, !!o.tabs));
     scr.appendChild(p);
     return scr;
   }
 
   // ------------------------------------------------------------------ widgets (settings rows)
-  function readSetting(key) { return key === FS_KEY ? fsActive() : game.settings[key]; }
+  function readSetting(key, def) {
+    if (key === FS_KEY) return fsActive();
+    const v = game.settings[key];
+    return v === undefined && def && def.def !== undefined ? def.def : v;
+  }
   function writeSetting(key, value) {
     if (key === FS_KEY) {
       try {
@@ -301,10 +311,10 @@ export function createMenus(game, layer, deps) {
       row.setAttribute('role', 'switch');
       const state = h('span', 'lm-state');
       c.append(state, h('span', 'lm-switch'));
-      const sync = () => { const v = !!readSetting(def.key); row.setAttribute('aria-checked', v ? 'true' : 'false'); state.textContent = v ? 'Açık' : 'Kapalı'; };
-      const flip = () => { writeSetting(def.key, !readSetting(def.key)); sfx(game, 'ui_click'); sync(); };
+      const sync = () => { const v = !!readSetting(def.key, def); row.setAttribute('aria-checked', v ? 'true' : 'false'); state.textContent = v ? 'Açık' : 'Kapalı'; };
+      const flip = () => { writeSetting(def.key, !readSetting(def.key, def)); sfx(game, 'ui_click'); sync(); };
       row.addEventListener('click', flip);
-      row._adjust = (dir) => { if (!!readSetting(def.key) !== dir > 0) flip(); };
+      row._adjust = (dir) => { if (!!readSetting(def.key, def) !== dir > 0) flip(); };
       syncers.push(sync); sync();
     } else if (def.type === 'seg') {
       row.setAttribute('role', 'radiogroup');
@@ -318,7 +328,7 @@ export function createMenus(game, layer, deps) {
         return b;
       });
       c.appendChild(seg);
-      const index = () => Math.max(0, def.options.findIndex((o) => o[0] === readSetting(def.key)));
+      const index = () => Math.max(0, def.options.findIndex((o) => o[0] === readSetting(def.key, def)));
       const sync = () => { const i = index(); btns.forEach((b, k) => b.setAttribute('aria-checked', k === i ? 'true' : 'false')); };
       row._adjust = (dir) => {
         const i = index(), n = Math.max(0, Math.min(def.options.length - 1, i + dir));
@@ -336,13 +346,13 @@ export function createMenus(game, layer, deps) {
       const span = def.max - def.min;
       const snap = (v) => Math.max(def.min, Math.min(def.max, Math.round(Math.round((v - def.min) / def.step) * def.step * 1000 + def.min * 1000) / 1000));
       const sync = () => {
-        const v = num(readSetting(def.key), def.min), k = Math.max(0, Math.min(1, (v - def.min) / span));
+        const v = num(readSetting(def.key, def), def.min), k = Math.max(0, Math.min(1, (v - def.min) / span));
         fill.style.width = (k * 100).toFixed(1) + '%'; knob.style.left = (k * 100).toFixed(1) + '%';
         state.textContent = def.format === 'percent' ? `%${Math.round(v * 100)}` : `${v.toFixed(1)}×`;
         row.setAttribute('aria-valuenow', String(v)); row.setAttribute('aria-valuemin', String(def.min)); row.setAttribute('aria-valuemax', String(def.max));
       };
-      const set = (v, sound) => { const n = snap(v); if (n !== readSetting(def.key)) { writeSetting(def.key, n); if (sound) sfx(game, 'ui_hover', 0.7); sync(); } };
-      row._adjust = (dir) => set(num(readSetting(def.key), def.min) + dir * def.step, true);
+      const set = (v, sound) => { const n = snap(v); if (n !== readSetting(def.key, def)) { writeSetting(def.key, n); if (sound) sfx(game, 'ui_hover', 0.7); sync(); } };
+      row._adjust = (dir) => set(num(readSetting(def.key, def), def.min) + dir * def.step, true);
       let drag = false;
       const at = (e) => { const r = sl.getBoundingClientRect(); set(def.min + Math.max(0, Math.min(1, (e.clientX - r.left) / Math.max(1, r.width))) * span, false); };
       sl.addEventListener('pointerdown', (e) => { drag = true; try { sl.setPointerCapture(e.pointerId); } catch (err) { /* synthetic pointers */ } at(e); focusEl(row); e.preventDefault(); });
@@ -357,73 +367,152 @@ export function createMenus(game, layer, deps) {
   // ------------------------------------------------------------------ screens
   const SCREENS = {
     main() {
-      return column('lm-main', (col) => {
-        const logo = frag('<div class="lm-logo"><div class="lm-wind"><i></i><i></i><i></i><i></i></div>LODOS<small>İSTANBUL</small></div>');
-        col.appendChild(logo);
-        col.appendChild(h('p', 'lm-tag', 'Lodos esince herkesin maskesi düşer.'));
-        const hasSave = flowReady() && game.flow.hasSave === true;
-        list(col, [
-          hasSave && ['Devam Et', () => { hide(); game.flow.continueGame(); }],
-          ['Yeni Oyun', () => {
-            const go = () => { hide(); if (flowReady()) game.flow.newGame(); else game.setMode('play'); };
-            if (hasSave) confirm({ title: 'Yeni oyun', text: 'Mevcut kayıt silinecek ve hikâye baştan başlayacak. Emin misin?', confirmLabel: 'Baştan Başla', danger: true, onConfirm: go });
-            else go();
-          }],
-          ['Ayarlar', () => open('settings')],
-          ['Nasıl Oynanır', () => open('howto')],
-        ]);
-        const foot = h('div', 'lm-foot');
-        foot.appendChild(h('span', null, `Sürüm ${str(game.version, '1.0.0')}`));
-        if (st.scheme !== 'touch') {
-          const keys = h('span', 'lm-keys');
-          keys.appendChild(h('kbd', null, st.scheme === 'gamepad' ? 'A' : 'Enter'));
-          keys.appendChild(document.createTextNode('Seç'));
-          foot.appendChild(keys);
-        }
-        col.appendChild(foot);
-      });
+      const intro = !st.introDone;
+      st.introDone = true;
+      const scr = h('div', 'lm-screen lm-title' + (intro ? ' intro' : ''));
+      scr.appendChild(h('div', 'lm-scrim'));
+      const col = h('div', 'lm-col');
+      scr.appendChild(col);
+      const logo = h('div', 'lm-logo');
+      logo.innerHTML = logoSVG('lg-title');
+      col.appendChild(logo);
+      const hasSave = flowReady() && game.flow.hasSave === true;
+      list(col, [
+        hasSave && ['Devam Et', () => { hide(); game.flow.continueGame(); }],
+        ['Yeni Oyun', () => {
+          const go = () => { hide(); if (flowReady()) game.flow.newGame(); else game.setMode('play'); };
+          if (hasSave) confirm({ title: 'Yeni oyun', text: 'Mevcut kayıt silinecek ve hikâye baştan başlayacak. Emin misin?', confirmLabel: 'Baştan Başla', danger: true, onConfirm: go });
+          else go();
+        }],
+        ['Ayarlar', () => open('settings')],
+        ['Nasıl Oynanır', () => open('howto')],
+        ['Hakkında', () => open('about')],
+      ]);
+      const foot = h('div', 'lm-foot');
+      const credit = h('span', 'lm-credit');
+      credit.appendChild(h('b', null, `Sürüm ${str(game.version, '1.0.0')}`));
+      credit.appendChild(document.createTextNode(COPYRIGHT));
+      foot.appendChild(credit);
+      foot.appendChild(keysEl([['↑ ↓', 'Seç'], ['Enter', 'Onayla']], [['D-pad', 'Seç'], ['A', 'Onayla']]));
+      scr.appendChild(foot);
+      return scr;
     },
 
     pause() {
-      return column('lm-pause', (col) => {
-        col.appendChild(h('div', 'lm-kicker', 'Oyun durdu'));
-        col.appendChild(h('h2', 'lm-title', 'Duraklatıldı'));
-        col.appendChild(h('div', 'lm-where', whereLine()));
-        list(col, [
-          ['Devam Et', () => hide()],
-          ['Harita', () => open('map')],
-          ['Görevler', () => open('missions')],
-          ['Ayarlar', () => open('settings')],
-          ['Ana Menüye Dön', () => confirm({
-            title: 'Ana menüye dön', text: 'Oyun kaydedilir, süren görev iptal olur.', confirmLabel: 'Ana Menü', danger: true, onConfirm: quitToMenu,
-          })],
-        ]);
-        const foot = h('div', 'lm-foot');
-        if (st.scheme !== 'touch') {
-          const keys = h('span', 'lm-keys');
-          keys.appendChild(h('kbd', null, st.scheme === 'gamepad' ? 'B' : 'Esc'));
-          keys.appendChild(document.createTextNode('Devam et'));
-          foot.appendChild(keys);
-        }
-        col.appendChild(foot);
-      });
+      const scr = h('div', 'lm-screen lm-pause');
+      scr.appendChild(h('div', 'lm-scrim'));
+      const col = h('div', 'lm-col');
+      scr.appendChild(col);
+      const head = h('div', 'lm-phead');
+      head.appendChild(h('h2', 'lm-title', 'Duraklatıldı'));
+      const where = whereLine();
+      if (where) head.appendChild(h('div', 'lm-where', where));
+      col.appendChild(head);
+      const dev = game.devmenu && game.devmenu.isStub !== true && typeof game.devmenu.open === 'function';
+      list(col, [
+        ['Devam Et', () => hide()],
+        ['Harita', () => open('map')],
+        ['Görevler', () => open('missions')],
+        ['Ayarlar', () => open('settings')],
+        dev && ['Geliştirici', () => { hide(); try { game.devmenu.open(); } catch (err) { console.error('[ui] devmenu failed', err); } }, 'dev'],
+        ['Ana Menüye Dön', () => confirm({
+          title: 'Ana menüye dön', text: 'Oyun kaydedilir, süren görev iptal olur.', confirmLabel: 'Ana Menü', danger: true, onConfirm: quitToMenu,
+        }), 'quiet'],
+      ]);
+      const side = pauseSide();
+      if (side) scr.appendChild(side);
+      const foot = h('div', 'lm-foot');
+      foot.appendChild(keysEl([['↑ ↓', 'Seç'], ['Esc', 'Devam et']], [['D-pad', 'Seç'], ['B', 'Devam et']]));
+      scr.appendChild(foot);
+      return scr;
     },
 
     settings() {
-      const syncers = [];
-      const scr = panel('Ayarlar', { adjust: true }, (body) => {
-        for (const def of SETTINGS) {
-          if (def.group) { body.appendChild(h('div', 'lm-group', def.group)); continue; }
+      let syncers = [];
+      let bodyEl = null, tabsEl = null, btns = [];
+      const tabIndex = () => Math.max(0, SETTINGS_TABS.findIndex((t) => t.id === st.settingsTab));
+      const fill = () => {
+        syncers = [];
+        bodyEl.textContent = '';
+        const tab = SETTINGS_TABS[tabIndex()];
+        for (const def of tab.rows) {
           if (def.key === FS_KEY && !fsSupported()) continue;
-          body.appendChild(settingRow(def, syncers));
+          bodyEl.appendChild(settingRow(def, syncers));
         }
+        bodyEl.scrollTop = 0;
+        btns.forEach((b, i) => { b.setAttribute('aria-selected', i === tabIndex() ? 'true' : 'false'); });
+      };
+      const switchTab = (dir) => {
+        const i = tabIndex(), n = (i + dir + SETTINGS_TABS.length) % SETTINGS_TABS.length;
+        if (n === i) return;
+        st.settingsTab = SETTINGS_TABS[n].id;
+        sfx(game, 'ui_click');
+        fill();
+        bodyEl.classList.remove('swap'); void bodyEl.offsetWidth; bodyEl.classList.add('swap');
+        focusEl(tabsEl);
+        setKb(st.scheme !== 'touch');
+      };
+      const scr = panel('Ayarlar', { adjust: true, tabs: true }, (body, head) => {
+        bodyEl = body;
+        tabsEl = h('div', 'lm-tabs');
+        tabsEl.tabIndex = 0;
+        tabsEl.setAttribute('data-nav', '');
+        tabsEl.setAttribute('data-autofocus', '');
+        tabsEl.setAttribute('role', 'tablist');
+        tabsEl.setAttribute('aria-label', 'Ayar grupları');
+        btns = SETTINGS_TABS.map((t, i) => {
+          const b = h('button');
+          b.type = 'button'; b.tabIndex = -1; b.setAttribute('role', 'tab');
+          b.innerHTML = `<i>${ICONS[t.icon] || ''}</i>`;
+          b.appendChild(h('span', null, t.label));
+          b.addEventListener('click', () => { if (i !== tabIndex()) switchTab(i - tabIndex()); });
+          tabsEl.appendChild(b);
+          return b;
+        });
+        tabsEl._adjust = (dir) => switchTab(dir);
+        head.appendChild(tabsEl);
+        fill();
       });
+      st.tabSwitch = switchTab;
       st.refresh = () => { for (const s of syncers) s(); };
       const onFs = () => st.refresh && st.refresh();
       document.addEventListener('fullscreenchange', onFs);
       document.addEventListener('webkitfullscreenchange', onFs);
       st.cleanup = () => { document.removeEventListener('fullscreenchange', onFs); document.removeEventListener('webkitfullscreenchange', onFs); };
       return scr;
+    },
+
+    about() {
+      return panel('Hakkında', null, (body) => {
+        const top = h('div', 'lm-about');
+        const logo = h('div', 'lm-about-logo');
+        logo.innerHTML = logoSVG('lg-about');
+        top.appendChild(logo);
+        top.appendChild(h('p', null, 'İstanbul\'da geçen açık dünya aksiyon oyunu. Boğaz\'ın iki yakası, gece vapurları ve lodos: şehir senin, hesabını da şehir sorar.'));
+        body.appendChild(top);
+        const table = (title, rows) => {
+          body.appendChild(h('div', 'lm-group', title));
+          const t = h('table', 'lm-sheet lm-credits');
+          for (const [a, b] of rows) { const tr = h('tr'); tr.appendChild(h('td', null, a)); tr.appendChild(h('td', null, b)); t.appendChild(tr); }
+          body.appendChild(t);
+        };
+        table('Ekip', CREDITS);
+        table('Lisanslar', LICENSES);
+        const studio = h('div', 'lm-studio');
+        studio.innerHTML = STUDIO_SVG;
+        studio.appendChild(h('span', null, `${STUDIO_FULL} · Sürüm ${str(game.version, '1.0.0')}`));
+        body.appendChild(studio);
+        // the sheet has no focus stops: up / down on the back button scroll it
+        st.afterMount = () => {
+          const b = st.el && st.el.querySelector('.lm-back');
+          if (b) b._scroll = (dir) => {
+            const max = body.scrollHeight - body.clientHeight;
+            if (max <= 1 || (dir < 0 && body.scrollTop <= 0) || (dir > 0 && body.scrollTop >= max - 1)) return false;
+            body.scrollTop = Math.max(0, Math.min(max, body.scrollTop + dir * Math.max(60, body.clientHeight * 0.45)));
+            return true;
+          };
+        };
+      });
     },
 
     howto() {
@@ -453,9 +542,10 @@ export function createMenus(game, layer, deps) {
         bodyEl.appendChild(ul);
         bodyEl.scrollTop = 0;
       };
-      return panel('Nasıl Oynanır', { adjust: true }, (body, head) => {
+      return panel('Nasıl Oynanır', { adjust: true, tabs: true }, (body, head) => {
         bodyEl = body;
-        const tabs = h('div', 'lm-seg lm-tabs');
+        st.tabSwitch = (d) => tabs._adjust(d);
+        const tabs = h('div', 'lm-tabs');
         tabs.tabIndex = 0;
         tabs.setAttribute('data-nav', '');
         tabs.setAttribute('data-autofocus', '');
@@ -568,6 +658,33 @@ export function createMenus(game, layer, deps) {
     },
   };
 
+  /** Footer key hints: kb pairs [[cap, label]...] for keyboard, pad pairs for gamepad; nothing on touch. */
+  function keysEl(kb, padPairs) {
+    const el = h('span', 'lm-keys');
+    if (st.scheme === 'touch') return el;
+    for (const p of (st.scheme === 'gamepad' ? padPairs : kb)) {
+      const s = h('span');
+      s.appendChild(h('kbd', null, p[0]));
+      s.appendChild(document.createTextNode(p[p.length - 1]));
+      el.appendChild(s);
+    }
+    return el;
+  }
+
+  /** Pause screen side card: the running mission + money (nothing when neither is known). */
+  function pauseSide() {
+    const m = game.missions, p = game.player;
+    const cur = m && m.active === true && m.current && typeof m.current === 'object' ? str(m.current.title, '') : '';
+    const money = p && typeof p.money === 'number' ? p.money : null;
+    if (!cur && money === null) return null;
+    const el = h('div', 'lm-side');
+    if (cur) { const r = h('div', 'lm-side-row'); r.appendChild(h('small', null, 'Görev')); r.appendChild(h('b', null, cur)); el.appendChild(r); }
+    if (money !== null) { const r = h('div', 'lm-side-row'); r.appendChild(h('small', null, 'Nakit')); r.appendChild(h('b', 'money', formatMoney(money))); el.appendChild(r); }
+    const w = game.wanted, lvl = w && typeof w.level === 'number' ? Math.round(w.level) : 0;
+    if (lvl > 0) { const r = h('div', 'lm-side-row'); r.appendChild(h('small', null, 'Aranma')); r.appendChild(h('b', 'wanted', '★'.repeat(Math.min(5, lvl)))); el.appendChild(r); }
+    return el;
+  }
+
   function whereLine() {
     let s = '';
     try {
@@ -608,7 +725,7 @@ export function createMenus(game, layer, deps) {
     // returning from a sub-screen: put the focus back on the entry that opened it
     let prefer = null;
     if (fromId) {
-      const label = { settings: 'Ayarlar', howto: 'Nasıl Oynanır', map: 'Harita', missions: 'Görevler' }[fromId];
+      const label = { settings: 'Ayarlar', howto: 'Nasıl Oynanır', map: 'Harita', missions: 'Görevler', about: 'Hakkında' }[fromId];
       if (label) for (const it of el.querySelectorAll('.lm-item')) if (it.lastChild && it.lastChild.textContent === label) prefer = it;
     }
     focusFirst(prefer);
@@ -648,10 +765,14 @@ export function createMenus(game, layer, deps) {
   function showHowTo() { open('howto', null, st.stack.length === 0); }
   function showMissions() { open('missions', null, st.stack.length === 0); }
   function showMap() { open('map', null, st.stack.length === 0); }
+  function showAbout() { open('about', null, st.stack.length === 0); }
   function showFailed(opts) { open('failed', opts, true); sfx(game, 'mission_failed'); }
 
   function update(realDt) {
     if (st.stack.length) pollPad(realDt);
+    // title reel: while the main menu is the root in mode 'menu'; keeps running through the fade-out after a menu choice
+    const want = game.mode === 'menu' && (st.stack.length ? st.stack[0].id === 'main' : titleCam.active);
+    titleCam.update(realDt, want);
   }
 
   function setScheme(s) {
@@ -668,11 +789,12 @@ export function createMenus(game, layer, deps) {
     window.removeEventListener('keydown', onKey, true);
     window.removeEventListener('keyup', onKeyUp, true);
     layer.removeEventListener('pointerdown', onPointer, true);
+    titleCam.dispose();
     host.remove();
   }
 
   return {
-    showMain, showPause, showSettings, showMap, showFailed, showHowTo, showMissions, confirm, hide, back, togglePause, update, setScheme, dispose,
+    showMain, showPause, showSettings, showMap, showFailed, showHowTo, showMissions, showAbout, confirm, titleCam, hide, back, togglePause, update, setScheme, dispose,
     get isOpen() { return st.stack.length > 0; },
     get current() { return st.stack.length ? st.stack[st.stack.length - 1].id : null; },
   };

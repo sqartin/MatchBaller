@@ -6,7 +6,8 @@
 //                IK from a ground-fixed stance path, so feet do not slide and never sink below the floor.
 //   layers       airborne (jump / fall), landing spring, scripted poses (talk, cower, hands_up, sit, lean, phone, point,
 //                cheer + drive / passenger), aim (torso twist + arms with pitch), punch, recoil, flinch, look-at,
-//                ragdoll limpness, get-up, dead.
+//                ragdoll limpness, get-up, dead, swimming (front crawl while moving, treading water when still:
+//                body pitched forward, arms circling, flutter kick, head up, gentle bob).
 //
 // API
 //   POSES                                   names accepted by Animator.in.pose
@@ -108,6 +109,8 @@ export class Animator {
       aim: false, aimPitch: 0, aimYaw: 0, oneHanded: false,
       pose: null,        // name from POSES
       seated: false,     // inside a vehicle (seat height comes from the vehicle, not from the pose)
+      recline: 0,        // extra lean back (rad) of the drive / passenger pose in a low cabin
+      swim: false,       // floating in deep water (speed = swim speed)
       steer: 0,          // -1..1 (+ = right) for the 'drive' pose
       ragdoll: false, tumble: 0, dead: false, getup: -1,
       lookYaw: null, lookPitch: 0,   // head look target relative to the body, null = none
@@ -122,7 +125,8 @@ export class Animator {
   }
 
   reset() {
-    this.w = { loco: 0, run: 0, air: 0, pose: 0, aim: 0, rag: 0, look: 0, seat: 0 };
+    this.w = { loco: 0, run: 0, air: 0, pose: 0, aim: 0, rag: 0, look: 0, seat: 0, swim: 0, prone: 0 };
+    this.swimPh = 0;
     this.poseName = null; this.poseDrop = 0; this.poseLegs = 0;
     this.punchT = -1; this.recoilK = 0; this.flinchK = 0; this.flinchDir = 1;
     this.dropPos = 0; this.dropVel = 0;
@@ -176,10 +180,13 @@ export class Animator {
     const limp = I.ragdoll || I.dead;
 
     // ---- layer weights
-    const grounded = I.onGround && !limp && !I.seated;
+    const swim = !!I.swim && !limp && !I.seated;
+    const grounded = I.onGround && !limp && !I.seated && !swim;
     W.loco += (sstep(0.12, 0.9, speed) * (grounded ? 1 : 0.35) - W.loco) * dampK(12, dt);
     W.run += (sstep(2.3, 4.9, speed) - W.run) * dampK(10, dt);
-    W.air += ((!I.onGround && !limp && !I.seated ? 1 : 0) - W.air) * dampK(I.onGround ? 16 : 9, dt);
+    W.swim += ((swim ? 1 : 0) - W.swim) * dampK(swim ? 6 : 9, dt);
+    W.prone += ((swim ? sstep(0.35, 1.3, speed) : 0) - W.prone) * dampK(3, dt);
+    W.air += ((!I.onGround && !limp && !I.seated && !swim ? 1 : 0) - W.air) * dampK(I.onGround ? 16 : 9, dt);
     W.aim += ((I.aim && !limp ? 1 : 0) - W.aim) * dampK(14, dt);
     W.rag += ((limp ? 1 : 0) - W.rag) * dampK(limp ? 16 : 3.2, dt);
     const lookOn = I.lookYaw !== null && !limp;
@@ -314,6 +321,35 @@ export class Animator {
       hipsY *= 1 - a; hipsX *= 1 - a;
     }
 
+    // ---- swimming: crawl (prone, by speed) blended with treading water (upright)
+    if (W.swim > 0.002) {
+      const a = W.swim, pr = W.prone, tr = 1 - pr;
+      this.swimPh = (this.swimPh + dt * (0.55 + 0.32 * speed)) % 1;
+      const ph = this.swimPh * TAU, q = t * 2.6, k = t * 7.5 + speed * 0.3;
+      // body: pitched forward while crawling, slightly forward when treading; hips raised so the back is at the surface
+      this._blend(B.HIPS, 0.12 * tr + 1.28 * pr, 0.12 * pr * Math.sin(ph), 0.1 * pr * Math.sin(ph), a);
+      this._blend(B.SPINE, 0.06 * tr - 0.1 * pr, 0.1 * pr * Math.sin(ph), 0, a);
+      this._blend(B.CHEST, 0.04 * tr - 0.08 * pr, 0.14 * pr * Math.sin(ph), 0, a);
+      this._blend(B.NECK, -0.05 * tr - 0.55 * pr, 0, 0, a);
+      this._blend(B.HEAD, -0.05 * tr - 0.35 * pr, 0.25 * pr * Math.max(0, Math.sin(ph)) ** 3, 0, a);
+      // arms: front crawl circles (x continuous; recovery over the water a bit wide) + sculling when treading
+      const aL = ph - Math.PI, aR = (ph + Math.PI) % TAU - Math.PI;
+      const recL = Math.max(0, -Math.sin(ph)), recR = Math.max(0, Math.sin(ph));
+      this._blend(B.UAL, pr * aL + tr * (-0.55 + 0.12 * Math.sin(q)), 0, pr * (0.12 + 0.35 * recL) + tr * (0.55 + 0.3 * Math.sin(q)), a);
+      this._blend(B.UAR, pr * aR + tr * (-0.55 + 0.12 * Math.sin(q + 0.4)), 0, -pr * (0.12 + 0.35 * recR) - tr * (0.55 + 0.3 * Math.sin(q + 0.4)), a);
+      this._blend(B.LAL, -0.25 - 0.7 * pr * recL - 0.6 * tr, 0, 0, a); this._blend(B.LAR, -0.25 - 0.7 * pr * recR - 0.6 * tr, 0, 0, a);
+      this._blend(B.HAL, 0.1, 0, 0, a); this._blend(B.HAR, 0.1, 0, 0, a);
+      this._blend(B.SHL, 0, 0, 0.1 * pr * recL, a); this._blend(B.SHR, 0, 0, -0.1 * pr * recR, a);
+      // legs: flutter kick (crawl) / slow bicycle (treading)
+      const fl = Math.sin(k), bl = Math.sin(q * 0.9), bc = Math.cos(q * 0.9);
+      this._blend(B.ULL, pr * (-0.05 + 0.28 * fl) + tr * (-0.55 - 0.35 * bl), 0, 0.05, a);
+      this._blend(B.ULR, pr * (-0.05 - 0.28 * fl) + tr * (-0.55 + 0.35 * bl), 0, -0.05, a);
+      this._blend(B.LLL, pr * (0.25 + 0.18 * Math.max(0, -fl)) + tr * (0.85 + 0.45 * bc), 0, 0, a);
+      this._blend(B.LLR, pr * (0.25 + 0.18 * Math.max(0, fl)) + tr * (0.85 - 0.45 * bc), 0, 0, a);
+      this._blend(B.FTL, 0.65 * pr + 0.3 * tr, 0, 0, a); this._blend(B.FTR, 0.65 * pr + 0.3 * tr, 0, 0, a);
+      hipsY = hipsY * (1 - a) + (0.28 * pr + 0.03 * Math.sin(t * 2.1)) * a; hipsX *= 1 - a;
+    }
+
     // ---- scripted pose
     if (W.pose > 0.002 && this.poseName) {
       const pd = POSE[this.poseName], pw = W.pose;
@@ -325,6 +361,12 @@ export class Animator {
       }
       if (pd.legs) { const m = this.poseLegs, j = B.HIPS * 3; T[j] += (P[j] - T[j]) * m; T[j + 1] *= 1 - m; T[j + 2] *= 1 - m; hipsY = hipsY * (1 - m) - this.poseDrop * m; hipsX *= 1 - m; }
       this._poseMotion(this.poseName, t, pw, dt);
+      if (pd.legs && I.seated && I.recline > 0) {
+        // low cabin: lean back further, keep the eyes on the road
+        const r = I.recline * pw;
+        T[B.HIPS * 3] -= r; T[B.NECK * 3] += r * 0.3; T[B.HEAD * 3] += r * 0.25;
+        T[B.ULL * 3] += r; T[B.ULR * 3] += r;
+      }
     }
 
     // ---- aim: torso turns to the aim yaw, arms follow the pitch

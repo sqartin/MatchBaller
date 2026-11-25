@@ -7,8 +7,18 @@
 //   - no pointless blur: when two steps down do not buy frame rate (30 fps battery cap, CPU-bound scene) the scale
 //     is restored and stepping down is suspended for a growing back-off
 //
+// Preset governor (wave 3, only while settings.quality === 'auto' and game.mode is 'play' / 'cutscene'): when the frame rate stays below ~28 fps for a few
+// seconds although the resolution is already at its floor (or resolution was found not to matter = CPU bound), or
+// below ~18 fps for a few seconds whatever the resolution, the whole preset steps down (ultra → high → medium → low →
+// potato) through game.setAutoQuality() — persisted, so the next launch starts there. Stepping back up is conservative:
+// ≥ 45 s at full resolution and ≥ ~52 fps, never above the device default (game.deviceQuality; at least 'low'), and a level that had to
+// be left is not retried for 5 min (doubling up to 40 min).
+//
 // API: createGovernor(game) → { enabled, scale, fps, phase ('off' | 'warmup' | 'settle' | 'steady' | 'backoff'),
-//                               sample(realDt), setEnabled(bool), reset(), hold(seconds), config }
+//                               sample(realDt), setEnabled(bool), reset(), hold(seconds), config,
+//                               preset: { name, lowT, highT, steps, lastChange, blocked: {name: seconds} } }
+import { QUALITY_ORDER } from '../core/config.js';
+
 const CONFIG = Object.freeze({
   lowFps: 42, highFps: 57,
   minScale: 0.55, maxScale: 1, stepDown: 0.1, stepUp: 0.05,
@@ -21,6 +31,10 @@ const CONFIG = Object.freeze({
   ceilingBackoff: 20, ceilingBackoffMax: 300,
   futileGain: 0.035,    // a step down must buy at least this relative fps gain
   futileBackoff: 60, futileBackoffMax: 600,
+  presetLowFps: 28, presetLowHold: 3.5,     // preset step down: below this at the resolution floor (or CPU bound)
+  presetPanicFps: 18, presetPanicHold: 3,   // ... or below this at any resolution
+  presetHighFps: 52, presetHighHold: 45,    // preset step up: at full resolution, never above game.deviceQuality
+  presetBlock: 300, presetBlockMax: 2400,   // s a level that had to be left is not retried (doubles each time)
 });
 
 export function createGovernor(game) {
@@ -34,6 +48,47 @@ export function createGovernor(game) {
   let ceiling = Infinity, ceilingT = 0, ceilingBackoff = c.ceilingBackoff;
   let stepFps = 0, futile = 0, futileFrom = 1, stepping = false;   // verdict on the last step down
   let blockT = 0, futileBackoff = c.futileBackoff;
+  // preset memory survives reset() (a preset change resets the resolution governor through 'quality:changed')
+  const preset = { name: '', lowT: 0, panicT: 0, highT: 0, steps: 0, lastChange: -1, blocked: {} };
+  let presetBackoff = c.presetBlock, wallClock = 0;
+
+  /** Presets are judged on gameplay frames only (not boot / menus / loading), and only while quality is 'auto'. */
+  function presetActive() { return !!game.autoQuality && (game.mode === 'play' || game.mode === 'cutscene'); }
+  function presetIndex(name) { return QUALITY_ORDER.indexOf(name); }
+  function presetStep(dir) {
+    const q = game.quality || {}, i = presetIndex(q.name);
+    if (i < 0 || typeof game.setAutoQuality !== 'function') return false;
+    const j = i + dir;
+    if (j < 0 || j >= QUALITY_ORDER.length) return false;
+    const next = QUALITY_ORDER[j];
+    if (dir > 0) {
+      // ceiling: the device default, but at least 'low' (a phone detected as potato may prove it can do low)
+      const ceil = Math.max(presetIndex(game.deviceQuality || 'medium'), presetIndex('low'));
+      if (j > ceil || (preset.blocked[next] || 0) > wallClock) return false;
+    } else {
+      preset.blocked[q.name] = wallClock + presetBackoff;
+      presetBackoff = Math.min(c.presetBlockMax, presetBackoff * 2);
+    }
+    preset.lowT = preset.panicT = preset.highT = 0;
+    preset.lastChange = wallClock; preset.steps++;
+    const ok = game.setAutoQuality(next);
+    preset.name = (game.quality && game.quality.name) || next;
+    return ok;
+  }
+
+  /** Preset decisions, from the smoothed fps (steady phases only). */
+  function presetSample(realDt, fps) {
+    if (!presetActive()) { preset.lowT = preset.panicT = preset.highT = 0; return; }
+    preset.name = (game.quality && game.quality.name) || '';
+    const atFloor = game.renderScale <= c.minScale + 0.001 || blockT > 0;
+    if (fps < c.presetLowFps && atFloor) preset.lowT += realDt; else preset.lowT = Math.max(0, preset.lowT - realDt * 0.5);
+    if (preset.panicT >= c.presetPanicHold || preset.lowT >= c.presetLowHold) { presetStep(-1); return; }
+    const high = best > 0 ? Math.min(c.presetHighFps, best * 0.9) : c.presetHighFps;
+    if (fps >= high && game.renderScale >= c.maxScale - 0.001) {
+      preset.highT += realDt;
+      if (preset.highT >= c.presetHighHold) { if (!presetStep(+1)) preset.highT = 0; }
+    } else preset.highT = 0;
+  }
 
   function apply(scale) {
     scale = Math.min(c.maxScale, Math.max(c.minScale, Math.round(scale * 100) / 100));
@@ -76,6 +131,7 @@ export function createGovernor(game) {
 
   const gov = {
     config: c,
+    preset,
     enabled: !!(game.settings && game.settings.adaptiveResolution),
     scale: game.renderScale,
     fps: 60,
@@ -85,10 +141,15 @@ export function createGovernor(game) {
     sample(realDt) {
       if (!gov.enabled) { gov.phase = 'off'; return; }
       if (!(realDt > 0) || realDt > 1 || game.paused || (typeof document !== 'undefined' && document.hidden)) return;
-      clock += realDt;
+      clock += realDt; wallClock += realDt;
       if (ceilingT > 0) ceilingT -= realDt;
       if (blockT > 0) blockT -= realDt;
       if (warm > 0) { warm -= realDt; gov.phase = 'warmup'; return; }
+      // panic tracker on raw frame times: keeps counting through the resolution governor's settle phases
+      if (presetActive()) {
+        if (realDt > 1 / c.presetPanicFps) preset.panicT += realDt; else preset.panicT = Math.max(0, preset.panicT - realDt);
+        if (preset.panicT >= c.presetPanicHold) { presetStep(-1); return; }
+      }
       if (settle > 0) { settle -= realDt; gov.phase = 'settle'; return; }
       if (!seeded) { avg = realDt; seeded = true; seededFor = 0; } else avg += (realDt - avg) * (1 - Math.exp(-realDt / c.smoothing));
       seededFor += realDt;
@@ -102,6 +163,8 @@ export function createGovernor(game) {
         raisedAt = -1;
       }
       gov.phase = blockT > 0 ? 'backoff' : 'steady';
+      if (seededFor > 1) presetSample(realDt, fps);
+      if (warm > 0 || settle > 0) return;     // a preset change just reset everything
 
       const high = best > 0 ? Math.min(c.highFps, best * 0.955) : c.highFps;
       if (fps < c.lowFps && blockT <= 0) {

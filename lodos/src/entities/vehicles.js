@@ -15,7 +15,14 @@
 //            occupants                        everybody inside, the driver included
 //            lights.indicators                null | 'left' | 'right' | 'hazard'
 //            burnTime                         seconds a burning vehicle has left before it explodes
+//            seatHeadroom(index) → m      free height above the seat cushion (seatPosition) to the roof lining
+//            hideOccupants                true for the tank: seated characters are hidden
+//            inWater, sinking             in deep water (> SINK_DEPTH) with the body under the surface: the vehicle is
+//                                         slowed and sinks; after EJECT_AFTER s every occupant is put out (they swim;
+//                                         the player module takes its own character out first), after WRECK_AFTER s
+//                                         it is wrecked with 'water' damage (no blast) — deep water loses the vehicle.
 //   Events   'vehicle:spawned' { vehicle }, 'vehicle:despawned' { vehicle }, 'vehicle:mode' { vehicle, mode, prev }
+//            'vehicle:sinking' { vehicle }
 //   Event payloads of 'vehicle:collision' / 'vehicle:damaged' are reused objects — copy what you keep.
 //   Damage rules: collisions alone never destroy a vehicle outright — they leave it burning (explodes ~8 s later);
 //   explosion damage detonates after a short fuse (chain reactions); 'water' wrecks without a blast.
@@ -29,6 +36,7 @@ import { WheelRaycaster } from './vehicleSimRays.js';
 import { clamp, wrapAngle } from '../core/util.js';
 
 const SLEEPING = CANNON.Body.SLEEPING;
+const GRAVITY_SINK = 9;           // buoyancy share of gravity while sinking (m/s²)
 const DYNAMIC = CANNON.Body.DYNAMIC;
 const STATIC = CANNON.Body.STATIC;
 
@@ -46,6 +54,8 @@ const PLATE_LETTERS = 'ABCDEFGHJKLMNPRSTUVYZ';
 const RAIL_GAIN = 0.3;          // share of the rail error removed per physics step
 const RAIL_SNAP = 3;            // rail error (m) beyond which the body is teleported instead
 const CHARACTER_KINDS = { player: 1, ped: 1, npc: 1, cop: 1 };
+const SINK_DEPTH = 1.2, EJECT_AFTER = 0.5, WRECK_AFTER = 2.5;
+const WATER_INFO = { type: 'water', source: null };
 
 const _v = new THREE.Vector3();
 const _p = new THREE.Vector3();
@@ -87,7 +97,12 @@ class Vehicle {
     this.controls = { throttle: 0, brake: 0, steer: 0, handbrake: false };
     this.driver = null;
     this.occupants = [];
-    this.seatCount = this.handling.seats.length;
+    this.hideOccupants = def.body === 'tank';
+    const A = this.model.anchors;
+    this._seatPts = A && Array.isArray(A.seats) && A.seats.length ? A.seats : null;
+    this._headroom = A && Array.isArray(A.headroom) ? A.headroom : null;
+    this.seatCount = this._seatPts ? this._seatPts.length : this.handling.seats.length;
+    this.inWater = false; this.sinking = false; this._waterT = 0; this._waterChk = (id % 8) * 0.03;
     this._seats = new Array(this.seatCount).fill(null);
 
     this.health = MAX_HEALTH;
@@ -216,7 +231,15 @@ class Vehicle {
 
   // ------------------------------------------------------------------------------------------- simulation
   _fixed(h, env) {
+    if (this.inWater && this.mode === 'kinematic') this.setMode('physics');
     if (this.mode === 'kinematic') { this._railStep(h); return; }
+    if (this.inWater) {
+      // water drag: the car slows down and sinks slowly instead of dropping like a stone
+      const b = this.body, v = b.velocity, w = b.angularVelocity, k = Math.exp(-1.6 * h), kw = Math.exp(-1.2 * h);
+      v.x *= k; v.z *= k; w.x *= kw; w.y *= kw; w.z *= kw;
+      if (v.y < -1.4) v.y = -1.4;
+      v.y += GRAVITY_SINK * h;
+    }
     const b = this.body, c = this.controls;
     if (b.sleepState === SLEEPING) {
       if (this.mode === 'physics' && this.alive && this.engineOn && c.throttle !== 0) b.wakeUp();
@@ -247,6 +270,7 @@ class Vehicle {
     const sim = this.sim, b = this.body, sys = this._sys, game = sys.game;
     const asleep = b.sleepState === SLEEPING;
     this._syncPose();
+    this._water(dt, game);
     this.speed = asleep ? 0 : this.mode === 'kinematic' ? this._rail.speed : sim.speed;
     this.rpm = this.engineOn && this.alive ? sim.rpm : 0;
     this.gear = sim.gear;
@@ -620,14 +644,59 @@ class Vehicle {
   doorPosition(side, out) {
     const H = this.handling;
     out = out || new THREE.Vector3();
-    return out.set(side === 'right' ? -H.doorX : H.doorX, 0, H.doorZ).applyQuaternion(this.group.quaternion).add(this.position);
+    // next to the front seat row of the model (the handling layout is only a fallback)
+    const z = this._seatPts ? this._seatPts[0].z - 0.05 : H.doorZ;
+    return out.set(side === 'right' ? -H.doorX : H.doorX, 0, z).applyQuaternion(this.group.quaternion).add(this.position);
   }
 
   seatPosition(index, out) {
+    out = out || new THREE.Vector3();
+    if (this._seatPts) return out.copy(this._seatPts[clamp(index | 0, 0, this._seatPts.length - 1)]).applyQuaternion(this.group.quaternion).add(this.position);
     const seats = this.handling.seats;
     const s = seats[clamp(index | 0, 0, seats.length - 1)];
-    out = out || new THREE.Vector3();
     return out.set(s[0], s[1], s[2]).applyQuaternion(this.group.quaternion).add(this.position);
+  }
+
+  seatHeadroom(index) {
+    const h = this._headroom;
+    if (this.hideOccupants) return 0;
+    return h && h.length ? h[clamp(index | 0, 0, h.length - 1)] : 1.0;
+  }
+
+  /** Deep-water check (4×/s): drag + sinking, occupants out, then the wreck. */
+  _water(dt, game) {
+    this._waterChk -= dt;
+    if (this._waterChk > 0 && !this.inWater) return;
+    if (this._waterChk <= 0) {
+      this._waterChk = 0.25;
+      const w = game.world, p = this.position;
+      let wet = false;
+      if (w && !w.isStub && typeof w.isSea === 'function' && typeof w.groundAt === 'function' && w.isSea(p.x, p.z)) {
+        const sea = w.layout && w.layout.coast ? num(w.layout.coast.seaLevel, -0.5) : -0.5;
+        wet = sea - num(w.groundAt(p.x, p.z)) > SINK_DEPTH && p.y + this.def.height * 0.45 < sea;
+      }
+      if (wet && !this.inWater) {
+        this.inWater = true; this._waterT = 0;
+        if (this.mode !== 'physics') this.setMode('physics');
+        game.events.emit('vehicle:sinking', { vehicle: this });
+        _p.copy(p); _p.y = -0.45;
+        _fxo.count = 18; _fxo.scale = 1.6; _fxo.velocity = undefined; _fxo.normal = undefined;
+        game.fx.emit('water_splash', _fxo);
+        _auo.volume = 1; _auo.pitch = 0.8; game.audio.play('splash', _auo);
+      } else if (!wet && this.inWater && this.alive) { this.inWater = false; this.sinking = false; }
+    }
+    if (!this.inWater) return;
+    this._waterT += dt;
+    this.sinking = this.alive;
+    if (this._waterT > EJECT_AFTER) {
+      for (let i = this._seats.length - 1; i >= 0; i--) {
+        const c = this._seats[i];
+        if (!c || c.kind === 'player') continue;                  // the player module takes its own character out
+        if (typeof c.exitVehicle === 'function') c.exitVehicle(i % 2 === 0 ? 'left' : 'right');
+        if (this._seats[i] === c) this.removeOccupant(c);
+      }
+    }
+    if (this._waterT > WRECK_AFTER && this.alive) this.takeDamage(this.maxHealth * 2, WATER_INFO);
   }
 
   // ------------------------------------------------------------------------------------------- misc

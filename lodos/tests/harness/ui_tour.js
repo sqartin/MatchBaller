@@ -89,10 +89,16 @@ await shot(game, 'menu_confirm'); check('menu_confirm');
 ui.menus.back();
 ui.menus.showHowTo();
 await shot(game, 'menu_howto'); check('menu_howto');
+ui.menus.back();
+ui.menus.showAbout();
+await shot(game, 'menu_about'); check('menu_about');
+ui.menus.back();
 ui.menus.showSettings();
-await shot(game, 'menu_settings'); check('menu_settings');
-document.querySelector('.lm-body').scrollTop = 99999;
-await shot(game, 'menu_settings_scrolled', 150); check('menu_settings_scrolled');
+for (let i = 0; i < 4; i++) {
+  const tab = document.querySelector('.lm-tabs [aria-selected="true"]').textContent;
+  await shot(game, 'menu_settings_' + i, 300); check('menu_settings_' + tab);
+  document.querySelector('.lm-tabs').focus(); document.querySelector('.lm-tabs')._adjust(1);
+}
 ui.menus.hide();
 game.setMode('play');
 ui.menus.showPause();

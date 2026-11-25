@@ -105,11 +105,11 @@ import { WORLD_SEED } from '../core/config.js';
 import { RNG } from '../core/rng.js';
 import { buildSegmentGrid, distSqToSeg, round2, hashString } from './layoutGeom.js';
 import {
-  createCoastQueries, coastX, euroX, marmaraZ, offshore, quayFactor, onIsland, halicSdf, HALIC, SEA_LEVEL, SEA_BED, BEACH_WIDTH, BEACH_Z0, BEACH_Z1, ISLAND,
+  createCoastQueries, coastX, euroX, marmaraZ, anMarmaraZ, ADALAR, offshore, quayFactor, onIsland, halicSdf, HALIC, SEA_LEVEL, SEA_BED, BEACH_WIDTH, BEACH_Z0, BEACH_Z1, ISLAND,
 } from './layoutCoast.js';
 import { buildRoadGraph, ROAD_KINDS, ROUNDABOUT } from './layoutRoads.js';
 import { DISTRICTS, DISTRICT_LIST, BOUNDS, PROMENADES, districtAt, authorDecks, authorAreas, authorLandmarks, generateBuildings, resolvePois, areaSurfaceAt } from './layoutCity.js';
-import { BRIDGE } from './layoutSites.js';
+import { BRIDGES } from './layoutSites.js';
 import { buildWalkGraph, buildParking, buildSignals, traceBlocks } from './layoutWalk.js';
 
 export { DISTRICTS, SEA_LEVEL };
@@ -119,7 +119,8 @@ export const corridorHalf = (edge) => edge.width * 0.5 + edge.sidewalk;
 
 const REQUIRED_POIS = ['ferry_pier', 'garage', 'safehouse', 'hospital', 'police_station', 'gun_shop', 'respray', 'marina_workshop', 'baron_villa',
   'port_gate', 'warehouse_13', 'container_yard', 'lighthouse', 'clock_square', 'scrapyard', 'stadium_or_terminal', 'beach_club', 'viewpoint',
-  'expressway_start', 'expressway_end', 'hospital_2', 'gun_shop_2', 'burger_shop_1', 'burger_shop_2', 'burger_shop_3', 'clothing_store_1', 'clothing_store_2'];
+  'expressway_start', 'expressway_end', 'hospital_2', 'gun_shop_2', 'burger_shop_1', 'burger_shop_2', 'burger_shop_3', 'clothing_store_1', 'clothing_store_2',
+  'hospital_3', 'police_station_2', 'viewpoint_2', 'viewpoint_3'];
 
 /** Replaces the single centre node of Lodos Meydanı by a one-way ring (traffic keeps the island on its left). */
 function expandRoundabout(graph) {
@@ -250,18 +251,20 @@ export function getMinimapData(layout) {
   return layout.getMinimapData();
 }
 
-/** The suspension bridge record (see the header) for the expressway edges with y > 0. */
+/** The suspension bridge records (see the header), south → north, for the expressway edges with y > 0. */
 function buildBridges(edges) {
-  const B = BRIDGE, ax = B.footW, bx = B.footE, half = 0;
-  const wide = edges.filter((e) => e.kind === 'expressway' && (e.ya > 0 || e.yb > 0));
-  const width = wide.length ? wide[0].width : 26;
-  return [{
-    id: 'bogaz', name: 'Boğaz Köprüsü', type: 'suspension', ax: round2(ax), az: B.z, bx: round2(bx), bz: B.z, dirX: 1, dirZ: 0, length: round2(bx - ax),
-    width, half: round2(width * 0.5 + 2.2 + half), z: B.z, xm: round2(B.xm),
-    towers: [{ x: round2(B.towerW), z: B.z }, { x: round2(B.towerE), z: B.z }], towerHeight: B.towerHeight, legOffset: B.legOffset,
-    mainSpan: [round2(B.towerW), round2(B.towerE)], anchors: [round2(B.anchorW), round2(B.anchorE)],
-    profile: B.stations.map(([x, y]) => [round2(x - ax), y]),
-  }];
+  return BRIDGES.map((B) => {
+    const ax = B.footW, bx = B.footE;
+    const wide = edges.filter((e) => e.kind === 'expressway' && (e.ya > 0 || e.yb > 0) && Math.abs(e.az - B.z) < 1);
+    const width = wide.length ? wide[0].width : 26;
+    return {
+      id: B.id, name: B.name, type: 'suspension', ax: round2(ax), az: B.z, bx: round2(bx), bz: B.z, dirX: 1, dirZ: 0, length: round2(bx - ax),
+      width, half: round2(width * 0.5 + 2.2), z: B.z, xm: round2(B.xm),
+      towers: [{ x: round2(B.towerW), z: B.z }, { x: round2(B.towerE), z: B.z }], towerHeight: B.towerHeight, legOffset: B.legOffset,
+      mainSpan: [round2(B.towerW), round2(B.towerE)], anchors: [round2(B.anchorW), round2(B.anchorE)],
+      profile: B.stations.map(([x, y]) => [round2(x - ax), y]),
+    };
+  });
 }
 
 /** Water polygon (strait + Haliç + Marmara, as one simple loop slightly larger than the bounds) and the European waterline. */
@@ -282,10 +285,26 @@ function traceWater() {
   const xc = euroX(zc);
   for (let x = xc; x >= b.minX; x -= 20) euro.push([x, marmaraZ(x)]);
   euro.push([b.minX, marmaraZ(b.minX)]);
-  const an = [];
-  for (let z = b.maxZ; z >= b.minZ; z -= 10) an.push([coastX(z), z]);
-  const water = [...euro, [b.minX, b.maxZ], ...an].map(([x, z]) => [round2(x), round2(z)]);
-  return { water, euro: euro.map(([x, z]) => [round2(x), round2(z)]) };
+  // Anatolian waterline: north → south along the strait to the Fenerbahçe point, then east along the Marmara
+  const anat = anatolianWaterline(b);
+  const water = [...euro, [b.minX, b.maxZ], [b.maxX, b.maxZ], ...anat.slice().reverse()].map(([x, z]) => [round2(x), round2(z)]);
+  // the Adalar loops follow the European line (land on the right of travel, like the European bank)
+  const loops = ADALAR.map((a) => { const pts = []; for (let i = 0; i <= 28; i++) { const g = (i / 28) * Math.PI * 2; pts.push([a.x + Math.cos(g) * a.r, a.z + Math.sin(g) * a.r]); } return pts; });
+  const r = (p) => p.map(([x, z]) => [round2(x), round2(z)]);
+  return { water, euro: r([...euro, ...loops.flat()]), anat: r(anat), adalar: loops.map((l) => r(l.slice(0, -1))) };
+}
+
+/** Anatolian waterline polyline (land to the left of travel): the strait bank north → south until it meets the
+ *  Marmara coast at the Fenerbahçe point, then the Marmara coast eastwards to beyond the bounds. */
+function anatolianWaterline(b) {
+  let zs = 700;
+  while (zs < b.maxZ + 200 && anMarmaraZ(coastX(zs)) > zs) zs += 0.5;
+  const out = [];
+  for (let z = b.minZ - 60; z < zs; z += 10) out.push([coastX(z), z]);
+  const xs = coastX(zs);
+  out.push([xs, zs]);
+  for (let x = Math.ceil((xs + 4) / 20) * 20; x <= b.maxX + 60; x += 20) out.push([x, anMarmaraZ(x)]);
+  return out;
 }
 
 export function generateLayout(seed = WORLD_SEED) {
@@ -348,11 +367,9 @@ export function generateLayout(seed = WORLD_SEED) {
   };
 
   // ---- coast + boundary
-  const coastline = [];
-  for (let z = BOUNDS.minZ; z <= BOUNDS.maxZ; z += 10) coastline.push([round2(coastX(z)), z]);
   const island = areas.find((a) => a.id === 'island').points;
   const traced = traceWater();
-  const coast = { seaLevel: SEA_LEVEL, seaBed: SEA_BED, coastline, euroCoastline: traced.euro, island, water: [traced.water] };
+  const coast = { seaLevel: SEA_LEVEL, seaBed: SEA_BED, coastline: traced.anat, euroCoastline: traced.euro, island, adalar: traced.adalar, water: [traced.water] };
   const portals = nodes.filter((n) => n.end === 'tunnel' || n.end === 'barrier').map((n) => {
     const e = edges[n.edges[0]], out = e.a === n.id ? -1 : 1;
     return { node: n.id, type: n.end, name: e.name, x: n.x, z: n.z, yaw: Math.round(Math.atan2(e.dirX * out, e.dirZ * out) * 10000) / 10000 };
@@ -376,7 +393,7 @@ export function generateLayout(seed = WORLD_SEED) {
   for (let i = 1; i <= 12; i++) if (!poiByName.has(`package_${i}`)) warnings.push(`missing POI "package_${i}"`);
   for (let i = 1; i <= 6; i++) if (!poiByName.has(`race_${i}`)) warnings.push(`missing POI "race_${i}"`);
   for (const p of pois) if (p.edge >= 0 && !isRoad(p.x, p.z)) warnings.push(`POI "${p.name}" is not on a road`);
-  if (buildings.length < 500 || buildings.length > 800) warnings.push(`building count ${buildings.length} outside 500–800`);
+  if (buildings.length < 500 || buildings.length > 900) warnings.push(`building count ${buildings.length} outside 500–900`);
   if (parkingSpots.length < 150) warnings.push(`only ${parkingSpots.length} parking spots`);
   if (walkGraph.dropped > 0) warnings.push(`${walkGraph.dropped} sidewalk nodes were not connected`);
   for (const e of edges) {
@@ -388,8 +405,7 @@ export function generateLayout(seed = WORLD_SEED) {
     for (const id of [e.a, e.b]) if (nodes[id].y > 0 && nodes[id].edges.length !== 2) warnings.push(`elevated node ${id} is a junction`);
     if (Math.abs(e.yb - e.ya) / e.length > 0.0601) warnings.push(`ramp edge ${e.id} is steeper than 6 %`);
   }
-  {
-    const br = bridges[0];
+  for (const br of bridges) {
     for (const e of edges) {
       if (e.kind === 'expressway') continue;
       for (let k = 0; k <= 8; k++) { const x = e.ax + (e.bx - e.ax) * k / 8, z = e.az + (e.bz - e.az) * k / 8; if (x > br.ax && x < br.bx && Math.abs(z - br.z) < br.half + e.width * 0.5 + e.sidewalk) { warnings.push(`road "${e.name}" passes under the bridge`); k = 9; } }
@@ -415,7 +431,7 @@ export function generateLayout(seed = WORLD_SEED) {
           blocks: buildings.map((b) => ({ x: b.x, z: b.z, w: b.w, d: b.d, yaw: b.yaw, district: districtAt(b.x, b.z).key })),
           water: coast.water,
           landmarks: landmarks.map((l) => ({ type: l.type, name: l.name, x: l.x, z: l.z, yaw: l.yaw, size: l.size })),
-          islands: [island],
+          islands: [island, ...coast.adalar],
           areas: areas.map((a) => ({ type: a.type, shape: a.shape, x: a.x, z: a.z, w: a.w, d: a.d, yaw: a.yaw, radius: a.radius, points: a.points })),
         };
       }

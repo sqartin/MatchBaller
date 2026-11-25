@@ -49,10 +49,13 @@ export const WEAPON_ICONS = {
 };
 
 /** Small monochrome glyphs (viewBox 24, stroke = currentColor unless filled). */
-const L = (body) => S('0 0 24 24', `<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${body}</g>`);
+// One icon language: 24 grid, 1.8 stroke, square caps, mitred joins (technical, like the chamfered wordmark).
+const L = (body) => S('0 0 24 24', `<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter">${body}</g>`);
+/** Five-point star (filled with currentColor) for the wanted level. */
+export const STAR_SVG = S('0 0 24 24', '<path d="M12 2.4 14.9 8.6l6.7.8-5 4.6 1.4 6.7L12 17.3l-6 3.4 1.4-6.7-5-4.6 6.7-.8z"/>');
 export const ICONS = {
   info: L('<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.2v.1"/>'),
-  money: L('<path d="M8 4v16M8 4h5a4 4 0 0 1 0 8H8M5 10h9M5 14h9"/>'),
+  money: L('<path d="M9.5 3.5V20c4.6 0 8-3.2 8-8M5.5 11.4l8.5-3.3M5.5 15.4l8.5-3.3"/>'),
   phone: L('<rect x="7" y="2.5" width="10" height="19" rx="2.2"/><path d="M11 18.2h2"/>'),
   warn: L('<path d="M12 3.5 22 20H2z"/><path d="M12 10v4.5M12 17.4v.1"/>'),
   mission: L('<path d="M6 21V4M6 4.5c4-2 6 2 12 0v8.5c-6 2-8-2-12 0"/>'),
@@ -69,6 +72,16 @@ export const ICONS = {
   hull: L('<path d="M4 13h16l-1.8 5.5H5.8zM7 13V8h6l3 5M10 8V5"/>'),
   plus: L('<path d="M12 6v12M6 12h12"/>'),
   shield: L('<path d="M12 3.5 19 6v6c0 4.2-3 7.2-7 8.5-4-1.3-7-4.3-7-8.5V6z"/>'),
+  star: L('<path d="M12 3.2 14.6 8.8l6.1.7-4.5 4.2 1.2 6.1L12 16.7l-5.4 3.1 1.2-6.1-4.5-4.2 6.1-.7z"/>'),
+  display: L('<path d="M3 5h18v11H3zM8.5 20h7M12 16v4"/>'),
+  sound: L('<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4zM15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>'),
+  pad: L('<path d="M7 7.5h10a4.5 4.5 0 0 1 4.4 5.4l-1 4.6a2.2 2.2 0 0 1-3.9.9L14.8 16H9.2l-1.7 2.4a2.2 2.2 0 0 1-3.9-.9l-1-4.6A4.5 4.5 0 0 1 7 7.5zM7.5 10.5v3M6 12h3M15.5 11h.1M17.5 13h.1"/>'),
+  flag: L('<path d="M5.5 21V3.5M5.5 4h12l-2.5 4 2.5 4h-12"/>'),
+  map: L('<path d="M3 6.5 9 4l6 2.5L21 4v13.5L15 20l-6-2.5L3 20zM9 4v13.5M15 6.5V20"/>'),
+  list: L('<path d="M9 6.5h11M9 12h11M9 17.5h11M4 6.5h1M4 12h1M4 17.5h1"/>'),
+  gear: L('<circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M5.5 18.5l2.1-2.1M16.4 7.6l2.1-2.1"/>'),
+  code: L('<path d="M8.5 7 3.5 12l5 5M15.5 7l5 5-5 5M13.5 4.5l-3 15"/>'),
+  exit: L('<path d="M10 4H4v16h6M9 12h11M16 8l4 4-4 4"/>'),
   rotate: L('<rect x="8" y="3" width="8" height="14" rx="1.6" transform="rotate(-90 12 12)"/><path d="M4 7.5a8 8 0 0 1 6-4M20 16.5a8 8 0 0 1-6 4"/>'),
 };
 /** Icons accepted by ui.notify({ icon }). */

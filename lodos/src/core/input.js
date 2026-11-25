@@ -23,6 +23,17 @@
 //   - Context follows the game by itself: 'game:mode' menu/cutscene/play and 'player:enterVehicle'/'player:exitVehicle'
 //     switch it; explicit setContext() calls always win.
 //   - Losing pointer lock through the browser (Esc) is reported as a 'pause' press.
+// Look (lookX > 0 = turn right, lookY > 0 = look up; core/camera.js applies the signs to its yaw / pitch):
+//   - mouse: raw, linear (no smoothing, no acceleration).
+//   - touch drag: light distance-preserving smoothing (one-pole, ~25 ms; every pixel dragged is applied, just spread over
+//     a frame or two) + a speed curve (slow drags are precise, fast flicks turn further). settings.lookSmoothing=false
+//     turns both off.
+//   - touch look stick / gamepad right stick: rate-based with dead zone + curve; holding a stick at the rim ramps a
+//     turn boost up to ×1.55 over ~0.4 s.
+//   - sensitivity: settings.lookSensitivity × context multiplier (settings.lookSensAim while the player aims, default 0.75;
+//     settings.lookSensVehicle in a vehicle, default 1). invertY flips only the vertical axis.
+//   Settings that may be absent from game.settings fall back to defaults: touchStick, touchLook (ui/touch.js),
+//   lookSmoothing (true), lookSensAim (0.75), lookSensVehicle (1).
 import { clamp, moveToward } from './util.js';
 import { createTouchControls } from '../ui/touch.js';
 
@@ -67,6 +78,10 @@ const PAD_YAW_RATE = 3.0, PAD_PITCH_RATE = 1.9;      // rad/s at full deflection
 const PAD_DEAD = 0.16, PAD_OUTER = 0.96;
 const LOCK_SPIKE = 400;                               // px in one mouse event under pointer lock = warp artefact
 const LOOK_MAX = 1.6;                                 // rad per frame safety clamp
+const TOUCH_SMOOTH_TAU = 0.025;                       // s, touch drag smoothing time constant
+const TOUCH_ACCEL_LO = 0.82, TOUCH_ACCEL_HI = 1.45;   // gain at slow (< 120 px/s) and fast (> 1500 px/s) drags
+const TSTICK_YAW_RATE = 3.1, TSTICK_PITCH_RATE = 1.8; // rad/s, touch look stick at full deflection
+const BOOST_MAX = 0.55, BOOST_IN = 1.4, BOOST_OUT = 6; // rim turn boost: extra gain, ramp-in /s, decay /s
 const KB_MOVE_RATE = 10;                              // 1/s, digital → analog on foot
 const KB_STEER_IN = 3.4, KB_STEER_FLIP = 9, KB_STEER_OUT = 6;
 const KB_PEDAL_IN = 6, KB_PEDAL_OUT = 10;
@@ -75,6 +90,7 @@ const TOUCH_STEER_FOLLOW = 14;
 const TOUCH_STEER_RETURN = 9, TOUCH_STEER_SETTLE = 0.6;   // exponential glide (1/s) + linear tail (1/s) so it lands exactly on 0
 
 const finite = (v, d) => (Number.isFinite(v) ? v : d);
+const smooth01 = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
 
 export function createInput(game) {
   const ev = game.events;
@@ -106,12 +122,14 @@ export function createInput(game) {
   let kbMX = 0, kbMY = 0, kbSteer = 0, kbThrottle = 0, kbBrake = 0;
   // touch smoothing
   let tSteer = 0, tGas = 0, tBrake = 0;
+  let tLookX = 0, tLookY = 0, boostT = 0;    // touch drag residue (px), rim boost (touch stick / pad)
   // gamepad
   let padOK = typeof navigator !== 'undefined' && typeof navigator.getGamepads === 'function';
   let padIndex = -1, padScan = 0, padMX = 0, padMY = 0, padLX = 0, padLY = 0, padThrottle = 0, padBrake = 0;
 
   /** Raw state written by ui/touch.js (plain numbers, no allocations). */
-  const touchState = { moveX: 0, moveY: 0, steer: 0, steerHeld: false, steerAnalog: true, gas: false, brake: false, lookDX: 0, lookDY: 0 };
+  const touchState = { moveX: 0, moveY: 0, steer: 0, steerHeld: false, steerAnalog: true, gas: false, brake: false, lookDX: 0, lookDY: 0, lookJX: 0, lookJY: 0 };
+  const opt = (key, def) => { const v = game.settings[key]; return v === undefined || v === null ? def : v; };
 
   const playing = () => enabled && !game.paused && (ctxBit & (FOOT | VEHICLE)) !== 0;
   const allowed = (a) => ALWAYS[a] === 1 || (enabled && !game.paused && (MASK[a] & ctxBit) !== 0);
@@ -185,7 +203,13 @@ export function createInput(game) {
   }
 
   function onPointerDown(e) {
-    if (e.pointerType !== 'mouse') { setScheme('touch'); return; }
+    if (e.pointerType !== 'mouse') {
+      // the first touch after mouse / gamepad play reveals the layer: hand that same finger to it so it is not lost
+      const was = scheme;
+      setScheme('touch');
+      if (was !== 'touch' && touch && touch.visible && e.target === canvas) touch.adopt(e);
+      return;
+    }
     if (!locked && !onGameSurface(e.target)) return;
     setScheme('keyboard');
     if (!playing() || game.mode === 'menu') return;
@@ -314,6 +338,7 @@ export function createInput(game) {
     mouseHeld = 0; mouseDX = 0; mouseDY = 0; swallowFire = false;
     kbMX = kbMY = kbSteer = kbThrottle = kbBrake = 0;
     tSteer = tGas = tBrake = 0;
+    tLookX = tLookY = boostT = 0;
     padMX = padMY = padThrottle = padBrake = padLX = padLY = 0;
     if (touch) touch.releaseAll();
     input.moveX = input.moveY = input.lookX = input.lookY = 0;
@@ -444,7 +469,7 @@ export function createInput(game) {
       }));
       offs.push(ev.on('player:enterVehicle', () => { playContext = 'vehicle'; if (context === 'foot') setContext('vehicle'); }));
       offs.push(ev.on('player:exitVehicle', () => { playContext = 'foot'; if (context === 'vehicle') setContext('foot'); }));
-      offs.push(ev.on('settings:changed', (s) => { if (s && s.key === 'steerMode') touch.sync(); }));
+      offs.push(ev.on('settings:changed', (s) => { if (s && (s.key === 'steerMode' || s.key === 'touchStick' || s.key === 'touchLook')) touch.sync(); }));
       offs.push(ev.on('quality:changed', () => touch.refresh()));
       offs.push(ev.on('resize', () => touch.refresh()));
     },
@@ -512,12 +537,33 @@ export function createInput(game) {
       // ---- look (radians this frame)
       let lx = 0, ly = 0;
       if (play) {
-        const sens = clamp(finite(+game.settings.lookSensitivity, 1), 0.1, 4);
-        lx = (mouseDX * MOUSE_RAD_PER_PX + ts.lookDX * TOUCH_RAD_PER_PX + padLX * PAD_YAW_RATE * dt) * sens;
-        ly = -(mouseDY * MOUSE_RAD_PER_PX + ts.lookDY * TOUCH_RAD_PER_PX + padLY * PAD_PITCH_RATE * dt) * sens;
+        let sens = clamp(finite(+game.settings.lookSensitivity, 1), 0.1, 4);
+        if (ctxBit === VEHICLE) sens *= clamp(finite(+opt('lookSensVehicle', 1), 1), 0.2, 3);
+        else {
+          const p = game.player;
+          if (p && !p.isStub && p.aiming === true) sens *= clamp(finite(+opt('lookSensAim', 0.75), 0.75), 0.2, 3);
+        }
+        // touch drag: speed curve, then distance-preserving smoothing
+        let tdx = ts.lookDX, tdy = ts.lookDY;
+        if (opt('lookSmoothing', true) !== false && dt > 0) {
+          const v = Math.hypot(tdx, tdy) / dt;
+          const g = TOUCH_ACCEL_LO + (TOUCH_ACCEL_HI - TOUCH_ACCEL_LO) * smooth01((v - 120) / 1380);
+          tLookX += tdx * g; tLookY += tdy * g;
+          const k = 1 - Math.exp(-dt / TOUCH_SMOOTH_TAU);
+          tdx = tLookX * k; tdy = tLookY * k;
+          tLookX -= tdx; tLookY -= tdy;
+          if (Math.abs(tLookX) < 0.05 && Math.abs(tLookY) < 0.05) { tdx += tLookX; tdy += tLookY; tLookX = tLookY = 0; }
+        } else { tLookX = tLookY = 0; }
+        // rate sticks: rim boost after holding the stick at the edge
+        const jm = Math.max(Math.hypot(ts.lookJX, ts.lookJY), Math.hypot(padLX, padLY));
+        boostT = jm > 0.9 ? Math.min(1, boostT + BOOST_IN * dt) : Math.max(0, boostT - BOOST_OUT * dt);
+        const boost = 1 + BOOST_MAX * smooth01(boostT);
+        const jx = ts.lookJX * TSTICK_YAW_RATE + padLX * PAD_YAW_RATE, jy = ts.lookJY * TSTICK_PITCH_RATE + padLY * PAD_PITCH_RATE;
+        lx = (mouseDX * MOUSE_RAD_PER_PX + tdx * TOUCH_RAD_PER_PX + jx * boost * dt) * sens;
+        ly = -(mouseDY * MOUSE_RAD_PER_PX + tdy * TOUCH_RAD_PER_PX + jy * boost * dt) * sens;
         if (game.settings.invertY) ly = -ly;
         if (locked && (mouseDX !== 0 || mouseDY !== 0)) setScheme('keyboard');
-      }
+      } else { tLookX = tLookY = 0; boostT = 0; }
       mouseDX = 0; mouseDY = 0; ts.lookDX = 0; ts.lookDY = 0;
       input.lookX = clamp(finite(lx, 0), -LOOK_MAX, LOOK_MAX);
       input.lookY = clamp(finite(ly, 0), -LOOK_MAX, LOOK_MAX);

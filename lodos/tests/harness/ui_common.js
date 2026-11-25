@@ -8,7 +8,19 @@ import { createUI } from '../../src/ui/ui.js';
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** The harness page ships without web fonts: load Barlow / Barlow Condensed from ./fonts (copied next to the bundle). */
+export async function injectFonts() {
+  const faces = [['barlow', 'Barlow', [400, 500, 600, 700]], ['barlow-condensed', 'Barlow Condensed', [500, 600, 700]]];
+  let css = '';
+  for (const [pkg, fam, ws] of faces) for (const w of ws) for (const sub of ['latin', 'latin-ext']) {
+    css += `@font-face{font-family:'${fam}';font-weight:${w};font-style:normal;src:url(fonts/${pkg}-${sub}-${w}-normal.woff2) format('woff2');unicode-range:${sub === 'latin' ? 'U+0000-00FF,U+0131,U+2000-206F,U+20BA' : 'U+0100-02BA'}}`;
+  }
+  const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
+  try { await Promise.all([...document.fonts].map((f) => f.load().catch(() => null))); } catch (e) { /* best effort */ }
+}
+
 export async function bootUI() {
+  await injectFonts();
   const game = await bootWith({ physics: createPhysics, world: createWorld, input: createInput, ui: createUI }, { camera: { position: [16, 7, -22], lookAt: [0, 3, 0] }, start: false, mode: 'play' });
   // dummy content so the HUD sits over something bright and busy
   const mat = new THREE.MeshStandardMaterial({ color: 0xf2e6cf, roughness: 0.8 });
@@ -53,13 +65,13 @@ export async function shot(game, label, settleMs = 520) {
   await window.__shot(label);
 }
 
-const DECOR = '.lm-wind, .lf-wind, .lm-scrim, .lf-bar, .lf-fade, .lf-banner, .lm-screen, .lm-modal, #hud-layer, #fx-layer, #menu-layer';
+const DECOR = '.lm-dip, .lh-hb, .lm-scrim, .lf-bar, .lf-fade, .lf-banner, .lm-screen, .lm-modal, #hud-layer, #fx-layer, #menu-layer';
 /** Every visible UI node must sit inside the viewport and no text may be clipped. */
 export function audit(label) {
   const W = window.innerWidth, H = window.innerHeight, bad = [];
   const root = document.getElementById('ui-root');
   for (const el of root.querySelectorAll('*')) {
-    if (el.matches(DECOR) || el.closest('.lm-wind, .lf-wind, svg')) continue;
+    if (el.matches(DECOR) || el.closest('svg')) continue;
     const cs = getComputedStyle(el);
     if (cs.display === 'none' || cs.visibility === 'hidden') continue;
     let hid = false;
@@ -83,7 +95,7 @@ function desc(el) { return `${el.tagName.toLowerCase()}.${String(el.className).s
 
 /** Pairwise overlap check between HUD instrument blocks. */
 export function overlaps(label) {
-  const sel = ['.lh-tl .lh-map', '.lh-tr', '.lh-tc', '.lh-area.on', '.lh-notes', '.lh-sub.on', '.lh-speedo.on', '.lh-prompt.on', '.lh-flash.on'];
+  const sel = ['.lh-tl .lh-map', '.lh-vitals', '.lh-tr', '.lh-tc', '.lh-area.on', '.lh-notes', '.lh-sub.on', '.lh-speedo.on', '.lh-prompt.on', '.lh-flash.on'];
   const boxes = [];
   for (const s of sel) { const el = document.querySelector(s); if (!el) continue; const r = el.getBoundingClientRect(); if (r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden') boxes.push([s, r]); }
   const bad = [];

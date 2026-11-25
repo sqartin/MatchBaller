@@ -18,8 +18,12 @@
 //   isStub                         true while there is no character AND no vehicle to control (the characters
 //                                  system is absent) — the player then does nothing, exactly like a stub
 //   dispose()
+//   swimming                       the character swims (characters.js); weapons are holstered, no aiming
+// Water: deep water is swum in (characters.js). A vehicle that sinks (vehicle.sinking) is left at once — the player
+//   swims up while the car is lost. Last resorts: out of the world (y < FALL_LIMIT), or swimming without getting
+//   anywhere (< SWIM_STUCK_DIST in SWIM_STUCK_TIME s) → fade + teleport to the nearest shore ('player:rescued').
 // Events beyond the contract: 'player:damaged' { amount, info, health, armor }, 'player:carjack' { vehicle, victim },
-//   'player:spawned' { position }, 'player:rescued' { position } (water / out-of-world), 'player:character' { character }
+//   'player:spawned' { position }, 'player:rescued' { position } (stuck in water / out-of-world), 'player:character' { character }
 //   (the Character object was replaced: the characters system has no revive, so a dead body is swapped for a new one).
 // Without a flow system (stub) the player respawns itself 4 s after 'player:wasted' / 'player:busted'.
 // Without a characters system enterVehicle() still works: the player then simply drives the vehicle.
@@ -31,7 +35,8 @@ import { clamp, clamp01 } from '../core/util.js';
 import { createFootControl } from './playerFoot.js';
 import { createVehicleControl } from './playerVehicle.js';
 
-const WATER_DEPTH = 1.2;        // deeper than this is a rescue
+const WATER_DEPTH = 1.2;        // a car deeper than this is lost
+const SWIM_STUCK_TIME = 60, SWIM_STUCK_DIST = 6;
 const FALL_LIMIT = -30;         // below this height the world is gone
 const SELF_RESPAWN = 4;         // s, only when no flow system exists
 const TXT_RESCUED = 'Kıyıya zor çıktın';
@@ -63,6 +68,8 @@ export function createPlayer(game) {
   let money = 0, control = true, frozen = false, wasted = false, busted = false;
   let seenHealth = 100, seenArmor = 0;
   let respawnT = -1, hurtSeen = false, envT = 0, safeT = 0, hasSafe = false, rescueT = -1, lowPulse = 0;
+  let swimT = 0;
+  const swimAnchor = new THREE.Vector3();
 
   // ------------------------------------------------------------------ character
   function createCharacter() {
@@ -159,8 +166,18 @@ export function createPlayer(game) {
   }
 
   // ------------------------------------------------------------------ water / out of the world
+  /** The car is going under: out of it at once (the character swims up), the vehicle is lost. */
+  function abandonSinking(v) {
+    drive.exit({ instant: true, silent: true });
+    game.audio.play('splash');
+    if (v.alive !== false && typeof v.takeDamage === 'function' && !v.isStub && typeof v.sinking !== 'boolean') {
+      v.takeDamage(num(v.maxHealth, 1000) * 2, WATER_INFO);      // no sinking model on this vehicle: lose it now
+    }
+  }
+
   function finishRescue() {
     rescueT = -1;
+    swimT = 0;
     const v = state.vehicle;
     if (v) {
       drive.exit({ instant: true, silent: true });
@@ -195,14 +212,21 @@ export function createPlayer(game) {
     if (wasted) return;
     const w = game.world;
     const depth = typeof w.waterDepthAt === 'function' ? num(w.waterDepthAt(position.x, position.z)) : 0;
-    if (depth > WATER_DEPTH || position.y < FALL_LIMIT) {
+    const ch = state.character, v = state.vehicle;
+    if (v && (v.sinking === true || (typeof v.sinking !== 'boolean' && depth > WATER_DEPTH && position.y < -0.6)) && ch) { abandonSinking(v); return; }
+    // swimming: the character handles it; only a swimmer that gets nowhere for a minute is helped out
+    const swimming = !!(ch && !v && ch.swimming);
+    if (swimming) {
+      swimT += 0.2;
+      if (swimT <= 0.2 || Math.hypot(position.x - swimAnchor.x, position.z - swimAnchor.z) > SWIM_STUCK_DIST) { swimAnchor.copy(position); swimT = 0.2; }
+    } else swimT = 0;
+    if (position.y < FALL_LIMIT || (swimming && swimT > SWIM_STUCK_TIME) || (!ch && depth > WATER_DEPTH)) {
       rescueT = 0;
       drive.cancel(); foot.rest();
       game.ui.fade(1, 0.25);
       if (depth > WATER_DEPTH) game.audio.play('splash');
       return;
     }
-    const ch = state.character, v = state.vehicle;
     const grounded = v ? num(v.wheelsOnGround, 4) >= 3 : !!(ch && ch.onGround !== false && ch.state !== 'ragdoll');
     if (depth <= 0.05 && grounded && position.y > -5) {
       safeT += 0.2;
@@ -233,6 +257,7 @@ export function createPlayer(game) {
     get frozen() { return frozen; },
     set frozen(v) { frozen = !!v; },
     get canControl() { return canControl(); },
+    get swimming() { return !!(state.character && !state.vehicle && state.character.swimming); },
     get wasted() { return wasted; },
     get busted() { return busted; },
     get aiming() { return foot ? foot.aiming : false; },
@@ -252,7 +277,11 @@ export function createPlayer(game) {
       offs.push(
         ev.on('character:damaged', (e) => { if (e && e.character === state.character && state.character) onHurt(num(e.amount), e.info); }),
         ev.on('character:died', (e) => { if (e && e.character === state.character && state.character) onDied(); }),
-        ev.on('vehicle:destroyed', (e) => { if (e && e.vehicle && e.vehicle === state.vehicle) player.kill(e.info && e.info.source ? e.info : WRECK_INFO); }),
+        ev.on('vehicle:destroyed', (e) => {
+          if (!e || !e.vehicle || e.vehicle !== state.vehicle) return;
+          if (e.info && e.info.type === 'water') { drive.exit({ instant: true, silent: true }); return; }      // sunk: swim
+          player.kill(e.info && e.info.source ? e.info : WRECK_INFO);
+        }),
       );
       sync();
       mark();

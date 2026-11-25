@@ -31,6 +31,7 @@
 //   isOccluded(object3D) → bool   hidden as occluded on the last rendered frame (characters skip animation with it)
 import * as THREE from 'three';
 import { createCullRaster } from './cullRaster.js';
+import { isLowEnd } from './config.js';
 
 const _vp = new THREE.Matrix4();
 const _v = new THREE.Vector3();
@@ -266,7 +267,7 @@ export function createCulling(game) {
     const cam = game.camera, Q = q();
     cam.updateMatrixWorld();
     _vp.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
-    const W = Q.name === 'low' ? 128 : 160, H = Math.max(36, Math.min(120, Math.round(W / Math.max(0.5, cam.aspect || 1.6))));
+    const W = Q.name === 'potato' ? 96 : Q.name === 'low' ? 128 : 160, H = Math.max(36, Math.min(120, Math.round(W / Math.max(0.5, cam.aspect || 1.6))));
     raster.begin(W, H, _vp.elements, cam.near);
     const cp = _v.setFromMatrixPosition(cam.matrixWorld), camX = cp.x, camY = cp.y, camZ = cp.z;
     const sky = game.sky;
@@ -431,7 +432,7 @@ export function createCulling(game) {
 
   function applyQuality() {
     const Q = q();
-    const low = Q.name === 'low';
+    const low = isLowEnd(Q);
     budget.occluders = low ? 28 : 40;
     budget.rasterMs = low ? 0.6 : 0.8;
     budget.totalMs = low ? 1.2 : 1.6;

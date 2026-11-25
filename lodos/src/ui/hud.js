@@ -1,101 +1,65 @@
-// HUD: bridge-instrument overlay inside #hud-layer. Pulls live state every frame (player, wanted, combat, sky, radio)
-// through stub-safe readers and touches the DOM only when a displayed value changes.
+// HUD inside #hud-layer. Pulls live state every frame (player, wanted, combat, vehicle, radio) through stub-safe readers
+// and touches the DOM only when a displayed value changes.
+// Layout (landscape): radar + health/armour bars top-left (area flash and notifications under it) · wanted stars,
+// money, weapon + ammo top-right · objective + timer/counter top-centre · subtitles, prompt, vehicle/radio flash
+// bottom-centre · speedometer bottom-right (keyboard / gamepad) or in the bottom-centre lane (touch).
 // Contract: setVisible, setObjective, setTimer, setCounter, showArea, showVehicle (+ notify / prompt used by ui.js).
 // Beyond the contract: showRadio(name), update(realDt), setScheme(s), resize(), initMinimap(), minimap, bottom (stack
 // element shared with dialogue.js), visible (getter), dispose(). setTimer counts down by itself between calls
 // (game time), so callers may set it once or every frame.
+// Settings read: 'hudScale' ('s' | 'm' | 'l', default 'm').
 // Touch: the bottom stack (subtitles, flashes, speedometer) is fitted into the free lane between the move stick and
 // the right-hand button cluster, read from game.input.touch.layout (polled, change-detected).
 import { formatMoney, formatTime } from '../core/util.js';
 import { createMinimap } from './minimap.js';
-import { h, frag, num, str, sfx, setClass, Txt, ICONS, WEAPON_ICONS, NOTE_ICONS, keyHint } from './uiDom.js';
+import { h, frag, num, str, sfx, setClass, Txt, ICONS, WEAPON_ICONS, NOTE_ICONS, STAR_SVG, keyHint } from './uiDom.js';
 
-const PIPS = 5;
-const NOTES_MAX = 4, NOTES_MAX_TOUCH = 2;
-const HEADINGS = ['K', 'KD', 'D', 'GD', 'G', 'GB', 'B', 'KB'];
-const pad2 = (n) => (n < 10 ? '0' + n : '' + n);
-
-function ticks() {
-  let s = '';
-  for (const p of [27, 50, 73]) {
-    s += `<path class="tick" d="M5.5 ${p}h3.4"/><path class="tick" d="M94.5 ${p}h-3.4"/>`;
-    if (p !== 50) s += `<path class="tick" d="M${p} 5.5v3.4"/><path class="tick" d="M${p} 94.5v-3.4"/>`;
-  }
-  return s;
-}
-
-function speedoTicks() {
-  let s = '';
-  for (let i = 0; i <= 10; i++) {
-    const a = (190 - i * 20) * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a);
-    const r0 = i % 5 === 0 ? 74.5 : 76.5;
-    s += `<line class="tick" x1="${(100 + c * r0).toFixed(1)}" y1="${(100 - sn * r0).toFixed(1)}" x2="${(100 + c * 79.5).toFixed(1)}" y2="${(100 - sn * 79.5).toFixed(1)}"/>`;
-  }
-  return s;
-}
+const STARS = 5;
+const NOTES_MAX = 3, NOTES_MAX_TOUCH = 2;
+const SEGMENTS = 24;
 
 export function createHud(game, layer) {
   // ------------------------------------------------------------------ DOM
   const tl = frag(`<div class="lh-tl lh-g">
-    <div class="lh-map">
-      <div class="lh-map-view"></div>
-      <svg class="lh-map-frame" viewBox="0 0 100 100">
-        <path class="trk" d="M47 98H11A9 9 0 0 1 2 89V11A9 9 0 0 1 11 2H47"/><path class="trk" d="M53 98H89A9 9 0 0 0 98 89V11A9 9 0 0 0 89 2H53"/>
-        <path class="trk2" d="M47 98H11A9 9 0 0 1 2 89V11A9 9 0 0 1 11 2H47"/><path class="trk2" d="M53 98H89A9 9 0 0 0 98 89V11A9 9 0 0 0 89 2H53"/>
-        <path class="hp" pathLength="100" d="M47 98H11A9 9 0 0 1 2 89V11A9 9 0 0 1 11 2H47"/>
-        <path class="ar" pathLength="100" d="M53 98H89A9 9 0 0 0 98 89V11A9 9 0 0 0 89 2H53"/>
-        ${ticks()}
-      </svg>
-      <div class="lh-heading lh-cap"></div>
-      <div class="lh-map-tags"><i>${ICONS.plus}</i><i>${ICONS.shield}</i></div>
-    </div>
-    <div class="lh-area"><b></b><span class="lh-cap"></span></div>
+    <div class="lh-map"><div class="lh-map-view"></div></div>
+    <div class="lh-vitals"><i class="lh-hp"><b></b></i><i class="lh-ar"><b></b></i></div>
+    <div class="lh-area"><b></b><span></span></div>
     <div class="lh-notes"></div>
   </div>`);
   const tr = frag(`<div class="lh-tr lh-g">
-    <div class="lh-inst lh-glass">
-      <div class="lh-inst-top"><div class="lh-wanted" role="img"></div><div class="lh-clock lh-num"></div></div>
-      <div class="lh-money-row"><div class="lh-money lh-num"></div></div>
-      <div class="lh-weapon"><i></i><div class="lh-ammo lh-num"><span></span><small></small></div></div>
-      <div class="lh-delta lh-num"></div>
-    </div>
+    <div class="lh-wanted" role="img">${`<i>${STAR_SVG}</i>`.repeat(STARS)}</div>
+    <div class="lh-money lh-num"></div>
+    <div class="lh-delta lh-num"></div>
+    <div class="lh-weapon"><div class="lh-ammo lh-num"><span></span><small></small></div><i></i></div>
     <div class="lh-fps" hidden></div>
   </div>`);
   const tc = frag(`<div class="lh-tc lh-g">
-    <div class="lh-objective lh-glass"><small class="lh-cap">Hedef</small><span></span></div>
+    <div class="lh-objective"><span></span></div>
     <div class="lh-meters">
-      <div class="lh-meter lh-glass lh-timer"><small class="lh-cap"></small><b class="lh-num"></b></div>
-      <div class="lh-meter lh-glass lh-counter"><small class="lh-cap"></small><b class="lh-num"></b></div>
+      <div class="lh-meter lh-timer"><small></small><b class="lh-num"></b></div>
+      <div class="lh-meter lh-counter"><small></small><b class="lh-num"></b></div>
     </div>
   </div>`);
   const bc = frag(`<div class="lh-bc">
     <div class="lh-flash lh-g"><i>${ICONS.radio}</i><b></b></div>
-    <div class="lh-prompt lh-glass lh-g"><kbd class="lh-key"></kbd><span></span></div>
-    <div class="lh-speedo lh-g">
-      <svg viewBox="0 0 200 118">
-        <path class="bg" d="M9.4 116A92 92 0 1 1 190.6 116Z"/>
-        <path class="trk" d="M17.3 114.6A84 84 0 1 1 182.7 114.6"/>
-        <path class="val" pathLength="100" d="M17.3 114.6A84 84 0 1 1 182.7 114.6"/>
-        <path class="rpm" pathLength="100" d="M29.1 112.5A72 72 0 1 1 170.9 112.5"/>
-        ${speedoTicks()}
-      </svg>
-      <div class="lh-kmh lh-num"><span>0</span><small>KM/SA</small></div>
-      <div class="lh-gear lh-glass"><small class="lh-cap">Vites</small><b class="lh-num">N</b></div>
-      <div class="lh-hull lh-glass"><small class="lh-cap">Gövde</small><b class="lh-num">100</b></div>
-    </div>
+    <div class="lh-prompt lh-g"><kbd class="lh-key"></kbd><span></span></div>
   </div>`);
-  layer.append(tl, tr, tc, bc);
+  const speedoEl = frag(`<div class="lh-speedo lh-g">
+    <div class="lh-spd"><b class="lh-num">0</b><small>km/sa</small></div>
+    <div class="lh-segs"><i></i></div>
+    <div class="lh-spd-meta"><span class="lh-gear lh-num">N</span><span class="lh-hull"><i>${ICONS.car}</i><b class="lh-num">100</b></span></div>
+  </div>`);
+  const br = h('div', 'lh-br');
+  br.appendChild(speedoEl);
+  layer.append(tl, tr, tc, bc, br);
 
   const q = (root, sel) => root.querySelector(sel);
   const mapEl = q(tl, '.lh-map'), mapView = q(tl, '.lh-map-view');
-  const hpPath = q(tl, '.hp'), arPath = q(tl, '.ar');
-  const headingTxt = new Txt(q(tl, '.lh-heading'));
+  const vitalsEl = q(tl, '.lh-vitals'), hpFill = q(tl, '.lh-hp b'), arFill = q(tl, '.lh-ar b');
   const areaEl = q(tl, '.lh-area'), areaName = q(areaEl, 'b'), areaSub = q(areaEl, 'span');
   const notesEl = q(tl, '.lh-notes');
   const wantedEl = q(tr, '.lh-wanted');
-  const pips = [];
-  for (let i = 0; i < PIPS; i++) { const p = h('span', 'lh-pip'); wantedEl.appendChild(p); pips.push(p); }
-  const clockEl = q(tr, '.lh-clock'), clockTxt = new Txt(clockEl);
+  const stars = [...wantedEl.children];
   const moneyTxt = new Txt(q(tr, '.lh-money'));
   const deltaEl = q(tr, '.lh-delta'), deltaTxt = new Txt(deltaEl);
   const weaponEl = q(tr, '.lh-weapon'), weaponIcon = q(weaponEl, 'i');
@@ -106,27 +70,25 @@ export function createHud(game, layer) {
   const counterEl = q(tc, '.lh-counter'), counterLab = new Txt(q(counterEl, 'small')), counterVal = new Txt(q(counterEl, 'b'));
   const flashEl = q(bc, '.lh-flash'), flashTxt = q(flashEl, 'b');
   const promptEl = q(bc, '.lh-prompt'), promptKey = new Txt(q(promptEl, '.lh-key')), promptTxt = new Txt(q(promptEl, 'span'));
-  const speedoEl = q(bc, '.lh-speedo'), valPath = q(speedoEl, '.val'), rpmPath = q(speedoEl, '.rpm');
-  const kmhTxt = new Txt(q(speedoEl, '.lh-kmh span'));
-  const gearTxt = new Txt(q(speedoEl, '.lh-gear b'));
+  const segFill = q(speedoEl, '.lh-segs i');
+  const kmhTxt = new Txt(q(speedoEl, '.lh-spd b'));
+  const gearTxt = new Txt(q(speedoEl, '.lh-gear'));
   const hullEl = q(speedoEl, '.lh-hull'), hullTxt = new Txt(q(hullEl, 'b'));
 
   // ------------------------------------------------------------------ state (all change-detected)
   const st = {
-    userVisible: true, shown: null, scheme: 'keyboard',
-    hp: -1, ar: -1, low: false, heading: -1, headT: 0,
-    wanted: -1, wantedState: '', clock: -1, clockOn: null,
+    userVisible: true, shown: null, scheme: 'keyboard', scale: '',
+    hp: -1, ar: -1, low: false,
+    wanted: -1, wantedState: '',
     money: null, moneyShown: 0, deltaAcc: 0, deltaT: 0,
     weapon: null, mag: -2, res: -2, ammoOn: null, empty: false,
-    inVeh: null, kmh: -1, val: -1, rpm: -1, gear: null, hull: -1, hullCls: '', fast: false,
+    inVeh: null, kmh: -1, val: -1, gear: null, hull: -1, hullCls: '', fast: false,
     timer: null, timerHot: false, areaT: 0, flashT: 0,
     promptAction: null, promptText: '', fpsT: 0, fpsOn: false,
     laneKey: '', laneT: 0,
   };
   const notes = []; // { el, t, out }
   let minimap = null;
-
-  function setDash(path, pct) { path.setAttribute('stroke-dasharray', pct <= 0.05 ? '0 200' : `${pct.toFixed(1)} 200`); }
 
   // ------------------------------------------------------------------ contract API
   function setVisible(v) { st.userVisible = v !== false; }
@@ -171,6 +133,8 @@ export function createHud(game, layer) {
     if (typeof name !== 'string' || !name) return;
     areaName.textContent = name;
     areaSub.textContent = str(sub, '');
+    areaEl.classList.remove('on');
+    void areaEl.offsetWidth;
     areaEl.classList.add('on');
     st.areaT = 4.2;
   }
@@ -189,7 +153,7 @@ export function createHud(game, layer) {
     if (typeof text !== 'string' || !text) return;
     const o = opts || {};
     const icon = NOTE_ICONS.includes(o.icon) ? o.icon : 'info';
-    const el = h('div', 'lh-note lh-glass');
+    const el = h('div', 'lh-note');
     el.innerHTML = `<i>${ICONS[icon]}</i>`;
     el.appendChild(h('span', null, text));
     notesEl.appendChild(el);
@@ -221,7 +185,13 @@ export function createHud(game, layer) {
     promptTxt.set(st.promptText);
   }
 
-  function setScheme(s) { st.scheme = s; st.laneT = 0; drawPrompt(); }
+  function setScheme(s) {
+    st.scheme = s; st.laneT = 0; st.laneKey = '-';
+    // touch: the speedometer joins the bottom-centre lane (the bottom-right corner belongs to the buttons)
+    const host = s === 'touch' ? bc : br;
+    if (speedoEl.parentElement !== host) host.appendChild(speedoEl);
+    drawPrompt();
+  }
 
   /** Fit the bottom stack between the touch stick and the button cluster (landscape) or above both (portrait). */
   function fitLane() {
@@ -254,12 +224,12 @@ export function createHud(game, layer) {
     const maxHp = num(ch && ch.maxHealth, 100) || 100;
     const hp = Math.round(Math.max(0, Math.min(1, num(p && p.health, maxHp) / maxHp)) * 200) / 2;
     if (hp !== st.hp) {
-      st.hp = hp; setDash(hpPath, hp);
+      st.hp = hp; hpFill.style.transform = `scaleX(${(hp / 100).toFixed(3)})`;
       const low = hp < 25;
-      if (low !== st.low) { st.low = low; setClass(mapEl, 'low', low); }
+      if (low !== st.low) { st.low = low; setClass(vitalsEl, 'low', low); }
     }
     const ar = Math.round(Math.max(0, Math.min(1, num(p && p.armor, 0) / 100)) * 200) / 2;
-    if (ar !== st.ar) { st.ar = ar; setDash(arPath, ar); }
+    if (ar !== st.ar) { st.ar = ar; arFill.style.transform = `scaleX(${(ar / 100).toFixed(3)})`; }
 
     // money: count toward the real value, show the accumulated delta for a moment
     const money = num(p && p.money, 0);
@@ -293,7 +263,7 @@ export function createHud(game, layer) {
     if (ammoOn !== st.ammoOn) { st.ammoOn = ammoOn; ammoEl.style.display = ammoOn ? '' : 'none'; }
     if (ammoOn && (mag !== st.mag || res !== st.res)) {
       st.mag = mag; st.res = res;
-      magTxt.set(String(mag)); resTxt.set(res >= 0 ? ` / ${res}` : '');
+      magTxt.set(String(mag)); resTxt.set(res >= 0 ? String(res) : '');
       const empty = mag === 0;
       if (empty !== st.empty) { st.empty = empty; setClass(ammoEl, 'empty', empty); }
     }
@@ -306,56 +276,34 @@ export function createHud(game, layer) {
     const kmh = Math.round(Math.abs(num(v.speed, 0)) * 3.6);
     if (kmh !== st.kmh) {
       st.kmh = kmh; kmhTxt.set(String(kmh));
-      const top = Math.max(60, num(v.def && v.def.topSpeed, 200)) * 1.08;
-      const val = Math.round(Math.min(1, kmh / top) * 100);
+      const top = Math.max(60, num(v.def && v.def.topSpeed, 200)) * 1.05;
+      const val = Math.round(Math.min(1, kmh / top) * SEGMENTS);
       if (val !== st.val) {
-        st.val = val; setDash(valPath, val);
-        const fast = val >= 82;
+        st.val = val; segFill.style.transform = `scaleX(${(val / SEGMENTS).toFixed(3)})`;
+        const fast = val >= SEGMENTS * 0.8;
         if (fast !== st.fast) { st.fast = fast; setClass(speedoEl, 'fast', fast); }
       }
     }
-    const rpm = Math.round(Math.max(0, Math.min(1, num(v.rpm, 0))) * 50) * 2;
-    if (rpm !== st.rpm) { st.rpm = rpm; setDash(rpmPath, rpm); }
     const g = num(v.gear, 0);
     const gear = g < 0 ? 'R' : g === 0 ? 'N' : String(Math.round(g));
     if (gear !== st.gear) { st.gear = gear; gearTxt.set(gear); }
     const hull = Math.round(Math.max(0, Math.min(1, num(v.health, 1000) / (num(v.maxHealth, 1000) || 1000))) * 100);
-    if (hull !== st.hull) { st.hull = hull; hullTxt.set(String(hull)); }
+    if (hull !== st.hull) { st.hull = hull; hullTxt.set(hull + '%'); }
     const hullCls = v.onFire === true || hull < 15 ? 'crit' : hull < 40 ? 'warn' : '';
-    if (hullCls !== st.hullCls) { st.hullCls = hullCls; hullEl.className = 'lh-hull lh-glass' + (hullCls ? ' ' + hullCls : ''); }
+    if (hullCls !== st.hullCls) { st.hullCls = hullCls; hullEl.className = 'lh-hull' + (hullCls ? ' ' + hullCls : ''); }
   }
 
-  function pullWorld(dt) {
+  function pullWorld() {
     const w = game.wanted;
-    const level = Math.max(0, Math.min(PIPS, Math.round(num(w && w.level, 0))));
+    const level = Math.max(0, Math.min(STARS, Math.round(num(w && w.level, 0))));
     const state = level > 0 && str(w && w.state, '') === 'search' ? 'search' : '';
     if (level !== st.wanted) {
       st.wanted = level;
-      for (let i = 0; i < PIPS; i++) setClass(pips[i], 'on', i < level);
-      wantedEl.setAttribute('aria-label', `Aranma seviyesi ${level} / ${PIPS}`);
+      for (let i = 0; i < STARS; i++) setClass(stars[i], 'on', i < level);
+      setClass(wantedEl, 'show', level > 0);
+      wantedEl.setAttribute('aria-label', `Aranma seviyesi ${level} / ${STARS}`);
     }
     if (state !== st.wantedState) { st.wantedState = state; setClass(wantedEl, 'search', state === 'search'); }
-
-    const tod = num(game.sky && game.sky.timeOfDay, -1);
-    const clockOn = tod >= 0;
-    if (clockOn !== st.clockOn) { st.clockOn = clockOn; clockEl.style.display = clockOn ? '' : 'none'; }
-    if (clockOn) {
-      const mins = Math.floor(tod * 60) % 1440;
-      if (mins !== st.clock) { st.clock = mins; clockTxt.set(`${pad2(Math.floor(mins / 60))}:${pad2(mins % 60)}`); }
-    }
-
-    st.headT -= dt;
-    if (st.headT <= 0) {
-      st.headT = 0.12;
-      const e = game.camera.matrixWorld.elements; // camera forward = −Z column
-      let deg = Math.atan2(-e[8], e[10]) * 180 / Math.PI; // 0 = north (−Z), 90 = east (+X)
-      if (!(deg === deg)) deg = 0;
-      deg = ((Math.round(deg / 5) * 5) % 360 + 360) % 360;
-      if (deg !== st.heading) {
-        st.heading = deg;
-        headingTxt.set(`${HEADINGS[Math.round(deg / 45) % 8]} ${deg < 10 ? '00' : deg < 100 ? '0' : ''}${deg}°`);
-      }
-    }
   }
 
   function update(realDt, menuOpen) {
@@ -366,6 +314,8 @@ export function createHud(game, layer) {
       setClass(layer, 'off', !shown);
       if (minimap) minimap.setVisible(shown);
     }
+    const scale = str(game.settings.hudScale, 'm');
+    if (scale !== st.scale) { st.scale = scale; layer.setAttribute('data-scale', scale === 's' || scale === 'l' ? scale : 'm'); st.laneT = 0; if (minimap) minimap.resize(); }
 
     // timers that run regardless of visibility
     if (st.timer !== null && dt > 0) { st.timer = Math.max(0, st.timer - game.time.dt); drawTimer(); }
@@ -393,7 +343,7 @@ export function createHud(game, layer) {
     st.laneT -= realDt;
     if (st.laneT <= 0) { st.laneT = 0.2; fitLane(); }
     pullPlayer(dt);
-    pullWorld(realDt);
+    pullWorld();
     if (minimap) minimap.update(dt);
   }
 
@@ -417,7 +367,7 @@ export function createHud(game, layer) {
     for (const off of offs) off();
     if (minimap && typeof minimap.dispose === 'function') minimap.dispose();
     minimap = null;
-    tl.remove(); tr.remove(); tc.remove(); bc.remove();
+    tl.remove(); tr.remove(); tc.remove(); bc.remove(); br.remove();
   }
 
   return {

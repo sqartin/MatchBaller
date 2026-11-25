@@ -18,6 +18,9 @@
 // press during the draw is queued). It is holstered again by holding nextWeapon (≥ 0.45 s), by cycling to fists, or
 // after IDLE_HOLSTER seconds without aiming / shooting. The model is in the hand only while drawn.
 //
+// Swimming (character.swimming): weapons are put away and no weapon action works; the stick swims (sprint = faster
+// stroke), jump climbs out at a high quay edge (low edges are climbed automatically by the character).
+//
 // Targeting: on every shot the screen-centre ray picks the target — a living character under the crosshair, else the
 // closest one whose head / chest lies inside a cone around the ray (generous on touch / gamepad / with autoAim,
 // tight on mouse), else (autoAim) the hostile auto-aim lock. With a target the bullet is fired from the real muzzle
@@ -64,7 +67,7 @@ export function createFootControl(game, player, state) {
   let lock = null, lockT = 0, centreT = 0, hostile = false, bloom = 0, spread = 0, lookIdle = 1;
   let target = null;                       // head target under / near the crosshair (sampled)
   let drawn = false, drawT = 0, holsterT = 0, idleT = 0, fireQueue = 0, lastShot = -10;
-  let cycleT = 0, cyclePending = false, shownHolster = null, lastFirearm = null, lastCurrent = null;
+  let cycleT = 0, cyclePending = false, shownHolster = null, lastFirearm = null, lastCurrent = null, wasSwimming = false;
 
   const offShot = game.events.on('combat:shot', (e) => {
     if (!e || e.owner !== state.character) return;
@@ -265,6 +268,23 @@ export function createFootControl(game, player, state) {
       const inp = game.input, rig = game.cameraRig, inv = state.inventory;
       const downed = ch.state === 'ragdoll' || ch.state === 'dead';
       const now = game.time.elapsed;
+
+      // ---- swimming: holstered, move + climb only
+      if (ch.swimming) {
+        if (!wasSwimming) { wasSwimming = true; rest(); }
+        if (!busy) {
+          const mx = num(inp.moveX), my = num(inp.moveY), mag = Math.min(1, Math.hypot(mx, my));
+          if (mag > DEAD) {
+            const f = rig.forwardXZ;
+            const fx = f && typeof f.x === 'number' ? f.x : Math.sin(num(ch.yaw)), fz = f && typeof f.z === 'number' ? f.z : Math.cos(num(ch.yaw));
+            const dx = fx * my - fz * mx, dz = fz * my + fx * mx, len = Math.hypot(dx, dz) || 1;
+            ch.move(dx / len, dz / len, inp.down('sprint') && mag > 0.5 ? SPRINT : mag < 0.55 ? WALK : RUN);
+          } else ch.move(0, 0, 0);
+          if (inp.pressed('jump')) ch.jump();
+        }
+        return;
+      }
+      wasSwimming = false;
 
       // ---- weapon selection: tap nextWeapon cycles (fists included), hold it to holster
       let selected = false;

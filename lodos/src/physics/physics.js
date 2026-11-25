@@ -1,4 +1,10 @@
 // Physics world wrapper around cannon-es. See ARCHITECTURE.md ("physics").
+// Mobile (wave 3): the ~3300 static colliders of the city are kept OUT of the per-step body loops. cannon-es'
+// internalStep walks world.bodies several times per step (gravity, integrate — which copies previousPosition of every
+// static —, clearForces, sleepTick, solver resets): 0.3-0.5 ms per step on desktop, several ms on a phone, for
+// bodies that never move. stepFixed() swaps world.bodies for the movers only while stepping (statics are still found
+// through the static grid by the broadphase / ray casts); world.addBody / removeBody calls made during a step (collide
+// handlers) are deferred to the end of the step. Outside stepFixed world.bodies is the complete list as before.
 import * as CANNON from 'cannon-es';
 import * as THREE from 'three';
 import { GROUPS, GRAVITY } from '../core/config.js';
@@ -25,9 +31,10 @@ export function createPhysics(game) {
   const movers = [];
   let gridDirty = true, stamp = 0;
   const key = (ix, iz) => ix * 73856093 ^ iz * 19349663;
+  const fullBodies = world.bodies;       // cannon mutates this array in place; world.bodies is swapped only inside stepFixed
   function rebuildGrid() {
     grid.clear(); bigStatics.length = 0; movers.length = 0;
-    for (const b of world.bodies) {
+    for (const b of fullBodies) {
       if (b.type !== CANNON.Body.STATIC) { movers.push(b); continue; }
       b.updateAABB();
       const lo = b.aabb.lowerBound, hi = b.aabb.upperBound;
@@ -110,6 +117,27 @@ export function createPhysics(game) {
   }
   world.collisionMatrix = new SparsePairs();
   world.collisionMatrixPrevious = new SparsePairs();
+
+  // ---- movers-only stepping (see header)
+  const stepBodies = [];
+  const pendingOps = [];                 // [op (1 add / 0 remove), body, ...] queued while stepping
+  let stepping = false;
+  const worldAdd = world.addBody.bind(world), worldRemove = world.removeBody.bind(world);
+  world.addBody = (b) => { if (stepping) pendingOps.push(1, b); else worldAdd(b); };
+  world.removeBody = (b) => { if (stepping) pendingOps.push(0, b); else worldRemove(b); };
+  function stepMovers(h) {
+    if (gridDirty) rebuildGrid();
+    stepBodies.length = 0;
+    for (let i = 0; i < movers.length; i++) stepBodies.push(movers[i]);
+    world.bodies = stepBodies; stepping = true;
+    try { world.step(h); } finally {
+      stepping = false; world.bodies = fullBodies;
+      if (pendingOps.length) {
+        for (let i = 0; i < pendingOps.length; i += 2) { if (pendingOps[i]) worldAdd(pendingOps[i + 1]); else worldRemove(pendingOps[i + 1]); }
+        pendingOps.length = 0;
+      }
+    }
+  }
 
   world.allowSleep = true;
   world.solver.iterations = 8;
@@ -220,7 +248,7 @@ export function createPhysics(game) {
     /** Bodies whose centre is within `radius` (+ their bounding radius). Returned array is reused. */
     queryRadius(position, radius, mask = G.ALL) {
       _query.length = 0;
-      const bodies = world.bodies;
+      const bodies = fullBodies;
       for (let i = 0; i < bodies.length; i++) {
         const b = bodies[i];
         if (!(b.collisionFilterGroup & mask)) continue;
@@ -262,10 +290,11 @@ export function createPhysics(game) {
       body.wakeUp();
     },
 
-    stepFixed(h) { world.step(h); },
+    stepFixed(h) { stepMovers(h); },
 
     interpolate(alpha) {
-      const bodies = world.bodies;
+      if (gridDirty) rebuildGrid();
+      const bodies = movers;          // statics never move: only the movers list (kept by add / remove events)
       for (let i = 0; i < bodies.length; i++) {
         const b = bodies[i];
         if (b.type === CANNON.Body.STATIC) continue;

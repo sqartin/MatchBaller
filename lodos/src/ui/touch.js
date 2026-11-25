@@ -15,10 +15,19 @@
 //                                 { width, height, portrait, unit, mode, safe {t,r,b,l}, stick {x,y,r}, stickZone {x,y,w,h},
 //                                   cluster {x,y,w,h} (bounding box of the right-hand buttons), pause {x,y,w,h} }   (CSS px, layer space)
 //   rect(id) → { x, y, w, h, cx, cy, visible } | null     ids: fire jump sprint aim weapon reload interact gas brake handbrake
-//                                 vfire exit horn camera radio lights pause skip steerL steerR stick
+//                                 vfire exit horn camera radio lights pause skip steerL steerR stick look (right look stick)
+// Settings read here (defaults when absent from game.settings):
+//   touchStick  'floating' (default: the stick appears under the thumb anywhere in the left zone and trails a drifting
+//               thumb) | 'fixed' (the base stays at its home position; the knob follows the thumb)
+//   touchLook   'drag' (default: drag anywhere on the right half) | 'joystick' (adds a right-hand look stick next to the
+//               button cluster; drag-look keeps working everywhere else)
+//   steerMode   'joystick' | 'buttons' (vehicle)
+// Look output: ts.lookDX / lookDY (px dragged since the last frame) and ts.lookJX / lookJY (look stick, −1..1 after
+// dead zone + curve; +X right, +Y DOWN on screen). core/input.js turns both into lookX / lookY.
+// Haptics: every control press (8 ms), stick engage (6 ms), reaching the run edge of the stick (14 ms).
 //   setArmed(bool|null)           force the "player is armed" state (reload / drive-by FIRE buttons); null = follow game.player.inventory
 //   refresh()                     re-layout now (after changing safe-area variables, fonts, …)
-//   sync(), update(dt), setPrompt(action, text), releaseAll(), dispose()      used by core/input.js
+//   sync(), update(dt), setPrompt(action, text), releaseAll(), adopt(pointerEvent), dispose()      used by core/input.js
 import { injectTheme, injectCSS } from './theme.js';
 
 const CSS = `
@@ -78,7 +87,7 @@ const CSS = `
 @keyframes tc-pop { from { transform: scale(.7); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 @keyframes tc-pulse { 0% { transform: scale(.92); opacity: .75; } 100% { transform: scale(1.22); opacity: 0; } }
 /* stick */
-#touch-layer .tc-stick { position: absolute; left: 0; top: 0; display: none; border-radius: 50%; pointer-events: none; opacity: .5;
+#touch-layer .tc-stick { position: absolute; left: 0; top: 0; display: none; border-radius: 50%; pointer-events: none; opacity: .6;
   border: 1.5px solid rgba(150, 215, 230, 0.34);
   background: radial-gradient(circle, rgba(7, 19, 31, 0.10) 0%, rgba(7, 19, 31, 0.34) 68%, rgba(7, 19, 31, 0.46) 100%);
   transition: opacity .16s ease-out, border-color .12s ease-out, box-shadow .12s ease-out; will-change: transform; }
@@ -88,6 +97,14 @@ const CSS = `
 #touch-layer .tc-stick .tc-ax { position: absolute; inset: 0; display: none; align-items: center; justify-content: space-between; padding: 0 9%; color: rgba(234, 246, 247, 0.72); }
 #touch-layer .tc-stick .tc-ax svg { width: 20%; height: 20%; }
 #touch-layer .tc-stick.h .tc-ax { display: flex; }
+#touch-layer .tc-dz { position: absolute; left: 50%; top: 50%; border-radius: 50%; pointer-events: none;
+  border: 1px dashed rgba(190, 240, 240, 0.30); }
+#touch-layer .tc-stick.look { opacity: .58; }
+#touch-layer .tc-stick.look .tc-knob { background: radial-gradient(circle at 50% 30%, rgba(255, 214, 150, 0.46), rgba(255, 178, 62, 0.26) 74%);
+  border-color: rgba(255, 220, 170, 0.70); }
+#touch-layer .tc-stick.look.act { opacity: 1; border-color: rgba(255, 178, 62, 0.62); }
+#touch-layer .tc-stick .tc-eye { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: rgba(255, 226, 180, 0.55); }
+#touch-layer .tc-stick .tc-eye svg { width: 30%; height: 30%; }
 #touch-layer .tc-knob { position: absolute; left: 50%; top: 50%; border-radius: 50%; will-change: transform;
   background: radial-gradient(circle at 50% 30%, rgba(150, 215, 230, 0.50), rgba(31, 214, 199, 0.30) 74%);
   border: 1.5px solid rgba(190, 240, 240, 0.70); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35); }
@@ -118,6 +135,7 @@ const ICON = {
   pause: svg('<path d="M9 6.500v11M15 6.500v11"/>', 2.8),
   skip: svg('<path d="M5.500 6l6 6-6 6M12.500 6l6 6-6 6"/>', 2.4),
   left: svg('<path d="M14.800 5L7.800 12l7 7"/>', 2.8),
+  eye: svg('<path d="M2.500 12s3.500-6.500 9.500-6.500S21.500 12 21.500 12s-3.500 6.500-9.500 6.500S2.500 12 2.500 12z"/><circle cx="12" cy="12" r="2.800"/>', 1.8),
   right: svg('<path d="M9.200 5l7 7-7 7"/>', 2.8),
 };
 
@@ -145,9 +163,10 @@ const DEFS = [
   ['steerR', '', 'steer', '', 'right', ''],
 ];
 
-const ROLE_NONE = 0, ROLE_BTN = 1, ROLE_STICK = 2, ROLE_LOOK = 3, ROLE_PAD = 4;
+const ROLE_NONE = 0, ROLE_BTN = 1, ROLE_STICK = 2, ROLE_LOOK = 3, ROLE_PAD = 4, ROLE_LSTICK = 5;
 const MAX_POINTERS = 10;
 const STICK_DEAD = 0.12, STICK_EXPO = 1.5, STEER_EXPO = 1.35;
+const LOOK_DEAD = 0.1, LOOK_EXPO = 1.6;
 const SPRINT_ON = 0.93, SPRINT_OFF = 0.8;
 const STICK_FOLLOW = 1.2;          // the base trails the thumb beyond this many radii
 const FIRE_LOOK_SLOP = 6;          // px before a held FIRE button starts steering the camera
@@ -170,10 +189,17 @@ export function createTouchControls(game, bridge) {
   // ---- stick
   const stickEl = document.createElement('div');
   stickEl.className = 'tc-stick';
-  stickEl.innerHTML = `<div class="tc-ax">${ICON.left}${ICON.right}</div><div class="tc-knob"></div>`;
-  const knobEl = stickEl.lastChild;
+  stickEl.innerHTML = `<div class="tc-ax">${ICON.left}${ICON.right}</div><div class="tc-dz"></div><div class="tc-knob"></div>`;
+  const knobEl = stickEl.lastChild, dzEl = stickEl.children[1];
   root.appendChild(stickEl);
-  const stick = { x: 0, y: 0, homeX: 0, homeY: 0, r: 60, kx: 0, ky: 0, slot: -1, horizontal: false, dirty: true, edge: false, vis: false };
+  const stick = { x: 0, y: 0, homeX: 0, homeY: 0, r: 60, kx: 0, ky: 0, slot: -1, horizontal: false, dirty: true, edge: false, vis: false, fixed: false };
+  // right-hand look stick (settings.touchLook === 'joystick')
+  const lookEl = document.createElement('div');
+  lookEl.className = 'tc-stick look';
+  lookEl.innerHTML = `<div class="tc-eye">${ICON.eye}</div><div class="tc-dz"></div><div class="tc-knob"></div>`;
+  const lookKnob = lookEl.lastChild, lookDz = lookEl.children[1];
+  root.appendChild(lookEl);
+  const look = { x: 0, y: 0, r: 50, kx: 0, ky: 0, slot: -1, dirty: true, vis: false };
 
   // ---- buttons
   const ctls = [], byId = Object.create(null);
@@ -212,7 +238,7 @@ export function createTouchControls(game, bridge) {
 
   // ---------------------------------------------------------------- layout
   function place(c, x, y, d, pad) {
-    c.x = x; c.y = y; c.r = d / 2; c.pad = Math.max(pad, 27 - c.r);   // never less than a 54 px hit target
+    c.x = x; c.y = y; c.r = d / 2; c.pad = Math.max(pad, 31 - c.r);   // never less than a 62 px hit target (nearest control wins)
     c.hw = 0; c.hh = 0; c.placed = true;
     const s = c.el.style;
     s.width = s.height = d.toFixed(1) + 'px';
@@ -295,6 +321,7 @@ export function createTouchControls(game, bridge) {
     zone.x = 0; zone.y = H * 0.26; zone.w = sl + (W - sl - sr) * (portrait ? 0.42 : 0.4); zone.h = H - zone.y;
     const useStick = mode === 'foot' || (mode === 'vehicle' && game.settings.steerMode !== 'buttons');
     stick.horizontal = mode === 'vehicle';
+    stick.fixed = setting('touchStick', 'floating') === 'fixed';
     stick.r = u * 1.08;
     stick.homeX = sl + m + stick.r + u * 0.42; stick.homeY = H - sb - m - stick.r - u * 0.3;
     if (useStick) {
@@ -304,6 +331,7 @@ export function createTouchControls(game, bridge) {
       stickEl.style.width = stickEl.style.height = d.toFixed(1) + 'px';
       knobEl.style.width = knobEl.style.height = k.toFixed(1) + 'px';
       knobEl.style.margin = (-k / 2).toFixed(1) + 'px 0 0 ' + (-k / 2).toFixed(1) + 'px';
+      sizeDz(dzEl, d * STICK_DEAD + k * 0.5);
     } else if (mode === 'vehicle') {
       // two large arrows; on a narrow screen they shrink just enough to stay clear of the brake pedal
       const room = byId.brake.x - byId.brake.r - 10 - (sl + m + u * 0.36);
@@ -312,10 +340,56 @@ export function createTouchControls(game, bridge) {
       place(byId.steerR, cx + d + u * 0.2, cy, d, padM);
       padMid = cx + (d + u * 0.2) / 2;
     }
+    layoutLook(portrait, u, m);
     layout.width = W; layout.height = H; layout.portrait = portrait; layout.unit = u;
     layout.safe.t = st; layout.safe.r = sr; layout.safe.b = sb; layout.safe.l = sl;
     layout.stick.x = stick.homeX; layout.stick.y = stick.homeY; layout.stick.r = stick.r;
     applyVisibility();
+  }
+
+  function sizeDz(el, d) {
+    el.style.width = el.style.height = d.toFixed(1) + 'px';
+    el.style.margin = (-d / 2).toFixed(1) + 'px 0 0 ' + (-d / 2).toFixed(1) + 'px';
+  }
+
+  /** Right-hand look stick: in the free space left of the button cluster (landscape) or above it (portrait). */
+  function layoutLook(portrait, u, m) {
+    look.vis = false;
+    if ((mode !== 'foot' && mode !== 'vehicle') || setting('touchLook', 'drag') !== 'joystick') return;
+    const r = clampN(u * 0.92, 40, 70);
+    let x, y;
+    if (!portrait) {
+      // left edge of the controls that sit in the bottom band, minus a gap; never into the move-stick zone
+      let minX = W - safeR;
+      for (let i = 0; i < ctls.length; i++) {
+        const c = ctls[i];
+        if (!c.placed || c.kind === 'steer' || c.id === 'pause') continue;
+        if (c.y + c.r > H - safeB - m - r * 2.4) minX = Math.min(minX, c.x - c.r - c.pad);
+      }
+      x = Math.min(minX - r - 8, W * 0.66);
+      x = Math.max(x, layout.stickZone.w + r + 4);
+      y = H - safeB - m - r - u * 0.18;
+    } else {
+      let minY = H - safeB;
+      for (let i = 0; i < ctls.length; i++) {
+        const c = ctls[i];
+        if (!c.placed || c.kind === 'steer' || c.id === 'pause') continue;
+        if (c.x + c.r > W - safeR - r * 2.6) minY = Math.min(minY, c.y - c.r - c.pad);
+      }
+      x = W - safeR - m - r - u * 0.1;
+      y = Math.max(safeT + 150 + r, minY - r - 10);
+    }
+    look.r = r; look.x = x; look.y = y; look.vis = true; look.dirty = true; look.kx = look.ky = 0;
+    const d = r * 2, k = r * 0.86;
+    lookEl.style.width = lookEl.style.height = d.toFixed(1) + 'px';
+    lookKnob.style.width = lookKnob.style.height = k.toFixed(1) + 'px';
+    lookKnob.style.margin = (-k / 2).toFixed(1) + 'px 0 0 ' + (-k / 2).toFixed(1) + 'px';
+    sizeDz(lookDz, d * LOOK_DEAD + k * 0.5);
+  }
+
+  function setting(key, def) {
+    const v = game.settings ? game.settings[key] : undefined;
+    return v === undefined || v === null ? def : v;
   }
 
   /** Dynamic visibility on top of the layout (prompt, armed). Also measures the right-hand cluster. */
@@ -340,6 +414,7 @@ export function createTouchControls(game, bridge) {
     const cl = layout.cluster;
     if (x1 > x0) { cl.x = x0; cl.y = y0; cl.w = x1 - x0; cl.h = y1 - y0; } else { cl.x = cl.y = cl.w = cl.h = 0; }
     stickEl.classList.toggle('vis', stick.vis);
+    lookEl.classList.toggle('vis', look.vis);
     stickEl.classList.toggle('h', stick.horizontal);
     const it = prompts.interact || null;
     byId.interact.cap.textContent = it || '';
@@ -415,7 +490,7 @@ export function createTouchControls(game, bridge) {
     const R = stick.r;
     let dx = x - stick.x, dy = stick.horizontal ? 0 : y - stick.y;
     let d = Math.hypot(dx, dy);
-    if (d > R * STICK_FOLLOW) {
+    if (!stick.fixed && d > R * STICK_FOLLOW) {
       // the base trails the thumb so a drifting hand never loses the stick
       const k = (d - R * STICK_FOLLOW) / d;
       stick.x = clampN(stick.x + dx * k, R * 0.6, W - R * 0.6);
@@ -432,8 +507,25 @@ export function createTouchControls(game, bridge) {
       const out = Math.pow(t, STICK_EXPO);
       ts.moveX = dx * inv * out; ts.moveY = -dy * inv * out;
       const edge = m >= SPRINT_ON || (sprintEdge && m >= SPRINT_OFF);
-      if (edge !== sprintEdge) { sprintEdge = edge; stick.edge = edge; stickEl.classList.toggle('edge', edge); syncSprint(); }
+      if (edge !== sprintEdge) { sprintEdge = edge; stick.edge = edge; stickEl.classList.toggle('edge', edge); syncSprint(); if (edge) bridge.vibrate(14); }
     }
+  }
+
+  function lookMove(x, y) {
+    const R = look.r;
+    const dx = x - look.x, dy = y - look.y;
+    const d = Math.hypot(dx, dy);
+    const m = Math.min(1, d / R), inv = d > 1e-4 ? 1 / d : 0;
+    look.kx = dx * inv * m * R; look.ky = dy * inv * m * R; look.dirty = true;
+    const t = m <= LOOK_DEAD ? 0 : (m - LOOK_DEAD) / (1 - LOOK_DEAD);
+    const out = Math.pow(t, LOOK_EXPO);
+    ts.lookJX = dx * inv * out; ts.lookJY = dy * inv * out;
+  }
+
+  function lookRelease() {
+    look.slot = -1; look.kx = 0; look.ky = 0; look.dirty = true;
+    lookEl.classList.remove('act');
+    ts.lookJX = 0; ts.lookJY = 0;
   }
 
   function stickRelease() {
@@ -450,6 +542,7 @@ export function createTouchControls(game, bridge) {
   function freeSlot(s) {
     if (s.role === ROLE_BTN && s.ctl) releaseControl(s.ctl);
     else if (s.role === ROLE_STICK) stickRelease();
+    else if (s.role === ROLE_LSTICK) lookRelease();
     else if (s.role === ROLE_PAD) {
       ts.steer = 0; ts.steerHeld = false;
       byId.steerL.el.classList.remove('on'); byId.steerR.el.classList.remove('on');
@@ -474,13 +567,24 @@ export function createTouchControls(game, bridge) {
     const c = hit(x, y, 0);
     if (c) { pressControl(s, c); return; }
     if (mode !== 'foot' && mode !== 'vehicle') return;
+    if (look.vis && look.slot < 0 && Math.hypot(x - look.x, y - look.y) < look.r * 1.25) {
+      s.role = ROLE_LSTICK; look.slot = slots.indexOf(s);
+      lookEl.classList.add('act');
+      bridge.vibrate(6);
+      lookMove(x, y);
+      return;
+    }
     const z = layout.stickZone;
     const inZone = x < z.x + z.w && y > z.y;
     if (inZone && stick.vis && stick.slot < 0) {
       s.role = ROLE_STICK; stick.slot = slots.indexOf(s);
-      stick.x = clampN(x, stick.r * 0.6, W - stick.r * 0.6);
-      stick.y = stick.horizontal ? stick.homeY : clampN(y, stick.r * 0.6, H - stick.r * 0.6);
+      if (stick.fixed) { stick.x = stick.homeX; stick.y = stick.homeY; }
+      else {
+        stick.x = clampN(x, stick.r * 0.6, W - stick.r * 0.6);
+        stick.y = stick.horizontal ? stick.homeY : clampN(y, stick.r * 0.6, H - stick.r * 0.6);
+      }
       stickEl.classList.add('act');
+      bridge.vibrate(6);
       stickMove(x, y);
     } else if (inZone && !stick.vis && mode === 'vehicle' && byId.steerL.vis) {
       s.role = ROLE_PAD; setPad(x);
@@ -495,6 +599,7 @@ export function createTouchControls(game, bridge) {
     s.x = x; s.y = y;
     if (s.role === ROLE_LOOK) { ts.lookDX += dx; ts.lookDY += dy; }
     else if (s.role === ROLE_STICK) stickMove(x, y);
+    else if (s.role === ROLE_LSTICK) lookMove(x, y);
     else if (s.role === ROLE_PAD) setPad(x);
     else if (s.role === ROLE_BTN && s.ctl) {
       const c = s.ctl;
@@ -523,7 +628,8 @@ export function createTouchControls(game, bridge) {
       clearToggle(c);
     }
     if (stick.slot >= 0 || stick.kx !== 0 || stick.ky !== 0) stickRelease();
-    ts.moveX = ts.moveY = ts.steer = ts.lookDX = ts.lookDY = 0;
+    if (look.slot >= 0 || look.kx !== 0 || look.ky !== 0) lookRelease();
+    ts.moveX = ts.moveY = ts.steer = ts.lookDX = ts.lookDY = ts.lookJX = ts.lookJY = 0;
     ts.steerHeld = false; ts.gas = false; ts.brake = false;
     sprintToggle = false; sprintEdge = false;
   }
@@ -536,7 +642,7 @@ export function createTouchControls(game, bridge) {
     const enabled = inp && !inp.isStub ? inp.enabled !== false : true;
     const show = userVisible && scheme === 'touch' && ctx !== 'menu' && !game.paused;
     const next = !show ? 'off' : ctx === 'cutscene' ? 'cutscene' : !enabled ? 'locked' : ctx;
-    const key = next + '|' + (game.settings.steerMode === 'buttons' ? 'b' : 'j');
+    const key = next + '|' + (game.settings.steerMode === 'buttons' ? 'b' : 'j') + '|' + setting('touchStick', 'floating') + '|' + setting('touchLook', 'drag');
     if (key === modeKey) return;
     modeKey = key;
     releaseAll();
@@ -589,10 +695,18 @@ export function createTouchControls(game, bridge) {
 
     rect(id) {
       if (id === 'stick') return { x: stick.x - stick.r, y: stick.y - stick.r, w: stick.r * 2, h: stick.r * 2, cx: stick.x, cy: stick.y, visible: stick.vis && mode !== 'off' };
+      if (id === 'look') return { x: look.x - look.r, y: look.y - look.r, w: look.r * 2, h: look.r * 2, cx: look.x, cy: look.y, visible: look.vis && mode !== 'off' };
       const c = byId[id];
       if (!c) return null;
       const hw = c.hw || c.r, hh = c.hh || c.r;
       return { x: c.x - hw, y: c.y - hh, w: hw * 2, h: hh * 2, cx: c.x, cy: c.y, visible: c.vis && mode !== 'off' };
+    },
+
+    /** Take over a pointer that went down on the canvas while the layer was still hidden (scheme switch). */
+    adopt(e) {
+      if (mode === 'off' || !e || e.pointerType === 'mouse') return;
+      try { root.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ }
+      onDown(e);
     },
 
     setPrompt(action, text) {
@@ -608,6 +722,11 @@ export function createTouchControls(game, bridge) {
         stick.dirty = false;
         stickEl.style.transform = tr(stick.x - stick.r, stick.y - stick.r);
         knobEl.style.transform = tr(stick.kx, stick.ky);
+      }
+      if (look.dirty && look.vis) {
+        look.dirty = false;
+        lookEl.style.transform = tr(look.x - look.r, look.y - look.r);
+        lookKnob.style.transform = tr(look.kx, look.ky);
       }
     },
 

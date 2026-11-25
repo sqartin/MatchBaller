@@ -16,13 +16,32 @@
 //              lookAt(target|null)         head look target (world Vector3-like, read every frame), null = off
 //              setAim(on, pitch)           pitch in radians, + = up; the aim yaw is the face(yaw) lock
 //              jump() → bool,  enterVehicle() → bool,  exitVehicle() → bool
-//   Events     'character:hitByVehicle' { character, vehicle, speed }  (speed = closing speed in m/s)
+//              swimming (bool, state 'swim'), autoSwim (bool, default: every kind but 'player' — while swimming the
+//              character steers itself to the nearest shore and ignores move()), climbing (bool), swimTime (s in water)
+//              seatFit { drop, recline, scale }   how the seated pose was adapted to the cabin (see "Seating")
+//   Events     'character:hitByVehicle' { character, vehicle, speed, runOver }  (speed = closing speed in m/s;
+//              runOver = true when a wheel rolled over a downed body, emitted once per vehicle pass)
+//              'character:swim' { character, swimming }  (entered / left the water)
 //              'character:created' { character }, 'character:removed' { character }
 //   Notes      body is null while seated in a vehicle, with setPhysics(false) and once a dead body has settled.
 //              position is the feet point (the ground point under the body while ragdolled); group follows it.
 //              A passenger reports state 'pose'; the driver 'drive'.
 //              Bail-out (exit above 8 m/s) ragdolls every character; the damage for kind 'player' is left to the
 //              player module, which applies its own bail-out penalty.
+//
+// Swimming: a character whose feet go under the sea surface where the water column (world.isSea / groundAt, decks
+//   ignored) is deeper than SWIM_DEPTH floats with the head above water (feet SWIM_FEET below the surface), moves at
+//   SWIM_SPEED (SWIM_FAST when asked for sprint speed), never takes fall damage on entry (splash fx + 'splash' audio).
+//   It stands again where the sea bed comes within reach (beaches) and climbs out automatically onto any edge up to
+//   CLIMB_AUTO above the water (all quays, piers, decks); higher edges (up to CLIMB_MAX) are climbed with jump() or
+//   after pushing against them for a moment. A ragdoll that lands in deep water floats and (alive) starts swimming.
+// Vehicle hits: any vehicle contact above KNOCK_SPEED knocks the character down (small bumps: a short fall and a
+//   scratch; damage grows with closing speed and vehicle mass). Downed / dead bodies do not collide with vehicles
+//   (VEHICLE is filtered out of their mask), so cars roll over them: every wheel that passes over a downed body
+//   deals run-over damage (per-wheel edge detection) and gives the car a small suspension jolt.
+// Seating: vehicle.seatPosition(i) is the seat cushion; vehicle.seatHeadroom(i) (optional) the free height above it.
+//   The seated character sinks into the cushion, reclines and as a last resort scales down so the head stays under
+//   the roof; vehicle.hideOccupants (tank) hides the model while seated.
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { GRAVITY } from '../core/config.js';
@@ -43,7 +62,15 @@ const ACCEL = 26, DECEL = 34, AIR_ACCEL = 5;
 const JUMP_V = Math.sqrt(2 * GRAVITY * 1.05);
 const TURN_LAMBDA = 16, TURN_MAX = 12;
 const SEAT_DROP = 0.86;          // hips above the group origin when seated
-const BAIL_SPEED = 8, VEHICLE_HIT_SPEED = 3, FALL_SAFE = 4;
+const BAIL_SPEED = 8, KNOCK_SPEED = 1.5, FALL_SAFE = 4;
+const SWIM_DEPTH = 1.15;         // water column (m) where swimming starts
+const SWIM_EXIT = 0.95;          // ...and ends (the sea bed is within reach again)
+const SWIM_FEET = 1.3;           // feet below the sea surface while floating
+const SWIM_SPEED = 1.8, SWIM_FAST = 2.8, SWIM_ACCEL = 4.5, SWIM_DECEL = 2.5;
+const CLIMB_AUTO = 0.95, CLIMB_MAX = 2.6, CLIMB_TIME = 0.85;
+const LADDER = [0, 1.2, -1.2, 2.4, -2.4, 3.6, -3.6];   // lateral offsets (m) searched for a free landing spot
+const HEAD_SEATED = 0.92;        // head top above the seat cushion (scale 1, default recline) incl. hair
+const HEAD_CLEAR = 0.07;          // incl. ~3 cm the strong recline gives back through the neck / head counter-tilt
 const GETUP_TIME = 1.15;
 const NORMAL = 0, RAG = 1, GETUP = 2, DEAD = 3;
 const NAMES = { player: 'Deniz Karaca', riza: 'Rıza Usta', selin: 'Selin Aksoy', baron: 'Haldun "Baron" Vural', komiser: 'Aydan Tekin', cop: 'Polis', gang_a: 'Çete Üyesi', gang_b: 'Çete Üyesi', worker: 'İşçi', tourist: 'Turist', civilian: 'Yurttaş' };
@@ -111,6 +138,16 @@ class Character {
     this._visible = true; this._lodHidden = false; this._seatParented = false;
     this._px = 0; this._pz = 0; this._prevYaw = this.yaw; this._prevFwd = 0;
     this._adt = 0; this._adist = 0; this._stepCd = 0;
+    this.swimming = false;
+    this.autoSwim = this.kind !== 'player';
+    this.swimTime = 0;
+    this._climbT = -1; this._climbReq = 0; this._push = 0; this._scanT = 0; this._strokeT = 0;
+    this._c0 = new THREE.Vector3(); this._c1 = new THREE.Vector3();
+    this._shoreT = 0; this._shoreX = NaN; this._shoreZ = NaN; this._swimStuck = 0;
+    this._roVeh = null; this._roMask = 0; this._roEvT = 0;
+    this.seatFit = { drop: 0, recline: 0, scale: 1 };
+    this._fitT = 9; this._fitRoom = 0;
+    this._wet = false; this.lastHitDamage = 0; this.runOverCount = 0;
 
     const p = o.position;
     let x = 0, y = NaN, z = 0;
@@ -128,6 +165,7 @@ class Character {
     if (this._phase === DEAD || !this.alive) return this._phase === RAG ? 'ragdoll' : 'dead';
     if (this._phase !== NORMAL) return 'ragdoll';
     if (this.vehicle) return this.seat === 0 ? 'drive' : 'pose';
+    if (this.swimming) return 'swim';
     if (!this.onGround) return this.velocity.y > 0.4 ? 'jump' : 'fall';
     if (this._aim) return 'aim';
     if (this.speed > 3.2) return 'run';
@@ -136,6 +174,7 @@ class Character {
   }
 
   get punching() { return this.anim.punching; }
+  get climbing() { return this._climbT >= 0; }
 
   // --------------------------------------------------------------------------------------------- commands
   move(dirX, dirZ, speed) {
@@ -148,6 +187,7 @@ class Character {
   face(yaw) { this._face = typeof yaw === 'number' && yaw === yaw ? wrapAngle(yaw) : null; }
 
   jump() {
+    if (this.swimming) { if (this._climbT < 0 && this.alive && this._phase === NORMAL) { this._climbReq = 0.5; this._scanT = 0; return true; } return false; }
     if (!this.onGround || this._phase !== NORMAL || this.vehicle || this._jumpT > 0 || !this.alive) return false;
     if (this.body) this.body.velocity.y = JUMP_V + this._pvy; else this.velocity.y = JUMP_V;
     this._jumpT = 0.2;
@@ -158,7 +198,7 @@ class Character {
   }
 
   setPose(name) { this._pose = name && POSES.indexOf(name) >= 0 ? name : null; }
-  setAim(on, pitch = 0) { this._aim = !!on; this._aimPitch = clamp(num(pitch), -1.3, 1.3); }
+  setAim(on, pitch = 0) { this._aim = !!on && !this.swimming; this._aimPitch = clamp(num(pitch), -1.3, 1.3); }
   recoil() { this.anim.recoil(1); }
   punch() { if (this._phase === NORMAL && this.alive) { this.anim.punch(); return true; } return false; }
   lookAt(target) { this._look = target || null; }
@@ -231,6 +271,8 @@ class Character {
     if (!this.body) this._addBody();
     const b = this.body;
     if (!b) { if (!this.alive) this._freezeDead(); return; }     // no physics available: collapse on the spot
+    if (this._climbT >= 0) this._endClimb(b);
+    if (this.swimming) this._setSwim(false);
     if (this._phase !== RAG) {
       if (this._phase === GETUP) this._syncGroup();
       b.fixedRotation = false;
@@ -238,6 +280,8 @@ class Character {
       b.updateMassProperties();
       this._phase = RAG;
       this._lie = 0; this._ragGy = NaN;
+      this._roVeh = null; this._roMask = 0; this._wet = false;
+      this._setMask();                     // a body on the ground is no wall for cars: they roll over it
     }
     this._ragT = 0;
     this._ragDur = clamp(num(seconds, 2.5), 0.4, 20);
@@ -274,8 +318,11 @@ class Character {
       if (Array.isArray(vehicle.occupants) && vehicle.occupants.indexOf(this) < 0) vehicle.occupants.push(this);
     }
     if (this._phase !== NORMAL) this._stand();
+    if (this._climbT >= 0) this._endClimb(this.body);
+    if (this.swimming) this._setSwim(false);
     this._removeBody();
     this.vehicle = vehicle; this.seat = seat;
+    this._fitSeat(vehicle, seat);
     this._mspeed = 0; this.onGround = true; this.speed = 0;
     this.velocity.set(0, 0, 0);
     const vg = vehicle.group;
@@ -285,7 +332,7 @@ class Character {
       vehicle.seatPosition(seat, _v1);
       vg.worldToLocal(_v1);
       vg.add(this.group);
-      this.group.position.set(_v1.x, _v1.y - SEAT_DROP * (this.look.scale || 1), _v1.z);
+      this.group.position.set(_v1.x, _v1.y - this._seatDrop(), _v1.z);
       this.group.quaternion.identity();
     }
     this.anim.in.seated = true;
@@ -351,6 +398,66 @@ class Character {
     this.sys.root.add(this.group);
     this.anim.in.seated = false;
     this.anim.in.steer = 0;
+    this._fitSeat(null, -1);
+  }
+
+  /** Hips → group origin offset while seated (sinks into the cushion when the cabin is low). */
+  _seatDrop() { const f = this.seatFit; return SEAT_DROP * (this.look.scale || 1) * f.scale + f.drop; }
+
+  /**
+   * Adapt the seated pose to the cabin: the head (HEAD_SEATED above the cushion at scale 1) must stay HEAD_CLEAR under
+   * the roof lining. First sink into the cushion (≤ 12 cm), then recline (≤ 0.4 rad), then scale down (≥ 0.8);
+   * _seatFeedback() then corrects drop / scale from the real posed head.
+   */
+  _fitSeat(v, seat) {
+    const f = this.seatFit, I = this.anim.in, mg = this.model.group;
+    f.drop = 0; f.recline = 0; f.scale = 1;
+    I.recline = 0;
+    mg.scale.setScalar(1);
+    mg.visible = true;
+    if (!v) return;
+    this._fitT = 9;
+    if (v.hideOccupants) { mg.visible = false; return; }
+    const room = typeof v.seatHeadroom === 'function' ? num(v.seatHeadroom(seat), NaN) : NaN;
+    if (!(room > 0)) return;
+    const s = this.look.scale || 1, cosR = Math.cos(0.2);
+    let over = HEAD_SEATED * s + HEAD_CLEAR - room;
+    if (over <= 0) return;
+    f.drop = Math.min(0.12, over); over -= f.drop;
+    if (over > 0) {
+      // the spine (0.82 m to the crown) pivots at the hips: cos(0.2 + r) · 0.82 s
+      const want = clamp((0.82 * s * cosR - over) / (0.82 * s), 0.55, 1);
+      f.recline = clamp(Math.acos(want) - 0.2, 0, 0.4);
+      over -= 0.82 * s * (cosR - Math.cos(0.2 + f.recline));
+    }
+    if (over > 0.002) f.scale = clamp(1 - over / (HEAD_SEATED * s), 0.8, 1);
+    I.recline = f.recline;
+    mg.scale.setScalar(f.scale);
+    this._fitT = 0; this._fitRoom = room;
+  }
+
+  /**
+   * Refines the fit from the real posed skeleton once the seated pose has blended in: the crown (head bone + 0.205 m,
+   * in vehicle space) must stay 3 cm under the roof lining. Runs for ~1 s after sitting down (animated frames only).
+   */
+  _seatFeedback(v) {
+    const vg = v.group, f = this.seatFit, mg = this.model.group;
+    if (!this._seatParented || !vg || typeof v.seatPosition !== 'function') return;
+    const hb = this.model.bones[B.HEAD];
+    hb.updateWorldMatrix(true, false);
+    const e = hb.matrixWorld.elements;
+    _v1.set(e[12] + e[4] * 0.205, e[13] + e[5] * 0.205, e[14] + e[6] * 0.205);
+    vg.worldToLocal(_v1);
+    v.seatPosition(this.seat, _v2); vg.worldToLocal(_v2);
+    const err = _v1.y - (_v2.y + this._fitRoom - 0.03);
+    if (err > 0.004) {
+      const d = Math.min(err, 0.14 - f.drop);
+      if (d > 0) f.drop += d;
+      if (err - Math.max(0, d) > 0.004) f.scale = Math.max(0.76, f.scale - (err - Math.max(0, d)) / 0.9);
+    } else if (err < -0.03 && f.scale < 1) f.scale = Math.min(1, f.scale - err * 0.5 / 0.9);
+    else return;
+    mg.scale.setScalar(f.scale);
+    this.group.position.y = _v2.y - this._seatDrop();
   }
 
   _syncSeat() {
@@ -358,7 +465,7 @@ class Character {
     this.yaw = num(v.yaw, this.yaw);
     if (typeof v.seatPosition === 'function') {
       v.seatPosition(this.seat, _v3);
-      if (_v3.x === _v3.x && _v3.y === _v3.y && _v3.z === _v3.z) { _v3.y -= SEAT_DROP * (this.look.scale || 1); this.position.copy(_v3); }
+      if (_v3.x === _v3.x && _v3.y === _v3.y && _v3.z === _v3.z) { _v3.y -= this._seatDrop(); this.position.copy(_v3); }
     } else if (v.position) this.position.copy(v.position);
     if (v.velocity) this.velocity.set(num(v.velocity.x), num(v.velocity.y), num(v.velocity.z));
     if (!this._seatParented) { this.group.position.copy(this.position); this.group.quaternion.setFromAxisAngle(_yAxis, this.yaw); }
@@ -375,6 +482,8 @@ class Character {
     this.velocity.set(0, 0, 0);
     this._px = x; this._pz = z; this._peakY = y + H0; this._jumpT = 0;
     this._pvx = this._pvy = this._pvz = 0;
+    if (this._climbT >= 0) this._endClimb(this.body);
+    if (this.swimming) this._setSwim(false);
     if (this._phase === DEAD && !this.alive) { this.group.position.set(x, y, z); return; }
     if (this._phase !== NORMAL) this._stand();
     if (this.body) this.sys.physics.setPose(this.body, x, y + H0, z);
@@ -415,10 +524,20 @@ class Character {
     b.fixedRotation = true; b.linearDamping = 0; b.angularDamping = 0;
     b.updateMassProperties();
     b.quaternion.set(0, 0, 0, 1);
+    this.body = b;
+    this._setMask();
     phys.addBody(b, { entity: this });
     phys.setPose(b, this.position.x, this.position.y + H0, this.position.z, b.quaternion);
     b.velocity.set(this.velocity.x, this.velocity.y, this.velocity.z);
     this.body = b;
+  }
+
+  /** Collision mask for the current phase: downed / dead bodies ignore vehicles, a climbing body ignores everything. */
+  _setMask() {
+    const b = this.body, phys = this.sys.physics;
+    if (!b || !phys) return;
+    const full = phys.masks.CHARACTER;
+    b.collisionFilterMask = this._climbT >= 0 ? 0 : this._phase === RAG || this._phase === DEAD || !this.alive ? full & ~phys.groups.VEHICLE : full;
   }
 
   _removeBody() {
@@ -429,12 +548,12 @@ class Character {
 
   _onCollide(info) {
     const o = info.other, b = this.body;
-    if (!o || !b || this._hitCd > 0 || this._phase === DEAD) return;
+    if (!o || !b || this._hitCd > 0 || this._phase === DEAD || this._phase === RAG) return;
     if (!(o.collisionFilterGroup & this.sys.physics.groups.VEHICLE)) return;
     const ov = o.velocity, bv = b.velocity;
     const vs = Math.hypot(ov.x, ov.y, ov.z);
     const rel = Math.hypot(ov.x - bv.x, ov.y - bv.y, ov.z - bv.z);
-    if (vs < 2.5 || rel < VEHICLE_HIT_SPEED) return;
+    if (vs < 1.2 || rel < KNOCK_SPEED || rel < this._pend) return;
     // the vehicle must be moving towards the character (a car driving away under a jumper is not a hit)
     if (ov.x * (b.position.x - o.position.x) + ov.z * (b.position.z - o.position.z) < 0) return;
     this._pend = rel; this._pendBody = o; this._pendEntity = info.otherEntity || null;
@@ -444,19 +563,24 @@ class Character {
   _vehicleHit() {
     const rel = this._pend, o = this._pendBody, ent = this._pendEntity;
     this._pend = 0; this._pendBody = null; this._pendEntity = null;
-    if (!this.body || this._phase === DEAD) return;
+    if (!this.body || this._phase === DEAD || !o) return;
     this._hitCd = 0.55;
     const ov = o.velocity, l = Math.hypot(ov.x, ov.z) || 1;
     const sys = this.sys, hit = sys.hitInfo;
     hit.source = ent && ent.driver ? ent.driver : ent;
     hit.direction.set(ov.x / l, 0, ov.z / l);
     hit.point.copy(this.position); hit.point.y += 0.8;
-    sys.game.events.emit('character:hitByVehicle', { character: this, vehicle: ent, speed: rel });
-    if (this.alive) this.takeDamage((rel - VEHICLE_HIT_SPEED) * 7 + 4, hit);
-    const bv = this.body.velocity;
-    _v4.set((ov.x * 0.9 - bv.x) * MASS, (1.6 + rel * 0.16) * MASS, (ov.z * 0.9 - bv.z) * MASS);
-    this.ragdoll(_v4, 2.2 + Math.min(2, rel * 0.08));
-    sys.sound('punch', this, clamp(rel / 12, 0.4, 1));
+    hit.runOver = false;
+    sys.game.events.emit('character:hitByVehicle', { character: this, vehicle: ent, speed: rel, runOver: false });
+    // small bumps: a stumble and a scratch; real hits: damage by closing speed and vehicle mass
+    const dmg = rel < 3 ? 0.5 + (rel - KNOCK_SPEED) : Math.pow(rel - 2.6, 1.15) * 6 * sys.massFactor(ent, o);
+    this.lastHitDamage = dmg;
+    if (this.alive) this.takeDamage(dmg, hit);
+    const bv = this.body.velocity, soft = clamp((rel - KNOCK_SPEED) / 4, 0, 1);
+    const push = 0.45 + 0.45 * soft;
+    _v4.set((ov.x * push - bv.x * soft) * MASS, (0.4 + 1.2 * soft + rel * 0.16 * soft) * MASS, (ov.z * push - bv.z * soft) * MASS);
+    this.ragdoll(_v4, rel < 3 ? 1.1 : 2.2 + Math.min(2, rel * 0.08));
+    sys.sound('punch', this, clamp(rel / 12, 0.3, 1));
   }
 
   /** Back to the upright controller immediately (no blend). */
@@ -470,9 +594,12 @@ class Character {
       b.updateMassProperties();
       b.quaternion.set(0, 0, 0, 1);
       b.angularVelocity.set(0, 0, 0);
-      const gy = this.sys.floorAt(b.position.x, b.position.y + 0.4, b.position.z, null);
+      let gy = this.sys.floorAt(b.position.x, b.position.y + 0.4, b.position.z, null);
+      const sea = this.sys.seaLevel;
+      if (this.alive && this.sys.waterColumn(b.position.x, b.position.z) > SWIM_DEPTH && gy < sea - SWIM_EXIT) { gy = sea - SWIM_FEET; this._setSwim(true); }
       this.sys.physics.setPose(b, b.position.x, gy + H0, b.position.z, b.quaternion);
       this.position.set(b.position.x, gy, b.position.z);
+      this._setMask();
     }
     this._peakY = this.position.y + H0;
     this.onGround = true;
@@ -525,6 +652,18 @@ class Character {
     }
     const sys = this.sys;
     if (this._phase === RAG) { this._fixedRagdoll(h, b); return; }
+    if (this._climbT >= 0) { this._fixedClimb(h, b); return; }
+    if (this._phase === NORMAL) {
+      const col = sys.waterColumn(p.x, p.z);
+      if (this.swimming) {
+        if (col >= SWIM_EXIT) { this._fixedSwim(h, b); return; }
+        this._setSwim(false);                                   // the sea bed is within reach again: wade out
+      } else if (col > SWIM_DEPTH && p.y - H0 < sys.seaLevel - 0.7) {
+        this._setSwim(true, Math.max(0, -v.y));
+        this._fixedSwim(h, b);
+        return;
+      }
+    }
 
     // ---- ground probe
     if (this._jumpT > 0) this._jumpT -= h;
@@ -581,30 +720,197 @@ class Character {
       const k = Math.exp(-3.2 * h), ka = Math.exp(-4.5 * h);
       v.x *= k; v.z *= k; w.x *= ka; w.y *= ka; w.z *= ka;
     }
+    const sea = sys.seaLevel;
+    if (p.y < sea + 0.25 && sys.waterColumn(p.x, p.z) > SWIM_DEPTH) {
+      // deep water: buoyancy + drag; the living start swimming, the dead float
+      const k = Math.exp(-2.2 * h), ka = Math.exp(-3 * h);
+      v.x *= k; v.z *= k; w.x *= ka; w.y *= ka; w.z *= ka;
+      v.y += (GRAVITY + (sea - 0.3 - p.y) * 10) * h; v.y *= Math.exp(-2.5 * h);
+      if (!this._wet) { this._wet = true; sys.splash(this, Math.max(2, Math.abs(v.y) * 2)); }
+      if (this.alive && this._ragT > 0.75) { this._stand(); return; }
+      if (!this.alive && this._ragT > 2.5 && Math.abs(v.y) < 0.4) this._settle = true;
+      this._px = p.x; this._pz = p.z;
+      return;
+    }
     const sp = Math.hypot(v.x, v.y, v.z), ws = Math.hypot(w.x, w.y, w.z);
     const calm = near && sp < 0.7 && ws < 1.4;
     if (this.alive) {
-      if ((this._ragT > this._ragDur && calm) || this._ragT > this._ragDur + 3.5) this._startGetup();
+      // never stand up inside a car that stopped on top of the body
+      if (((this._ragT > this._ragDur && calm) || this._ragT > this._ragDur + 3.5) && !sys.vehicleOver(p.x, p.y, p.z)) this._startGetup();
     } else if ((this._ragT > 1.0 && calm) || this._ragT > 7) this._settle = true;
     this._px = p.x; this._pz = p.z;
   }
 
   _fixedKinematic(h) {
-    const pos = this.position, v = this.velocity;
+    const pos = this.position, v = this.velocity, sys = this.sys;
     const live = this._phase === NORMAL && this.alive;
+    const col = live ? sys.waterColumn(pos.x, pos.z) : 0;
+    if (col > (this.swimming ? SWIM_EXIT : SWIM_DEPTH) && (this.swimming || pos.y < sys.seaLevel)) {
+      // far LOD (no body): float at the surface and paddle (to the shore unless controlled)
+      if (!this.swimming) this._setSwim(true, 0);
+      this.swimTime += h;
+      const want = this._swimSteer(h, pos, live);
+      v.x += (this._mx * want - v.x) * Math.min(1, SWIM_ACCEL * h); v.z += (this._mz * want - v.z) * Math.min(1, SWIM_ACCEL * h);
+      pos.x += v.x * h; pos.z += v.z * h; pos.y = sys.seaLevel - SWIM_FEET; v.y = 0;
+      this._pvx = this._pvy = this._pvz = 0;
+      return;
+    }
+    if (this.swimming) this._setSwim(false);
     const want = live ? this._mspeed : 0;
     let dvx = this._mx * want - v.x, dvz = this._mz * want - v.z;
     const dl = Math.hypot(dvx, dvz), maxDv = (this.onGround ? (want > 0.01 ? ACCEL : DECEL) : AIR_ACCEL) * h;
     if (dl > maxDv) { const s = maxDv / dl; dvx *= s; dvz *= s; }
     v.x += dvx; v.z += dvz;
     pos.x += v.x * h; pos.z += v.z * h;
-    const gy = this.sys.groundAt(pos.x, pos.z);
+    const gy = sys.groundAt(pos.x, pos.z);
     if (this._jumpT > 0) this._jumpT -= h;
     if (!this.onGround || v.y > 0) {
       v.y -= GRAVITY * h; pos.y += v.y * h;
       if (pos.y <= gy && v.y <= 0) { this.anim.land(-v.y); pos.y = gy; v.y = 0; this.onGround = true; } else this.onGround = false;
     } else { pos.y = gy; v.y = 0; }
     this._pvx = this._pvy = this._pvz = 0;
+  }
+
+  // --------------------------------------------------------------------------------------------- swimming
+  _setSwim(on, impact = 0) {
+    on = !!on;
+    if (on === this.swimming) return;
+    this.swimming = on;
+    this.anim.in.swim = on;
+    this._push = 0; this._climbReq = 0; this._scanT = 0.15; this._swimStuck = 0;
+    if (on) {
+      this.swimTime = 0; this._shoreT = 0; this._shoreX = NaN;
+      this.onGround = false; this._jumpT = 0; this._aim = false;
+      this.sys.splash(this, 1.5 + impact * 1.5);
+    } else {
+      this._peakY = this.position.y + H0;            // leaving the water never counts as a fall
+    }
+    this._wet = false;
+    this.sys.game.events.emit('character:swim', { character: this, swimming: on });
+  }
+
+  /** Desired swim speed for this step; steers autoSwim characters to the shore (writes _mx/_mz). */
+  _swimSteer(h, pos, live) {
+    if (!live) return 0;
+    let want = this._mspeed;
+    if (this.autoSwim) {
+      this._shoreT -= h;
+      if (this._shoreT <= 0) {
+        this._shoreT = 4;
+        if (this.sys.findShore(pos.x, pos.z, _s1)) { this._shoreX = _s1.x; this._shoreZ = _s1.z; } else this._shoreX = NaN;
+      }
+      if (this._shoreX === this._shoreX) {
+        const dx = this._shoreX - pos.x, dz = this._shoreZ - pos.z, l = Math.hypot(dx, dz) || 1;
+        this._mx = dx / l; this._mz = dz / l; this._mspeed = want = SWIM_SPEED;
+        this._face = null;
+      } else want = 0;
+    }
+    if (want <= 0.05) return 0;
+    return want >= SPRINT * 0.9 ? SWIM_FAST : Math.min(want, SWIM_SPEED);
+  }
+
+  _fixedSwim(h, b) {
+    const p = b.position, v = b.velocity, sys = this.sys, sea = sys.seaLevel;
+    const live = this._phase === NORMAL && this.alive;
+    this.swimTime += h;
+    if (this._climbReq > 0) this._climbReq -= h;
+    const want = this._swimSteer(h, p, live);
+    let dvx = this._mx * want - v.x, dvz = this._mz * want - v.z;
+    const dl = Math.hypot(dvx, dvz), maxDv = (want > 0.05 ? SWIM_ACCEL : SWIM_DECEL) * h;
+    if (dl > maxDv) { const s = maxDv / dl; dvx *= s; dvz *= s; }
+    v.x += dvx; v.z += dvz;
+    // float: a soft spring towards the swimming height with a gentle bob (gravity cancelled)
+    const ty = sea - SWIM_FEET + H0 + 0.035 * Math.sin(this.swimTime * 2.1 + this.id);
+    const vy = clamp((ty - p.y) * 3.2, -2.4, 1.8);
+    v.y += (vy - v.y) * (1 - Math.exp(-7 * h));
+    v.y += GRAVITY * h;
+    this.onGround = false;
+    this._pvx = this._pvy = this._pvz = 0;
+    this._peakY = p.y;
+    // pushing against something (a quay wall): counts towards climbing higher edges
+    const sp = Math.hypot(v.x, v.z);
+    if (want > 0.3 && sp < want * 0.35) this._push += h; else this._push = Math.max(0, this._push - h * 2);
+    if (live && (want > 0.3 || this._climbReq > 0)) {
+      this._scanT -= h;
+      if (this._scanT <= 0) {
+        this._scanT = 0.1;
+        let dx = this._mx, dz = this._mz;
+        if (!(want > 0.3)) { dx = Math.sin(this.yaw); dz = Math.cos(this.yaw); }
+        if (this._tryClimb(b, dx, dz)) return;
+      }
+    }
+    // an AI swimmer that cannot reach its shore for a long time is put on it (never stuck in the water)
+    if (this.autoSwim && live) {
+      this._swimStuck = sp < 0.3 ? this._swimStuck + h : Math.max(0, this._swimStuck - h);
+      if ((this._swimStuck > 12 || this.swimTime > 120) && this._shoreX === this._shoreX) this.teleport(this._shoreX, NaN, this._shoreZ, this.yaw);
+    }
+    this._px = p.x; this._pz = p.z;
+  }
+
+  /** Climb out where the edge ahead is low enough (or higher ones on request / after pushing). */
+  _tryClimb(b, dx, dz) {
+    const sys = this.sys, sea = sys.seaLevel, p = b.position, top = sea + 3.3;
+    let ox = p.x, oz = p.z;
+    if (sys.floorAt(p.x, top, p.z, b) > sea + 0.05) {
+      // under a pier / deck: climb up at its nearest open edge
+      let found = false;
+      for (let r = 1; r <= 4 && !found; r++) {
+        for (let i = 0; i < 8; i++) {
+          const a = i * Math.PI / 4, ex = Math.sin(a), ez = Math.cos(a);
+          if (sys.floorAt(p.x + ex * r, top, p.z + ez * r, b) < sea) { ox = p.x + ex * r; oz = p.z + ez * r; dx = -ex; dz = -ez; found = true; break; }
+        }
+      }
+      if (!found) return false;
+    }
+    const limit = this._climbReq > 0 || this._push > 1.0 ? CLIMB_MAX : CLIMB_AUTO;
+    for (let i = 0; i < 4; i++) {
+      const reach = 0.5 + i * 0.3;
+      if (sys.floorAt(ox + dx * reach, top, oz + dz * reach, b) - sea < 0.12) continue;
+      // the edge is here (its top may be a railing / bollard): land 0.55 m behind it, at the nearest free spot along it
+      const nx = -dz, nz = dx, d = reach + 0.55;
+      for (let k = 0; k < LADDER.length; k++) {
+        const off = LADDER[k];
+        _v2.set(ox + dx * d + nx * off, 0, oz + dz * d + nz * off);
+        const fy = _v2.y = sys.floorAt(_v2.x, top, _v2.z, b);
+        if (fy - sea < 0.12) continue;
+        if (fy - sea > limit) { if (k === 0) return false; continue; }
+        _v1.set(ox + nx * off, fy + 1.45, oz + nz * off);
+        if (!sys.spotFree(_v1, _v2, b)) continue;
+        this._climbT = 0;
+        this._c0.set(p.x, p.y - H0, p.z); this._c1.copy(_v2);
+        this.yaw = Math.atan2(_v2.x - p.x, _v2.z - p.z); this._prevYaw = this.yaw;
+        b.velocity.set(0, 0, 0);
+        this._setMask();
+        this.anim.in.swim = false;
+        sys.splash(this, 1.2);
+        return true;
+      }
+      return false;
+    }
+    return false;
+  }
+
+  _fixedClimb(h, b) {
+    this._climbT += h;
+    const u = clamp(this._climbT / CLIMB_TIME, 0, 1), c0 = this._c0, c1 = this._c1;
+    const up = sstep(0, 0.6, u), fw = sstep(0.3, 1, u);
+    const x = c0.x + (c1.x - c0.x) * fw, z = c0.z + (c1.z - c0.z) * fw;
+    const y = c0.y + (c1.y - c0.y) * up + 0.1 * Math.sin(Math.PI * u);
+    this.sys.physics.setPose(b, x, y + H0, z, b.quaternion);
+    b.velocity.set(0, 0, 0);
+    this._px = x; this._pz = z;
+    if (u >= 1) this._endClimb(b);
+  }
+
+  _endClimb(b) {
+    if (this._climbT < 0) return;
+    this._climbT = -1;
+    if (b && this._c1.x === this._c1.x) this.sys.physics.setPose(b, this._c1.x, this._c1.y + H0, this._c1.z, b.quaternion);
+    if (this.swimming) this._setSwim(false);
+    this.onGround = true;
+    this._peakY = this._c1.y + H0;
+    const I = this.anim.in; I.getup = -1; I.crouch = 0;
+    this._setMask();
   }
 
   // --------------------------------------------------------------------------------------------- frame update
@@ -669,6 +975,11 @@ class Character {
     I.turnRate = adt > 0 ? clamp(angleDelta(this._prevYaw, this.yaw) / adt, -12, 12) : 0;
     I.accel = adt > 0 ? clamp((fwd - this._prevFwd) / adt, -40, 40) : 0;
     I.onGround = this.onGround || !!v;
+    I.swim = this.swimming && this._climbT < 0 && this._phase === NORMAL;
+    if (this._climbT >= 0) {
+      const u = clamp(this._climbT / CLIMB_TIME, 0, 1);
+      I.getup = 0.12 + 0.88 * u; I.crouch = 0.5 * (1 - sstep(0.45, 1, u)); I.onGround = true;
+    }
     I.vy = this.velocity.y - this._pvy;
     I.ragdoll = this._phase === RAG;
     I.dead = !this.alive;
@@ -688,8 +999,13 @@ class Character {
       if (Math.abs(I.lookYaw) > 1.9) I.lookYaw = null;
     } else I.lookYaw = null;
     this.anim.update(adt);
+    if (v && this._fitT < 1.8) { this._fitT += adt; if (this._fitT > 0.6) this._seatFeedback(v); }
     this._adt = 0; this._adist = 0; this._prevYaw = this.yaw; this._prevFwd = fwd;
 
+    if (I.swim && this.speed > 0.5 && d2 < 900) {
+      this._strokeT -= adt;
+      if (this._strokeT <= 0) { this._strokeT = 0.85; sys.splash(this, 0.45); }
+    }
     if (this.anim.step && d2 < 900 && this._stepCd <= 0) { sys.sound('footstep', this, clamp(0.25 + this.speed * 0.09, 0.25, 0.9)); this._stepCd = 0.12; }
     if (this._stepCd > 0) this._stepCd -= adt;
     return true;
@@ -747,11 +1063,15 @@ export function createCharacters(game) {
     physics: null,
     groundRay: { mask: 0 },
     spotRay: { mask: 0, ignoreBody: null },
-    hitInfo: { type: 'vehicle', source: null, direction: new THREE.Vector3(), point: new THREE.Vector3() },
+    hitInfo: { type: 'vehicle', source: null, direction: new THREE.Vector3(), point: new THREE.Vector3(), runOver: false },
+    runInfo: { type: 'vehicle', source: null, direction: new THREE.Vector3(), point: new THREE.Vector3(), runOver: true },
+    seaLevel: -0.5,
     stats: { updateMs: 0, fixedMs: 0, animated: 0, visible: 0 },
 
     init() {
       bindPhysics();
+      const w = game.world, sl = w && w.layout && w.layout.coast ? w.layout.coast.seaLevel : undefined;
+      sys.seaLevel = num(sl, -0.5);
       offs.push(game.events.on('vehicle:despawned', (e) => { if (e && e.vehicle) evict(e.vehicle); }));
     },
 
@@ -797,6 +1117,7 @@ export function createCharacters(game) {
         if (c.group.visible) visible++;
       }
       sys.stats.animated = animated; sys.stats.visible = visible;
+      runOver(dt);
       sys.stats.updateMs += (now() - t0 - sys.stats.updateMs) * 0.05;
     },
 
@@ -835,6 +1156,78 @@ export function createCharacters(game) {
       return free;
     },
 
+    /** Depth of the sea above the terrain at (x, z) — decks / bridges ignored; 0 on land or without a world. */
+    waterColumn(x, z) {
+      const w = game.world;
+      if (!w || w.isStub || typeof w.isSea !== 'function' || typeof w.groundAt !== 'function') return 0;
+      if (!w.isSea(x, z)) return 0;
+      const d = sys.seaLevel - num(w.groundAt(x, z), 0);
+      return d > 0 ? d : 0;
+    },
+
+    /** Nearest dry, reachable shore point around (x, z) → out.x / out.z; false when none within 160 m. */
+    findShore(x, z, out) {
+      const w = game.world;
+      if (!w || w.isStub || typeof w.heightAt !== 'function') return false;
+      const sea = sys.seaLevel;
+      for (let r = 0; r < SHORE_R.length; r++) {
+        const R = SHORE_R[r];
+        let best = -1, bd = Infinity;
+        for (let i = 0; i < 16; i++) {
+          const a = i * Math.PI / 8, px = x + Math.sin(a) * R, pz = z + Math.cos(a) * R;
+          const hy = num(w.heightAt(px, pz), -9);
+          if (hy < sea + 0.05 || hy > sea + 2.2) continue;
+          if (typeof w.isWater === 'function' && w.isWater(px, pz)) continue;
+          // prefer the shore point whose water side is shallow / low (beaches, low quays)
+          const d = R + (hy - sea) * 2;
+          if (d < bd) { bd = d; best = i; }
+        }
+        if (best >= 0) {
+          // walk back towards the swimmer to the waterline so the target is the edge, not a point inland
+          const a = best * Math.PI / 8, sx = Math.sin(a), sz = Math.cos(a);
+          let t = R;
+          for (let k = 0; k < 12 && t > 1; k++) { const tt = t - 1.5; if (w.isWater && w.isWater(x + sx * tt, z + sz * tt)) break; t = tt; }
+          out.set(x + sx * (t + 1.5), 0, z + sz * (t + 1.5));
+          return true;
+        }
+      }
+      return false;
+    },
+
+    /** Water splash fx (+ 'splash' audio for strong ones) at the character's spot on the surface. */
+    splash(c, strength) {
+      const fx = game.fx;
+      if (c._lodHidden) return;
+      _sp.set(c.position.x, sys.seaLevel + 0.05, c.position.z);
+      if (fx && !fx.isStub && typeof fx.emit === 'function') {
+        _fxo.count = Math.round(clamp(2 + strength * 5, 2, 24)); _fxo.scale = clamp(0.4 + strength * 0.3, 0.4, 1.6);
+        fx.emit('water_splash', _fxo);
+      }
+      if (strength >= 1) sys.sound('splash', c, clamp(0.35 + strength * 0.12, 0.35, 1));
+    },
+
+    /** Damage scale of a vehicle hit by mass (1 for a 1.4 t sedan). */
+    massFactor(ent, body) {
+      const m = num(ent && ent.def && ent.def.mass, num(body && body.mass, 1400)) || 1400;
+      return clamp(Math.sqrt(m / 1400), 0.75, 2.6);
+    },
+
+    /** True when a vehicle body covers (x, z) at about height y. */
+    vehicleOver(x, y, z) {
+      const vl = game.vehicles && !game.vehicles.isStub ? game.vehicles.list : null;
+      if (!Array.isArray(vl)) return false;
+      for (let i = 0; i < vl.length; i++) {
+        const v = vl[i], d = v && v.def, g = v && v.group;
+        if (!d || !g || !v.position) continue;
+        const dx = x - v.position.x, dz = z - v.position.z, L = num(d.length, 4.5) * 0.5 + 0.3;
+        if (dx * dx + dz * dz > L * L + 4 || Math.abs(y - v.position.y) > 2.5) continue;
+        const fx = Math.sin(num(v.yaw)), fz = Math.cos(num(v.yaw));
+        const lz = dx * fx + dz * fz, lx = dx * fz - dz * fx;
+        if (Math.abs(lz) < L && Math.abs(lx) < num(d.width, 1.8) * 0.5 + 0.25) return true;
+      }
+      return false;
+    },
+
     sound(name, c, volume) {
       const a = game.audio;
       if (!a || a.isStub || c._lodHidden) return;
@@ -850,6 +1243,83 @@ export function createCharacters(game) {
     },
   };
   const _camPos = new THREE.Vector3();
+  const _sp = new THREE.Vector3(), _wp = new THREE.Vector3(), _ax = new THREE.Vector3(), _cimp = new CANNON.Vec3(), _crel = new CANNON.Vec3();
+  const _fxo = { position: _sp, count: 4, scale: 1 };
+  const SHORE_R = [5, 9, 14, 22, 32, 46, 64, 90, 125, 160];
+
+  /**
+   * Wheels rolling over downed / dead bodies: per character the wheels of ONE vehicle are tracked as a bit mask; a
+   * wheel that newly overlaps the lying body (segment feet → head) deals run-over damage and jolts the car.
+   */
+  function runOver(dt) {
+    const vl = game.vehicles && !game.vehicles.isStub ? game.vehicles.list : null;
+    if (!Array.isArray(vl) || !vl.length) return;
+    const list = sys.list;
+    for (let i = 0; i < list.length; i++) {
+      const c = list[i];
+      if (c._roEvT > 0) c._roEvT -= dt;
+      const down = c._phase === RAG || c._phase === DEAD || (c._phase === GETUP && c._getT < GETUP_TIME * 0.35);
+      if (!down || c.vehicle) { c._roVeh = null; c._roMask = 0; continue; }
+      const g = c.group, A = g.position, s = c.look.scale || 1;
+      _ax.set(0, 1.55 * s, 0).applyQuaternion(g.quaternion);
+      const bx = A.x + _ax.x, bz = A.z + _ax.z, by = A.y + _ax.y * 0.5;
+      const mx = A.x + _ax.x * 0.5, mz = A.z + _ax.z * 0.5;
+      let veh = null, mask = 0;
+      for (let k = 0; k < vl.length && !veh; k++) {
+        const v = vl[k];
+        if (!v || !v.def || !v.position || !v.group) continue;
+        const sp = v.velocity ? Math.hypot(v.velocity.x, v.velocity.z) : 0;
+        const dx = v.position.x - mx, dz = v.position.z - mz, reach = num(v.def.length, 4.5) * 0.5 + 1.6;
+        if (dx * dx + dz * dz > reach * reach || Math.abs(v.position.y - by) > 1.6) continue;
+        const half = num(v.def.track, 1.5) * 0.5, wb = num(v.def.wheelBase, 2.6) * 0.5, wr = num(v.def.wheelWidth, 0.22) * 0.5 + 0.24;
+        const q = v.group.quaternion;
+        let m = 0;
+        for (let w = 0; w < 4; w++) {
+          _wp.set(w % 2 === 0 ? half : -half, 0, w < 2 ? wb : -wb).applyQuaternion(q).add(v.position);
+          const ex = bx - A.x, ez = bz - A.z, ll = ex * ex + ez * ez;
+          let t = ll > 1e-6 ? ((_wp.x - A.x) * ex + (_wp.z - A.z) * ez) / ll : 0;
+          t = t < 0 ? 0 : t > 1 ? 1 : t;
+          const px = A.x + ex * t - _wp.x, pz = A.z + ez * t - _wp.z;
+          if (px * px + pz * pz < wr * wr) m |= 1 << w;
+        }
+        if (m) { veh = v; mask = m; if (sp < 0.4) mask = c._roVeh === v ? c._roMask : m; }
+      }
+      if (!veh) { c._roVeh = null; c._roMask = 0; continue; }
+      const prev = c._roVeh === veh ? c._roMask : 0, fresh = mask & ~prev;
+      c._roVeh = veh; c._roMask = mask;
+      if (!fresh) continue;
+      const vel = veh.velocity, spd = vel ? Math.hypot(vel.x, vel.z) : 0;
+      if (spd < 0.4) continue;
+      for (let w = 0; w < 4; w++) {
+        if (!(fresh & (1 << w))) continue;
+        // a small suspension jolt on that wheel
+        const b = veh.body;
+        if (b && b.type === CANNON.Body.DYNAMIC && b.mass > 0) {
+          _wp.set(w % 2 === 0 ? num(veh.def.track, 1.5) * 0.5 : -num(veh.def.track, 1.5) * 0.5, 0.2, w < 2 ? num(veh.def.wheelBase, 2.6) * 0.5 : -num(veh.def.wheelBase, 2.6) * 0.5).applyQuaternion(veh.group.quaternion).add(veh.position);
+          _crel.set(_wp.x - b.position.x, _wp.y - b.position.y, _wp.z - b.position.z);
+          _cimp.set(0, b.mass * clamp(0.25 + spd * 0.025, 0.25, 0.7), 0);
+          b.applyImpulse(_cimp, _crel);
+          b.wakeUp();
+        }
+        if (c.alive) {
+          const hit = sys.runInfo, l = spd || 1;
+          hit.source = veh.driver || veh;
+          hit.direction.set(vel.x / l, 0, vel.z / l);
+          hit.point.set(mx, by, mz);
+          const dmg = (6 + spd * 2.6) * sys.massFactor(veh, b);
+          c.lastHitDamage = dmg;
+          c.takeDamage(dmg, hit);
+          if (c.body && c._phase === RAG) { c.body.velocity.y -= 0.6; c.body.velocity.x += vel.x * 0.08; c.body.velocity.z += vel.z * 0.08; c.body.wakeUp(); }
+        }
+        c.runOverCount = (c.runOverCount || 0) + 1;
+        sys.sound('punch', c, clamp(spd / 14, 0.25, 0.8));
+        if (c._roEvT <= 0) {
+          c._roEvT = 1.5;
+          game.events.emit('character:hitByVehicle', { character: c, vehicle: veh, speed: spd, runOver: true });
+        }
+      }
+    }
+  }
 
   function bindPhysics() {
     if (sys.physics) return;

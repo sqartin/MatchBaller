@@ -49,12 +49,20 @@ function spline(pts) {
   };
 }
 
-/** European waterline (land WEST of it), z → x. */
-export const euroX = spline([[-820, -228], [-640, -246], [-440, -262], [-300, -238], [-160, -214], [0, -192], [120, -178], [250, -150], [380, -136], [470, -150], [560, -200]]);
+/** European waterline (land WEST of it), z → x. North of Bebek the strait narrows at Rumeli Hisarı (z ≈ −1100). */
+export const euroX = spline([[-1460, -330], [-1360, -298], [-1260, -238], [-1180, -194], [-1100, -164], [-1020, -178], [-930, -212], [-820, -228], [-640, -246], [-440, -262], [-300, -238], [-160, -214], [0, -192], [120, -178], [250, -150], [380, -136], [470, -150], [560, -200]]);
 /** European Marmara coast (land NORTH of it), x → z. */
-export const marmaraZ = spline([[-1200, 650], [-950, 636], [-700, 618], [-480, 604], [-330, 586], [-220, 556], [-150, 512], [-100, 470]]);
-const anatolX = spline([[-820, 206], [-640, 194], [-440, 182], [-300, 204], [-150, 232], [0, 250], [120, 266], [160, 292], [PORT_Z0, PORT_X], [PORT_Z1, PORT_X],
-  [480, 352], [530, 396], [580, 380], [640, 334], [700, 360], [760, 430], [830, 520]]);
+export const marmaraZ = spline([[-1500, 668], [-1200, 650], [-950, 636], [-700, 618], [-480, 604], [-330, 586], [-220, 556], [-150, 512], [-100, 470]]);
+const anatolX = spline([[-1460, 318], [-1360, 284], [-1260, 232], [-1180, 198], [-1100, 186], [-1010, 202], [-920, 214], [-820, 206], [-640, 194], [-440, 182], [-300, 204], [-150, 232], [0, 250], [120, 266], [160, 292], [PORT_Z0, PORT_X], [PORT_Z1, PORT_X],
+  [480, 352], [530, 396], [580, 380], [640, 334], [700, 360], [760, 430], [830, 520], [900, 540], [970, 528], [1040, 520]]);
+/** Anatolian Marmara coast (land NORTH of it) east of the Fenerbahçe point, x → z (Caddebostan / Bostancı). */
+export const anMarmaraZ = spline([[420, 1075], [520, 1062], [600, 1030], [680, 985], [780, 958], [920, 962], [1080, 975], [1240, 968], [1420, 960], [1600, 958]]);
+/** Adalar (Princes' Islands-like) — scenery islands in the Marmara, not reachable by road: circles { x, z, r, name }. */
+export const ADALAR = Object.freeze([
+  Object.freeze({ id: 'kinali', name: 'Kınalıada', x: -1130, z: 930, r: 62 }),
+  Object.freeze({ id: 'burgaz', name: 'Burgazada', x: -780, z: 955, r: 84 }),
+  Object.freeze({ id: 'heybeli', name: 'Heybeliada', x: -380, z: 1000, r: 70 }),
+]);
 /** Anatolian waterline x (sea to the WEST of it) for a given z. The port quay is straight between PORT_Z0 and PORT_Z1. */
 export function coastX(z) {
   if (z >= PORT_Z0 && z <= PORT_Z1) return PORT_X;
@@ -85,14 +93,25 @@ export const euroOff = (x, z) => (x - euroX(z)) / slopeN(euroX, z);
 const marmaraOff = (x, z) => (z - marmaraZ(x)) / slopeN(marmaraZ, x);
 /** Distance to the Anatolian bank (+ west of it, i.e. in the strait). */
 export const anatolOff = (x, z) => (coastX(z) - x) / slopeN(coastX, z);
+const anMarOff = (x, z) => (z - anMarmaraZ(x)) / slopeN(anMarmaraZ, x);
+/** Signed distance to the nearest Adalar island (− on the island), or 1e9 far from them. */
+export function adalarSdf(x, z) {
+  if (z < 780 || x > 0) return 1e9;
+  let best = 1e9;
+  for (let i = 0; i < ADALAR.length; i++) { const a = ADALAR[i], d = Math.sqrt((x - a.x) * (x - a.x) + (z - a.z) * (z - a.z)) - a.r; if (d < best) best = d; }
+  return best;
+}
 
 /** Signed distance to the nearest waterline (+ at sea, − inland). */
 export function offshore(x, z) {
   let eu = euroOff(x, z);
   if (z > 380) { const m = marmaraOff(x, z); if (m > eu) eu = m; }
   if (eu < 300) { const h = -halicSdf(x, z); if (h > eu) eu = h; }
-  const an = anatolOff(x, z);
-  const dx = x - ISLAND.x, dz = z - ISLAND.z, isl = Math.sqrt(dx * dx + dz * dz) - ISLAND.rx;
+  let an = anatolOff(x, z);
+  if (z > 760 && x > 300) { const m = anMarOff(x, z); if (m > an) an = m; }
+  const dx = x - ISLAND.x, dz = z - ISLAND.z;
+  let isl = Math.sqrt(dx * dx + dz * dz) - ISLAND.rx;
+  const ad = adalarSdf(x, z); if (ad < isl) isl = ad;
   return eu < an ? (eu < isl ? eu : isl) : (an < isl ? an : isl);
 }
 

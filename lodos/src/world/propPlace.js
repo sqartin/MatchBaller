@@ -310,6 +310,19 @@ export function placeProps(data, opts = {}) {
   for (const a of areas) {
     const rng = root.fork(700 + areas.indexOf(a));
     const lm = landmarks.find((l) => !l.w && inArea(a, l.x, l.z));
+    if (a.type === 'woods') {
+      // scenery forest (Belgrad Ormanı, Emirgan / Kandilli / Çamlıca korusu, the Adalar): sparse jittered grid of
+      // pines, planes and cypresses, value-noise clearings, no paths or furniture (cheap on phones)
+      const sp = ['pine', 'pine', 'plane', 'cypress', 'pine', 'olive'], step = 18;
+      const hw = a.shape === 'circle' ? a.radius : a.w / 2, hd = a.shape === 'circle' ? a.radius : a.d / 2;
+      for (let lx = -hw + 5; lx < hw - 4; lx += step) for (let lz = -hd + 5; lz < hd - 4; lz += step) {
+        const [x, z] = a.shape === 'circle' ? [a.x + lx + rng.range(-5, 5), a.z + lz + rng.range(-5, 5)] : local(a.x, a.z, a.yaw, lx + rng.range(-5, 5), lz + rng.range(-5, 5));
+        if (!inArea(a, x, z) || valueNoise2(x / 70, z / 70, 31) < 0.32 || rng.chance(0.25)) continue;
+        if (!offRoad(x, z) || !roadClear(x, z, 3) || inBuilding(x, z, 3) || nearLandmark(x, z, 3) || layout.surfaceAt(x, z) !== 'grass') continue;
+        tree(rng.pick(sp), x, z, rng, rng.range(0.9, 1.25));
+      }
+      continue;
+    }
     if (a.type === 'park' && a.shape === 'rect') {
       const sp = a.id === 'park_palmiye' ? ['palm', 'palm', 'plane'] : a.id === 'park_zeytinlik' ? ['olive', 'olive', 'cypress'] : ['pine', 'plane', 'plane', 'cypress'];
       for (let lx = -a.w / 2 + 4; lx < a.w / 2 - 3; lx += 8.5) for (let lz = -a.d / 2 + 4; lz < a.d / 2 - 3; lz += 8.5) {
@@ -435,7 +448,8 @@ export function placeProps(data, opts = {}) {
     const rng = root.fork(8101), b = layout.bounds;
     const DENS = { yamaclar: 1, kordon: 0.5, eski_carsi: 0.3, merkez: 0.25, sanayi: 0.12, liman: 0.06 };
     const SP = { yamaclar: ['cypress', 'cypress', 'pine', 'olive', 'shrub'], kordon: ['palm', 'pine', 'shrub'], eski_carsi: ['olive', 'cypress', 'plane'], merkez: ['plane', 'shrub', 'cypress'], sanayi: ['pine', 'shrub'], liman: ['shrub'] };
-    for (let i = 0; i < 5200; i++) {
+    const tries = Math.round(5200 * Math.max(1, 0.7 * (b.maxX - b.minX) * (b.maxZ - b.minZ) / 3.6e6));   // tuned on the 3.6 km² map
+    for (let i = 0; i < tries; i++) {
       const x = rng.range(b.minX, b.maxX), z = rng.range(b.minZ, b.maxZ), r = rng.next();
       const d = layout.districtAt(x, z); if (!d || r > (DENS[d.id] || 0)) continue;
       if (!dry(x, z) || layout.surfaceAt(x, z) === 'sand' || inReserved(x, z) || nearLandmark(x, z, 3) || inBuilding(x, z, 2.2) || !roadClear(x, z, 1.6) || nearPath(x, z, 2)) continue;

@@ -9,12 +9,12 @@
 export const SPRITE = 48;
 
 export const PAL = {
-  sea: '#0a2132', seaGlow: 'rgba(31, 214, 199, 0.10)', coast: 'rgba(150, 215, 230, 0.42)',
-  land: '#17343c', building: 'rgba(170, 222, 228, 0.15)', deck: '#4a6670',
-  park: '#1d4b3c', beach: '#5a5a40', promenade: '#2c4b52', plaza: '#2c4a53', yard: '#1f3b46', stadium: '#27543f',
-  casing: '#081822',
-  roadMinor: '#5d7c85', roadStreet: '#86a2aa', roadMajor: '#b9cdd1', roadExpress: '#d6c8a2',
-  landmark: '#ffb23e', ink: '#06111b',
+  sea: '#0c1a26', seaGlow: 'rgba(120, 160, 190, 0.06)', coast: 'rgba(236, 229, 216, 0.28)',
+  land: '#1b1e22', building: 'rgba(236, 229, 216, 0.10)', deck: '#4b4f55',
+  park: '#1f2f25', beach: '#4a4536', promenade: '#2b2e33', plaza: '#2b2e33', yard: '#25282d', stadium: '#24342a',
+  casing: '#0a0c0f',
+  roadMinor: '#4f5359', roadStreet: '#7a7d82', roadMajor: '#b2b0aa', roadExpress: '#d8c49a',
+  landmark: '#e2a640', ink: '#07080b',
 };
 
 const AREA_COLOR = {
@@ -28,18 +28,18 @@ const ROAD_PASSES = [
 ];
 
 export function readColors(root) {
-  const c = { sun: '#ffb23e', sea: '#1fd6c7', coral: '#ff5a5f', money: '#7fe27a', police: '#3f8cff', text: '#eaf6f7', muted: '#8eb0ba', ink: '#06111b' };
+  const c = { sun: '#e2a640', sea: '#3fc9bb', coral: '#e0464b', money: '#8fd07f', police: '#4d8dff', text: '#ece5d8', muted: '#9a958c', ink: '#07080b', health: '#6cc27d' };
   try {
     const cs = root ? getComputedStyle(root) : null;
     if (cs) for (const k in c) { const v = cs.getPropertyValue('--' + k).trim(); if (v) c[k] = v; }
   } catch (e) { /* fallbacks stay */ }
-  c.mission = '#ffd98f'; c.vehicle = '#b9a6ff'; c.pickup = '#f7a8d0';
+  c.mission = '#f3d28a'; c.vehicle = '#b9a6ff'; c.pickup = '#e79bbf';
   return c;
 }
 
 export const BLIP_TYPES = ['objective', 'enemy', 'friend', 'vehicle', 'mission', 'shop', 'police', 'pickup', 'safehouse'];
 /** Colour key (in readColors) per blip type. */
-export const BLIP_COLOR = { objective: 'sun', enemy: 'coral', friend: 'sea', vehicle: 'vehicle', mission: 'mission', shop: 'text', police: 'police', pickup: 'pickup', safehouse: 'money' };
+export const BLIP_COLOR = { objective: 'sun', enemy: 'coral', friend: 'health', vehicle: 'vehicle', mission: 'mission', shop: 'text', police: 'police', pickup: 'pickup', safehouse: 'money' };
 /** Draw priority (higher = on top). */
 export const BLIP_RANK = { pickup: 0, shop: 1, vehicle: 2, safehouse: 3, police: 4, friend: 5, enemy: 6, mission: 7, objective: 8 };
 
@@ -165,7 +165,7 @@ export function drawCity(ctx, data, decks, px, detail) {
     if (l.type === 'lighthouse') {
       ctx.save();
       ctx.beginPath(); ctx.arc(l.x, l.z, r * 2.3, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(255, 178, 62, 0.55)'; ctx.stroke();
+      ctx.strokeStyle = 'rgba(226, 166, 64, 0.55)'; ctx.stroke();
       ctx.restore();
     }
   }

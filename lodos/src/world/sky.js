@@ -45,6 +45,7 @@
 // edge on the sun's shadow map. Cloud shadows are off on 'low'.
 import * as THREE from 'three';
 import { clamp, clamp01, lerp, smoothstep, DEG } from '../core/util.js';
+import { isLowEnd } from '../core/config.js';
 import { createCloudNoise, createWaveNoise } from './skyNoise.js';
 import { createPalette, SUN_SWITCH_ELEV } from './skyPalette.js';
 import { createSkyUniforms, createSkyDome } from './skyDome.js';
@@ -180,7 +181,7 @@ export function createSky(game) {
 
     // --- photographic sky: blend + normalise the keyframes for this moment
     let usePhoto = false;
-    if (built && photo && photoEnabled && photo.available && (PHOTO_ON_LOW || game.quality.name !== 'low')) {
+    if (built && photo && photoEnabled && photo.available && (PHOTO_ON_LOW || !isLowEnd(game.quality))) {
       photoIn.hour = h; photoIn.sunVector = sunVector; photoIn.moonVector = moonVector;
       photoIn.cover = wp.cover; photoIn.fog = wp.fog; photoIn.target = palette.luma;
       photoIn.prefetchOvercast = weather.type !== 'clear';
@@ -350,7 +351,7 @@ export function createSky(game) {
     A.city.z = fog.color.b - (_tb.b + (_ta.b - _tb.b) * az + A.glow.z * gk);
     // drifting cloud shadows: broken cloud casts them, a full deck (or night) does not
     const cover = wp.cover;
-    const cs = (q.name === 'low' ? 0 : 1) * (1 - night) * smoothstep(0.05, 0.35, cover) * (1 - 0.8 * smoothstep(0.82, 1, cover)) * (1 - 0.6 * wp.fog);
+    const cs = (isLowEnd(q) ? 0 : 1) * (1 - night) * smoothstep(0.05, 0.35, cover) * (1 - 0.8 * smoothstep(0.82, 1, cover)) * (1 - 0.6 * wp.fog);
     A.cloud.z = atmoOn ? cs * 0.62 : 0;
     A.cloud.w = lerp(0.54, 0.36, clamp01((cover - 0.2) / 0.75));
     A.cloud.x = atmoCloud[0]; A.cloud.y = atmoCloud[1];
@@ -472,7 +473,7 @@ export function createSky(game) {
     dome.setLayers(q.cloudLayers || 1);
     ocean.setDetail(q.oceanDetail || 0);
     rain.setCount(q.rainDrops || 300);
-    if (photo) photo.setBudget(q.name === 'low' || q.name === 'medium' ? 3 : 5);
+    if (photo) photo.setBudget(isLowEnd(q) || q.name === 'medium' ? 3 : 5);
     configureShadows();
     buildEnvTargets();
     onResize();
@@ -513,7 +514,7 @@ export function createSky(game) {
     atmosphere: ATMO,
 
     async init() {
-      cloudTex = createCloudNoise(game.quality.name === 'low' ? 128 : 256);
+      cloudTex = createCloudNoise(isLowEnd(game.quality) ? 128 : 256);
       waveTex = createWaveNoise(128);
       const maxAniso = game.renderer.capabilities.getMaxAnisotropy();
       waveTex.anisotropy = Math.min(4, maxAniso);

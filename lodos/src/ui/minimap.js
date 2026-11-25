@@ -141,9 +141,9 @@ export function createMinimap(game, container) {
     const r = Math.hypot(w, h) * 0.5;
     const grad = g.createRadialGradient(w / 2, h / 2, r * 0.5, w / 2, h / 2, r);
     grad.addColorStop(0, 'rgba(4, 12, 20, 0)');
-    grad.addColorStop(1, 'rgba(4, 12, 20, 0.62)');
+    grad.addColorStop(1, 'rgba(7, 8, 11, 0.6)');
     g.fillStyle = grad; g.fillRect(0, 0, w, h);
-    g.strokeStyle = 'rgba(150, 215, 230, 0.16)'; g.lineWidth = Math.max(1, dpr);
+    g.strokeStyle = 'rgba(236, 229, 216, 0.12)'; g.lineWidth = Math.max(1, dpr);
     g.beginPath(); g.arc(w / 2, h * ANCHOR_Y, h * 0.3, 0, Math.PI * 2); g.stroke();
     return c;
   }

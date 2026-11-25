@@ -7,6 +7,8 @@
 //   hud.showRadio(name), hud.visible, hud.minimap
 //   menus.showHowTo(), showMissions(), confirm(opts), back(), togglePause(), current
 //   dialogue.skip(), dialogue.clear(), dialogue.active        overlays.dismissBanner(), fadeAlpha, bannerActive
+//   healthBars { update(dt), clear(), count }  world-space health bars (healthbars.js), driven from lateUpdate (after the camera)
+//   menus.showAbout(), menus.titleCam { active, shot }   title-screen camera reel (titleCam.js)
 //   scheme ('keyboard' | 'touch' | 'gamepad'), dispose()
 //   events: 'ui:menu' { open, screen }, 'ui:quitToMenu' (pause menu → main menu; flow.toMainMenu() is used if present)
 // Core events handled: 'app:back' (close the top-most menu, else pause when playing), 'app:visibility' { hidden: true }
@@ -18,6 +20,7 @@ import { createHud } from './hud.js';
 import { createDialogue } from './dialogue.js';
 import { createOverlays } from './overlays.js';
 import { createMenus } from './menus.js';
+import { createHealthBars } from './healthbars.js';
 import { h, frag, ICONS } from './uiDom.js';
 
 const TIP_KEY = 'ui.tipLandscape';
@@ -40,6 +43,7 @@ export function createUI(game) {
   const dialogue = createDialogue(game, hud.bottom);
   const overlays = createOverlays(game, fxLayer);
   const menus = createMenus(game, menuLayer, { minimap: () => hud.minimap });
+  const healthBars = createHealthBars(game, hudLayer, () => hud.visible);
 
   // ------------------------------------------------------------------ blips (pure data; the minimap draws them)
   const blipList = [];
@@ -142,16 +146,17 @@ export function createUI(game) {
     window.removeEventListener('keydown', unlock, true);
     window.removeEventListener('touchend', unlock, true);
     closeTip(false);
-    menus.dispose(); dialogue.dispose(); overlays.dispose(); hud.dispose();
+    menus.dispose(); dialogue.dispose(); overlays.dispose(); healthBars.dispose(); hud.dispose();
     blipList.length = 0;
     hudLayer.remove(); fxLayer.remove(); menuLayer.remove();
     root.classList.remove('is-touch');
   }
 
   return {
-    hud, menus, blips, dialogue, overlays,
+    hud, menus, blips, dialogue, overlays, healthBars,
     init() { hud.initMinimap(); },
     frameUpdate,
+    lateUpdate(dt) { healthBars.update(dt); },
     subtitle: (who, text, seconds) => dialogue.subtitle(who, text, seconds),
     notify: (text, opts) => hud.notify(text, opts),
     banner: (opts) => overlays.banner(opts),

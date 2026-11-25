@@ -10,7 +10,9 @@
 //                               The physics writes pivot.position.y (suspension travel) and pivot.rotation.y (steer);
 //                               spin is a child of pivot, the physics writes spin.rotation.x (roll).
 //     anchors: {                local-space THREE.Vector3 positions
-//       headlights: [L, R], taillights: [L, R], exhaust: [..], engine: Vector3 (smoke origin), siren: Vector3|null }
+//       headlights: [L, R], taillights: [L, R], exhaust: [..], engine: Vector3 (smoke origin), siren: Vector3|null,
+//       seats: [Vector3] seat cushion points (hip contact; 0 = driver on +X, 1 = front passenger, 2.. rear) — added,
+//       headroom: [number] free height from each cushion point to the roof lining above the occupant's head }
 //     setLights({ head: 0..1, brake: 0..1, reverse: 0..1, indicatorL: 0..1, indicatorR: 0..1, siren: bool, time: seconds })
 //     setColor(hex)             repaint
 //     setDamage(0..1)           visual wear / crumple
@@ -93,13 +95,42 @@ function buildType(def) {
   const t = {
     id: def.id, st,
     paintGeo: paint.build(), glassGeo: glass.build(), detGeo: det.build(), wheelGeo: wheel.build(), farGeo: far.build(),
-    anchors: info.anchors, castDetail: !!(st.box || st.bed),
+    anchors: { ...info.anchors, ...seatAnchors(def, st, sh) }, castDetail: !!(st.box || st.bed),
     tris0: paint.triangles + glass.triangles + det.triangles + wheel.triangles * 4, tris1: far.triangles,
   };
   types.set(def.id, t);
   return t;
 }
 const getType = (def) => types.get(def.id) || buildType(def);
+
+/**
+ * Seat cushion points + headroom from the cabin the interior builder draws (vehicleModelDetail.js: seats squashed by
+ * k so the headrest stays under the roof, cushion top at floor + 0.27 k). Headroom = lowest roof lining (shell top −
+ * 5 cm) over the occupant's head path (from the hips forward 0.1 m back to 0.45 m) above the cushion.
+ */
+function seatAnchors(def, st, sh) {
+  const it = st.interior || {}, fy = typeof it.floor === 'number' ? it.floor : 0.33;
+  const sx = typeof it.seatX === 'number' ? it.seatX : def.width * 0.21;
+  const rows = Array.isArray(it.seatZ) && it.seatZ.length ? it.seatZ : [0];
+  const seats = [], headroom = [];
+  const row = (z) => {
+    const k = Math.min(1, (sh.topY(z - 0.25, sx) - fy - 0.09) / 1.03);
+    const y = fy + 0.27 * k, zs = z + 0.02;
+    let roof = Infinity;
+    for (let dz = -0.45; dz <= 0.1001; dz += 0.05) roof = Math.min(roof, sh.topY(zs + dz, sx));
+    return { y, z: zs, room: roof - 0.05 - y };
+  };
+  const n = Math.max(1, def.seats || 2);
+  for (let i = 0; i < n; i++) {
+    const r = Math.floor(i / 2), side = i % 2 === 0 ? 1 : -1;
+    let s;
+    if (r < rows.length) s = row(rows[r]);
+    else { s = row(rows[rows.length - 1] - 0.85 * (r - rows.length + 1)); }   // extra rows (armoured van): further back
+    seats.push(new THREE.Vector3(side * sx, s.y, s.z));
+    headroom.push(Math.max(0.3, s.room));
+  }
+  return { seats, headroom };
+}
 /** Body styles with their own generator (not lofted): 'tank' (ai/armorModel.js, police armour at wanted level 5). */
 const CUSTOM_BODY = { tank: buildTankModel };
 
@@ -203,6 +234,7 @@ export function buildVehicleModel(def, opts = {}) {
   const anchors = {
     headlights: A.headlights.map(vec), taillights: A.taillights.map(vec),
     exhaust: A.exhaust.map(vec), engine: vec(A.engine), siren: A.siren ? vec(A.siren) : null,
+    seats: A.seats.map(vec), headroom: A.headroom.slice(),
   };
 
   let headOn = false;

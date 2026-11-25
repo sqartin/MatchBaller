@@ -1,27 +1,48 @@
-// Static tables behind the menus: settings rows, the control sheet (one table → touch / keyboard / gamepad columns),
+// Static tables behind the menus: settings tabs, about credits, the control sheet (one table → touch / keyboard / gamepad columns),
 // map legend, gameplay tips. Pure data, no DOM.
 
-/** Settings rows. key = game.settings key ('@fullscreen' is the Fullscreen API pseudo-setting). */
-export const SETTINGS = [
-  { group: 'Görüntü' },
-  { key: 'quality', label: 'Grafik kalitesi', type: 'seg', options: [['auto', 'Otomatik'], ['low', 'Düşük'], ['medium', 'Orta'], ['high', 'Yüksek'], ['ultra', 'Ultra']] },
-  { key: 'adaptiveResolution', label: 'Uyarlanabilir çözünürlük', hint: 'Kare hızı düşünce çözünürlüğü kendiliğinden azaltır.', type: 'toggle' },
-  { key: 'occlusion', label: 'Gizli nesneleri çizme', hint: 'Binaların arkasında kalanları çizmeyerek kare hızını artırır.', type: 'toggle' },
-  { key: 'showFps', label: 'FPS göstergesi', type: 'toggle' },
-  { key: '@fullscreen', label: 'Tam ekran', type: 'toggle' },
-  { group: 'Ses' },
-  { key: 'masterVolume', label: 'Ana ses', type: 'slider', min: 0, max: 1, step: 0.05, format: 'percent' },
-  { key: 'musicVolume', label: 'Müzik', type: 'slider', min: 0, max: 1, step: 0.05, format: 'percent' },
-  { key: 'sfxVolume', label: 'Efekt', type: 'slider', min: 0, max: 1, step: 0.05, format: 'percent' },
-  { group: 'Kontroller' },
-  { key: 'lookSensitivity', label: 'Bakış hassasiyeti', type: 'slider', min: 0.3, max: 2.5, step: 0.1, format: 'factor' },
-  { key: 'invertY', label: 'Y eksenini ters çevir', type: 'toggle' },
-  { key: 'steerMode', label: 'Direksiyon', hint: 'Dokunmatik ekranda aracı yönlendirme biçimi.', type: 'seg', options: [['joystick', 'Joystick'], ['buttons', 'Düğmeler']] },
-  { key: 'autoAim', label: 'Otomatik nişan', type: 'toggle' },
-  { key: 'vibration', label: 'Titreşim', type: 'toggle' },
-  { group: 'Oyun' },
-  { key: 'subtitles', label: 'Altyazılar', type: 'toggle' },
-  { key: 'cameraShake', label: 'Kamera sarsıntısı', type: 'toggle' },
+/** Settings, one tab per topic. key = game.settings key ('@fullscreen' is the Fullscreen API pseudo-setting).
+ *  UI-owned keys (not in core DEFAULT_SETTINGS; absent = default): healthBars (bool, default true), hudScale ('s'|'m'|'l', default 'm'). */
+export const SETTINGS_TABS = [
+  { id: 'gfx', label: 'Grafik', icon: 'display', rows: [
+    { key: 'quality', label: 'Grafik kalitesi', type: 'seg', options: [['auto', 'Otomatik'], ['low', 'Düşük'], ['medium', 'Orta'], ['high', 'Yüksek'], ['ultra', 'Ultra']] },
+    { key: 'adaptiveResolution', label: 'Uyarlanabilir çözünürlük', hint: 'Kare hızı düşünce çözünürlüğü kendiliğinden azaltır.', type: 'toggle' },
+    { key: 'occlusion', label: 'Gizli nesneleri çizme', hint: 'Binaların arkasında kalanları çizmeyerek kare hızını artırır.', type: 'toggle' },
+    { key: 'showFps', label: 'FPS göstergesi', type: 'toggle' },
+    { key: '@fullscreen', label: 'Tam ekran', type: 'toggle' },
+  ] },
+  { id: 'audio', label: 'Ses', icon: 'sound', rows: [
+    { key: 'masterVolume', label: 'Ana ses', type: 'slider', min: 0, max: 1, step: 0.05, format: 'percent' },
+    { key: 'musicVolume', label: 'Müzik', type: 'slider', min: 0, max: 1, step: 0.05, format: 'percent' },
+    { key: 'sfxVolume', label: 'Efektler', type: 'slider', min: 0, max: 1, step: 0.05, format: 'percent' },
+  ] },
+  { id: 'controls', label: 'Kontroller', icon: 'pad', rows: [
+    { key: 'lookSensitivity', label: 'Bakış hassasiyeti', type: 'slider', min: 0.3, max: 2.5, step: 0.1, format: 'factor' },
+    { key: 'invertY', label: 'Dikey ekseni ters çevir', type: 'toggle' },
+    { key: 'steerMode', label: 'Dokunmatik direksiyon', hint: 'Aracı joystick ya da sol / sağ düğmeleriyle yönlendir.', type: 'seg', options: [['joystick', 'Joystick'], ['buttons', 'Düğmeler']] },
+    { key: 'autoAim', label: 'Otomatik nişan', type: 'toggle' },
+    { key: 'vibration', label: 'Titreşim', type: 'toggle' },
+  ] },
+  { id: 'game', label: 'Oynanış', icon: 'flag', rows: [
+    { key: 'subtitles', label: 'Altyazılar', type: 'toggle' },
+    { key: 'healthBars', label: 'Can çubukları', hint: 'Yaralanan ya da hedef aldığın kişilerin üstünde can çubuğu göster.', type: 'toggle', def: true },
+    { key: 'hudScale', label: 'Gösterge boyutu', type: 'seg', options: [['s', 'Küçük'], ['m', 'Normal'], ['l', 'Büyük']], def: 'm' },
+    { key: 'cameraShake', label: 'Kamera sarsıntısı', type: 'toggle' },
+  ] },
+];
+
+/** About screen: [role, name] credits (fictional studio) + licences of what the game is built on. */
+export const CREDITS = [
+  ['Yapım', 'Poyraz Oyun Stüdyosu'],
+  ['Oyun ve şehir tasarımı', 'Poyraz ekibi'],
+  ['Kod', 'Poyraz ekibi'],
+  ['Müzik ve ses', 'Prosedürel, oyun içinde üretilir'],
+];
+export const LICENSES = [
+  ['Fotoğrafik dokular ve gökyüzü', 'Poly Haven, CC0'],
+  ['Yazı tipleri', 'Barlow, Barlow Condensed — SIL OFL 1.1'],
+  ['3B motor', 'three.js — MIT'],
+  ['Fizik', 'cannon-es — MIT'],
 ];
 
 export const SCHEMES = [['touch', 'Dokunmatik'], ['keyboard', 'Klavye'], ['gamepad', 'Oyun kolu']];
@@ -53,13 +74,14 @@ export const CONTROLS = [
   { group: 'Genel', rows: [
     ['Duraklat', 'Köşedeki düğme', 'Esc / P', 'Start'],
     ['Harita', 'Duraklat menüsünden', 'M', 'Select'],
+    ['Menüde sekme değiştir', 'Sekmeye dokun', 'Q / E', 'LB / RB'],
     ['Sahneyi geç', 'Altyazıya dokun', 'Enter', 'A'],
   ] },
 ];
 
 export const TIPS = [
   'Sarı fener sütunları bir sonraki hedefi gösterir; radardaki rota seni oraya götürür.',
-  'Fenerler kırmızı-mavi yanıp sönüyorsa polis peşinde. Gözden kaybol, ışıklar sönene kadar bekle.',
+  'Sağ üstte yıldız yanıyorsa polis peşinde. Gözden kaybol: yıldızlar yanıp sönerken arama sürüyor, sönene kadar saklan.',
   'Boyahane hem aracı onarır hem de aranma seviyesini siler.',
   'El freniyle keskin dönüşlere gir; lodos estiğinde yollar ıslak ve kaygandır.',
   'Avrupa ile Anadolu yakasını tek bir yol bağlar: Çevre Yolu\'ndan Boğaz Köprüsü\'ne çık.',
@@ -68,13 +90,13 @@ export const TIPS = [
 
 /** Map legend: [blip type, label, CSS colour]. */
 export const LEGEND = [
-  ['objective', 'Hedef', 'var(--sun)'],
-  ['mission', 'Görev', '#ffd98f'],
+  ['objective', 'Hedef', 'var(--accent)'],
+  ['mission', 'Görev', '#f3d28a'],
   ['enemy', 'Düşman', 'var(--coral)'],
-  ['friend', 'Dost', 'var(--sea)'],
+  ['friend', 'Dost', 'var(--health)'],
   ['police', 'Polis', 'var(--police)'],
-  ['shop', 'Dükkân', '#eaf6f7'],
+  ['shop', 'Dükkân', 'var(--text)'],
   ['safehouse', 'Güvenli ev', 'var(--money)'],
   ['vehicle', 'Araç', '#b9a6ff'],
-  ['pickup', 'Eşya', '#f7a8d0'],
+  ['pickup', 'Eşya', '#e79bbf'],
 ];

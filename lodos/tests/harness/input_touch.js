@@ -31,9 +31,10 @@ function audit(label, ids) {
   check('layout audit: ' + label, bad.length === 0, bad);
   return vis.map((r) => r.id);
 }
-const FOOT = ['fire', 'jump', 'sprint', 'aim', 'weapon', 'reload', 'interact', 'pause', 'stick'];
-const VEH = ['gas', 'brake', 'handbrake', 'vfire', 'exit', 'horn', 'camera', 'radio', 'lights', 'pause', 'stick', 'steerL', 'steerR'];
+const FOOT = ['fire', 'jump', 'sprint', 'aim', 'weapon', 'reload', 'interact', 'pause', 'stick', 'look'];
+const VEH = ['gas', 'brake', 'handbrake', 'vfire', 'exit', 'horn', 'camera', 'radio', 'lights', 'pause', 'stick', 'steerL', 'steerR', 'look'];
 
+game.setSetting('lookSmoothing', false);     // exact px → rad checks first; the smoothed path is tested further down
 frame(2);
 check('scheme touch, layer visible', input.scheme === 'touch' && T.visible && getComputedStyle(T.root).display === 'block', input.scheme);
 check('layer is z-index 20 inside #ui-root', T.root.parentElement === game.uiRoot && getComputedStyle(T.root).zIndex === '20' && getComputedStyle(T.root).touchAction === 'none');
@@ -203,6 +204,54 @@ await shot('vehicle_insets');
 for (const k of ['--safe-l', '--safe-r', '--safe-b', '--safe-t']) game.uiRoot.style.removeProperty(k);
 T.refresh();
 
+// ---- smoothing + speed curve: every pixel is applied, spread over a few frames; fast drags turn further
+input.setContext('foot'); input.setPrompt('interact', null);
+game.setSetting('lookSmoothing', true); frame(2);
+const sumLook = async (dxTotal, steps) => {
+  let sx = 0; const x0 = L.width * 0.55, y0 = L.height * 0.3;
+  await down(2, x0, y0); frame(); sx += input.lookX;
+  for (let i = 1; i <= steps; i++) { await move(2, x0 + dxTotal * i / steps, y0); frame(); sx += input.lookX; }
+  await up(2); for (let i = 0; i < 10; i++) { frame(); sx += input.lookX; }
+  return sx;
+};
+const slow = await sumLook(60, 12), fast = await sumLook(60, 1);
+check('smoothed look: slow drag is precise (gain < 1), fast flick turns further', slow > 0.264 * 0.75 && slow < 0.264 && fast > slow * 1.25, [r3(slow), r3(fast)]);
+{ const x0 = L.width * 0.55, y0 = L.height * 0.3; await down(2, x0, y0); frame(); await move(2, x0 + 60, y0); frame(); const first = input.lookX; frame(); const second = input.lookX; await up(2); frame(10);
+  check('smoothing spreads a jump over frames', first > 0 && second > 0 && first < 0.264 * 1.5, [r3(first), r3(second)]); }
+
+// ---- fixed stick: base stays at home, knob follows
+game.setSetting('touchStick', 'fixed'); frame();
+await down(1, L.stick.x + 30, L.stick.y - 40); frame();
+const fixedAt = [c('stick').cx, c('stick').cy];
+await move(1, L.stick.x + R * 2.5, L.stick.y); frame();
+check('fixed stick: base stays home, full tilt beyond the rim', near(fixedAt[0], L.stick.x, 0.5) && near(fixedAt[1], L.stick.y, 0.5) && near(c('stick').cx, L.stick.x, 0.5) && near(input.moveX, 1, 0.02) && input.down('sprint'), [fixedAt, r3(input.moveX)]);
+await shot('foot_fixed_stick');
+await up(1); frame(2);
+check('fixed stick: released = 0', input.moveX === 0 && input.moveY === 0);
+game.setSetting('touchStick', 'floating'); frame();
+await down(1, L.stick.x + 30, L.stick.y - 40); frame();
+check('floating stick: appears under the thumb', near(c('stick').cx, L.stick.x + 30, 0.5));
+await up(1); frame(2);
+
+// ---- look joystick (settings.touchLook = 'joystick')
+game.setSetting('touchLook', 'joystick'); T.setArmed(true); input.setPrompt('interact', 'Bin'); frame();
+audit('foot + look stick', FOOT);
+const lk = c('look');
+check('look stick shown', lk && lk.visible, lk);
+await down(4, lk.cx, lk.cy); frame(); await move(4, lk.cx + lk.w * 0.5, lk.cy); frame(2);
+const ljx = input.lookX;
+await move(4, lk.cx, lk.cy - lk.w * 0.5); frame(2);
+const ljy = input.lookY;
+await shot('foot_look_stick');
+await up(4); frame(2);
+check('look stick: right = +X, up = +Y, rate based, 0 after release', ljx > 0.03 && ljy > 0.02 && input.lookX === 0 && input.lookY === 0, [r3(ljx), r3(ljy)]);
+input.setContext('vehicle'); input.setPrompt('interact', 'İn'); frame();
+audit('vehicle + look stick', VEH);
+await shot('vehicle_look_stick');
+input.setContext('foot'); input.setPrompt('interact', null); T.setArmed(null);
+game.setSetting('touchLook', 'drag'); frame();
+check('look stick hidden in drag mode', !c('look').visible);
+
 // ---- a mouse on a touch device switches scheme and hides the layer; a touch brings it back
 input.setContext('foot'); input.setPrompt('interact', null); frame();
 window.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'mouse', button: 2, bubbles: true }));
@@ -210,7 +259,12 @@ T.root.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'mouse', but
 window.dispatchEvent(new PointerEvent('pointerup', { pointerType: 'mouse', button: 2, bubbles: true }));
 frame();
 const mouseScheme = input.scheme === 'keyboard' && !T.visible;
-await down(1, L.width * 0.6, L.height * 0.4); frame(); await up(1); frame();
+await down(1, L.width * 0.6, L.height * 0.4); frame();
+await move(1, L.width * 0.6 + 40, L.height * 0.4);
+let lsum = 0; for (let i = 0; i < 8; i++) { frame(); lsum += input.lookX; }
+const firstLook = lsum;
+await up(1); frame();
 check('scheme follows the last device', mouseScheme && input.scheme === 'touch' && T.visible, input.scheme);
+check('the first touch after the mouse is not lost (it already looks)', firstLook !== 0 || lsum !== 0, [firstLook, lsum]);
 
 finish({ viewport: [L.width, L.height], unit: r3(L.unit), portrait: L.portrait, cluster: L.cluster, errors: game.errors.length });
