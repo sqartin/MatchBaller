@@ -1,0 +1,457 @@
+{
+ "atlas": "trees/atlas.png",
+ "atlasSizes": {
+  "512": "trees/atlas@512.png"
+ },
+ "impostors": "trees/impostors.png",
+ "impostorSizes": {
+  "512": "trees/impostors@512.png"
+ },
+ "impGrid": 8,
+ "species": {
+  "oak": {
+   "file": "trees/oak.glb",
+   "variants": [
+    {
+     "tris": [
+      1278,
+      234
+     ],
+     "height": 8.8,
+     "width": 10.04,
+     "trunkR": 0.31,
+     "imp": [
+      0,
+      0
+     ]
+    },
+    {
+     "tris": [
+      1638,
+      270
+     ],
+     "height": 8.1,
+     "width": 9.89,
+     "trunkR": 0.323,
+     "imp": [
+      2,
+      0
+     ]
+    },
+    {
+     "tris": [
+      1842,
+      270
+     ],
+     "height": 9.5,
+     "width": 9.86,
+     "trunkR": 0.33,
+     "imp": [
+      4,
+      0
+     ]
+    },
+    {
+     "tris": [
+      1302,
+      216
+     ],
+     "height": 8.54,
+     "width": 8.73,
+     "trunkR": 0.299,
+     "imp": [
+      6,
+      0
+     ]
+    }
+   ]
+  },
+  "beech": {
+   "file": "trees/beech.glb",
+   "variants": [
+    {
+     "tris": [
+      1662,
+      234
+     ],
+     "height": 11,
+     "width": 9.08,
+     "trunkR": 0.236,
+     "imp": [
+      0,
+      1
+     ]
+    },
+    {
+     "tris": [
+      1482,
+      216
+     ],
+     "height": 10.12,
+     "width": 7.51,
+     "trunkR": 0.216,
+     "imp": [
+      2,
+      1
+     ]
+    },
+    {
+     "tris": [
+      1662,
+      234
+     ],
+     "height": 11.88,
+     "width": 9.48,
+     "trunkR": 0.278,
+     "imp": [
+      4,
+      1
+     ]
+    },
+    {
+     "tris": [
+      1506,
+      234
+     ],
+     "height": 10.67,
+     "width": 7.47,
+     "trunkR": 0.235,
+     "imp": [
+      6,
+      1
+     ]
+    }
+   ]
+  },
+  "plane": {
+   "file": "trees/plane.glb",
+   "variants": [
+    {
+     "tris": [
+      1622,
+      208
+     ],
+     "height": 10.5,
+     "width": 10.25,
+     "trunkR": 0.274,
+     "imp": [
+      0,
+      2
+     ]
+    },
+    {
+     "tris": [
+      1442,
+      190
+     ],
+     "height": 9.66,
+     "width": 8.86,
+     "trunkR": 0.251,
+     "imp": [
+      2,
+      2
+     ]
+    },
+    {
+     "tris": [
+      1442,
+      208
+     ],
+     "height": 11.34,
+     "width": 12.14,
+     "trunkR": 0.339,
+     "imp": [
+      4,
+      2
+     ]
+    },
+    {
+     "tris": [
+      1334,
+      226
+     ],
+     "height": 10.19,
+     "width": 9.23,
+     "trunkR": 0.277,
+     "imp": [
+      6,
+      2
+     ]
+    }
+   ]
+  },
+  "olive": {
+   "file": "trees/olive.glb",
+   "variants": [
+    {
+     "tris": [
+      1198,
+      166
+     ],
+     "height": 4.6,
+     "width": 6.01,
+     "trunkR": 0.244,
+     "imp": [
+      0,
+      3
+     ]
+    },
+    {
+     "tris": [
+      1090,
+      148
+     ],
+     "height": 4.23,
+     "width": 5.41,
+     "trunkR": 0.246,
+     "imp": [
+      2,
+      3
+     ]
+    },
+    {
+     "tris": [
+      1090,
+      166
+     ],
+     "height": 4.97,
+     "width": 5.68,
+     "trunkR": 0.256,
+     "imp": [
+      4,
+      3
+     ]
+    },
+    {
+     "tris": [
+      958,
+      184
+     ],
+     "height": 4.46,
+     "width": 6.31,
+     "trunkR": 0.292,
+     "imp": [
+      6,
+      3
+     ]
+    }
+   ]
+  },
+  "pine": {
+   "file": "trees/pine.glb",
+   "variants": [
+    {
+     "tris": [
+      1174,
+      238
+     ],
+     "height": 10,
+     "width": 8.49,
+     "trunkR": 0.235,
+     "imp": [
+      0,
+      4
+     ]
+    },
+    {
+     "tris": [
+      1174,
+      256
+     ],
+     "height": 9.2,
+     "width": 7.72,
+     "trunkR": 0.218,
+     "imp": [
+      2,
+      4
+     ]
+    },
+    {
+     "tris": [
+      1666,
+      238
+     ],
+     "height": 10.8,
+     "width": 9.36,
+     "trunkR": 0.244,
+     "imp": [
+      4,
+      4
+     ]
+    },
+    {
+     "tris": [
+      1618,
+      256
+     ],
+     "height": 9.7,
+     "width": 7.84,
+     "trunkR": 0.237,
+     "imp": [
+      6,
+      4
+     ]
+    }
+   ]
+  },
+  "cypress": {
+   "file": "trees/cypress.glb",
+   "variants": [
+    {
+     "tris": [
+      516,
+      140
+     ],
+     "height": 9.3,
+     "width": 2.9,
+     "trunkR": 0.184,
+     "imp": [
+      0,
+      5
+     ]
+    },
+    {
+     "tris": [
+      516,
+      140
+     ],
+     "height": 8.56,
+     "width": 2.74,
+     "trunkR": 0.167,
+     "imp": [
+      2,
+      5
+     ]
+    },
+    {
+     "tris": [
+      516,
+      140
+     ],
+     "height": 10.04,
+     "width": 2.85,
+     "trunkR": 0.168,
+     "imp": [
+      4,
+      5
+     ]
+    },
+    {
+     "tris": [
+      516,
+      140
+     ],
+     "height": 9.02,
+     "width": 2.49,
+     "trunkR": 0.152,
+     "imp": [
+      6,
+      5
+     ]
+    }
+   ]
+  },
+  "palm": {
+   "file": "trees/palm.glb",
+   "variants": [
+    {
+     "tris": [
+      816,
+      132
+     ],
+     "height": 8.6,
+     "width": 7.56,
+     "trunkR": 0.265,
+     "imp": [
+      0,
+      6
+     ]
+    },
+    {
+     "tris": [
+      816,
+      132
+     ],
+     "height": 7.91,
+     "width": 7.67,
+     "trunkR": 0.256,
+     "imp": [
+      2,
+      6
+     ]
+    },
+    {
+     "tris": [
+      816,
+      132
+     ],
+     "height": 9.29,
+     "width": 7.67,
+     "trunkR": 0.265,
+     "imp": [
+      4,
+      6
+     ]
+    },
+    {
+     "tris": [
+      816,
+      132
+     ],
+     "height": 8.34,
+     "width": 7.39,
+     "trunkR": 0.258,
+     "imp": [
+      6,
+      6
+     ]
+    }
+   ]
+  },
+  "shrub": {
+   "file": "trees/shrub.glb",
+   "variants": [
+    {
+     "tris": [
+      88,
+      28
+     ],
+     "height": 1.15,
+     "width": 2.46,
+     "trunkR": 0,
+     "imp": null
+    },
+    {
+     "tris": [
+      88,
+      28
+     ],
+     "height": 1.06,
+     "width": 2.03,
+     "trunkR": 0,
+     "imp": null
+    },
+    {
+     "tris": [
+      88,
+      28
+     ],
+     "height": 1.24,
+     "width": 2.64,
+     "trunkR": 0,
+     "imp": null
+    },
+    {
+     "tris": [
+      88,
+      28
+     ],
+     "height": 1.12,
+     "width": 2.03,
+     "trunkR": 0,
+     "imp": null
+    }
+   ]
+  }
+ }
+}

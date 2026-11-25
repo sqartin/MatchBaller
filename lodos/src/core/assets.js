@@ -17,6 +17,7 @@
 //   model(id) → Promise<THREE.Group | null>   (cached template; returns a clone() sharing geometry and materials)
 //   modelParts(id) → Promise<[{ geometry, material }] | null>   world-baked geometry per material, ready for InstancedMesh
 //   preload({ textures?: slots[], skies?: keys[], models?: ids[] }, onProgress?(0..1)) → Promise
+//   base ('assets/'), trees: manifest.trees | null — baked tree pack (tools/bake-trees.mjs), see src/world/treeModels.js
 // Mobile (wave 3):
 //   texture(slot, { size }) loads the smallest variant whose edge is ≥ size (manifest sizes 512 / 256, made by
 //        tools/fetch-assets.py --variants); default size = game.quality.textureSize (1024 = originals). Cached per
@@ -48,6 +49,8 @@ export function createAssets(game, base = 'assets/') {
     skyKeys: [],
     modelIds: [],
     ready: null,
+    base,            // URL prefix of the asset folder (e.g. 'assets/')
+    trees: null,     // manifest.trees (assets/trees/index.json, tools/bake-trees.mjs) — loaded by src/world/treeModels.js
 
     hasTexture(slot) { return assets.available && assets.textureSlots.includes(slot); },
     hasModel(id) { return assets.available && assets.modelIds.includes(id); },
@@ -241,6 +244,7 @@ export function createAssets(game, base = 'assets/') {
       assets.textureSlots = Object.keys(m.textures || {});
       assets.skyKeys = (m.skies || []).slice().sort((a, b) => a.hour - b.hour);
       assets.modelIds = Object.keys(m.models || {});
+      assets.trees = m.trees || null;
       assets.available = true;
     } catch (err) {
       assets.available = false;

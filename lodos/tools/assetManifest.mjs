@@ -28,6 +28,9 @@ export async function buildAssetManifest(assetsSrc) {
   }
   const idx = path.join(assetsSrc, 'models', 'index.json');
   if (existsSync(idx)) manifest.models = JSON.parse(await readFile(idx, 'utf8'));
+  // baked trees (tools/bake-trees.mjs): GLB per species + leaf / bark atlas + impostor atlas — src/world/treeModels.js
+  const tIdx = path.join(assetsSrc, 'trees', 'index.json');
+  if (existsSync(tIdx)) { try { manifest.trees = JSON.parse(await readFile(tIdx, 'utf8')); } catch (e) { /* broken index: procedural trees */ } }
   // Turkish voice-over (tools/voice-gen.mjs, offline ElevenLabs): voice = { index, count } — src/audio/voice.js
   const vIdx = path.join(assetsSrc, 'voice', 'index.json');
   if (existsSync(vIdx)) {

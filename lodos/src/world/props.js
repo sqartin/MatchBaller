@@ -23,6 +23,12 @@
 //   broadleafGeometry(src, sxz, sy, crownMul, trunkMul) (module export) → oak / beech variants of a tree geometry
 //   kinds 'oak' / 'beech' (wave 3 forests): broadleaf stands, same veg material / hi LOD / impostors as the other trees;
 //                              potato keeps every other tree of the big forest kinds (oak, beech, pine, plane > 1500)
+//   usesTrees, treesReady: Promise<bool>   baked photographic trees (world/treeModels.js, assets/trees): when they load
+//                              (background, after init) every vegetation kind switches to 2–4 variants × near / mid
+//                              mesh LODs (InstancedMesh per variant per LOD; the closest instances get the near LOD,
+//                              TREE_LOD per quality) and one textured crossed-quad impostor batch 'treeImpTex'; the
+//                              procedural geometry stays as the fallback without assets.
+//   groundCover { tufts }      grass tufts around the camera (world/groundCover.js), present once the trees have loaded
 //   cull(culling | null, occlude) called by core/culling.js before every render: the instance window is kept in CPU
 //                              staging buffers and only instances whose 32 m cell is on screen (frustum; occlusion for
 //                              meshes that cast no shadow; casters use the sun-swept box) are uploaded, count =
@@ -38,11 +44,15 @@ import { clamp, smoothstep } from '../core/util.js';
 import { placeProps } from './propPlace.js';
 import { buildFurniture, buildVegetation, buildSign, buildBillboard, buildPoster, TL_HEADS } from './propGeo.js';
 import { createPropAtlas, createRadialTexture } from './propAtlas.js';
+import { loadTreeModels } from './treeModels.js';
+import { createGroundCover } from './groundCover.js';
 
 const CELL = 32;
 const ALIVE = 0, LIVE = 1, DEAD = 2;
 const MAX_LIVE = 24, LIVE_SECONDS = 14, RESPAWN_SECONDS = 40, RESPAWN_DIST = 150, COLLIDER_RADIUS = 46;
 const NEAR_BUDGET = { potato: 6000, low: 14000, medium: 30000, high: 70000, ultra: 110000 };
+// baked trees (treeModels.js): variants per species, near-LOD radius (m), near-LOD trees in total (closest first)
+const TREE_LOD = { potato: { V: 2, nearR: 22, max: 10 }, low: { V: 3, nearR: 28, max: 16 }, medium: { V: 4, nearR: 34, max: 24 }, high: { V: 4, nearR: 45, max: 36 }, ultra: { V: 4, nearR: 55, max: 48 } };
 
 // mat: solid | veg | atlas | glow | pool | shadow.  far: true = visible to the far radius (tall things), false = detail radius.
 // col: static box half extents [hx, hy, hz].  knock: { mass, speed (m/s threshold), fx }.  model: photographic near LOD.
@@ -84,14 +94,14 @@ const KINDS = {
   covcar: K({ geo: 'covcar', far: true, col: [0.87, 0.66, 2.12], model: { id: 'covered_car', parts: [0], cap: 3, r: 60 } }),
   aircon: K({ geo: 'aircon', model: { id: 'exterior_aircon_unit', parts: [0], cap: 4 } }),
   seclight: K({ geo: 'seclight', model: { id: 'security_light', parts: [0], cap: 6 } }),
-  palm: K({ geo: 'palm', mat: 'veg', hi: 12, far: true, tint: true, col: [0.2, 3, 0.2] }),
-  pine: K({ geo: 'pine', mat: 'veg', hi: 12, far: true, tint: true, col: [0.2, 2.6, 0.2] }),
+  palm: K({ geo: 'palm', mat: 'veg', hi: 12, far: true, tint: true, col: [0.24, 3, 0.24] }),
+  pine: K({ geo: 'pine', mat: 'veg', hi: 12, far: true, tint: true, col: [0.24, 2.8, 0.24] }),
   cypress: K({ geo: 'cypress', mat: 'veg', hi: 12, far: true, tint: true, col: [0.34, 3, 0.34] }),
   olive: K({ geo: 'olive', mat: 'veg', hi: 12, far: true, tint: true, col: [0.3, 1.1, 0.3] }),
-  plane: K({ geo: 'plane', mat: 'veg', hi: 12, far: true, tint: true, col: [0.26, 2.4, 0.26] }),
+  plane: K({ geo: 'plane', mat: 'veg', hi: 12, far: true, tint: true, col: [0.3, 2.4, 0.3] }),
   // broadleaf forest stands (Belgrad, Polonezköy …): derived from the plane-tree geometry in props.js (see broadleaf())
-  oak: K({ geo: 'oak', mat: 'veg', hi: 12, far: true, tint: true, col: [0.3, 2.2, 0.3] }),
-  beech: K({ geo: 'beech', mat: 'veg', hi: 12, far: true, tint: true, col: [0.24, 2.6, 0.24] }),
+  oak: K({ geo: 'oak', mat: 'veg', hi: 12, far: true, tint: true, col: [0.32, 2.2, 0.32] }),
+  beech: K({ geo: 'beech', mat: 'veg', hi: 12, far: true, tint: true, col: [0.27, 2.6, 0.27] }),
   shrub: K({ geo: 'shrub', mat: 'veg', hi: 12, tint: true }),
 };
 
@@ -140,7 +150,8 @@ export function createProps(game, data) {
   const knockEvent = { kind: '', position: new THREE.Vector3(), by: null, speed: 0 };
   const last = { x: 1e9, z: 1e9, cx: 1e9, cz: 1e9 };
   let ownClock = true, dirty = true, colDirty = true, stamp = 1, signalT = 0, radiusFar = 300, radiusNear = 130, nearBudget = 42000;
-  let impRec = null, impR2 = Infinity;
+  let impRec = null, impR2 = Infinity, groundCover = null, nearTreeMax = 0, treeMaxBuilt = 0;
+  const treeKinds = [];
   let lens = null, lensMats = null, lensState = null, visPoles = null, nVisPoles = 0, glowMat = null, poolMat = null, ready = false, disposed = false;
 
   // ------------------------------------------------------------------------------------------- materials
@@ -347,6 +358,15 @@ export function createProps(game, data) {
         return props.usesModels;
       });
     }
+    // baked photographic trees (background, like the prop models): replace the procedural vegetation LODs when ready
+    if (assets && assets.available && assets.trees) {
+      props.treesReady = loadTreeModels(game).then((tm) => {
+        if (!tm) return false;
+        if (disposed || !ready) { for (const t of tm.textures) t.dispose(); return false; }
+        applyTrees(tm, realShadows, vegShadows);
+        return true;
+      }).catch((err) => { console.warn('[props] trees', err); return false; });
+    }
     for (const k in placed.counts) props.counts[k] = placed.counts[k];
     if (tl) for (let i = 0; i < tl.n; i++) props.signalHeads.push({ x: tl.px[i], z: tl.pz[i], node: tlNodeArr[i], edge: tlEdgeArr[i] });
     stats.meshes = meshList.length + (lens ? 1 : 0);
@@ -387,6 +407,11 @@ export function createProps(game, data) {
   function applyRadii() {
     const q = game.quality || {}, lod = game.lod && !game.lod.isStub && typeof game.lod.tinyPropDist === 'function' ? game.lod : null;
     radiusNear = q.detailDistance || 130; radiusFar = clamp((q.drawDistance || 480) * 0.5, 150, 400);
+    if (treeKinds.length) {          // baked trees follow the preset within what was built at load time
+      const TL = TREE_LOD[q.name] || TREE_LOD.medium;
+      nearTreeMax = Math.min(treeMaxBuilt, TL.max);
+      for (const kd of treeKinds) { kd.V = Math.min(kd.Vmax, TL.V); kd.nearR = kd.name === 'shrub' ? TL.nearR * 0.5 : TL.nearR; }
+    }
     for (const kd of kindList) {
       const base = kd.def.far ? radiusFar : radiusNear;
       if (!lod) { kd.radius = base; continue; }
@@ -428,6 +453,75 @@ export function createProps(game, data) {
     for (let k = 0; k < 3; k++) { dst[d + k] *= w; dst[d + 4 + k] *= h; dst[d + 8 + k] *= w; }
     const c = rec.stC, t = kd.tint;
     c[s * 3] = kd.impC[0] * (t ? t[i * 3] : 1); c[s * 3 + 1] = kd.impC[1] * (t ? t[i * 3 + 1] : 1); c[s * 3 + 2] = kd.impC[2] * (t ? t[i * 3 + 2] : 1);
+    const x = src[o + 12], z = src[o + 14];
+    if (x < rec.x0) rec.x0 = x; if (x > rec.x1) rec.x1 = x; if (z < rec.z0) rec.z0 = z; if (z > rec.z1) rec.z1 = z;
+    const cc = cellOf(x, z);
+    rec.cell[s] = cc;
+    if (!touched[cc]) { touched[cc] = 1; winCells[nWin++] = cc; }
+    rec.n = s + 1;
+    return s;
+  }
+
+  /** Swap the procedural vegetation of every species the tree pack has for its variant meshes (near / mid) + the
+   *  textured impostor batch. Instances pick variant i % V; the near LOD takes the closest instances (see rebuild). */
+  function applyTrees(tm, realShadows, vegShadows) {
+    const q = game.quality || {}, TL = TREE_LOD[q.name] || TREE_LOD.medium;
+    nearTreeMax = treeMaxBuilt = TL.max;
+    const mat = tm.treeMaterial(uniforms), impMat = tm.impostorMaterial(uniforms);
+    disposables.push(mat, mat.customDepthMaterial, impMat, ...tm.textures);
+    let impCap = 0;
+    const trees = kindList.filter((kd) => kd.def.mat === 'veg' && tm.species[kd.name]);
+    for (const kd of trees) {
+      const vars = tm.species[kd.name].variants.slice(0, TL.V), nv = vars.length;
+      for (const rec of [kd.far, kd.near]) if (rec && !rec.dropped && !trees.some((o) => o !== kd && (o.far === rec || o.near === rec))) dropRec(rec);
+      kd.V = nv; kd.Vmax = nv;
+      // mid meshes sized for 2 variants: a later downgrade (quality governor) may use fewer variants than built
+      kd.farV = vars.map((vv, j) => addMesh(`tm_${kd.name}_${j}`, vv.mid, mat, Math.ceil(kd.n / Math.min(nv, 2)) + 1, { tint: true, cast: vegShadows && kd.name !== 'shrub' }));
+      kd.nearV = vars.map((vv, j) => addMesh(`tn_${kd.name}_${j}`, vv.near, mat, TL.max, { tint: true, cast: realShadows && kd.name !== 'shrub' }));
+      kd.far = kd.farV[0]; kd.near = null; kd.size = undefined;
+      kd.nearSel = new Uint32Array(kd.n);
+      treeKinds.push(kd);
+      if (kd.imp) { impCap += kd.n; kd.impV = vars.map((vv) => ({ w: vv.width, h: vv.height, uv: vv.imp })); }
+    }
+    if (impCap) {
+      const g = tm.impostorGeometry(); disposables.push(g);
+      const rec = addMesh('treeImpTex', g, impMat, impCap, { tint: true, cast: false });
+      rec.uv = new THREE.InstancedBufferAttribute(new Float32Array(impCap * 4), 4); rec.lit = new THREE.InstancedBufferAttribute(new Float32Array(impCap), 1);
+      rec.stUv = new Float32Array(impCap * 4); rec.stLit = new Float32Array(impCap);
+      g.setAttribute('aImp', rec.uv);
+      for (const kd of trees) if (kd.impV) kd.imp = rec;
+    }
+    props.usesTrees = true;
+    // grass tufts on the grass ground around the camera (forest floor, parks)
+    if (tm.grassRect && layout.surfaceAt) {
+      const hy = typeof layout.surfaceY === 'function' ? layout.surfaceY.bind(layout) : layout.heightAt.bind(layout);
+      // density follows the trees: tufts where a 32 m cell holds ≥ 2 trees (forests, groves; mown city lawns stay clean)
+      const treeN = new Uint16Array(nCells);
+      for (const kd of trees) if (kd.name !== 'shrub') for (let i = 0; i < kd.n; i++) { const c = cellOf(kd.px[i], kd.pz[i]); if (treeN[c] < 65535) treeN[c]++; }
+      const densityAt = (x, z) => clamp((treeN[cellOf(x, z)] - 1) / 5, 0, 1);
+      groundCover = createGroundCover(game, { material: mat, rect: tm.grassRect, surfaceAt: layout.surfaceAt.bind(layout), heightAt: hy, isRoad: layout.isRoad ? layout.isRoad.bind(layout) : null, densityAt });
+      props.groundCover = groundCover.stats;
+    }
+    applyRadii();
+    stats.meshes = meshList.length + (lens ? 1 : 0);
+    dirty = true;
+  }
+  function dropRec(rec) {
+    rec.dropped = true;
+    const i = meshList.indexOf(rec); if (i >= 0) meshList.splice(i, 1);
+    if (meshes[rec.key] === rec) delete meshes[rec.key];
+    for (const im of rec.parts) { game.scene.remove(im); im.dispose(); }
+  }
+  /** copyTo for the textured impostor batch: per-variant width / height, atlas cell of the variant's two views. */
+  function copyImpV(kd, i) {
+    const rec = kd.imp, s = rec.n;
+    if (s >= rec.cap) return -1;
+    const iv = kd.impV[i % kd.V], src = kd.mats, o = i * 16, dst = rec.stM, d = s * 16, w = iv.w, h = iv.h;
+    for (let k = 0; k < 16; k++) dst[d + k] = src[o + k];
+    for (let k = 0; k < 3; k++) { dst[d + k] *= w; dst[d + 4 + k] *= h; dst[d + 8 + k] *= w; }
+    const c = rec.stC, t = kd.tint;
+    c[s * 3] = t ? t[i * 3] : 1; c[s * 3 + 1] = t ? t[i * 3 + 1] : 1; c[s * 3 + 2] = t ? t[i * 3 + 2] : 1;
+    const u = rec.stUv, uv = iv.uv; u[s * 4] = uv[0]; u[s * 4 + 1] = uv[1]; u[s * 4 + 2] = uv[2]; u[s * 4 + 3] = uv[3]; rec.stLit[s] = 0;
     const x = src[o + 12], z = src[o + 14];
     if (x < rec.x0) rec.x0 = x; if (x > rec.x1) rec.x1 = x; if (z < rec.z0) rec.z0 = z; if (z > rec.z1) rec.z1 = z;
     const cc = cellOf(x, z);
@@ -523,6 +617,38 @@ export function createProps(game, data) {
     }
   }
 
+  /** Baked trees: the closest tree instances of all kinds (up to nearTreeMax, shrubs within half the radius) get
+   *  the near LOD — marked in kd.nearSel with this rebuild's stamp. */
+  let selStamp = 0;
+  const SEL = 2048, selI = new Int32Array(SEL), selK = new Int16Array(SEL), selD = new Float32Array(SEL);
+  function selectNear(fx, fz) {
+    selStamp++;
+    let n = 0;
+    for (let ki = 0; ki < treeKinds.length; ki++) {
+      const kd = treeKinds[ki], R = kd.nearR, N2 = R * R;
+      const cx0 = clamp(Math.floor((fx - R - b.minX) / CELL), 0, nx - 1), cx1 = clamp(Math.floor((fx + R - b.minX) / CELL), 0, nx - 1);
+      const cz0 = clamp(Math.floor((fz - R - b.minZ) / CELL), 0, nz - 1), cz1 = clamp(Math.floor((fz + R - b.minZ) / CELL), 0, nz - 1);
+      for (let cz = cz0; cz <= cz1; cz++) {
+        const i0 = kd.cellStart[cz * nx + cx0], i1 = kd.cellStart[cz * nx + cx1 + 1];
+        for (let i = i0; i < i1; i++) {
+          if (kd.state[i] !== ALIVE) continue;
+          const dx = kd.px[i] - fx, dz = kd.pz[i] - fz, d2 = dx * dx + dz * dz;
+          if (d2 >= N2) continue;
+          if (n === SEL && d2 >= selD[SEL - 1]) continue;
+          let j = n < SEL ? n++ : SEL - 1;          // insertion sort by distance (keeps the SEL closest)
+          while (j > 0 && selD[j - 1] > d2) { selD[j] = selD[j - 1]; selI[j] = selI[j - 1]; selK[j] = selK[j - 1]; j--; }
+          selD[j] = d2; selI[j] = i; selK[j] = ki;
+        }
+      }
+    }
+    let taken = 0;
+    for (let k = 0; k < n && taken < nearTreeMax; k++) {
+      const kd = treeKinds[selK[k]], i = selI[k];
+      kd.nearSel[i] = selStamp;
+      if (kd.name !== 'shrub') taken++;
+    }
+  }
+
   function rebuild(fx, fz) {
     const now = game.time.elapsed;
     for (let i = 0; i < meshList.length; i++) { const r = meshList[i]; r.n = 0; r.x0 = r.z0 = 1e9; r.x1 = r.z1 = -1e9; }
@@ -531,8 +657,9 @@ export function createProps(game, data) {
     nVisPoles = 0;
     { const l = game.lod; const r = l && !l.isStub && typeof l.treeImpostorDist === 'function' ? l.treeImpostorDist() : Infinity; impR2 = r * r; }
     let nearTris = 0, nearCount = 0, visible = 0;
+    if (treeKinds.length) selectNear(fx, fz);
     for (let ki = 0; ki < kindList.length; ki++) {
-      const kd = kindList[ki], R = kd.radius, R2 = R * R, N2 = kd.near ? kd.nearR * kd.nearR : -1, isTl = kd === kinds.tlPole;
+      const kd = kindList[ki], R = kd.radius, R2 = R * R, N2 = kd.near || kd.nearV ? kd.nearR * kd.nearR : -1, isTl = kd === kinds.tlPole;
       const cx0 = clamp(Math.floor((fx - R - b.minX) / CELL), 0, nx - 1), cx1 = clamp(Math.floor((fx + R - b.minX) / CELL), 0, nx - 1);
       const cz0 = clamp(Math.floor((fz - R - b.minZ) / CELL), 0, nz - 1), cz1 = clamp(Math.floor((fz + R - b.minZ) / CELL), 0, nz - 1);
       for (let cz = cz0; cz <= cz1; cz++) {
@@ -545,7 +672,8 @@ export function createProps(game, data) {
           }
           if (d2 > R2) continue;
           if (kd.ownK && kd.ownK[i] && kd.ownK[i].state[kd.ownI[i]] !== ALIVE) continue;
-          if (kd.imp && d2 > impR2) { copyImp(kd, i); visible++; continue; }
+          if (kd.imp && d2 > impR2) { if (kd.impV) copyImpV(kd, i); else copyImp(kd, i); visible++; continue; }
+          if (kd.farV) { const v = i % kd.V; if (kd.nearSel[i] !== selStamp || copyTo(kd.nearV[v], kd, i) < 0) copyTo(kd.farV[v], kd, i); visible++; continue; }
           if (d2 < N2 && kd.near.n < kd.near.cap && (kd.nearFree || nearTris + kd.near.tris <= nearBudget)) { copyTo(kd.near, kd, i); if (!kd.nearFree) { nearTris += kd.near.tris; nearCount++; } }
           else copyTo(kd.far, kd, i);
           visible++;
@@ -830,6 +958,7 @@ export function createProps(game, data) {
     if (dirty || (cam.x - last.x) * (cam.x - last.x) + (cam.z - last.z) * (cam.z - last.z) > 144) rebuild(cam.x, cam.z);
     if (colDirty || dirty || (f.x - last.cx) * (f.x - last.cx) + (f.z - last.cz) * (f.z - last.cz) > 36) refreshColliders(f.x, f.z);
     drawLive();
+    if (groundCover) groundCover.update(cam.x, cam.z);
     signalT -= dt;
     if (signalT <= 0) { signalT = 0.2; updateSignals(); }
     const on = smoothstep(0.3, 0.62, uniforms.night.value);
@@ -840,7 +969,7 @@ export function createProps(game, data) {
   }
 
   const props = {
-    name: 'props', counts: {}, stats, signalHeads: [], usesModels: false, modelsReady: Promise.resolve(false), initMs: 0, timing: { place: 0, build: 0, models: 0 }, kinds: KINDS,
+    name: 'props', counts: {}, stats, signalHeads: [], usesModels: false, modelsReady: Promise.resolve(false), usesTrees: false, treesReady: Promise.resolve(false), initMs: 0, timing: { place: 0, build: 0, models: 0 }, kinds: KINDS,
     init, update, cull,
     refresh() { dirty = true; colDirty = true; update(0); },
     find(kind, x, z, maxDist = 60) {
@@ -866,6 +995,7 @@ export function createProps(game, data) {
       for (const kd of colliderKinds) for (const rec of kd.bodies) { if (rec.off) rec.off(); physics.removeBody?.(rec.body); }
       for (const rec of meshList) for (const im of rec.parts) { game.scene.remove(im); im.dispose(); }
       if (lens) { game.scene.remove(lens); lens.dispose(); }
+      if (groundCover) groundCover.dispose();
       for (const d of disposables) d.dispose();
       meshList.length = 0; kindList.length = 0; colliderKinds.length = 0;
     },
