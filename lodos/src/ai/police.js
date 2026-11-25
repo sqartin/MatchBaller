@@ -690,8 +690,12 @@ export function createPolice(game) {
       case 'stopping':
         if (!u.vehicle) { u.mode = 'onfoot'; break; }
         orderStop(u);
-        if (Math.abs(num(u.vehicle.speed)) < 2.2 || u.t > 2.5) { dismount(u); u.mode = 'onfoot'; u.t = 0; stance(u, wantStance(lvl)); }
-        else if (!catchable && d > (aggressive() && !p.inVehicle ? ENGAGE_DISMOUNT + 10 : 30)) { u.mode = 'chase'; u.order = ''; }
+        {
+          const sp = Math.abs(num(u.vehicle.speed));
+          // never bail out of a fast car (the crew would ragdoll); overshot / the suspect got away: chase again
+          if (sp < 2.2 || (u.t > 2.5 && sp < 5)) { dismount(u); u.mode = 'onfoot'; u.t = 0; stance(u, wantStance(lvl)); }
+          else if ((!catchable && d > 30) || (catchable && d > ENGAGE_DISMOUNT + 15) || u.t > 6) { u.mode = 'chase'; u.order = ''; u.t = 0; }
+        }
         break;
       case 'onfoot': {
         stance(u, wantStance(lvl));

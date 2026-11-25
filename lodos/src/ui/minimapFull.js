@@ -57,7 +57,9 @@ export const FULLMAP_CSS = `
 .mm-ov .mm-ctl button { width: 44px; height: 44px; background: rgba(11, 13, 17, 0.8); }
 .mm-ov .mm-ctl button.mm-x { color: var(--sun); border-color: rgba(226, 166, 64, 0.6); font-size: 24px; }
 .mm-ov .mm-ctl button.lost { color: var(--sun); border-color: var(--sun); }
-.mm-ov .mm-info { left: 210px; top: 15px; font-size: 13px; background: rgba(11, 13, 17, 0.72); max-width: calc(100% - 218px); }
+.mm-ov .mm-info { left: 210px; top: 15px; font-size: 13px; background: rgba(11, 13, 17, 0.72); max-width: calc(100% - 314px); }
+.mm-ov .mm-leg-btn { left: auto; right: 8px; top: 8px; bottom: auto; height: 44px; background: rgba(11, 13, 17, 0.8); }
+.mm-ov .mm-legend { left: auto; right: 8px; top: 60px; bottom: auto; }
 .mm-hint { position: absolute; right: 8px; bottom: 8px; padding: 3px 8px; border-radius: 2px; background: rgba(11, 13, 17, 0.72); color: var(--muted);
   font: 600 12px/1.2 var(--font-display); letter-spacing: .06em; pointer-events: none; }
 `;

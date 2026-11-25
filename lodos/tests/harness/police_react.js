@@ -178,8 +178,15 @@ try {
     for (let i = 0; i < 8 && !pc; i++) if (police.force('patrolCar')) pc = police.units[police.units.length - 1];
     if (pc) {
       await run(2, () => pc.pending === 0);
-      const nr = game.world.nav.randomLanePoint(player.position, 20, 32, game.rng);
-      if (nr && pc.vehicle.teleport) pc.vehicle.teleport(nr.x, game.world.heightAt(nr.x, nr.z) + 0.5, nr.z, nr.yaw);
+      for (let k = 0; k < 12; k++) {
+        const a = k * Math.PI / 6, nr = game.world.nav.nearestRoad(player.position.x + Math.sin(a) * 26, player.position.z + Math.cos(a) * 26);
+        if (!nr) continue;
+        const dd = Math.hypot(nr.x - player.position.x, nr.z - player.position.z);
+        if (dd < 16 || dd > 40 || game.vehicles.nearest({ x: nr.x, y: 0, z: nr.z }, 6)) continue;
+        pc.vehicle.teleport(nr.x, game.world.heightAt(nr.x, nr.z) + 0.5, nr.z, nr.yaw);
+        if (pc.driver) pc.driver.stop();
+        break;
+      }
       await run(0.5);
     }
     look(lp.x, lp.z);
