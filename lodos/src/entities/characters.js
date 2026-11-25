@@ -8,9 +8,11 @@
 //
 // API beyond the contract
 //   system     WALK / RUN / SPRINT, stats { updateMs, fixedMs, animated, visible }, get(id), dispose()
+//              seaLevel, waterColumn(x, z) → sea depth over the terrain (decks ignored), findShore(x, z, outV3) → bool,
+//              splash(character, strength), vehicleOver(x, y, z) → bool
 //   Animation LOD also skips characters (> 20 m) that game.culling hid as occluded on the previous frame.
 //   Character  id, preset, look, model, anim (Animator), seat (index | -1), invulnerable (bool), punching (bool),
-//              speed (horizontal m/s, relative to a moving platform), mass
+//              speed (horizontal m/s, relative to a moving platform), mass, lastHitDamage, runOverCount
 //              kill(info?)                 immediate death (same events as lethal damage)
 //              revive(health?)             dead / downed → gets up again with full (or the given) health
 //              lookAt(target|null)         head look target (world Vector3-like, read every frame), null = off
