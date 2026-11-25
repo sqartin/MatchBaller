@@ -3,8 +3,12 @@
 //               the police have you in sight) for RESPRAY_COST.
 //   Shops       walk-in shops at every shop POI found in world.pois (activitiesShops.js: gun_shop*, hospital*,
 //               burger_shop*, clothing_store*; missing ones are skipped, rescanShops() picks up late additions).
-//               Walking into the ring on foot (not while the police are in pursuit) opens the DOM shop panel
-//               (ui/shop.js): player frozen, input context 'menu'. Leaving / closing ends it; interact re-opens it.
+//               San Andreas style (wave 3): every shop has a recognisable front (world/buildingShopfronts.js: big lit
+//               sign, lit door, yellow door arrow) and an interior (world/interiors.js). Walking into the door marker on
+//               foot (not while the police are in pursuit, not while the shop is closed) fades into the procedural
+//               interior; talking to the staff member at the counter (interact) opens the DOM shop panel (ui/shop.js):
+//               player frozen, input context 'menu', interior camera shot. The exit door fades back to the street.
+//               Drawing / firing a weapon inside scares the staff and closes the shop for a while (interiors.js).
 //                 Silahçı   weapons, ammo packs per weapon, armor vest.
 //                 Burgerci  food heals (above the regeneration cap), short eat pose + fade, EAT_COOLDOWN between meals.
 //                 Hastane   paid first aid / full heal; also the wasted respawn point (flow).
@@ -18,8 +22,10 @@
 //               (tag 'activity').
 // State persists under save key 'activities': { packages: [poi names], races: { id: best seconds } } and 'wardrobe':
 // { owned: [outfit ids], equipped }; both cleared on a new game.
-// API: packages { found, total }, races [{ id, title, reward, best, unlocked }], zones,
-//      shop { open (bool), kind, zone, items (current Item[]), selected, select(i), buy(id?) → bool, close(), openAt(zoneId) },
+// API: packages { found, total }, races [{ id, title, reward, best, unlocked }], zones (shop zones: x / z = the walk-in
+//      point in front of the door, door = shopDoor() data, poiLabel), interiors (world/interiors.js API),
+//      shop { open (bool), kind, zone, items (current Item[]), selected, select(i), buy(id?) → bool, close(),
+//             openAt(zoneId) (opens the panel directly, without the interior — tools / tests) },
 //      wardrobe { owned, equipped, outfits, equip(id) → bool, apply() }, health (see health.js), eatReadyIn (s),
 //      respray() → bool, heal() → bool (full heal at the hospital price), startRace(id) → bool, rescanShops(), reset(),
 //      dispose().
@@ -32,10 +38,12 @@ import { WEAPONS } from './combatWeapons.js';
 import { createHealth } from './health.js';
 import { createShopUI } from '../ui/shop.js';
 import { setOutfit } from '../entities/characterModel.js';
+import { createInteriors } from '../world/interiors.js';
+import { shopDoor } from '../world/buildingShopfronts.js';
 
 const SLOT = 'activities', WARDROBE = 'wardrobe';
 export const RESPRAY_COST = 300, HEAL_COST = 150, PACKAGE_BONUS = 500, PACKAGE_ALL_BONUS = 15000;
-const SHOP_R = 1.9, SHOP_SIDE = 2.6, EAT_TIME = 2.4;
+const SHOP_R = 0.95, EAT_TIME = 2.4;
 const PAINTS = [0xd9482b, 0x2d5f8a, 0xe0a526, 0x3b3f45, 0xf4f5f7, 0x1f7a5c, 0x7a2d6b, 0x14161a, 0x9aa3ab, 0xc96f2e];
 const RACES = [
   { id: 'race_1', title: 'Çevre Yolu Sprinti', reward: 800, stops: ['police_station', 'port_gate'], rivals: ['sedan', 'hatch', 'muscle'] },
@@ -61,6 +69,14 @@ export function createActivities(game) {
   let shopZone = null, eatT = 0, eatItem = null, eatWeapon = null, eatHealed = 0, eatReadyAt = -1e9, previewId = null, pursuitHinted = false, promptOn = false, nearZone = null;
   const health = createHealth(game);
   const shopUI = createShopUI(game);
+  let shopAnchor = null;              // where the panel was opened (it closes when the player walks away from it)
+  const interiors = createInteriors(game, {
+    kinds: SHOP_KINDS,
+    openShop: (z, ctx) => openShop(z, ctx),
+    closeShop: (silent) => closeShop(silent),
+    isShopOpen: () => shopUI.isOpen,
+  });
+  let closedHinted = null;
 
   const safe = (fn) => { try { return fn(); } catch (err) { if (game._report) game._report('activities', 'hook', err); return undefined; } };
   const ui = () => (real(game.ui) ? game.ui : null);
@@ -90,7 +106,11 @@ export function createActivities(game) {
     const p = o.poi || poi(name);
     if (!p) return null;
     const side = num(o.side), yaw = num(p.yaw);                     // metres toward the building (kerb POIs: the right-hand side)
-    const z = { kind, id, x: p.x - Math.cos(yaw) * side, z: p.z + Math.sin(yaw) * side, yaw, r: o.r, marker: null, blip: null, inside: false, armed: true, color: o.color, blipType: o.blip, label: o.label || p.label, shown: false, shop: o.shop || null, poi: p.name };
+    const z = { kind, id, x: p.x - Math.cos(yaw) * side, z: p.z + Math.sin(yaw) * side, yaw, r: o.r, marker: null, blip: null, inside: false, armed: true, color: o.color, blipType: o.blip, label: o.label || p.label, shown: false, shop: o.shop || null, poi: p.name, poiLabel: p.label || '', door: null };
+    if (o.shop) {
+      const d = safe(() => shopDoor(game.world, p));
+      if (d && Number.isFinite(d.x) && Number.isFinite(d.z)) { z.door = d; z.x = d.x + d.nx * 0.95; z.z = d.z + d.nz * 0.95; z.yaw = d.yaw; }
+    }
     zones.push(z);
     if (o.show !== false) showZone(z, true);
     return z;
@@ -99,7 +119,7 @@ export function createActivities(game) {
     if (on === z.shown) return;
     z.shown = on;
     if (!on) { if (z.marker) safe(() => z.marker.remove()); if (z.blip) safe(() => z.blip.remove()); z.marker = z.blip = null; return; }
-    if (real(game.markers)) z.marker = safe(() => game.markers.add({ position: { x: z.x, y: groundY(z.x, z.z), z: z.z }, type: 'ring', radius: z.r, color: z.color, tag: 'activity' })) || null;
+    if (real(game.markers) && z.kind !== 'shop') z.marker = safe(() => game.markers.add({ position: { x: z.x, y: groundY(z.x, z.z), z: z.z }, type: 'ring', radius: z.r, color: z.color, tag: 'activity' })) || null;
     const u = ui();
     if (u && u.blips && z.blipType) z.blip = safe(() => u.blips.add({ target: { x: z.x, z: z.z }, type: z.blipType, label: z.label, color: o_color(z), tag: 'activity' })) || null;
   }
@@ -111,9 +131,22 @@ export function createActivities(game) {
     for (const { kind, poi: p } of found) {
       if (zones.some((z) => z.kind === 'shop' && z.poi === p.name)) continue;
       const k = SHOP_KINDS[kind];
-      if (addZone('shop', p.name, p.name, { poi: p, r: SHOP_R, side: SHOP_SIDE, color: k.color, blip: 'shop', label: p.label ? `${k.blipLabel} · ${p.label}` : k.blipLabel, shop: kind })) n++;
+      if (addZone('shop', p.name, p.name, { poi: p, r: SHOP_R, side: 2.6, color: k.color, blip: 'shop', label: p.label ? `${k.blipLabel} · ${p.label}` : k.blipLabel, shop: kind })) n++;
     }
+    if (n > 0 || !interiors.shopfronts) dressCity();
     return n;
+  }
+  /** Shop fronts for every shop zone + the respray garage, Rıza's garage and the police stations. */
+  function dressCity() {
+    const entries = zones.filter((z) => z.kind === 'shop').map((z) => ({ kind: z.shop, poi: poi(z.poi) || { name: z.poi, x: z.x, z: z.z, yaw: z.yaw } }));
+    const list = real(game.world) && Array.isArray(game.world.pois) ? game.world.pois : [];
+    for (const p of list) {
+      if (!p || typeof p.name !== 'string') continue;
+      if (p.name === 'respray') entries.push({ kind: 'respray', poi: p });
+      else if (p.name === 'garage') entries.push({ kind: 'garage', poi: p });
+      else if (/^police_station(_\d+)?$/.test(p.name)) entries.push({ kind: 'police', poi: p });
+    }
+    safe(() => interiors.dressCity(entries));
   }
   function staticBlip(name, type) {
     const p = poi(name), u = ui();
@@ -298,8 +331,10 @@ export function createActivities(game) {
     p.frozen = true;
     eatWeapon = safe(() => p.inventory.current) || null;
     if (eatWeapon && eatWeapon !== 'fist') safe(() => p.inventory.select('fist'));      // hands free to eat
-    if (ch && typeof ch.setPose === 'function') safe(() => ch.setPose('phone'));
-    const u = ui(); if (u) safe(() => u.fade(0.55, 0.4));
+    const seat = interiors.inside && interiors.kind === 'food' ? interiors.seat() : null;
+    if (seat) safe(() => p.teleport(seat.x, seat.y + 0.05, seat.z, seat.yaw));         // sit down at a table to eat
+    if (ch && typeof ch.setPose === 'function') safe(() => ch.setPose(seat ? 'sit' : 'phone'));
+    const u = ui(); if (u) safe(() => u.fade(seat ? 0.25 : 0.55, 0.4));
     sound(it.id === 'ayran' ? 'splash' : 'pickup');
   }
   function updateEating(dt) {
@@ -319,7 +354,7 @@ export function createActivities(game) {
     const u = ui(); if (u) safe(() => u.fade(0, 0.5));
     notify(`${it.name}: +${it.heal} sağlık. Bir sonraki öğün ${EAT_COOLDOWN} saniye sonra.`, 4);
     game.events.emit('activity:ate', { item: it.id, heal: it.heal });
-    if (shopZone && p.alive !== false && game.mode === 'play') openShop(shopZone);
+    if (shopZone && p.alive !== false && game.mode === 'play' && !interiors.inside) openShop(shopZone);
   }
 
   // ---- open / close
@@ -334,7 +369,7 @@ export function createActivities(game) {
     const d = close ? 2.7 : 3.8, side = close ? 0.9 : 1.2, look = close ? 0.55 : 0.8;
     safe(() => rig.cinematic({ position: [x + fx * d - rx * side, y + (close ? 1.45 : 1.85), z + fz * d - rz * side], lookAt: [x - rx * look, y + (close ? 1.0 : 1.1), z - rz * look], fov: close ? 40 : 48, blend: 0.6 }));
   }
-  function openShop(z) {
+  function openShop(z, ctx) {
     const p = game.player, k = SHOP_KINDS[z.shop];
     if (!k || shopUI.isOpen) return false;
     shopZone = z;
@@ -342,14 +377,17 @@ export function createActivities(game) {
     p.frozen = true;
     safe(() => p.character && p.character.move(0, 0, 0));
     setPrompt(false);
-    if (z.shop === 'clothes') {
+    shopAnchor = { x: p.position.x, z: p.position.z };
+    if (ctx && ctx.view) {
+      if (real(game.cameraRig)) safe(() => game.cameraRig.cinematic({ position: ctx.view.position, lookAt: ctx.view.lookAt, fov: ctx.view.fov || 48, blend: 0.6 }));
+    } else if (z.shop === 'clothes') {
       // turn Deniz toward the street-side camera for the fitting
       const out = Math.atan2(Math.cos(z.yaw), -Math.sin(z.yaw));
       safe(() => p.teleport(p.position.x, p.position.y, p.position.z, out));
-    }
-    shopCamera(z, z.shop === 'clothes');
+      shopCamera(z, true);
+    } else shopCamera(z, false);
     shopUI.open({
-      kind: z.shop, title: k.title, kicker: z.label && z.label !== k.blipLabel ? z.label.replace(k.blipLabel + ' · ', '') : k.sub, accent: k.accent,
+      kind: z.shop, title: ctx ? k.brand || k.title : k.title, kicker: z.poiLabel || (z.label && z.label !== k.blipLabel ? z.label.replace(k.blipLabel + ' · ', '') : k.sub), accent: k.accent,
       items: () => itemsFor(z.shop),
       onBuy: (it) => buyItem(z.shop, it),
       onSelect: (it) => {
@@ -372,7 +410,7 @@ export function createActivities(game) {
   }
   function closeShop(silent, forget = true) {
     if (shopUI.isOpen) shopUI.close(silent);
-    if (forget) shopZone = null;
+    if (forget) { shopZone = null; shopAnchor = null; }
   }
   function setPrompt(on) {
     if (on === promptOn) return;
@@ -481,6 +519,7 @@ export function createActivities(game) {
     const p = game.player;
     if (!p || !p.position || p.isStub === true) return;
     health.update(dt);
+    interiors.update(dt);
     if (eatItem) { updateEating(dt); return; }
     if (busyT > 0) {
       busyT -= dt;
@@ -488,12 +527,11 @@ export function createActivities(game) {
       return;
     }
     if (shopUI.isOpen) {
-      const z = shopZone;
-      const away = !z || Math.hypot(p.position.x - z.x, p.position.z - z.z) > z.r + 1.5;
+      const z = shopZone, a = shopAnchor || z;
+      const away = !z || !a || Math.hypot(p.position.x - a.x, p.position.z - a.z) > 2.5;
       if (game.mode !== 'play' || p.inVehicle || p.alive === false || away || pursuit()) closeShop(true);
       else if (z.shop === 'food' && tick <= 0) shopUI.refresh();        // cooldown countdown on the cards
     }
-    if (nearZone && !shopUI.isOpen && game.mode === 'play' && safe(() => game.input.pressed('interact')) === true) openShop(nearZone);
     tick -= dt;
     if (tick > 0) return;
     tick = 0.1;
@@ -507,13 +545,16 @@ export function createActivities(game) {
       if (!z.shown) continue;
       const d = Math.hypot(px - z.x, pz - z.z);
       const inside = d < z.r;
-      if (d > z.r + 2) z.armed = true;
+      if (d > z.r + (z.kind === 'shop' ? 1 : 2)) z.armed = true;
       if (z.kind === 'shop') {
-        if (!inside || inCar || shopUI.isOpen) continue;
+        if (!inside || inCar || shopUI.isOpen || interiors.phase !== 'street' || !z.armed) continue;
         if (real(game.missions) && game.missions.reserves && safe(() => game.missions.reserves(z.poi))) continue;
         if (pursuit()) { if (!pursuitHinted) { pursuitHinted = true; notify('Polis peşindeyken dükkân kepenk indirir. Önce izini kaybettir.'); } continue; }
-        near = z;
-        if (z.armed) openShop(z);
+        const shut = interiors.closedIn(z.id);
+        if (shut > 0) { if (closedHinted !== z) { closedHinted = z; notify(`${SHOP_KINDS[z.shop].title} kapalı. ${Math.ceil(shut)} saniye sonra gel.`); } continue; }
+        closedHinted = null;
+        z.armed = false;
+        interiors.enter(z);
         continue;
       }
       if (!inside || !z.armed) continue;
@@ -525,7 +566,6 @@ export function createActivities(game) {
     }
     if (!pursuit()) pursuitHinted = false;
     nearZone = near;
-    setPrompt(!!near && !shopUI.isOpen);
   }
 
   function frameUpdate(realDt) { shopUI.update(realDt); }
@@ -534,12 +574,13 @@ export function createActivities(game) {
   return {
     name: 'activities',
     init, update, frameUpdate, reset,
-    packages, races, shop, zones, health, wardrobe: wardrobeApi,
+    packages, races, shop, zones, health, wardrobe: wardrobeApi, interiors,
     get eatReadyIn() { return Math.max(0, eatReadyAt - now()); },
     respray, heal, startRace, rescanShops,
     dispose() {
       for (const off of offs) off(); offs = [];
       closeShop(true);
+      interiors.dispose();
       shopUI.dispose();
       health.dispose();
       for (const z of zones) showZone(z, false);

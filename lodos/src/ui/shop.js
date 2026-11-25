@@ -53,6 +53,7 @@ export function createShopUI(game) {
       for (const c of it.swatch) { const i = h('i'); i.style.background = hex(c); sw.appendChild(i); }
       box.appendChild(sw);
     } else if (it.icon && WEAPON_ICONS[it.icon]) box.innerHTML = WEAPON_ICONS[it.icon];
+    else if (it.kind === 'weapon' && WEAPON_ICONS.rifle) box.innerHTML = WEAPON_ICONS.rifle;      // new weapon without its own icon yet
     else { box.classList.add('glyph'); box.innerHTML = GLYPHS[it.icon] || GLYPHS.shirt; }
     return box;
   }

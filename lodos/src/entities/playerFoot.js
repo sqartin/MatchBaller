@@ -26,6 +26,15 @@
 // tight on mouse), else (autoAim) the hostile auto-aim lock. With a target the bullet is fired from the real muzzle
 // straight at target.head(); the first shot after a pause is perfectly accurate. Without one the classic third-
 // person correction aims the muzzle at whatever static point lies under the crosshair.
+//
+// Scope (weapons with WEAPONS[id].scope, the sniper): aiming (RMB held / touch aim toggle) zooms the camera with
+// cameraRig.setZoom(scope FOV), shows the scope overlay and hides the third-person crosshair. Scoped shots go exactly
+// through the screen centre (no target assist, no auto-aim lock); the spread falls from 30 % to ~0 over the first
+// second of holding the scope, and a slow sway (stronger while moving) is added to the view. Reloading drops the scope.
+// Hip-fired, the sniper aims at the chest (not the head) with its full spread.
+// Projectile weapons (the rocket launcher): the shot is aimed at the lead point of the auto-aim target (cars with a
+// hostile driver, the police helicopter, characters' chests; combat.leadAim) or else under the crosshair.
+//   api.scoped (bool), api.scopeK (0..1 steadiness)
 import * as THREE from 'three';
 import { GROUPS } from '../core/config.js';
 import { DEG, angleDelta, clamp, clamp01, dampAngle, remap } from '../core/util.js';
@@ -44,8 +53,11 @@ const HOLSTER_TIME = 0.34;      // s of holster motion before the model leaves t
 const FIRE_QUEUE = 0.7;         // s a fire press during the draw is remembered
 const FIRST_SHOT = 0.35;        // s without shooting → the next targeted shot is perfectly accurate
 const CONE_ASSIST = 0.1, CONE_MOUSE = 0.032;   // rad around the screen-centre ray (target pick)
-const DRAW_TIME = { pistol: 0.32, smg: 0.4, shotgun: 0.46, rifle: 0.46 };
-const LONG = { smg: true, shotgun: true, rifle: true };
+const DRAW_TIME = { pistol: 0.32, smg: 0.4, shotgun: 0.46, rifle: 0.46, sniper: 0.5, rocket: 0.6 };
+const LONG = { smg: true, shotgun: true, rifle: true, sniper: true, rocket: true };
+const BLOOM = { shotgun: 0.5, rifle: 0.3, sniper: 0.7, rocket: 0.9 };
+const SCOPE_STEADY = 1.0;       // s holding the scope until the spread reaches ~0
+const SWAY = 0.0035, SWAY_MOVE = 0.007;   // rad view sway in the scope (still / moving)
 
 const num = (v, d = 0) => (typeof v === 'number' && v === v && v !== Infinity && v !== -Infinity ? v : d);
 const speedOf = (name, d) => { const v = CH[name]; return typeof v === 'number' && v > 0 ? v : d; };
@@ -60,6 +72,8 @@ export function createFootControl(game, player, state) {
   const losOpts = { mask: GROUPS.STATIC | GROUPS.VEHICLE, ignoreBody: null };
   const fireOpts = { inventory: null, spreadMul: 1 };
   const aimOpts = { range: 45, cone: 0.5 };
+  const rocketAim = { range: 160, cone: 0.4, air: true };
+  let scoped = false, scopeT = 0, zoomFov = 0, swayX = 0, swayY = 0, hidChar = false;
   const holsterMeshes = {};
   const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _ax = new THREE.Vector3();
 
@@ -71,7 +85,7 @@ export function createFootControl(game, player, state) {
 
   const offShot = game.events.on('combat:shot', (e) => {
     if (!e || e.owner !== state.character) return;
-    bloom = Math.min(1, bloom + (e.weapon === 'shotgun' ? 0.5 : e.weapon === 'rifle' ? 0.3 : 0.2));
+    bloom = Math.min(1, bloom + (BLOOM[e.weapon] || 0.2));
     cross.kick();
   });
   const offPause = game.events.on('game:paused', (e) => { if (e && e.paused) { cross.set(false, 0, false); cross.lock(); } });
@@ -249,8 +263,27 @@ export function createFootControl(game, player, state) {
     inStance = false; aiming = false; aimToggle = false; stanceT = 0; lock = null; target = null; cyclePending = false;
     if (drawn || holsterT > 0) { drawn = false; holsterT = 0; fireQueue = 0; if (!state.vehicle) setHolstered(true); }
     game.cameraRig.setAim(false);
+    setScope(false, 0);
     cross.set(false, 0, false); cross.lock();
     updateHolsterMesh();
+  }
+
+  /** Scope view on / off (zoom, overlay, sway reset, player model hidden so it never blocks the view). */
+  function setScope(on, fov) {
+    const rig = game.cameraRig;
+    if (on) {
+      if (!scoped) { scoped = true; scopeT = 0; swayX = 0; swayY = 0; }
+      if (fov !== zoomFov) { zoomFov = fov; if (typeof rig.setZoom === 'function') rig.setZoom(fov); }
+    } else if (scoped || zoomFov) {
+      scoped = false; scopeT = 0; zoomFov = 0;
+      if (typeof rig.setZoom === 'function') rig.setZoom(null);
+      if (rig.mode === 'character') { rig.yaw = num(rig.yaw) - swayX; rig.pitch = num(rig.pitch) - swayY; }
+      swayX = 0; swayY = 0;
+    }
+    cross.scope(scoped);
+    const ch = state.character;
+    const hide = scoped && scopeT > 0.12;
+    if (ch && typeof ch.setVisible === 'function' && hide !== hidChar) { hidChar = hide; ch.setVisible(!hide); }
   }
 
   const api = {
@@ -258,6 +291,8 @@ export function createFootControl(game, player, state) {
     get lockTarget() { return lock || target; },
     get spread() { return spread; },
     get drawn() { return drawn; },
+    get scoped() { return scoped; },
+    get scopeK() { return scoped ? clamp01(scopeT / SCOPE_STEADY) : 0; },
     draw, holster: () => holster(false),
     rest,
 
@@ -346,7 +381,8 @@ export function createFootControl(game, player, state) {
 
       // ---- auto-aim lock (hostiles only)
       const assistOn = game.settings.autoAim !== false;
-      const assisted = armed && stance && assistOn && (scheme === 'touch' || scheme === 'gamepad' || !aiming);
+      const scopeWeapon = !!(W && W.scope > 0);
+      const assisted = armed && stance && assistOn && !(scopeWeapon && aiming) && (scheme === 'touch' || scheme === 'gamepad' || !aiming);
       if (assisted) {
         lockT -= dt;
         if (lockT <= 0 || (lock && !isTargetable(lock))) {
@@ -365,7 +401,7 @@ export function createFootControl(game, player, state) {
         if (centreT <= 0 || (target && !isTargetable(target))) {
           centreT = CENTRE_SAMPLE;
           centreHit = centreRay(ch, range);
-          target = pickTarget(ch, range, cone, centreHit);
+          target = scopeWeapon && aiming ? (centreHit && isTargetable(centreHit.entity) ? centreHit.entity : null) : pickTarget(ch, range, cone, centreHit);
           hostile = !!(target || lock);
         }
       } else { target = null; hostile = false; }
@@ -390,6 +426,21 @@ export function createFootControl(game, player, state) {
         inStance = true;
       } else if (inStance) { ch.face(null); ch.setAim(false, 0); inStance = false; }
       rig.setAim(aiming);
+      // ---- scope (sniper): zoom + overlay + sway while aiming
+      const scopeFov = W && W.scope > 0 && aiming && drawT <= 0 && !inv.isReloading ? W.scope : 0;
+      if (scopeFov) {
+        scopeT += dt;
+        setScope(true, scopeFov);
+        if (rig.mode === 'character') {
+          const v = ch.velocity, mv = clamp01(Math.hypot(num(v && v.x), num(v && v.z)) / WALK);
+          const amp = SWAY * (1 - 0.65 * clamp01(scopeT / (SCOPE_STEADY * 2))) + SWAY_MOVE * mv;
+          const t = now;
+          const nx = amp * (Math.sin(t * 0.83) + 0.45 * Math.sin(t * 1.91 + 0.7));
+          const ny = amp * 0.7 * (Math.sin(t * 1.27 + 1.3) + 0.4 * Math.sin(t * 2.33));
+          rig.yaw = num(rig.yaw) + (nx - swayX); rig.pitch = num(rig.pitch) + (ny - swayY);
+          swayX = nx; swayY = ny;
+        }
+      } else if (scoped || zoomFov) setScope(false, 0);
 
       // ---- trigger
       if (trigger) {
@@ -398,12 +449,29 @@ export function createFootControl(game, player, state) {
           fireQueue = 0; idleT = 0;
           // fresh target for this very shot
           const hit = centreRay(ch, range);
-          const t = pickTarget(ch, range, cone, hit) || (lock && isTargetable(lock) ? lock : null);
+          const scope = scopeWeapon && scoped;
+          const proj = !!(W && W.projectile);
+          const t = scope ? null : pickTarget(ch, range, cone, hit) || (lock && isTargetable(lock) ? lock : null);
+          let lead = null;
+          if (proj) {
+            lead = t;
+            if (!lead && assistOn) { rocketAim.cone = aiming ? 0.22 : 0.4; lead = game.combat.autoAim(ch, rocketAim) || null; }
+          }
           fireOpts.spreadMul = aiming ? 0.7 : 1;
-          if (t) {
+          if (scope) fireOpts.spreadMul = 0.3 * (1 - clamp01(scopeT / SCOPE_STEADY));
+          if (lead && typeof game.combat.leadAim === 'function') {
+            game.combat.leadAim(_o, lead, wid, _d);
+            if (aiming) fireOpts.spreadMul = 0.5;
+          } else if (t && scopeWeapon) {
+            chestOf(t, _tgt);                                               // hip-fired sniper: centre mass, full spread
+            _d.subVectors(_tgt, _o);
+          } else if (t) {
             headOf(t, _tgt);
             _d.subVectors(_tgt, _o);
             if (now - lastShot >= FIRST_SHOT) fireOpts.spreadMul = 0;       // the first bullet goes where you looked
+          } else if (scope) {
+            // through the scope the round leaves along the reticle line itself (no muzzle parallax at range)
+            _o.copy(_a); _d.copy(_rd);
           } else {
             if (hit) _d.subVectors(hit.point, _o); else _d.subVectors(_b, _o);
             const len = _d.length();
@@ -427,8 +495,8 @@ export function createFootControl(game, player, state) {
         spread = (live > 0 ? live : num(W && W.spread, 0.02) * (1 + moving * 0.9)) * (1 + bloom * 1.6) * (aiming ? 0.7 : 1);
         const vp = game.viewport;
         const gap = 5 + (Math.tan(Math.min(spread, 0.6)) / Math.tan(game.camera.fov * DEG * 0.5)) * vp.height * 0.5;
-        cross.set(drawT <= 0, clamp(gap, 6, 64), hostile);
-        if (aimAt) {
+        cross.set(drawT <= 0 && !scoped, clamp(gap, 6, 64), hostile);
+        if (aimAt && !scoped) {
           headOf(aimAt, _p);
           _p.y -= 0.12;                                                     // centre the bracket on head + shoulders
           const dist = _p.distanceTo(game.camera.position);
@@ -443,6 +511,7 @@ export function createFootControl(game, player, state) {
     },
 
     dispose() {
+      setScope(false, 0);
       offShot(); offPause(); offRemoved(); cross.dispose();
       for (const id of Object.keys(holsterMeshes)) { holsterMeshes[id].removeFromParent(); delete holsterMeshes[id]; }
     },

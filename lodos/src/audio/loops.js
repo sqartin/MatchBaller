@@ -4,6 +4,8 @@
 //
 //   LOOPS[name]   { gain, ref, roll, max, cap, reverb, doppler, build(patch, out, rand) → { pitch(p, t, tau) } }
 //   LOOP_NAMES    contract list: siren horn skid rain fire alarm wind_rush
+//                 + prop_engine (light aircraft: 4-cylinder boxer firing + two-blade propeller "whup") and jet_engine
+//                 (turbine whine + exhaust roar), used by entities/aircraft.js (pitch = rpm, doppler for listeners outside)
 //   prerenderLoops() → Promise   renders every recipe once into a seamless looping AudioBuffer (wave 3: the live
 //                 voice is then one BufferSource whose playbackRate carries pitch / doppler instead of a 6-12 node
 //                 synth graph per voice); loopBuffer(name) → AudioBuffer|null once rendered
@@ -162,8 +164,44 @@ export const LOOPS = {
       };
     },
   },
+  // ------------------------------------------------------------------ light-aircraft engine + propeller (80 Hz firing / blade pass)
+  prop_engine: {
+    gain: 0.3, ref: 22, roll: 0.9, max: 900, cap: 1, reverb: 0.12, doppler: true,
+    build(p, out) {
+      // exhaust: buzzy pulse train through a shaper and a low-pass (rendered loop: whole 40 Hz cycles in 2 s)
+      const lp = p.filter('lowpass', 1100, 0.7, out);
+      const sh = p.shaper(asymCurve(2.2), p.gain(0.9, lp));
+      const a = p.osc('sawtooth', 80, p.gain(0.42, sh));
+      const b = p.osc('square', 40, p.gain(0.22, sh));
+      const c = p.osc('sawtooth', 160, p.gain(0.12, sh));
+      // propeller: band-limited noise amplitude-modulated at the blade-pass frequency
+      const whup = p.gain(0.0, out);
+      const am = p.osc('sine', 80); am.connect(p.gain(0.55, whup.gain));
+      const pink = p.noise('pink');
+      pink.connect(p.filter('bandpass', 420, 0.7, p.gain(1.6, whup)));
+      const rumble = p.filter('lowpass', 140, 0.8, p.gain(0.5, out));
+      const brown = p.noise('brown'); brown.connect(rumble);
+      return {
+        pitch(v, t, tau) { const k = cents(v); a.detune.setTargetAtTime(k, t, tau); b.detune.setTargetAtTime(k, t, tau); c.detune.setTargetAtTime(k, t, tau); am.detune.setTargetAtTime(k, t, tau); },
+      };
+    },
+  },
+  // ------------------------------------------------------------------ small jet: turbine whine + exhaust roar
+  jet_engine: {
+    gain: 0.26, ref: 26, roll: 0.9, max: 1100, cap: 1, reverb: 0.15, doppler: true,
+    build(p, out) {
+      const roar = p.filter('lowpass', 900, 0.6, p.gain(1.3, out));
+      const brown = p.noise('brown'), pink = p.noise('pink'), white = p.noise('white');
+      brown.connect(roar); pink.connect(p.filter('bandpass', 600, 0.6, p.gain(0.7, out)));
+      const hiss = p.filter('highpass', 2500, 0.6, p.gain(0.08, out)); white.connect(hiss);
+      const w1 = p.osc('sine', 3200, p.gain(0.05, out)), w2 = p.osc('sine', 4100, p.gain(0.025, out)), w3 = p.osc('triangle', 1600, p.gain(0.03, out));
+      return {
+        pitch(v, t, tau) { const k = cents(v); w1.detune.setTargetAtTime(k, t, tau); w2.detune.setTargetAtTime(k, t, tau); w3.detune.setTargetAtTime(k, t, tau); },
+      };
+    },
+  },
 };
-export const LOOP_NAMES = Object.freeze(['siren', 'horn', 'skid', 'rain', 'fire', 'alarm', 'wind_rush']);
+export const LOOP_NAMES = Object.freeze(['siren', 'horn', 'skid', 'rain', 'fire', 'alarm', 'wind_rush', 'prop_engine', 'jet_engine']);
 
 /** Offline render settings per loop (seconds = loop length; the siren / alarm lengths are whole contour periods). */
 const RENDER = {
@@ -174,6 +212,8 @@ const RENDER = {
   fire: { seconds: 4, sr: 22050, xfade: 0.5 },
   alarm: { seconds: 2, sr: 32000, xfade: 0.04 },
   wind_rush: { seconds: 4, sr: 22050, xfade: 0.6 },
+  prop_engine: { seconds: 2, sr: 22050, xfade: 0.05 },
+  jet_engine: { seconds: 3, sr: 32000, xfade: 0.5 },
 };
 const loopReady = {};
 let loopsPromise = null;

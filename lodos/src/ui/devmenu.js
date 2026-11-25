@@ -12,6 +12,10 @@
 //     setSuperSpeed(bool), setSuperJump(bool)
 //     clearWanted(), setWanted(n 0..5), setPoliceOff(bool)
 //     spawnVehicle(typeId) → Vehicle|null (in front of the camera), repairVehicle() → bool, setVehicleInvincible(bool)
+//     spawnAircraft(type 'marti'|'simsek', where 'ground'|'air') → Aircraft|null
+//                                 ground: parked at the start of the longest straight road near the player (facing along
+//                                 it), the player is put beside its door ("Uçağa bin"); air: 150 m up in front of the
+//                                 camera, flying, with the player at the controls
 //     setTime(h), setTimeFrozen(bool), setWeather(type), setTrafficDensity(0..1), setPedDensity(0..2)
 //     teleportPoi(name) → bool, teleportWaypoint() → bool, teleport(x, z, yaw?)
 //     unlockAllMissions(), startMission(id), skipMissionStep(), finishMission()
@@ -215,6 +219,27 @@ export function createDevMenu(game) {
       if (v) notify(def.name + ' çağrıldı');
       return v || null;
     },
+    spawnAircraft(type = 'marti', where = 'ground') {
+      const p = player(), air = game.aircraft;
+      if (!p || !real(air) || typeof air.spawn !== 'function') { notify('Uçak sistemi yok'); return null; }
+      const name = type === 'simsek' ? 'Şimşek' : 'Martı';
+      if (where === 'air') {
+        if (p.inVehicle) p.exitVehicle({ instant: true, silent: true });
+        const pl = air.spawnInAir(type, { height: 150 });
+        if (pl) { p.enterVehicle(pl, { instant: true }); notify(name + ' havada — iyi uçuşlar'); cheats.close(); }
+        return pl || null;
+      }
+      if (p.inVehicle) p.exitVehicle({ instant: true, silent: true });
+      const pl = air.spawnOnRoad(type, p.position);
+      if (!pl) { notify('Yakında uygun düz yol yok'); return null; }
+      // put the player beside the door, facing the plane
+      const d = pl.doorPosition('left');
+      const ox = d.x + (d.x - pl.position.x) * 0.6, oz = d.z + (d.z - pl.position.z) * 0.6;
+      p.teleport(ox, groundY(ox, oz) + 0.05, oz, Math.atan2(pl.position.x - ox, pl.position.z - oz));
+      notify(name + ' hazır' + (pl.runway && pl.runway.name ? ': ' + pl.runway.name : ''));
+      cheats.close();
+      return pl;
+    },
     repairVehicle() {
       const p = player();
       const v = p && p.inVehicle ? p.vehicle : null;
@@ -391,7 +416,8 @@ export function createDevMenu(game) {
       const inp = game.input;
       if (real(inp) && inp.context === 'menu' && game.mode === 'play') {
         const p = player();
-        inp.setContext(p ? (p.inVehicle ? 'vehicle' : 'foot') : prevCtx === 'vehicle' ? 'vehicle' : 'foot');
+        const air = p && p.inVehicle && p.vehicle && p.vehicle.isAircraft;
+        inp.setContext(p ? (air ? 'air' : p.inVehicle ? 'vehicle' : 'foot') : prevCtx === 'vehicle' || prevCtx === 'air' ? prevCtx : 'foot');
       }
       refreshBadge();
       game.events.emit('devmenu:close', {});

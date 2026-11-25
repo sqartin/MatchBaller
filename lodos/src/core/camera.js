@@ -26,6 +26,10 @@
 //   setZoom(fov|null)            override the target FOV (degrees, 5..120, before the aspect correction) while set;
 //                                eases in/out (~0.15 s) from whatever FOV the active source wants; null restores the
 //                                normal behaviour (sniper scope, binoculars). Survives source changes; zoomFov reads it.
+//   follow(plane, 'aircraft')    chase camera for entities/aircraft.js: behind and above along the nose (pitch included),
+//                                rolls with the plane (smoothed, ~45 % of the bank), FOV widens with airspeed, free
+//                                look (drag / right stick) that springs back, lookBack, collision probe near the ground.
+//                                The target needs position, velocity, quat (or group.quaternion), def { length, topSpeed }.
 // Look sign: input.lookX > 0 means "turn right". Game yaw grows towards +X, which is the camera's LEFT
 // (yaw 0 faces +Z, right = (−cos yaw, 0, sin yaw)), so look input is SUBTRACTED from yaw / freeYaw.
 // input.lookY > 0 means "look up" and is added to pitch (pitch > 0 looks up).
@@ -52,6 +56,8 @@ const VIEWS = [
   null,                                                                // bonnet
 ];
 const FREE_RETURN = 1.5, FREE_RETURN_PARKED = 5;
+// ---- aircraft chase
+const FOV_AIR = 62, FOV_AIR_FAST = 80, AIR_ROLL = 0.45;
 const REVERSE_AFTER = 1.0;
 // ---- misc
 const NEAR = 0.25, FAR_MIN = 2500;
@@ -88,6 +94,8 @@ export function createCameraRig(game) {
   const vq = new THREE.Quaternion();          // smoothed vehicle orientation (bonnet view)
   const focus = new THREE.Vector3();
   const offs = [];
+  const aq = new THREE.Quaternion(), _rq = new THREE.Quaternion(), _zAxis = new THREE.Vector3(0, 0, 1);
+  let aqValid = false, aRoll = 0;
 
   // follow state
   let target = null, mode = null, smValid = false;
@@ -261,6 +269,46 @@ export function createCameraRig(game) {
     pose.fov = lerp(FOV_DRIVE, FOV_FAST, smoothstep(0.08, 1, speedSm));
   }
 
+  // ------------------------------------------------------------------ aircraft chase
+  function updateAircraft(dt, lx, ly, looking, pose) {
+    const t = target, def = t.def || null;
+    const len = num(def && def.length, 8);
+    const q = t.quat || t.quaternion || (t.group && t.group.quaternion);
+    const v = t.velocity;
+    const spd = v ? Math.sqrt(num(v.x) ** 2 + num(v.y) ** 2 + num(v.z) ** 2) : 0;
+    const top = num(def && def.topSpeed, 240) / 3.6;
+    speedSm = damp(speedSm, clamp01(spd / top), 2.5, dt);
+    if (q && q.w === q.w) {
+      if (!aqValid) { aq.copy(q); aqValid = true; } else aq.slerp(q, 1 - Math.exp(-4.2 * dt));
+    } else if (!aqValid) { aq.setFromAxisAngle(_yAxis, num(t.yaw)); aqValid = true; }
+    _v.set(0, 0, 1).applyQuaternion(aq);
+    const head = Math.atan2(_v.x, _v.z), pa = Math.asin(clamp(_v.y, -1, 1));
+    _right.set(-1, 0, 0).applyQuaternion(aq); _to.set(0, 1, 0).applyQuaternion(aq);
+    const bank = Math.atan2(-_right.y, _to.y);
+    aRoll = damp(aRoll, clamp(bank, -1.4, 1.4) * AIR_ROLL, 3.5, dt);
+
+    if (looking) { freeYaw = wrapAngle(freeYaw - lx); freePitch = clamp(freePitch + ly, -0.9, 0.9); freeT = 0; }
+    else { freeT += dt; if (freeT > FREE_RETURN) { freeYaw = dampAngle(freeYaw, 0, 3.5, dt); freePitch = damp(freePitch, 0, 3.5, dt); } }
+    const back = rig.lookBack ? Math.PI : 0;
+    yaw = wrapAngle(head + back + freeYaw);
+    pitch = clamp((back ? -pa : pa) * 0.75 - 0.13 + freePitch, -1.2, 1.0);
+    const cp = Math.cos(pitch), sp = Math.sin(pitch), sy = Math.sin(yaw), cy = Math.cos(yaw);
+    _back.set(-sy * cp, -sp, -cy * cp);
+    _right.set(-cy, 0, sy);
+    _pivot.copy(t.position); _pivot.y += 1.3;
+    const want = len * 0.9 + 7 + speedSm * 5;
+    const free = probe(_pivot, _back, _right, want);
+    vDist = free < vDist ? free : Math.min(free, damp(vDist, free, 2.5, dt));
+    pose.pos.copy(_pivot).addScaledVector(_back, vDist);
+    pose.pos.y += 1.2 * cp;
+    quatFromYawPitch(pose.quat, yaw, pitch);
+    _rq.setFromAxisAngle(_zAxis, -aRoll * Math.cos(freeYaw));
+    pose.quat.multiply(_rq);
+    pose.fov = lerp(FOV_AIR, FOV_AIR_FAST, smoothstep(0.15, 1, speedSm));
+    focus.copy(t.position);
+    sm.copy(t.position); smValid = true;
+  }
+
   // ------------------------------------------------------------------ scripted sources
   function updateCinematic(pose) {
     if (cine.track) readPoint(cine.track, cine.look);
@@ -318,7 +366,7 @@ export function createCameraRig(game) {
     get source() { return source; },
     get view() { return view; },
     get aiming() { return aiming; },
-    get distance() { return mode === 'vehicle' ? vDist : boom; },
+    get distance() { return mode === 'vehicle' || mode === 'aircraft' ? vDist : boom; },
     get speedFactor() { return speedSm; },
     get isCinematic() { return cine.on; },
     get zoomFov() { return zoomFov; },
@@ -338,7 +386,7 @@ export function createCameraRig(game) {
 
     follow(t, m, opts) {
       if (!t || !t.position) { showTarget(); target = null; mode = null; return; }
-      const nextMode = m === 'vehicle' ? 'vehicle' : 'character';
+      const nextMode = m === 'vehicle' ? 'vehicle' : m === 'aircraft' ? 'aircraft' : 'character';
       const fresh = !target || !hasPose;
       if (t === target && nextMode === mode) return;
       showTarget();
@@ -346,7 +394,8 @@ export function createCameraRig(game) {
       if (!behind) poseAngles();                // keep looking where the camera looks now
       else { yaw = wrapAngle(num(t.yaw)); pitch = PITCH_REST; }
       target = t; mode = nextMode; smValid = false; idleLook = 0;
-      if (mode === 'vehicle') {
+      if (mode === 'aircraft') { aqValid = false; aRoll = 0; freeYaw = 0; freePitch = 0; freeT = 99; vDist = Math.min(Math.max(vDist, 6), 12); }
+      else if (mode === 'vehicle') {
         vHead = yaw; vHeadVel = 0; freeYaw = 0; freePitch = 0; freeT = 99; revT = 0; vqValid = false;
         ahead.set(0, 0, 0); vPitch = pitch; vDist = Math.min(vDist, 7);
       } else { boom = Math.min(boom, BOOM); sideCur = SIDE; aimBlend = aiming ? 1 : 0; }
@@ -356,7 +405,7 @@ export function createCameraRig(game) {
     setAim(on) { aiming = !!on; },
 
     snap(behind = true) {
-      doSnap = true; smValid = false; vqValid = false; idleLook = 0;
+      doSnap = true; smValid = false; vqValid = false; aqValid = false; idleLook = 0;
       if (behind && target) {
         yaw = wrapAngle(num(target.yaw)); pitch = PITCH_REST;
         vHead = yaw; vHeadVel = 0; freeYaw = 0; freePitch = 0; revT = 0; ahead.set(0, 0, 0);
@@ -454,6 +503,7 @@ export function createCameraRig(game) {
           menuAngle = wrapAngle(menuAngle + 0.07 * dt);
           updateOrbit(dt, cur, _pivot, 15, 5.5, menuAngle);
         } else if (source === 'vehicle') updateVehicle(dt, lx, ly, looking, cur);
+        else if (source === 'aircraft') updateAircraft(dt, lx, ly, looking, cur);
         else updateCharacter(dt, lx, ly, looking, cur);
 
         if (doSnap) { blendT = blendDur; doSnap = false; }
@@ -470,7 +520,7 @@ export function createCameraRig(game) {
           // a NaN slipped in from a target: hold the last rendered pose and restart the smoothing
           out.pos.copy(position); out.quat.copy(cam.quaternion); out.fov = FOV_DRIVE; smValid = false; vHeadVel = 0; blendT = blendDur;
         }
-        if (source === 'character' || source === 'vehicle') {
+        if (source === 'character' || source === 'vehicle' || source === 'aircraft') {
           const floor = groundAt(o.x, o.z) + 0.22;
           if (o.y < floor && o.y > floor - 30) o.y = floor;
         }
@@ -503,8 +553,8 @@ export function createCameraRig(game) {
       const fl = Math.hypot(_v.x, _v.z);
       if (fl > 1e-4) forwardXZ.set(_v.x / fl, 0, _v.z / fl);
 
-      const speed = source === 'vehicle' ? smoothstep(0.45, 1, speedSm) : 0;
-      if (source !== 'vehicle') speedSm = damp(speedSm, 0, 4, dt);
+      const speed = source === 'vehicle' ? smoothstep(0.45, 1, speedSm) : source === 'aircraft' ? smoothstep(0.55, 1, speedSm) * 0.6 : 0;
+      if (source !== 'vehicle' && source !== 'aircraft') speedSm = damp(speedSm, 0, 4, dt);
       if (Math.abs(speed - speedSent) > 0.004 || (speed === 0 && speedSent !== 0)) { speedSent = speed; game.postfx.setSpeed(speed); }
 
       _v.set(0, 1, 0).applyQuaternion(cam.quaternion);

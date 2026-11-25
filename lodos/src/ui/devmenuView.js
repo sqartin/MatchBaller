@@ -103,6 +103,9 @@ export function createDevMenuView(game, dev, { VEHICLE_DEFS, VEHICLE_IDS }) {
     <section data-sec="arac"><h3>Araç</h3>
       <div class="dv-lbl">Araç çağır (önüne gelir)</div>
       <div class="dv-grid">${vehicles}</div>
+      <div class="dv-lbl">Uçak</div>
+      <div class="dv-row">${btn('plane', 'Uçak (yerde)<small>Martı</small>', 'data-v="marti:ground"', 'sun')}${btn('plane', 'Uçak (havada)<small>Martı</small>', 'data-v="marti:air"', 'sun')}</div>
+      <div class="dv-row">${btn('plane', 'Jet (yerde)<small>Şimşek</small>', 'data-v="simsek:ground"')}${btn('plane', 'Jet (havada)<small>Şimşek</small>', 'data-v="simsek:air"')}</div>
       <div class="dv-row">${btn('repair', 'Aracı onar')}</div>
       ${tog('vehicleInvincible', 'Yenilmez araç')}
     </section>
@@ -240,6 +243,7 @@ export function createDevMenuView(game, dev, { VEHICLE_DEFS, VEHICLE_IDS }) {
           case 'money': C.addMoney(+v); break;
           case 'wanted': C.setWanted(+v); break;
           case 'veh': C.spawnVehicle(v); break;
+          case 'plane': { const [ty, wh] = String(v).split(':'); C.spawnAircraft(ty, wh); return; }
           case 'repair': C.repairVehicle(); break;
           case 'time': C.setTime(+v); break;
           case 'waypoint': if (C.teleportWaypoint()) dev.close(); return;

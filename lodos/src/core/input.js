@@ -14,6 +14,14 @@
 //   exitPointerLock()
 //   touch                            on-screen controls, see ui/touch.js: { setVisible(bool), visible, layout, rect(id), refresh(), setArmed(bool|null), root }
 //   dispose()
+//   air                              flight axes, live only in the 'air' context (aircraft), all 0 elsewhere:
+//                                    { pitch −1..1 (+ = pull back / nose up), roll −1..1 (+ right), yaw −1..1 (+ right),
+//                                      throttleRate −1..1 (lever speed: + = more power), throttleSet (−1 = none, else 0..1),
+//                                      brake 0..1, stickHeld (touch / pad stick deflected: no auto-level wanted) }
+//                                    keyboard: W/S (↑/↓) pitch (W = nose down), A/D roll, Q/E rudder, Shift/Ctrl throttle,
+//                                    Space wheel brakes, F exit (E is the rudder here); gamepad: left stick pitch / roll,
+//                                    LB/RB rudder, RT/LT throttle up/down, A brakes, Y exit; touch: ui/touch.js 'air' layout.
+//                                    Context 'air' allows interact, camera, lookBack, map, radio, headlights, handbrake.
 //   → 'input:action' { action, blocked }   every press edge; blocked = the action is currently gated off for gameplay (menus may still use it)
 // Behaviour notes:
 //   - Vehicle axes (throttle/brake/steer/handbrake) are live only in the 'vehicle' context; there moveX mirrors steer and
@@ -46,11 +54,15 @@ const A = Object.create(null);
 for (let i = 0; i < N; i++) A[ACTIONS[i]] = i;
 
 // context bits
-const FOOT = 1, VEHICLE = 2, MENU = 4, CUTSCENE = 8;
-const CTX_BIT = { foot: FOOT, vehicle: VEHICLE, menu: MENU, cutscene: CUTSCENE };
+const FOOT = 1, VEHICLE = 2, MENU = 4, CUTSCENE = 8, AIR = 16;
+const CTX_BIT = { foot: FOOT, vehicle: VEHICLE, menu: MENU, cutscene: CUTSCENE, air: AIR };
 const MASK = new Uint8Array(N).fill(FOOT | VEHICLE);
 MASK[A.jump] = FOOT;
-MASK[A.handbrake] = MASK[A.horn] = MASK[A.headlights] = MASK[A.radioNext] = MASK[A.radioPrev] = VEHICLE;
+MASK[A.handbrake] = MASK[A.headlights] = MASK[A.radioNext] = MASK[A.radioPrev] = VEHICLE | AIR;
+MASK[A.horn] = VEHICLE;
+MASK[A.interact] = MASK[A.camera] = MASK[A.lookBack] = MASK[A.map] = FOOT | VEHICLE | AIR;
+// keys that are flight controls in the air (their foot / car actions are not fired there)
+const AIR_KEYS = { KeyQ: 1, KeyE: 1, ShiftLeft: 1, ShiftRight: 1, ControlLeft: 1, ControlRight: 1 };
 const ALWAYS = new Uint8Array(N);
 ALWAYS[A.pause] = ALWAYS[A.skip] = 1;
 
@@ -126,12 +138,20 @@ export function createInput(game) {
   // gamepad
   let padOK = typeof navigator !== 'undefined' && typeof navigator.getGamepads === 'function';
   let padIndex = -1, padScan = 0, padMX = 0, padMY = 0, padLX = 0, padLY = 0, padThrottle = 0, padBrake = 0;
+  let padRud = 0, padA = 0;
+  // flight
+  let kbPitch = 0, kbRoll = 0, kbYaw = 0, tRud = 0;
+  const noAct = Object.create(null);     // air keys pressed in the 'air' context: no actions bound for this press
+  const air = { pitch: 0, roll: 0, yaw: 0, throttleRate: 0, throttleSet: -1, brake: 0, stickHeld: false };
 
   /** Raw state written by ui/touch.js (plain numbers, no allocations). */
-  const touchState = { moveX: 0, moveY: 0, steer: 0, steerHeld: false, steerAnalog: true, gas: false, brake: false, lookDX: 0, lookDY: 0, lookJX: 0, lookJY: 0 };
+  const touchState = {
+    moveX: 0, moveY: 0, steer: 0, steerHeld: false, steerAnalog: true, gas: false, brake: false, lookDX: 0, lookDY: 0, lookJX: 0, lookJY: 0,
+    stickHeld: false, thrUp: false, thrDown: false, rudL: false, rudR: false, abrake: false,
+  };
   const opt = (key, def) => { const v = game.settings[key]; return v === undefined || v === null ? def : v; };
 
-  const playing = () => enabled && !game.paused && (ctxBit & (FOOT | VEHICLE)) !== 0;
+  const playing = () => enabled && !game.paused && (ctxBit & (FOOT | VEHICLE | AIR)) !== 0;
   const allowed = (a) => ALWAYS[a] === 1 || (enabled && !game.paused && (MASK[a] & ctxBit) !== 0);
   const isDown = (a) => kb[a] > 0 || ms[a] === 1 || gp[a] === 1 || tc[a] === 1;
 
@@ -159,9 +179,11 @@ export function createInput(game) {
 
   function onKeyDown(e) {
     const code = e.code;
-    const dir = KEY_DIR[code], acts = KEY_ACTIONS[code];
-    if (dir === undefined && acts === undefined) return;
-    if (e.ctrlKey || e.metaKey || e.altKey || typing(e.target)) return;
+    const dir = KEY_DIR[code], airKey = AIR_KEYS[code] === 1;
+    let acts = KEY_ACTIONS[code];
+    if (dir === undefined && acts === undefined && !airKey) return;
+    const ctrlOk = ctxBit === AIR || code === 'ControlLeft' || code === 'ControlRight';
+    if ((e.ctrlKey && !ctrlOk) || e.metaKey || e.altKey || typing(e.target)) return;
     // only swallow game keys, only while the game is actually being played; Escape always stays with the browser
     if (code !== 'Escape' && playing() && game.mode !== 'menu') e.preventDefault();
     if (e.repeat || keys[code] === 1) return;
@@ -169,6 +191,7 @@ export function createInput(game) {
     if (code === 'Escape') lastEscape = performance.now();
     setScheme('keyboard');
     if (dir !== undefined) dirs[dir]++;
+    if (airKey && ctxBit === AIR) { noAct[code] = 1; acts = undefined; }
     if (acts !== undefined) for (let i = 0; i < acts.length; i++) { const a = acts[i]; if (kb[a]++ === 0) pend[a] = 1; }
   }
 
@@ -176,7 +199,9 @@ export function createInput(game) {
     const code = e.code;
     if (keys[code] !== 1) return;
     keys[code] = 0;
-    const dir = KEY_DIR[code], acts = KEY_ACTIONS[code];
+    const dir = KEY_DIR[code];
+    let acts = KEY_ACTIONS[code];
+    if (noAct[code] === 1) { noAct[code] = 0; acts = undefined; }
     if (dir !== undefined && dirs[dir] > 0) dirs[dir]--;
     if (acts !== undefined) for (let i = 0; i < acts.length; i++) { const a = acts[i]; if (kb[a] > 0) kb[a]--; }
   }
@@ -279,7 +304,7 @@ export function createInput(game) {
   }
 
   function clearPad() {
-    padIndex = -1; padMX = 0; padMY = 0; padThrottle = 0; padBrake = 0; padLX = 0; padLY = 0;
+    padIndex = -1; padMX = 0; padMY = 0; padThrottle = 0; padBrake = 0; padLX = 0; padLY = 0; padRud = 0; padA = 0;
     gp.fill(0);
   }
 
@@ -299,6 +324,7 @@ export function createInput(game) {
     const on = (i) => (i < b.length && b[i].pressed ? 1 : 0);
     const val = (i) => (i < b.length ? finite(b[i].value, 0) : 0);
     const veh = ctxBit === VEHICLE;
+    padRud = on(5) - on(4); padA = on(0);
 
     const active = stick(ax[0], ax[1], 1.3);
     padMX = padLX; padMY = -padLY;
@@ -339,7 +365,10 @@ export function createInput(game) {
     kbMX = kbMY = kbSteer = kbThrottle = kbBrake = 0;
     tSteer = tGas = tBrake = 0;
     tLookX = tLookY = boostT = 0;
-    padMX = padMY = padThrottle = padBrake = padLX = padLY = 0;
+    padMX = padMY = padThrottle = padBrake = padLX = padLY = padRud = padA = 0;
+    for (const k in noAct) noAct[k] = 0;
+    kbPitch = kbRoll = kbYaw = tRud = 0;
+    air.pitch = air.roll = air.yaw = air.throttleRate = air.brake = 0; air.throttleSet = -1; air.stickHeld = false;
     if (touch) touch.releaseAll();
     input.moveX = input.moveY = input.lookX = input.lookY = 0;
     input.throttle = input.brake = input.steer = 0;
@@ -350,7 +379,7 @@ export function createInput(game) {
     if (!CTX_BIT[ctx] || ctx === context) return;
     context = ctx; ctxBit = CTX_BIT[ctx];
     input.context = ctx;
-    if (ctx === 'foot' || ctx === 'vehicle') playContext = ctx;
+    if (ctx === 'foot' || ctx === 'vehicle' || ctx === 'air') playContext = ctx;
     else exitPointerLock();
     // analog state never carries over between layouts
     kbSteer = kbThrottle = kbBrake = tSteer = tGas = tBrake = 0;
@@ -368,6 +397,7 @@ export function createInput(game) {
     name: 'input',
     moveX: 0, moveY: 0, lookX: 0, lookY: 0,
     throttle: 0, brake: 0, steer: 0, handbrake: false,
+    air,
     context,
     get scheme() { return scheme; },
     get enabled() { return enabled; },
@@ -467,8 +497,11 @@ export function createInput(game) {
         else if (m.mode === 'cutscene') setContext('cutscene');
         else if (m.mode === 'play' && (context === 'menu' || context === 'cutscene')) setContext(playContext);
       }));
-      offs.push(ev.on('player:enterVehicle', () => { playContext = 'vehicle'; if (context === 'foot') setContext('vehicle'); }));
-      offs.push(ev.on('player:exitVehicle', () => { playContext = 'foot'; if (context === 'vehicle') setContext('foot'); }));
+      offs.push(ev.on('player:enterVehicle', (e) => {
+        playContext = e && e.vehicle && e.vehicle.isAircraft ? 'air' : 'vehicle';
+        if (context === 'foot') setContext(playContext);
+      }));
+      offs.push(ev.on('player:exitVehicle', () => { playContext = 'foot'; if (context === 'vehicle' || context === 'air') setContext('foot'); }));
       offs.push(ev.on('settings:changed', (s) => { if (s && (s.key === 'steerMode' || s.key === 'touchStick' || s.key === 'touchLook')) touch.sync(); }));
       offs.push(ev.on('quality:changed', () => touch.refresh()));
       offs.push(ev.on('resize', () => touch.refresh()));
@@ -527,8 +560,30 @@ export function createInput(game) {
         brake = clamp(Math.max(kbBrake, padBrake, tBrake), 0, 1);
         mx = steer; my = throttle - brake;
         kbMX = kbMY = 0;
+      } else if (play && ctxBit === AIR) {
+        // flight: W = push (nose down), S = pull; digital keys ramp like a stick
+        const kp = (dirs[DOWN] > 0 ? 1 : 0) - (dirs[UP] > 0 ? 1 : 0);
+        const ky2 = (keys.KeyE === 1 ? 1 : 0) - (keys.KeyQ === 1 ? 1 : 0);
+        kbPitch = moveToward(kbPitch, kp, (kp === 0 ? 5 : 2.6) * dt);
+        kbRoll = moveToward(kbRoll, kx, (kx === 0 ? 6 : 3.2) * dt);
+        kbYaw = moveToward(kbYaw, ky2, 4 * dt);
+        const tr = (ts.rudR ? 1 : 0) - (ts.rudL ? 1 : 0);
+        tRud = moveToward(tRud, tr, 4 * dt);
+        air.pitch = clamp(kbPitch - padMY - ts.moveY, -1, 1);
+        air.roll = clamp(kbRoll + padMX + ts.moveX, -1, 1);
+        air.yaw = clamp(kbYaw + padRud + tRud, -1, 1);
+        const kup = keys.ShiftLeft === 1 || keys.ShiftRight === 1, kdn = keys.ControlLeft === 1 || keys.ControlRight === 1;
+        air.throttleRate = clamp((kup ? 1 : 0) - (kdn ? 1 : 0) + padThrottle - padBrake + (ts.thrUp ? 1 : 0) - (ts.thrDown ? 1 : 0), -1, 1);
+        air.throttleSet = -1;
+        air.brake = keys.Space === 1 || padA === 1 || ts.abrake ? 1 : 0;
+        air.stickHeld = ts.stickHeld || Math.hypot(padMX, padMY) > 0.05;
+        kbMX = kbMY = kbSteer = kbThrottle = kbBrake = tSteer = tGas = tBrake = 0;
       } else {
         kbMX = kbMY = kbSteer = kbThrottle = kbBrake = tSteer = tGas = tBrake = 0;
+      }
+      if (!(play && ctxBit === AIR)) {
+        kbPitch = kbRoll = kbYaw = tRud = 0;
+        air.pitch = air.roll = air.yaw = air.throttleRate = air.brake = 0; air.throttleSet = -1; air.stickHeld = false;
       }
       input.moveX = finite(mx, 0); input.moveY = finite(my, 0);
       input.steer = finite(steer, 0); input.throttle = finite(throttle, 0); input.brake = finite(brake, 0);
@@ -538,7 +593,7 @@ export function createInput(game) {
       let lx = 0, ly = 0;
       if (play) {
         let sens = clamp(finite(+game.settings.lookSensitivity, 1), 0.1, 4);
-        if (ctxBit === VEHICLE) sens *= clamp(finite(+opt('lookSensVehicle', 1), 1), 0.2, 3);
+        if (ctxBit === VEHICLE || ctxBit === AIR) sens *= clamp(finite(+opt('lookSensVehicle', 1), 1), 0.2, 3);
         else {
           const p = game.player;
           if (p && !p.isStub && p.aiming === true) sens *= clamp(finite(+opt('lookSensAim', 0.75), 0.75), 0.2, 3);

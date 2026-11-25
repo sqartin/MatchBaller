@@ -1,5 +1,6 @@
 // Combat system: weapons, inventories, hitscan fire, melee, explosions and auto-aim. See ARCHITECTURE.md ("combat").
-// Helpers: combatWeapons.js (catalogue), combatExplosions.js (blasts + chain reactions), weaponModels.js (meshes).
+// Helpers: combatWeapons.js (catalogue), combatExplosions.js (blasts + chain reactions), combatRockets.js (visible
+// projectiles: the rocket launcher), weaponModels.js (meshes).
 //
 // API beyond the contract
 //   WEAPONS[id] also carries: model, reserveMax, reloadTime, recoil, noise, heat, falloffStart, falloffMin, defaultAmmo, sound.
@@ -8,7 +9,18 @@
 //   isHostile(a, b) → bool                   default team hostility used by autoAim
 //   fire(owner, origin, direction, { inventory, spreadMul?=1 })   spreadMul scales the cone (AI accuracy)
 //   autoAim(owner, { range, cone, teams, direction? })             direction: optional reference forward (Vector3)
-//   reset()                                  drop queued explosions / pending punches (new game, respawn)
+//   reset()                                  drop queued explosions / pending punches / rockets in flight (new game, respawn)
+//   autoAim opts.air: true also considers the police helicopter (game.police.heli) when its team is hostile
+//   leadAim(origin, target, weaponId, out) → out   unit direction from origin that hits `target` (entity with position
+//                                            [+ velocity]) with that weapon's projectile (lead + drop); hitscan: straight
+//   aimPoint(target, out) → out              where to aim a blast weapon at an entity (vehicle centre / chest)
+//   rockets                                  the projectile pool { active, list, stats { launched, detonated } }
+//   Projectile weapons (WEAPONS[id].projectile, e.g. 'rocket'): fire() launches a visible rocket instead of a hitscan
+//     ray (same cadence / ammo / reload / 'combat:shot' rules, works for any owner incl. AI), plus backblast smoke behind
+//     the tube; it explodes on impact through combat.explode (see combatRockets.js).
+//   Bolt-action weapons (WEAPONS[id].bolt): fire() sets model.userData.boltT / boltDur (characterAnim plays the bolt).
+//   reload() sets model.userData.reloadT / reloadDur (characterAnim plays the reload); the rocket model's warhead child
+//     is hidden while the tube is empty.
 //   Inventory extras: owner, isReloading, reloadProgress (0..1), canFire(), spread() (current cone half-angle, rad —
 //     crosshair), addAmmo(id, n) → added, clear() (back to fists), setHolstered(bool) (hide the model, e.g. while
 //     driving), refreshModel() (re-attach after the hand bone changed), model (current mesh|null), infiniteReserve (bool, for AI),
@@ -37,6 +49,8 @@ import { clamp, clamp01 } from '../core/util.js';
 import { WEAPONS, WEAPON_IDS, FIREARM_IDS, damageFalloff } from './combatWeapons.js';
 import { createWeaponModel, applyGrip, disposeWeaponModels } from './weaponModels.js';
 import { createExplosions } from './combatExplosions.js';
+import { createRockets, leadDirection } from './combatRockets.js';
+import { WEAPON_BACK } from './weaponModels.js';
 
 export { WEAPONS, WEAPON_IDS, FIREARM_IDS };
 
@@ -99,6 +113,7 @@ export function createCombat(game) {
   }
 
   const explosions = createExplosions(game, { nextInfo, emitHit });
+  const rockets = createRockets(game, { nextInfo, emitHit, explode: (pos, o) => combat.explode(pos, o) });
 
   // ------------------------------------------------------------------ feedback helpers (guard stubs, reuse option objects)
   const fxOpts = { position: new THREE.Vector3(), normal: new THREE.Vector3(), scale: 1, color: undefined, count: undefined };
@@ -179,10 +194,21 @@ export function createCombat(game) {
       applyGrip(m, inv.current);
       hand.add(m);
       inv.model = m;
+      syncModel();
+    }
+    /** Moving parts / animation timers of the held model follow the inventory state. */
+    function syncModel() {
+      const m = inv.model;
+      if (!m) return;
+      const ud = m.userData;
+      if (ud.warhead) ud.warhead.visible = slots[inv.current].mag > 0;
+      if (!inv.isReloading) ud.reloadT = 0;
+      else { ud.reloadDur = Math.max(1e-3, inv._reloadEnd - inv._reloadStart); ud.reloadT = Math.max(0, inv._reloadEnd - game.time.elapsed); }
     }
     function cancelReload() {
       if (!inv.isReloading) return;
       inv.isReloading = false;
+      if (inv.model) inv.model.userData.reloadT = 0;
       const i = reloading.indexOf(inv);
       if (i >= 0) reloading.splice(i, 1);
     }
@@ -244,6 +270,7 @@ export function createCombat(game) {
         inv.isReloading = true;
         inv._reloadStart = now; inv._reloadEnd = now + w.reloadTime;
         reloading.push(inv);
+        syncModel();
         const pos = isPlayer(owner) ? null : (owner && owner.position) || null;
         playAt('reload', pos, pos ? 0.8 : 1, 0.06);
         changed();
@@ -256,6 +283,7 @@ export function createCombat(game) {
         const n = inv.infiniteReserve ? need : Math.min(need, s.reserve);
         s.mag += n;
         if (!inv.infiniteReserve) s.reserve -= n;
+        syncModel();
         changed();
       },
       get reloadProgress() {
@@ -302,6 +330,7 @@ export function createCombat(game) {
         if (data && inv.has(data.current)) inv.select(data.current);
         changed();
       },
+      _syncModel: syncModel,
       dispose() {
         cancelReload();
         if (inv.model) { inv.model.removeFromParent(); inv.model = null; }
@@ -352,6 +381,8 @@ export function createCombat(game) {
       }
       return false;
     }
+
+    if (w.projectile) return fireProjectile(owner, inv, w, slot, origin, direction, dl, now, opts.spreadMul >= 0 ? opts.spreadMul : 1);
 
     frameBudgets();
     const player = isPlayer(owner);
@@ -429,12 +460,20 @@ export function createCombat(game) {
     emitFx('muzzle', origin, _dir, 0.6 + w.recoil * 0.6);
     if (game.fx && !game.fx.isStub) game.fx.flash(origin, 0xffc070, 1.2 + w.recoil * 1.6, 0.06);
     if (player) playAt(w.sound, null, 1.1, 0.05); else playAt(w.sound, origin, 1, 0.08);
+    shotDone(owner, inv, w, slot, origin, player);
+    return true;
+  }
+
+  /** Shared tail of a shot: recoil, camera / haptics, bolt timer, 'combat:shot', auto reload. */
+  function shotDone(owner, inv, w, slot, origin, player) {
     if (typeof owner.recoil === 'function') owner.recoil();
     if (player) {
       const rig = game.cameraRig;
-      if (rig && !rig.isStub) rig.shake(0.05 + w.recoil * 0.13, 0.1 + w.recoil * 0.08);
-      if (game.input && !game.input.isStub) game.input.vibrate(8 + Math.round(w.recoil * 28));
+      if (rig && !rig.isStub) rig.shake(w.shake > 0 ? w.shake : 0.05 + w.recoil * 0.13, 0.1 + w.recoil * 0.08 + (w.shake > 0.3 ? 0.2 : 0));
+      if (game.input && !game.input.isStub) game.input.vibrate(8 + Math.round(w.recoil * 28) + (w.projectile ? 40 : 0));
     }
+    if (w.bolt && inv.model && slot.mag > 0) { const ud = inv.model.userData; ud.boltDur = 60 / w.rpm; ud.boltT = ud.boltDur; }
+    if (inv.model) inv._syncModel();
 
     stats.shots++;
     shotEvt.owner = owner; shotEvt.weapon = w.id; shotEvt.noise = w.noise; shotEvt.position.copy(origin);
@@ -443,7 +482,75 @@ export function createCombat(game) {
 
     if (slot.mag === 0) { if (!inv.reload() && typeof inv.onChange === 'function') inv.onChange(inv); }
     else if (typeof inv.onChange === 'function') inv.onChange(inv);
+  }
+
+  // ------------------------------------------------------------------ projectile weapons (rocket launcher)
+  const _bb = new THREE.Vector3(), _bbN = new THREE.Vector3(), _bbV = new THREE.Vector3();
+  const _bbFx = { position: new THREE.Vector3(), normal: new THREE.Vector3(), velocity: new THREE.Vector3(), scale: 0.85, count: 6 };
+  function fireProjectile(owner, inv, w, slot, origin, direction, dl, now, spreadMul) {
+    const player = isPlayer(owner);
+    const interval = 60 / w.rpm;
+    inv._nextShot = now + interval;
+    slot.mag--;
+    const spread = spreadOf(inv, w, spreadMul, now);
+    inv._lastShot = now;
+    _dir.set(direction.x / dl, direction.y / dl, direction.z / dl);
+    if (spread > 0) {
+      if (Math.abs(_dir.y) > 0.99) _right.set(1, 0, 0); else _right.crossVectors(_dir, UP).normalize();
+      _up2.crossVectors(_right, _dir);
+      const ang = game.rng.next() * Math.PI * 2, rad = Math.tan(spread * Math.sqrt(game.rng.next()));
+      _dir.addScaledVector(_right, Math.cos(ang) * rad).addScaledVector(_up2, Math.sin(ang) * rad).normalize();
+    }
+    // a muzzle poking through a wall: the rocket leaves from the chest side of it (and hits that wall)
+    _v0.copy(origin);
+    if (!owner.vehicle && typeof owner.chest === 'function') {
+      owner.chest(_mp);
+      if (isFinite(_mp.x + _mp.y + _mp.z) && _mp.distanceToSquared(origin) > 0.01) {
+        const physics = game.physics;
+        const hit = physics && !physics.isStub ? ray(_mp, origin, _losOpts) : null;
+        if (hit) _v0.copy(hit.point).addScaledVector(_dir, -0.3);
+      }
+    }
+    rockets.launch(owner, w, _v0, _dir);
+
+    // feedback: muzzle flash + smoke forward, backblast behind the tube
+    emitFx('muzzle', origin, _dir, 1.6);
+    const fx = game.fx;
+    if (fx && !fx.isStub) {
+      fx.flash(origin, 0xffb060, 4, 0.12);
+      const back = WEAPON_BACK[w.id], m = inv.model;
+      if (back && m && m.parent) { m.updateWorldMatrix(true, false); _bb.set(back[0], back[1], back[2]).applyMatrix4(m.matrixWorld); }
+      else _bb.copy(origin).addScaledVector(_dir, -1.1);
+      _bbN.copy(_dir).negate();
+      const bb = (w.projectile && w.projectile.backblast) || 3;
+      _bbV.copy(_bbN).multiplyScalar(bb * 2).y += 1.5;
+      _bbFx.position.copy(_bb); _bbFx.normal.copy(_bbN); _bbFx.velocity.copy(_bbV);
+      fx.emit('tire_smoke', _bbFx);
+      emitFx('muzzle', _bb, _bbN, 1.1);
+      emitFx('dust', _bb, _bbN, 0.9, 0x9a8f7a, 5);
+    }
+    playAt(w.sound, player ? null : origin, player ? 1.15 : 1, 0.04);
+    shotDone(owner, inv, w, slot, origin, player);
     return true;
+  }
+
+  /** Aim point on an entity for a blast weapon: vehicle centre (a little up), else the chest. */
+  function aimPoint(target, out) {
+    if (!target || !target.position) return out;
+    if (target.kind === 'vehicle') return out.set(target.position.x, target.position.y + (target.type === 'heli' ? 0 : 0.6), target.position.z);
+    if (typeof target.chest === 'function') { const c = target.chest(out); if (c && c !== out) out.copy(c); if (isFinite(out.x + out.y + out.z)) return out; }
+    return out.set(target.position.x, target.position.y + 1.1, target.position.z);
+  }
+  const _la = new THREE.Vector3(), _lv = new THREE.Vector3();
+  function leadAim(origin, target, weaponId, out) {
+    out = out || new THREE.Vector3();
+    if (!origin || !target || !target.position) return out.set(0, 0, 1);
+    aimPoint(target, _la);
+    const w = WEAPONS[weaponId], P = w && w.projectile;
+    const v = target.velocity && isFinite(target.velocity.x) ? target.velocity
+      : target.body && target.body.velocity ? _lv.set(target.body.velocity.x, target.body.velocity.y, target.body.velocity.z) : null;
+    if (!P) { out.subVectors(_la, origin); const l = out.length(); return l > 1e-6 ? out.multiplyScalar(1 / l) : out.set(0, 0, 1); }
+    return leadDirection(origin, _la, v, P.speed, P.gravity, out);
   }
 
   /**
@@ -693,9 +800,17 @@ export function createCombat(game) {
           if (s < bestScore) { bestScore = s; best = v; bestDist = _scoreDist; }
         }
       }
+      if (opts && opts.air) {
+        const pu = game.police && !game.police.isStub ? game.police.heli : null;
+        const h = pu ? (pu.heli || pu) : null;
+        if (h && h.kind === 'vehicle' && h.alive !== false && h.position && teams.indexOf(h.team) >= 0 && h !== excluded[0] && h !== excluded[1]) {
+          const s = scoreTarget(h.position, 0, range, cone, true);
+          if (s < bestScore) { bestScore = s; best = h; bestDist = _scoreDist; }
+        }
+      }
       if (!best) break;
       if (!physics || physics.isStub) return best;
-      const up = best.kind === 'vehicle' ? 0.8 : 1.1;
+      const up = best.kind === 'vehicle' ? (best.type === 'heli' ? 0 : 0.8) : 1.1;
       _tp.set(best.position.x, best.position.y + up, best.position.z);
       frameBudgets();
       const hit = ray(_eye, _tp, _losOpts);
@@ -707,11 +822,11 @@ export function createCombat(game) {
   }
   let _scoreDist = 0;
   /** Weighted angle/distance score (lower is better); Infinity when outside the range or the cone. */
-  function scoreTarget(pos, up, range, cone) {
+  function scoreTarget(pos, up, range, cone, air) {
     const dx = pos.x - _eye.x, dz = pos.z - _eye.z, dy = pos.y + up - _eye.y;
     const d2 = Math.hypot(dx, dz);
     const dist = Math.sqrt(d2 * d2 + dy * dy);
-    if (!(dist <= range) || dist < 0.05 || Math.abs(dy) > range * 0.6) return Infinity;
+    if (!(dist <= range) || dist < 0.05 || (!air && Math.abs(dy) > range * 0.6)) return Infinity;
     const cos = d2 > 1e-3 ? clamp((dx * _fwd.x + dz * _fwd.z) / d2, -1, 1) : 1;
     const angle = Math.acos(cos);
     const limit = dist < 3 ? cone * 2 : cone;       // forgiving at point-blank range
@@ -724,7 +839,7 @@ export function createCombat(game) {
   const combat = {
     name: 'combat',
     WEAPONS, WEAPON_IDS, FIREARM_IDS, TUNING, stats,
-    createInventory, fire, melee, autoAim, isHostile,
+    createInventory, fire, melee, autoAim, isHostile, leadAim, aimPoint, rockets,
     inventoryOf(owner) { return (owner && inventories.get(owner)) || null; },
     explode(position, opts) {
       explosions.explode(position, opts); stats.explosions = explosions.count;
@@ -758,12 +873,14 @@ export function createCombat(game) {
           landPunch(owner);
         }
       }
+      rockets.update(game.time.dt);
       explosions.update();
       stats.explosions = explosions.count;
     },
 
     reset() {
       explosions.clear();
+      rockets.clear();
       for (const p of punches) p.owner = null;
       punchesActive = 0;
     },
@@ -774,6 +891,7 @@ export function createCombat(game) {
       combat.reset();
       for (const inv of reloading) inv.isReloading = false;
       reloading.length = 0;
+      rockets.dispose();
       disposeWeaponModels();
     },
   };

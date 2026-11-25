@@ -45,7 +45,11 @@ const fxDecal = game.fx.decal.bind(game.fx);
 game.fx.decal = (type, position, normal, size) => { if (type === 'bullet') decalPoints.push(position.clone()); return fxDecal(type, position, normal, size); };
 
 R.weapons = Object.fromEntries(Object.values(WEAPONS).map((w) => [w.id, { name: w.name, model: w.model, triangles: weaponTriangles(w.id) }]));
-for (const id of FIREARM_IDS) if (!(weaponTriangles(id) > 0 && weaponTriangles(id) <= 200)) fail(`${id} triangle budget: ${weaponTriangles(id)}`);
+const TRI_BUDGET = { sniper: 340, rocket: 340 };      // the long scope / launch tube use rounder cylinders
+for (const id of FIREARM_IDS) if (!(weaponTriangles(id) > 0 && weaponTriangles(id) <= (TRI_BUDGET[id] || 200))) fail(`${id} triangle budget: ${weaponTriangles(id)}`);
+// sections 2–3 (spread lanes, damage table, shots to kill) cover the classic hitscan guns; the sniper and the rocket
+// launcher are covered by combat_heavy.js
+const CLASSIC = ['pistol', 'smg', 'shotgun', 'rifle'];
 
 // ------------------------------------------------------------------ 1. cadence + magazine / reload cycle
 place(shooter, 30, 5, 0);
@@ -93,7 +97,7 @@ R.spread = {};
 const dotGeo = new THREE.SphereGeometry(0.035, 6, 4);
 const dotColors = { pistol: 0x1fd6c7, smg: 0xffb23e, shotgun: 0xff5a5f, rifle: 0x7fe27a };
 const lanes = { pistol: 26.2, smg: 28.7, shotgun: 31.3, rifle: 33.8 };
-for (const id of FIREARM_IDS) {
+for (const id of CLASSIC) {
   const w = WEAPONS[id];
   place(shooter, lanes[id], 5, 0);
   arm(id, 9999);
@@ -133,7 +137,7 @@ TUNING.decalsPerFrame = 4;
 R.damage = {}; R.shotsToKill = {}; R.shotsFired = {};
 const dummy = characters.create({ preset: 'gang_a', team: 'gang', kind: 'npc', position: [0, 0, 100], health: 1e7 });
 place(shooter, -100, 60, 0);
-for (const id of FIREARM_IDS) {
+for (const id of CLASSIC) {
   const w = WEAPONS[id];
   const row = {};
   place(shooter, -100, 60, 0);
@@ -174,7 +178,7 @@ for (const id of FIREARM_IDS) {
 }
 const expectKill = { pistol: 4, smg: 6, shotgun: 1, rifle: 3 };
 // a stray head shot (spread) may save one bullet
-for (const id of FIREARM_IDS) if (R.shotsToKill[id] > expectKill[id] || R.shotsToKill[id] < expectKill[id] - 1) fail(`${id}: shots to kill ${R.shotsToKill[id]} (expected ${expectKill[id]})`);
+for (const id of CLASSIC) if (R.shotsToKill[id] > expectKill[id] || R.shotsToKill[id] < expectKill[id] - 1) fail(`${id}: shots to kill ${R.shotsToKill[id]} (expected ${expectKill[id]})`);
 R.kills = { count: log.kills.length, byShooter: log.kills.filter((k) => k.owner === shooter).length, weapons: log.kills.map((k) => k.weapon).join(',') };
 if (log.kills.length !== 4 || R.kills.byShooter !== 4) fail(`kill events: ${log.kills.length}`);
 characters.remove(dummy);

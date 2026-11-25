@@ -5,6 +5,8 @@
 //     set(visible, gapPx, hostile)     four ticks around a centre dot; gap follows the weapon spread
 //     lock(x, y, sizePx) / lock()      bracket around the auto-aim target in CSS pixels; no arguments hides it
 //     kick()                           short outward pulse (a shot was fired)
+//     scope(on)                        sniper scope overlay: black surround + lens vignette + reticle with mil-dots
+//                                      (#player-scope, z-index 9, under the HUD layer; pointer-events none)
 //     dispose()
 //   }
 import { injectCSS, injectTheme } from '../ui/theme.js';
@@ -35,7 +37,35 @@ const CSS = `
 #player-lock .f { right: calc(var(--s) / -2); bottom: calc(var(--s) / -2); border-left: 0; border-top: 0; border-bottom-right-radius: 3px; }
 @keyframes player-lock-in { from { transform: scale(1.9); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { #player-lock.on b { animation: none; } }
+#player-scope { position: absolute; inset: 0; z-index: 9; pointer-events: none; overflow: hidden; opacity: 0;
+  visibility: hidden; transition: opacity .12s ease, visibility 0s linear .12s; --r: 44vmin; }
+#player-scope.on { opacity: 1; visibility: visible; transition: opacity .12s ease; }
+#player-scope .lens { position: absolute; left: 50%; top: 50%; width: calc(var(--r) * 2); height: calc(var(--r) * 2);
+  margin: calc(var(--r) * -1) 0 0 calc(var(--r) * -1); border-radius: 50%; box-shadow: 0 0 0 200vmax #000;
+  background: radial-gradient(circle, rgba(140, 190, 230, .04) 0, rgba(0, 0, 0, 0) 62%, rgba(0, 0, 0, .55) 90%, #000 100%); }
+#player-scope .lens::after { content: ''; position: absolute; inset: -2px; border-radius: 50%; border: 3px solid #050607; }
+#player-scope i { position: absolute; left: 50%; top: 50%; background: #050607; }
+#player-scope .h { width: calc(var(--r) * 2); height: 1px; margin: -0.5px 0 0 calc(var(--r) * -1); }
+#player-scope .v { width: 1px; height: calc(var(--r) * 2); margin: calc(var(--r) * -1) 0 0 -0.5px; }
+#player-scope .pl, #player-scope .pr { width: calc(var(--r) * .62); height: 5px; margin-top: -2.5px; }
+#player-scope .pl { margin-left: calc(var(--r) * -1); }
+#player-scope .pr { margin-left: calc(var(--r) * .38); }
+#player-scope .pb { width: 5px; height: calc(var(--r) * .62); margin: calc(var(--r) * .38) 0 0 -2.5px; }
+#player-scope .pt { width: 5px; height: calc(var(--r) * .62); margin: calc(var(--r) * -1) 0 0 -2.5px; }
+#player-scope b { position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px; border-radius: 50%; background: #050607; }
+#player-scope .c { position: absolute; left: 50%; top: 50%; width: 3px; height: 3px; margin: -1.5px 0 0 -1.5px; border-radius: 50%;
+  background: #ff4a3a; box-shadow: 0 0 3px rgba(255, 74, 58, .8); }
 `;
+// mil-dots: four per arm, 7.2 % of the lens radius apart
+const MIL = (() => {
+  let h = '';
+  for (let k = 1; k <= 4; k++) {
+    const d = `calc(var(--r) * ${(k * 0.072).toFixed(3)})`;
+    h += `<b style="transform:translateX(${d})"></b><b style="transform:translateX(calc(-1 * ${d}))"></b>`;
+    h += `<b style="transform:translateY(${d})"></b><b style="transform:translateY(calc(-1 * ${d}))"></b>`;
+  }
+  return h;
+})();
 
 function el(tag, id, html) {
   const e = document.createElement(tag);
@@ -48,9 +78,10 @@ export function createCrosshair(game) {
   injectCSS('lodos-player-crosshair', CSS);
   const cross = el('div', 'player-crosshair', '<i class="t"></i><i class="b"></i><i class="l"></i><i class="r"></i><i class="d"></i>');
   const bracket = el('div', 'player-lock', '<b class="a"></b><b class="c"></b><b class="e"></b><b class="f"></b>');
-  game.uiRoot.append(cross, bracket);
+  const scopeEl = el('div', 'player-scope', `<div class="lens"></div><i class="h"></i><i class="v"></i><i class="pl"></i><i class="pr"></i><i class="pt"></i><i class="pb"></i>${MIL}<span class="c"></span>`);
+  game.uiRoot.append(scopeEl, cross, bracket);
 
-  let visible = false, gap = -1, hostile = false, locked = false, lx = -1, ly = -1, ls = -1, kickT = 0;
+  let visible = false, gap = -1, hostile = false, locked = false, lx = -1, ly = -1, ls = -1, kickT = 0, scoped = false;
 
   return {
     set(on, gapPx, isHostile) {
@@ -76,6 +107,11 @@ export function createCrosshair(game) {
       if (rx !== lx || ry !== ly) { lx = rx; ly = ry; bracket.style.transform = `translate3d(${rx}px, ${ry}px, 0)`; }
       if (rs !== ls) { ls = rs; bracket.style.setProperty('--s', rs + 'px'); }
     },
-    dispose() { cross.remove(); bracket.remove(); },
+    scope(on) {
+      on = !!on;
+      if (on === scoped) return;
+      scoped = on; scopeEl.classList.toggle('on', on);
+    },
+    dispose() { cross.remove(); bracket.remove(); scopeEl.remove(); },
   };
 }

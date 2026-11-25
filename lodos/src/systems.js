@@ -7,6 +7,7 @@ import { createSky } from './world/sky.js';
 import { createFx } from './fx/particles.js';
 import { createMarkers } from './gameplay/markers.js';
 import { createVehicles } from './entities/vehicles.js';
+import { createAircraft } from './entities/aircraft.js';
 import { createCharacters } from './entities/characters.js';
 import { createCombat } from './gameplay/combat.js';
 import { createPickups } from './gameplay/pickups.js';
@@ -39,6 +40,7 @@ const FACTORIES = [
   ['fx', createFx],
   ['markers', createMarkers],
   ['vehicles', createVehicles],
+  ['aircraft', createAircraft],
   ['characters', createCharacters],
   ['combat', createCombat],
   ['pickups', createPickups],

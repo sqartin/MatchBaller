@@ -5,7 +5,9 @@
 //
 // Layouts: 'foot' (floating move stick, FIRE / JUMP / SPRINT / AIM / weapon / reload / contextual INTERACT),
 // 'vehicle' (steering stick or ◀ ▶ arrows per settings.steerMode, GAZ / FREN pedals, handbrake, exit, horn, camera,
-// radio, headlights, drive-by FIRE when armed), 'cutscene' (GEÇ only), 'locked' (gameplay disabled: pause only).
+// radio, headlights, drive-by FIRE when armed), 'air' (aircraft: free stick = pitch / roll, GAZ + / GAZ − throttle
+// buttons, FREN wheel brakes, ◀ ▶ rudder, exit, camera, radio, lights), 'cutscene' (GEÇ only), 'locked' (gameplay
+// disabled: pause only).
 //
 // API (exposed as game.input.touch):
 //   root                          the layer element
@@ -16,6 +18,8 @@
 //                                   cluster {x,y,w,h} (bounding box of the right-hand buttons), pause {x,y,w,h} }   (CSS px, layer space)
 //   rect(id) → { x, y, w, h, cx, cy, visible } | null     ids: fire jump sprint aim weapon reload interact gas brake handbrake
 //                                 vfire exit horn camera radio lights pause skip steerL steerR stick look (right look stick)
+//                                 thrUp thrDown abrake rudL rudR (air)
+// Air output (ts): stickHeld, thrUp, thrDown, rudL, rudR, abrake (booleans) + moveX / moveY from the stick.
 // Settings read here (defaults when absent from game.settings):
 //   touchStick  'floating' (default: the stick appears under the thumb anywhere in the left zone and trails a drifting
 //               thumb) | 'fixed' (the base stays at its home position; the knob follows the thumb)
@@ -161,6 +165,12 @@ const DEFS = [
   ['skip', 'skip', 'hold', 'sun pill', 'skip', 'GEÇ'],
   ['steerL', '', 'steer', '', 'left', ''],
   ['steerR', '', 'steer', '', 'right', ''],
+  // air (kind 'axis': the button writes ts[field])
+  ['thrUp', 'thrUp', 'axis', 'sun lbl', 'gas', 'GAZ +'],
+  ['thrDown', 'thrDown', 'axis', 'coral lbl', 'brake', 'GAZ −'],
+  ['abrake', 'abrake', 'axis', 's lbl', 'handbrake', 'FREN'],
+  ['rudL', 'rudL', 'axis', 's', 'left', ''],
+  ['rudR', 'rudR', 'axis', 's', 'right', ''],
 ];
 
 const ROLE_NONE = 0, ROLE_BTN = 1, ROLE_STICK = 2, ROLE_LOOK = 3, ROLE_PAD = 4, ROLE_LSTICK = 5;
@@ -211,8 +221,10 @@ export function createTouchControls(game, bridge) {
     root.appendChild(el);
     const c = {
       id, action, kind, el, x: 0, y: 0, r: 30, pad: 10, hw: 0, hh: 0, placed: false, vis: false, pressN: 0, toggled: false,
-      look: action === 'fire', group: kind === 'pedal' ? 1 : 0, cap: null,
+      look: action === 'fire', group: kind === 'pedal' ? 1 : kind === 'axis' && (id === 'thrUp' || id === 'thrDown') ? 2 : 0, cap: null,
+      field: kind === 'axis' ? action : null,
     };
+    if (kind === 'axis') c.action = '';
     ctls.push(c); byId[id] = c;
   }
   const mkCap = (c, cls) => { const e = document.createElement('span'); e.className = 'tc-cap ' + cls; c.el.appendChild(e); c.cap = e; };
@@ -304,6 +316,24 @@ export function createTouchControls(game, bridge) {
         pol(byId.lights, 4.42, 80.5, S, padS);
         if (byId.lights.y - S / 2 < st + 84) byId.lights.placed = false;   // no room under the HUD corner on very low screens
       }
+    } else if (mode === 'air') {
+      pol(byId.thrUp, 1.6, 40, L, padM);
+      place(byId.thrDown, px - 3.0 * u, py - 0.86 * u, u * 1.16, padM);
+      pol(byId.abrake, 3.05, 50, M, padM);
+      pol(byId.camera, 3.05, 76, S, padS);
+      if (portrait) {
+        pol(byId.rudL, 4.42, 36, S, padS);
+        pol(byId.rudR, 4.42, 52, S, padS);
+        pol(byId.exit, 4.42, 68, S, padS);
+        pol(byId.radio, 4.42, 84, S, padS);
+      } else {
+        pol(byId.rudL, 4.42, 13, S, padS);
+        pol(byId.rudR, 4.42, 30, S, padS);
+        pol(byId.exit, 4.42, 47, S, padS);
+        pol(byId.radio, 4.42, 64, S, padS);
+        pol(byId.lights, 4.42, 80.5, S, padS);
+        if (byId.lights.y - S / 2 < st + 84) byId.lights.placed = false;
+      }
     } else if (mode === 'cutscene') {
       const c = byId.skip, w = u * 2.3, h = Math.max(48, u * 0.86);
       c.x = W - sr - m - w / 2 - 4; c.y = H - sb - m - h / 2 - 4; c.r = h / 2; c.pad = 12; c.hw = w / 2; c.hh = h / 2; c.placed = true;
@@ -319,7 +349,7 @@ export function createTouchControls(game, bridge) {
     // left hand: floating stick (or steering arrows)
     const zone = layout.stickZone;
     zone.x = 0; zone.y = H * 0.26; zone.w = sl + (W - sl - sr) * (portrait ? 0.42 : 0.4); zone.h = H - zone.y;
-    const useStick = mode === 'foot' || (mode === 'vehicle' && game.settings.steerMode !== 'buttons');
+    const useStick = mode === 'foot' || mode === 'air' || (mode === 'vehicle' && game.settings.steerMode !== 'buttons');
     stick.horizontal = mode === 'vehicle';
     stick.fixed = setting('touchStick', 'floating') === 'fixed';
     stick.r = u * 1.08;
@@ -355,7 +385,7 @@ export function createTouchControls(game, bridge) {
   /** Right-hand look stick: in the free space left of the button cluster (landscape) or above it (portrait). */
   function layoutLook(portrait, u, m) {
     look.vis = false;
-    if ((mode !== 'foot' && mode !== 'vehicle') || setting('touchLook', 'drag') !== 'joystick') return;
+    if ((mode !== 'foot' && mode !== 'vehicle' && mode !== 'air') || setting('touchLook', 'drag') !== 'joystick') return;
     const r = clampN(u * 0.92, 40, 70);
     let x, y;
     if (!portrait) {
@@ -456,7 +486,8 @@ export function createTouchControls(game, bridge) {
       if (c.id === 'sprint') { sprintToggle = c.toggled; syncSprint(); } else bridge.set(c.action, c.toggled);
     } else if (c.kind === 'pedal') {
       if (c.id === 'gas') ts.gas = true; else ts.brake = true;
-    } else bridge.set(c.action, true);
+    } else if (c.kind === 'axis') ts[c.field] = true;
+    else bridge.set(c.action, true);
   }
 
   function releaseControl(c) {
@@ -464,6 +495,7 @@ export function createTouchControls(game, bridge) {
     if (--c.pressN > 0) return;
     c.el.classList.remove('on');
     if (c.kind === 'pedal') { if (c.id === 'gas') ts.gas = false; else ts.brake = false; }
+    else if (c.kind === 'axis') ts[c.field] = false;
     else if (c.kind === 'hold') bridge.set(c.action, false);
   }
 
@@ -506,6 +538,8 @@ export function createTouchControls(game, bridge) {
     } else {
       const out = Math.pow(t, STICK_EXPO);
       ts.moveX = dx * inv * out; ts.moveY = -dy * inv * out;
+      ts.stickHeld = t > 0;
+      if (mode === 'air') return;              // no sprint edge in the air
       const edge = m >= SPRINT_ON || (sprintEdge && m >= SPRINT_OFF);
       if (edge !== sprintEdge) { sprintEdge = edge; stick.edge = edge; stickEl.classList.toggle('edge', edge); syncSprint(); if (edge) bridge.vibrate(14); }
     }
@@ -532,7 +566,7 @@ export function createTouchControls(game, bridge) {
     stick.slot = -1;
     stick.x = stick.homeX; stick.y = stick.homeY; stick.kx = 0; stick.ky = 0; stick.dirty = true;
     stickEl.classList.remove('act', 'edge');
-    ts.moveX = 0; ts.moveY = 0;
+    ts.moveX = 0; ts.moveY = 0; ts.stickHeld = false;
     if (stick.horizontal) { ts.steer = 0; ts.steerHeld = false; }
     sprintEdge = false; stick.edge = false;
     clearToggle(byId.sprint);       // sprint lock lasts until the player stops
@@ -566,7 +600,7 @@ export function createTouchControls(game, bridge) {
     s.id = e.pointerId; s.x = s.sx = x; s.y = s.sy = y; s.looking = false; s.role = ROLE_NONE; s.ctl = null;
     const c = hit(x, y, 0);
     if (c) { pressControl(s, c); return; }
-    if (mode !== 'foot' && mode !== 'vehicle') return;
+    if (mode !== 'foot' && mode !== 'vehicle' && mode !== 'air') return;
     if (look.vis && look.slot < 0 && Math.hypot(x - look.x, y - look.y) < look.r * 1.25) {
       s.role = ROLE_LSTICK; look.slot = slots.indexOf(s);
       lookEl.classList.add('act');
@@ -631,6 +665,7 @@ export function createTouchControls(game, bridge) {
     if (look.slot >= 0 || look.kx !== 0 || look.ky !== 0) lookRelease();
     ts.moveX = ts.moveY = ts.steer = ts.lookDX = ts.lookDY = ts.lookJX = ts.lookJY = 0;
     ts.steerHeld = false; ts.gas = false; ts.brake = false;
+    ts.stickHeld = false; ts.thrUp = false; ts.thrDown = false; ts.rudL = false; ts.rudR = false; ts.abrake = false;
     sprintToggle = false; sprintEdge = false;
   }
 

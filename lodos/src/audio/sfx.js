@@ -220,6 +220,49 @@ def('gun_rifle', { ...GUN, dur: 0.8, level: 0.9, reverb: 0.4, ref: 16, max: 320 
   p.hit(t, { f: 4500, q: 1.2, a: 0.0002, d: 0.007, g: 1.2, to: out });
   gunshot(p, t + 0.002, out, { drive: 3.2, snapF: 3800, snapD: 0.007, snap: 0.9, crackF0: 2300 + r() * 400, crackF1: 650, crackD: 0.05, crack: 1.5, bodyF0: 160, bodyF1: 48, bodyD: 0.065, body: 1, tailF0: 2600, tailF1: 300, tailD: 0.16, tail: 1.7 });
 });
+def('gun_sniper', { ...GUN, dur: 1.5, level: 0.97, reverb: 0.5, ch: 2, gap: 0.2, ref: 22, max: 520, variants: 2 }, (p, t, out, r) => {
+  // heavy supersonic crack, a deep muzzle report with a long rolling tail, then the bolt: lift, back, forward, lock
+  p.hit(t, { filter: 'highpass', f: 5500, a: 0.0002, d: 0.004, g: 1.8, to: out });
+  p.hit(t, { f: 3800, q: 1.1, a: 0.0002, d: 0.009, g: 1.3, to: out });
+  for (const pan of [-0.5, 0.5]) {
+    gunshot(p, t + 0.002, p.pan(pan, out), { drive: 3.4, snapF: 3300, snapD: 0.009, snap: 0.9, crackF0: 2000 + r() * 300, crackF1: 420, crackD: 0.07, crack: 1.5, bodyF0: 130, bodyF1: 38, bodyD: 0.1, body: 1.1, tailF0: 2100, tailF1: 220, tailD: 0.3, tail: 1.6 });
+  }
+  p.tone(t, { f: 90, f1: 30, sweep: 0.25, a: 0.001, d: 0.16, g: 0.9, to: out });
+  p.hit(t + 0.06, { kind: 'brown', filter: 'lowpass', f: 420, f1: 120, sweep: 0.8, a: 0.04, d: 0.35, g: 0.9, to: out });
+  const bolt = t + 0.55;
+  p.hit(bolt, { f: 2900, q: 5, a: 0.0004, d: 0.005, g: 0.35, to: out });                                       // handle up
+  p.hit(bolt + 0.07, { f: 1700, f1: 2900, sweep: 0.08, q: 1.4, a: 0.008, d: 0.03, g: 0.22, to: out });       // drawn back
+  p.hit(bolt + 0.16, { f: 3400, q: 4, a: 0.0004, d: 0.006, g: 0.3, to: out });                                // case ejected
+  p.tone(bolt + 0.3, { f: 3900 + r() * 400, a: 0.001, d: 0.03, g: 0.05, to: out });                          // brass ring
+  p.hit(bolt + 0.26, { f: 2700, f1: 1600, sweep: 0.07, q: 1.4, a: 0.008, d: 0.03, g: 0.24, to: out });       // pushed home
+  p.hit(bolt + 0.35, { f: 2400, q: 3, a: 0.0004, d: 0.008, g: 0.55, to: out });                               // locked
+  p.tone(bolt + 0.35, { f: 380, f1: 260, sweep: 0.02, a: 0.0005, d: 0.014, g: 0.3, to: out });
+});
+def('rocket_launch', { ...GUN, dur: 2.4, level: 1, reverb: 0.55, ch: 2, gap: 0.3, ref: 26, max: 650, roll: 0.9, pv: 0.04, gv: 0.05, variants: 2 }, (p, t, out, r) => {
+  // ignition pop + booster thump, the motor's roar sweeping down as it leaves, a hissing tail and a hollow tube ring
+  const drive = p.shaper(driveCurve(2.4), out);
+  const pre = p.gain(0.85, drive);
+  p.hit(t, { filter: 'highpass', f: 3200, a: 0.0003, d: 0.01, g: 1.1, to: pre });
+  p.tone(t, { f: 110, f1: 32, sweep: 0.35, a: 0.001, d: 0.2, g: 1.3, to: pre });
+  p.hit(t, { kind: 'brown', filter: 'lowpass', f: 1400, f1: 160, sweep: 0.5, a: 0.002, d: 0.22, g: 1.6, to: pre });
+  for (const pan of [-0.6, 0.6]) {
+    const side = p.pan(pan, out);
+    p.hit(t + 0.01, { kind: 'pink', filter: 'bandpass', f: 2400 + r() * 300, f1: 700, sweep: 1.2, q: 0.6, a: 0.02, hold: 0.25, d: 0.35, g: 1.1, to: side });
+    p.hit(t + 0.02, { kind: 'white', filter: 'highpass', f: 5200, f1: 2600, sweep: 1.4, a: 0.03, hold: 0.2, d: 0.4, g: 0.35, to: side });
+  }
+  p.ring(t + 0.005, { f: 340 + r() * 40, ratios: [1, 2.32, 4.1], d: 0.12, g: 0.18, to: out });
+  p.hit(t + 0.08, { kind: 'brown', filter: 'lowpass', f: 240, a: 0.08, d: 0.55, g: 0.9, to: out });
+});
+def('rocket_whoosh', { dur: 2.8, level: 0.6, reverb: 0.35, ch: 2, prio: 1, gap: 0.2, ref: 18, max: 400, roll: 1, pv: 0.05, gv: 0.08, variants: 2 }, (p, t, out, r) => {
+  // a passing motor: noise band falling in pitch (doppler) with a slow swell and a fade into the distance
+  for (const [pan, d] of [[-0.7, 0], [0.7, 0.04]]) {
+    const side = p.pan(pan, out);
+    p.hit(t + d, { kind: 'pink', filter: 'bandpass', f: 1900 + r() * 200, f1: 520, sweep: 2.2, q: 1.4, a: 0.35, hold: 0.25, d: 0.55, g: 1.2, to: side });
+    p.hit(t + d, { kind: 'white', filter: 'bandpass', f: 4200, f1: 1500, sweep: 2.2, q: 2, a: 0.3, hold: 0.2, d: 0.45, g: 0.4, to: side });
+  }
+  p.tone(t, { type: 'sawtooth', f: 180, f1: 110, sweep: 2.2, a: 0.3, hold: 0.2, d: 0.5, g: 0.07, to: p.filter('lowpass', 600, 0.7, out) });
+  p.hit(t + 0.1, { kind: 'brown', filter: 'lowpass', f: 300, a: 0.4, hold: 0.3, d: 0.6, g: 0.6, to: out });
+});
 def('gun_empty', { dur: 0.14, level: 0.2, reverb: 0.04, gap: 0.06, ref: 5, max: 30 }, (p, t, out) => {
   p.hit(t, { f: 3200, q: 5, a: 0.0004, d: 0.004, g: 0.8, to: out });
   p.tone(t, { f: 1150, a: 0.0005, d: 0.008, g: 0.3, to: out });

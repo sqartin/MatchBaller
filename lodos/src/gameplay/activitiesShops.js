@@ -1,39 +1,69 @@
 // Shop catalogue + shop-zone discovery for gameplay/activities.js (pure data and helpers, no state).
-//   SHOP_KINDS        { gun, food, hospital, clothes } → { title, sub, color (hex), accent (css), blipLabel, match(poi) }
-//   GUN_ITEMS         weapons, ammo packs per weapon, armor vest (prices balanced against mission rewards 250 … 20.000 ₺)
+//   SHOP_KINDS        { gun, food, hospital, clothes } → { title, sub, brand (sign name), staff (role), talk (prompt), color (hex),
+//                     accent (css), blipLabel, match(poi) }
+//   GUN_ITEMS         weapons, ammo packs per weapon, armor vest (prices balanced against mission rewards 250 … 20.000 ₺);
+//                     built by buildGunItems(WEAPONS): every weapon with a price (or a default) is sold — rocket, sniper …
 //   FOOD_ITEMS        burger shop menu: heal amount, price; EAT_COOLDOWN seconds between meals
 //   HOSPITAL_ITEMS    paid full heal (+ a cheaper first aid)
 //   OUTFITS           wardrobe: id, name, desc, price, look fields for characterModel.setOutfit (first = Deniz's own clothes)
 //   findShopPois(world) → [{ kind, poi }]     every POI that is a shop: by name prefix (gun_shop, gun_shop_2, hospital,
 //                     hospital_2, burger_shop_1.., clothing_store_1..) or by type; missing POIs are simply skipped.
 
+import { WEAPONS } from './combatWeapons.js';
+
 export const EAT_COOLDOWN = 25;        // s of game time after a meal before the next one
 
 const byName = (re, types) => (p) => !!p && ((typeof p.name === 'string' && re.test(p.name)) || (typeof p.type === 'string' && types.includes(p.type)));
 
 export const SHOP_KINDS = Object.freeze({
-  gun: { title: 'Silahçı', sub: 'Nişan Av Bayii', color: 0xffb23e, accent: 'var(--sun)', blipLabel: 'Silahçı', match: byName(/^gun_shop(_\d+)?$/, ['gun_shop', 'gunshop', 'weapons']) },
-  food: { title: 'Burgerci', sub: 'Lodos Burger', color: 0xff8a3d, accent: '#ff8a3d', blipLabel: 'Burgerci', match: byName(/^burger_shop(_\d+)?$/, ['burger_shop', 'burger', 'food']) },
-  hospital: { title: 'Hastane', sub: 'Acil Servis', color: 0xff5a5f, accent: 'var(--coral)', blipLabel: 'Hastane', match: byName(/^hospital(_\d+)?$/, ['hospital']) },
-  clothes: { title: 'Kıyafetçi', sub: 'Bağdat Butik', color: 0x9b7bff, accent: '#b39bff', blipLabel: 'Kıyafetçi', match: byName(/^clothing_store(_\d+)?$/, ['clothing_store', 'clothes', 'clothing']) },
+  gun: { title: 'Silahçı', sub: 'Avcı Silah', brand: 'Avcı Silah', staff: 'Tezgâhtar', talk: 'Tezgâhtarla konuş', color: 0xffb23e, accent: 'var(--sun)', blipLabel: 'Silahçı', match: byName(/^gun_shop(_\d+)?$/, ['gun_shop', 'gunshop', 'weapons']) },
+  food: { title: 'Burgerci', sub: 'Boğaz Burger', brand: 'Boğaz Burger', staff: 'Kasiyer', talk: 'Sipariş ver', color: 0xff8a3d, accent: '#ff8a3d', blipLabel: 'Burgerci', match: byName(/^burger_shop(_\d+)?$/, ['burger_shop', 'burger', 'food']) },
+  hospital: { title: 'Hastane', sub: 'Acil Servis', brand: 'Hastane', staff: 'Hemşire', talk: 'Hemşireyle konuş', color: 0xff5a5f, accent: 'var(--coral)', blipLabel: 'Hastane', match: byName(/^hospital(_\d+)?$/, ['hospital']) },
+  clothes: { title: 'Kıyafetçi', sub: 'Moda Butik', brand: 'Moda Butik', staff: 'Satış danışmanı', talk: 'Kıyafetlere bak', color: 0x9b7bff, accent: '#b39bff', blipLabel: 'Kıyafetçi', match: byName(/^clothing_store(_\d+)?$/, ['clothing_store', 'clothes', 'clothing']) },
 });
 
-export const GUN_ITEMS = Object.freeze([
-  { id: 'pistol', kind: 'weapon', weapon: 'pistol', name: 'Kırlangıç 9', desc: 'Tabanca · 12 fişek şarjör', price: 450, ammo: 48 },
-  { id: 'smg', kind: 'weapon', weapon: 'smg', name: 'Arı-45', desc: 'Hafif makineli · seri atış', price: 1400, ammo: 120 },
-  { id: 'shotgun', kind: 'weapon', weapon: 'shotgun', name: 'Poyraz 12', desc: 'Pompalı · yakın mesafe', price: 1800, ammo: 24 },
-  { id: 'rifle', kind: 'weapon', weapon: 'rifle', name: 'Bozdağ 7.62', desc: 'Piyade tüfeği · uzun menzil', price: 3200, ammo: 90 },
-  { id: 'ammo_pistol', kind: 'ammo', weapon: 'pistol', name: '9 mm kutu', desc: '36 fişek · Kırlangıç 9', price: 90, ammo: 36 },
-  { id: 'ammo_smg', kind: 'ammo', weapon: 'smg', name: '.45 kutu', desc: '90 fişek · Arı-45', price: 200, ammo: 90 },
-  { id: 'ammo_shotgun', kind: 'ammo', weapon: 'shotgun', name: 'Saçma kutusu', desc: '16 fişek · Poyraz 12', price: 160, ammo: 16 },
-  { id: 'ammo_rifle', kind: 'ammo', weapon: 'rifle', name: '7.62 kutu', desc: '60 fişek · Bozdağ 7.62', price: 320, ammo: 60 },
-  { id: 'armor', kind: 'armor', name: 'Çelik yelek', desc: 'Zırh 100 · kurşunu emer', price: 600, amount: 100 },
-]);
+// Hand-tuned cards for the original four guns; every other weapon comes from its WEAPONS entry.
+const GUN_TUNE = {
+  pistol: { desc: 'Tabanca · 12 fişek şarjör', ammo: 48, ammoDesc: '36 fişek · Kırlangıç 9' },
+  smg: { desc: 'Hafif makineli · seri atış', ammo: 120, ammoDesc: '90 fişek · Arı-45' },
+  shotgun: { desc: 'Pompalı · yakın mesafe', ammo: 24, ammoDesc: '16 fişek · Poyraz 12' },
+  rifle: { desc: 'Piyade tüfeği · uzun menzil', ammo: 90, ammoDesc: '60 fişek · Bozdağ 7.62' },
+};
+const DEFAULT_PRICE = { pistol: 450, smg: 1400, shotgun: 1800, rifle: 3200, sniper: 6500, rocket: 12000 };
+const fin = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
+
+/**
+ * Gun-shop catalogue built from the weapon table: every firearm (not melee) — sorted by price — then one ammo box per
+ * weapon and the armour vest. Fields used when present: price, ammoPrice, ammoBox, ammoName, model, name, mag, shop
+ * (false = never sold). Missing prices fall back to DEFAULT_PRICE or an estimate from damage × cadence.
+ */
+export function buildGunItems(weapons = WEAPONS) {
+  const guns = [], ammo = [];
+  for (const id of Object.keys(weapons || {})) {
+    const w = weapons[id];
+    if (!w || id === 'fist' || w.shop === false || (w.melee && !fin(w.price))) continue;
+    const t = GUN_TUNE[id] || {};
+    const mag = fin(w.mag) ? w.mag : 10;
+    const price = fin(w.price) ? Math.round(w.price) : DEFAULT_PRICE[id] || Math.max(500, Math.round((num(w.damage, 20) * num(w.pellets, 1) * num(w.rpm, 300)) / 50) * 10);
+    const label = w.model || w.name || id;
+    const unit = typeof w.unit === 'string' && w.unit ? w.unit : 'fişek';
+    const desc = t.desc || `${w.name || label}${w.melee ? '' : ` · ${mag} ${unit}${mag > 1 && unit === 'fişek' ? ' şarjör' : ''}`}`;
+    const box = fin(w.ammoBox) ? Math.round(w.ammoBox) : Math.max(2, mag * 3);
+    guns.push({ id, kind: 'weapon', weapon: id, name: label, desc, price, ammo: t.ammo || (w.melee ? 0 : fin(w.defaultAmmo) ? Math.round(w.defaultAmmo) : Math.max(mag * 2, box)) });
+    if (!w.melee) ammo.push({ id: 'ammo_' + id, kind: 'ammo', weapon: id, name: w.ammoName || `${label} cephanesi`, desc: t.ammoDesc || `${box} ${unit} · ${label}`, price: fin(w.ammoPrice) ? Math.round(w.ammoPrice) : Math.max(40, Math.round(price / 100) * 10), ammo: box });
+  }
+  guns.sort((a, b) => a.price - b.price);
+  const order = guns.map((g) => g.weapon);
+  ammo.sort((a, b) => order.indexOf(a.weapon) - order.indexOf(b.weapon));
+  return Object.freeze([...guns, ...ammo, { id: 'armor', kind: 'armor', name: 'Çelik yelek', desc: 'Zırh 100 · kurşunu emer', price: 600, amount: 100 }]);
+}
+const num = (v, d) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+export const GUN_ITEMS = buildGunItems(WEAPONS);
 
 export const FOOD_ITEMS = Object.freeze([
   { id: 'ayran', kind: 'food', name: 'Köpüklü ayran', desc: '+10 sağlık · serinletir', price: 15, heal: 10 },
   { id: 'kofte', kind: 'food', name: 'Köfte ekmek', desc: '+25 sağlık', price: 40, heal: 25 },
-  { id: 'burger', kind: 'food', name: 'Lodos Burger', desc: '+50 sağlık · patatesli', price: 85, heal: 50 },
+  { id: 'burger', kind: 'food', name: 'Boğaz Burger', desc: '+50 sağlık · patatesli', price: 85, heal: 50 },
   { id: 'menu', kind: 'food', name: 'Çifte Katlı Menü', desc: '+100 sağlık · ayran dahil', price: 160, heal: 100 },
 ]);
 

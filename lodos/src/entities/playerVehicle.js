@@ -12,6 +12,11 @@
 //   }
 // `state` is the private record of player.js ({ character, vehicle, ... }).
 //
+// Aircraft (entities/aircraft.js, vehicle-like with isAircraft = true): found by the same scan (game.aircraft.list),
+// prompt "Uçağa bin"; once seated the input context is 'air', the camera follows in 'aircraft' mode and the plane maps
+// input.air through plane.applyInput(); 'interact' leaves only when plane.canExit (on the wheels below 20 km/h, or
+// sinking) — otherwise a notice says to slow down. The 'air' context is re-asserted if a menu restored 'vehicle'.
+//
 // Pedal logic: forward — throttle drives, brake brakes; holding the brake at a standstill for 0.22 s selects
 // reverse. Reverse — brake drives backwards, throttle brakes; once (nearly) stopped the throttle selects forward.
 import * as THREE from 'three';
@@ -27,6 +32,7 @@ const STOP_SPEED = 1.2;
 const REVERSE_HOLD = 0.22;
 const SCAN_EVERY = 0.12;
 const TXT_ENTER = 'Araca bin', TXT_EXIT = 'Araçtan in', TXT_LOCKED = 'Araç kilitli';
+const TXT_ENTER_AIR = 'Uçağa bin', TXT_EXIT_AIR = 'Uçaktan in', TXT_SLOW_AIR = 'İnmek için yere in ve 20 km/sa altına yavaşla';
 
 const num = (v, d = 0) => (typeof v === 'number' && v === v && v !== Infinity && v !== -Infinity ? v : d);
 const speedOf = (name, d) => { const v = CH[name]; return typeof v === 'number' && v > 0 ? v : d; };
@@ -82,11 +88,19 @@ export function createVehicleControl(game, player, state) {
 
   function scan() {
     candidate = null;
-    const list = game.vehicles.list, ch = state.character;
-    if (!Array.isArray(list) || !ch) return;
+    const ch = state.character;
+    if (!ch) return;
+    best = Infinity;
+    scanList(game.vehicles.list, ch);
+    const air = game.aircraft;
+    if (air && !air.isStub && Array.isArray(air.list) && air.list.length) scanList(air.list, ch);
+  }
+
+  let best = Infinity;
+  function scanList(list, ch) {
+    if (!Array.isArray(list)) return;
     const p = ch.position, f = game.cameraRig.forwardXZ;
     const fx = f && typeof f.x === 'number' ? f.x : Math.sin(num(ch.yaw)), fz = f && typeof f.z === 'number' ? f.z : Math.cos(num(ch.yaw));
-    let best = Infinity;
     for (let i = 0; i < list.length; i++) {
       const v = list[i];
       if (!v || v.alive === false || !v.position) continue;
@@ -123,9 +137,9 @@ export function createVehicleControl(game, player, state) {
     reverse = false; holdT = 0; hornOn = false;
     seq.phase = 'none'; seq.vehicle = null; seq.jack = null;
     candidate = null;
-    setPrompt(null); setHint(TXT_EXIT);
-    game.input.setContext('vehicle');
-    game.cameraRig.follow(v, 'vehicle');
+    setPrompt(null); setHint(v.isAircraft ? null : TXT_EXIT);
+    game.input.setContext(v.isAircraft ? 'air' : 'vehicle');
+    game.cameraRig.follow(v, v.isAircraft ? 'aircraft' : 'vehicle');
     radio(true);
     holster(true);
     const hud = game.ui.hud;
@@ -262,6 +276,25 @@ export function createVehicleControl(game, player, state) {
   }
   const BAIL_INFO = { type: 'fall' };
 
+  /** Flying: input.air → plane controls (plane.applyInput), exit prompt only when leaving is possible. */
+  let airHintT = 0;
+  function updateAir(v, dt, control) {
+    const inp = game.input;
+    if (control && inp.context === 'vehicle') inp.setContext('air');     // a menu restored the car context
+    if (typeof v.applyInput === 'function') v.applyInput(inp, dt, control);
+    if (!control) { game.cameraRig.lookBack = false; return; }
+    airHintT -= dt;
+    if (airHintT <= 0) { airHintT = 0.25; setHint(v.canExit ? TXT_EXIT_AIR : null); }
+    const r = game.audio.radio;
+    if (r && typeof r.next === 'function') {
+      if (inp.pressed('radioNext')) r.next();
+      if (inp.pressed('radioPrev')) r.prev();
+    }
+    if (inp.pressed('camera')) game.cameraRig.cycleView();
+    game.cameraRig.lookBack = !!inp.down('lookBack');
+    if (inp.pressed('interact')) api.exit();
+  }
+
   // ------------------------------------------------------------------ public
   const api = {
     get candidate() { return candidate; },
@@ -277,7 +310,7 @@ export function createVehicleControl(game, player, state) {
       scanT -= dt;
       if (scanT <= 0) { scanT = SCAN_EVERY; scan(); }
       else if (candidate && candidate.alive === false) candidate = null;
-      setPrompt(candidate && !candidate.locked ? TXT_ENTER : null);
+      setPrompt(candidate && !candidate.locked ? (candidate.isAircraft ? TXT_ENTER_AIR : TXT_ENTER) : null);
       if (candidate && game.input.pressed('interact')) {
         if (candidate.locked) { game.ui.notify(TXT_LOCKED); game.audio.play('ui_back'); }
         else return begin(candidate);
@@ -288,6 +321,7 @@ export function createVehicleControl(game, player, state) {
     updateDrive(dt, control) {
       const v = state.vehicle, c = v && v.controls;
       if (!c) return;
+      if (v.isAircraft) { updateAir(v, dt, control); return; }
       const inp = game.input, s = num(v.speed);
       if (seq.phase === 'stop') {
         // 'interact' at a crawl: stop the car, then step out
@@ -345,6 +379,10 @@ export function createVehicleControl(game, player, state) {
       if (!v) return false;
       const spd = Math.abs(num(v.speed));
       if (opts && opts.instant) return dismount(false, !!opts.silent);
+      if (v.isAircraft) {
+        if (v.canExit === false) { game.ui.notify(TXT_SLOW_AIR, { seconds: 2.5 }); game.audio.play('ui_back'); return false; }
+        return dismount(false, false);
+      }
       if (spd > BAIL_SPEED) return dismount(true, false);
       if (spd > STOP_SPEED) { seq.phase = 'stop'; seq.t = 0; return true; }
       return dismount(false, false);

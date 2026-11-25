@@ -154,14 +154,14 @@ export function createPickups(game) {
       case 'weapon': {
         const inv = player.inventory;
         if (inv && typeof inv.give === 'function') inv.give(p.weapon, p.amount);
-        text = `${WEAPONS[p.weapon].name} +${p.amount} mermi`;
+        text = `${WEAPONS[p.weapon].name} +${p.amount} ${WEAPONS[p.weapon].unit || 'mermi'}`;
         break;
       }
       case 'ammo': {
         const inv = player.inventory;
         if (inv && typeof inv.addAmmo === 'function') inv.addAmmo(p.weapon, p.amount);
         else if (inv && typeof inv.give === 'function' && typeof inv.has === 'function' && inv.has(p.weapon)) inv.give(p.weapon, p.amount);
-        text = `${WEAPONS[p.weapon].name} mermisi +${p.amount}`;
+        text = WEAPONS[p.weapon].unit === 'roket' ? `${WEAPONS[p.weapon].name} roketi +${p.amount}` : `${WEAPONS[p.weapon].name} mermisi +${p.amount}`;
         break;
       }
       default:
@@ -214,7 +214,7 @@ export function createPickups(game) {
     if (typeof y !== 'number' || !isFinite(y) || Math.abs(y - pos.y) > 3) y = pos.y;
     const a = rng.next() * Math.PI * 2;
     spawn('ammo', [pos.x + Math.cos(a) * 0.6, y, pos.z + Math.sin(a) * 0.6], {
-      weapon: id, amount: Math.max(4, Math.round(WEAPONS[id].mag * rng.range(0.5, 1.1))), ttl: LOOT_TTL, tag: 'loot',
+      weapon: id, amount: Math.max(WEAPONS[id].lootMin || 4, Math.round(WEAPONS[id].mag * rng.range(0.5, 1.1))), ttl: LOOT_TTL, tag: 'loot',
     });
     if (rng.chance(0.4)) {
       spawn('money', [pos.x - Math.cos(a) * 0.7, y, pos.z - Math.sin(a) * 0.7], { amount: rng.int(4, 24) * 5, ttl: LOOT_TTL, tag: 'loot' });

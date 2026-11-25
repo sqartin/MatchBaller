@@ -26,6 +26,11 @@
 // places the gun — pistol: low ready one-handed, aimed two-handed (support hand wraps the grip); smg / shotgun /
 // rifle: carried across the body with the support hand on the foregrip, aimed with the stock in the shoulder pocket.
 // A newly attached weapon is drawn from the holster (pistol: right hip, long gun: across the back).
+// sniper: like the rifle (cheek on the stock); rocket: the tube rests ON the right shoulder when aimed.
+// Animation timers on the gun mesh (written by gameplay/combat.js, run down here, seconds): userData.reloadT / reloadDur
+// → reload motion (gun tilted + lowered, support hand to the magazine; rocket: off the shoulder, a new rocket pushed into
+// the tube mouth, the warhead reappears half-way); userData.boltT / boltDur → bolt cycle (sniper: the handle child
+// lifts, slides back and returns while the gun dips and cants).
 import * as THREE from 'three';
 import { BONE as B, BONE_COUNT, THIGH, SHIN } from './characterModel.js';
 
@@ -77,7 +82,11 @@ const GUN = {
   smg: { long: true, butt: [0.075, -0.29], fore: [-0.01, 0.2], draw: 0.4 },
   shotgun: { long: true, butt: [-0.045, -0.352], fore: [0.02, 0.42], draw: 0.46 },
   rifle: { long: true, butt: [0.032, -0.366], fore: [0.045, 0.34], draw: 0.46 },
+  sniper: { long: true, butt: [0.03, -0.395], fore: [0.04, 0.33], draw: 0.5, mag: [-0.02, 0.15] },
+  // pocket: body-space offset (x left, y up, z forward) of the butt point from the shoulder joint (default long gun pocket)
+  rocket: { long: true, butt: [0.075, -0.16], fore: [-0.02, 0.3], draw: 0.6, pocket: [-0.02, 0.09, 0.0], muzzle: [0.13, 0.62] },
 };
+const POCKET = [0.075, -0.05, 0.03];
 const _bx = new THREE.Vector3(), _by = new THREE.Vector3(), _bz = new THREE.Vector3(), _d = new THREE.Vector3(), _ug = new THREE.Vector3();
 const _xg = new THREE.Vector3(), _G = new THREE.Vector3(), _GR = new THREE.Vector3(), _GH = new THREE.Vector3(), _dR = new THREE.Vector3();
 const _dH = new THREE.Vector3(), _H = new THREE.Vector3(), _W = new THREE.Vector3(), _S = new THREE.Vector3(), _E = new THREE.Vector3();
@@ -467,6 +476,24 @@ export class Animator {
     }
     if (!id) { this.holdW = 0; return; }
     const g = GUN[id] || GUN.pistol;
+    // reload / bolt timers (see header)
+    const ud = mesh.userData;
+    let rl = 0, rk = 0, bk = 0;
+    if (ud.reloadT > 0) {
+      ud.reloadT = Math.max(0, ud.reloadT - dt);
+      rk = 1 - ud.reloadT / Math.max(1e-3, ud.reloadDur || 1);
+      rl = (id === 'rocket' ? sstep(0.08, 0.24, rk) : sstep(0, 0.14, rk)) * (1 - sstep(0.86, 1, rk));   // the rocket stays up a moment after the launch
+      if (ud.warhead && rk > 0.55) ud.warhead.visible = true;
+    }
+    if (ud.boltT > 0) { ud.boltT = Math.max(0, ud.boltT - dt); bk = 1 - ud.boltT / Math.max(1e-3, ud.boltDur || 1); }
+    if (ud.bolt) {
+      // handle: up (0.2–0.35) → back (0.35–0.55) → forward (0.6–0.75) → down (0.75–0.88)
+      const up = bk > 0 && bk < 1 ? sstep(0.2, 0.35, bk) * (1 - sstep(0.75, 0.88, bk)) : 0;
+      const back = bk > 0 && bk < 1 ? sstep(0.35, 0.55, bk) * (1 - sstep(0.6, 0.75, bk)) : 0;
+      ud.bolt.rotation.z = -1.3 * up;
+      ud.bolt.position.z = (ud.boltRest || 0) - 0.085 * back;
+    }
+    const bw = bk > 0 && bk < 1 ? Math.sin(Math.PI * sstep(0.12, 0.92, bk)) : 0;
     this.drawK = clamp(this.drawK + (this.holstering ? -dt : dt) / g.draw, 0, 1);
     const blocked = limp || I.seated || I.getup >= 0 || this.punchT >= 0 || (this.w.pose > 0.5 && !!this.poseName);
     this.holdW += ((blocked ? 0 : 1) - this.holdW) * dampK(blocked ? 14 : 10, dt);
@@ -485,7 +512,7 @@ export class Animator {
     setV(_S, bones[B.UAR].matrixWorld.elements, 12);
 
     // aim direction in the world (aim yaw is relative to the body, pitch + = up)
-    const aw = this.w.aim;
+    const aw = this.w.aim * (1 - rl);
     const ay = clamp(I.aimYaw === I.aimYaw ? I.aimYaw : 0, -1.25, 1.25), ap = clamp(I.aimPitch === I.aimPitch ? I.aimPitch : 0, -1.2, 1.2);
     const cp = Math.cos(ap);
     _d.set(0, 0, 0).addScaledVector(_bx, Math.sin(ay) * cp).addScaledVector(_by, Math.sin(ap)).addScaledVector(_bz, Math.cos(ay) * cp);
@@ -495,7 +522,8 @@ export class Animator {
       _dR.set(0, 0, 0).addScaledVector(_bx, 0.45 + 0.15 * run).addScaledVector(_by, -0.42 + 0.8 * run).addScaledVector(_bz, 0.78 - 0.38 * run).normalize();
       s3(_GR, _S, sc, 0.08, -0.3 + 0.1 * run, 0.2);
       _ug.copy(_by).addScaledVector(_d, -_d.dot(_by)).normalize();
-      s3(_G, _S, sc, 0.075, -0.05, 0.03).addScaledVector(_ug, -g.butt[0] * sc).addScaledVector(_d, -g.butt[1] * sc);
+      const pk = g.pocket || POCKET;
+      s3(_G, _S, sc, pk[0], pk[1], pk[2]).addScaledVector(_ug, -g.butt[0] * sc).addScaledVector(_d, -g.butt[1] * sc);
       _GR.lerp(_G, aw); _dR.lerp(_d, aw).normalize();
       // holster: slung across the back, grabbed over the right shoulder
       s3(_GH, _S, sc, 0.04, 0.14, -0.14);
@@ -514,6 +542,23 @@ export class Animator {
     _d.lerpVectors(_dH, _dR, kk).addScaledVector(_bz, 0.4 * arc);
     if (_d.lengthSq() < 1e-6) _d.copy(_bz);
     _d.normalize();
+    // reload: gun lowered towards the chest and pointed down / outward; bolt cycle: a small dip
+    if (rl > 0.001) {
+      if (id === 'rocket') {
+        // tube stood up in front of the chest, mouth up and to the left, so the support hand can load it
+        s3(_t, _S, sc, 0.12, -0.42, 0.26);
+        _G.lerp(_t, rl);
+        _t2.set(0, 0, 0).addScaledVector(_bx, 0.5).addScaledVector(_by, 0.72).addScaledVector(_bz, 0.48).normalize();
+        _d.lerp(_t2, rl).normalize();
+      } else {
+        _G.addScaledVector(_by, -0.06 * rl * sc).addScaledVector(_bx, 0.06 * rl * sc);
+        _d.addScaledVector(_by, -0.35 * rl).addScaledVector(_bx, 0.35 * rl).normalize();
+      }
+    }
+    if (bw > 0.001) {
+      _G.addScaledVector(_by, -0.025 * bw * sc).addScaledVector(_d, -0.03 * bw * sc);
+      _d.addScaledVector(_by, -0.12 * bw).normalize();
+    }
     // recoil kick: back and up
     const r = this.recoilK;
     _ug.copy(_by).addScaledVector(_d, -_d.dot(_by));
@@ -524,6 +569,8 @@ export class Animator {
       _d.addScaledVector(_ug, (g.long ? 0.06 : 0.14) * r).normalize();
       _ug.copy(_by).addScaledVector(_d, -_d.dot(_by)).normalize();
     }
+    const cant = rl * (id === 'rocket' ? 0 : 0.55) + bw * 0.3;
+    if (cant > 0.001) { _q.setFromAxisAngle(_d, cant); _ug.applyQuaternion(_q); }
     _xg.crossVectors(_ug, _d);                                       // gun +X (model left)
     _mtx.makeBasis(_xg, _ug, _d);
     _qh.setFromRotationMatrix(_mtx);                                 // hand frame = gun frame
@@ -538,11 +585,25 @@ export class Animator {
     this._arm(B.SHR, B.UAR, B.LAR, B.HAR, _W, _qa, _p, sc, w);
 
     // support hand
-    const lw = w * (g.long ? 1 : aw) * sstep(0.45, 1, k);
+    const lw = w * (g.long ? 1 : Math.max(aw, rl)) * sstep(0.45, 1, k);
     const lh = m.leftHand;
     if (lw > 0.01 && lh) {
       if (g.long) _H.copy(_G).addScaledVector(_d, g.fore[1] * sc).addScaledVector(_ug, g.fore[0] * sc);
       else _H.copy(_G).addScaledVector(_xg, 0.045 * sc).addScaledVector(_ug, -0.025 * sc).addScaledVector(_d, -0.005 * sc);
+      if (rl > 0.001) {
+        // reload hand path: out to the fresh magazine / rocket and back in
+        const out = Math.sin(Math.PI * sstep(0.12, 0.62, rk));
+        if (id === 'rocket') {
+          // rocket pushed into the tube mouth: hand travels from in front of the muzzle back onto it
+          const mz = g.muzzle;
+          _t.copy(_G).addScaledVector(_d, (mz[1] + 0.25 * out) * sc).addScaledVector(_ug, (mz[0] - 0.02) * sc);
+          _H.lerp(_t, rl * sstep(0.08, 0.25, rk) * (1 - sstep(0.7, 0.85, rk)));
+        } else {
+          const mg = g.mag || [-0.06, 0.14];
+          _t.copy(_G).addScaledVector(_d, mg[1] * sc).addScaledVector(_ug, (mg[0] - 0.05 - 0.18 * out) * sc).addScaledVector(_xg, 0.06 * out * sc);
+          _H.lerp(_t, rl);
+        }
+      }
       // palm under the foregrip / wrapped round the pistol grip: rotate the gun frame about the barrel
       _q.setFromAxisAngle(_d, g.long ? -0.5 : -0.25);
       _qh.premultiply(_q);

@@ -154,6 +154,9 @@ export function getPickupGeometry(key) {
     if (!src) return null;
     geo = src.clone();
     geo.center();
+    geo.computeBoundingBox();
+    const len = geo.boundingBox.max.z - geo.boundingBox.min.z;
+    if (len > 1.25) geo.scale(1.25 / len, 1.25 / len, 1.25 / len);   // long guns (sniper) keep a rifle-sized pickup
     geo.rotateZ(0.35);            // presented at a slight angle so the silhouette reads from every side
   } else {
     const build = BUILDERS[key];
