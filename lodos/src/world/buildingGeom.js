@@ -4,7 +4,9 @@
 //
 // API: new MeshWriter(photo)   photo = photographic surface arrays are available (see buildingAtlas.js)
 //        .place(x, z, yaw, seed) · counts nv / ni · typed arrays pos, nrm (int8), uv, suv, col (uint8 linear), fx, idx
-//      genBuilding(W, b, detail)   detail = true: full near mesh; false: far LOD shell (same silhouette, a few quads)
+//      genBuilding(W, b, detail)   detail = true: full near mesh; 'mid': the near mesh without balconies, signs, neon,
+//                                  roof plant / solar heaters / roof signs and parapets (mid LOD, core/lod.js);
+//                                  false: far LOD shell (same silhouette, a few quads)
 //      colliderHeight(b)           height of the static box that represents the building
 // Vertex attributes: uv = facade cell coordinates (bay, floor) or tile uv; suv = surface uv in tile repeats (real scale);
 //   fx = (tile layer, per-building hash seed, lit: ≥ 0 lit-window fraction | −1 sign glowing at night | −2 always glowing,
@@ -106,6 +108,7 @@ export class MeshWriter {
   }
 }
 const _l = [0, 0, 0];
+let MID = false;                   // genBuilding(…, 'mid'): skip the small details below
 function lighten(c) { _l[0] = 255 - (255 - c[0]) * 0.25; _l[1] = 255 - (255 - c[1]) * 0.25; _l[2] = 255 - (255 - c[2]) * 0.25; return [_l[0] | 0, _l[1] | 0, _l[2] | 0]; }
 function shade(c, k) { return [Math.min(255, c[0] * k) | 0, Math.min(255, c[1] * k) | 0, Math.min(255, c[2] * k) | 0]; }
 
@@ -159,7 +162,7 @@ function row(W, y0, y1, nb, pickTile, rgb, kind, v0 = 0) {
 }
 function flatTop(W, cx, cz, hw, hd, y, ph, roofRgb, kind, rgb, det) {
   W.surf('conc', roofRgb); W.top(cx - hw, cx + hw, cz - hd, cz + hd, y);
-  if (!det || ph <= 0) return;
+  if (!det || ph <= 0 || MID) return;
   W.surf(kind, rgb); const t = 0.3;
   W.box(cx - hw, cx + hw, y, y + ph, cz + hd - t, cz + hd); W.box(cx - hw, cx + hw, y, y + ph, cz - hd, cz - hd + t);
   W.box(cx - hw, cx - hw + t, y, y + ph, cz - hd + t, cz + hd - t); W.box(cx + hw - t, cx + hw, y, y + ph, cz - hd + t, cz + hd - t);
@@ -201,19 +204,22 @@ function dome(W, hw, hd, y, rgb) {
 }
 /** Sign board on the current face: dark backing box + glowing sign quad. */
 function sign(W, e, uc, yc, width, n, always) {
+  if (MID) return;
   const h = width / e.aspect;
   W.fac(T.DARK, WHITE, 0); fbox(W, uc - width / 2 - 0.08, uc + width / 2 + 0.08, yc - h / 2 - 0.08, yc + h / 2 + 0.08, n - 0.22, n - 0.02, 0);
   W.fac({ layer: e.layer }, WHITE, always ? -2 : -1); fq(W, uc - width / 2, uc + width / 2, yc - h / 2, yc + h / 2, n, 0, 1, e.v0 + 0.004, e.v1 - 0.004);
 }
-function neon(W, u0, u1, y0, y1, n, rgb) { W.fac(T.WHITE, rgb, -1); fq(W, u0, u1, y0, y1, n, 0, 1, 0, 1); }
+function neon(W, u0, u1, y0, y1, n, rgb) { if (MID) return; W.fac(T.WHITE, rgb, -1); fq(W, u0, u1, y0, y1, n, 0, 1, 0, 1); }
 /** Roof-top sign readable from the front and the back. */
 function roofSign(W, e, hw, hd, y, width) {
+  if (MID) return;
   const h = width / e.aspect;
   W.fac(T.DARK, WHITE, 0); W.box(-width / 2, -width / 2 + 0.25, y, y + 1.2, -0.12, 0.12); W.box(width / 2 - 0.25, width / 2, y, y + 1.2, -0.12, 0.12);
   face(0, hw, 0); sign(W, e, 0, y + 1.2 + h / 2, width, 0.14);
   face(2, hw, 0); sign(W, e, 0, y + 1.2 + h / 2, width, 0.14);
 }
 function plant(W, hw, hd, y, n) {
+  if (MID) return;
   for (let i = 0; i < n; i++) {
     const w = 1.6 + R() * 2.6, d = 1.4 + R() * 2, h = 1.2 + R() * 1.6, x = (R() - 0.5) * (hw * 2 - w - 2), z = (R() - 0.5) * (hd * 2 - d - 2);
     W.fac(T.MECH, LIGHTM, 0); W.box(x - w / 2, x + w / 2, y, y + h, z - d / 2, z + d / 2);
@@ -221,6 +227,7 @@ function plant(W, hw, hd, y, n) {
 }
 /** Solar water heaters: the unmistakable Aegean roofscape. */
 function solar(W, hw, hd, y, n) {
+  if (MID) return;
   for (let i = 0; i < n; i++) {
     const x = (R() - 0.5) * (hw * 2 - 4), z = (R() - 0.5) * (hd * 2 - 4);
     W.fac(T.SOLAR, WHITE, 0); W.quad(x - 1, y + 0.25, z + 0.9, x + 1, y + 0.25, z + 0.9, x + 1, y + 1.3, z - 0.5, x - 1, y + 1.3, z - 0.5, 0, 0, 1, 0, 1, 1, 0, 1);
@@ -290,6 +297,7 @@ function genOffice(W, b, det) {
 
 // ---------------------------------------------------------------- apartments
 function balconies(W, hw, hd, fh, fl, rgb, kind, glassRail, groups) {
+  if (MID) return;
   for (const s of [0, 2]) {
     face(s, hw, hd);
     const gw = (hw * 2) / groups;
@@ -507,7 +515,8 @@ export function genBuilding(W, b, det) {
     ring(W, 0, 0, hw, hd, 0, b.height, T.CIV_W, fl, 0, STONE, 0.5, 'stone'); dome(W, hw, hd, b.height, C('#9fb0b4'));
     return;
   }
-  (GEN[b.style] || genOffice)(W, b, det);
+  MID = det === 'mid';
+  try { (GEN[b.style] || genOffice)(W, b, !!det); } finally { MID = false; }
 }
 
 export function colliderHeight(b) {

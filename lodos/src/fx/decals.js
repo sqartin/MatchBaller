@@ -1,6 +1,7 @@
 // fx/decals — surface decals (bullet holes, scorch marks, oil stains): ONE instanced draw call, quads oriented
 // to the surface normal in the vertex shader, procedural atlas, ring buffer of game.quality.decalsMax.
 // The oldest decals fade out before their slot is recycled; every decal also fades after DECAL_LIFE seconds.
+// Distance LOD: decals fade out between 0.6 × and 1 × drawDistance · game.lod.profile.fxFar (view depth; uniform uFadeFar).
 //
 //   createDecals(game, lightUniform) → {
 //     mesh,
@@ -24,6 +25,7 @@ attribute vec4 aInfo;
 uniform float uTime;
 uniform float uHead;
 uniform float uCap;
+uniform float uFadeFar;
 varying vec2 vUv;
 varying vec2 vInfo;
 #include <fog_pars_vertex>
@@ -41,9 +43,10 @@ void main() {
   float ahead = mod(aInfo.w - uHead + uCap, uCap);
   fade *= clamp(ahead / max(1.0, uCap * 0.15), 0.0, 1.0);
   float fin = aInfo.z < 0.0 ? clamp(age / 0.5, 0.0, 1.0) : 1.0;       // negative alpha = "seep in" (oil)
+  vec4 mvPosition = viewMatrix * vec4(world, 1.0);
+  fade *= 1.0 - smoothstep(uFadeFar * 0.6, uFadeFar, -mvPosition.z);   // distance LOD fade (core/lod.js)
   vInfo = vec2(aInfo.x, abs(aInfo.z) * fade * fin);
   vUv = vec2((aInfo.x + position.x + 0.5) / ${DECAL_COLS.toFixed(1)}, 0.5 - position.y);
-  vec4 mvPosition = viewMatrix * vec4(world, 1.0);
   gl_Position = projectionMatrix * mvPosition;
   #include <fog_vertex>
 }`;
@@ -78,7 +81,7 @@ export function createDecals(game, lightUniform) {
   const atlas = createDecalAtlas();
   const material = new THREE.ShaderMaterial({
     uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
-      uTime: { value: 0 }, uHead: { value: 0 }, uCap: { value: 1 }, uAtlas: { value: null }, uLight: { value: null },
+      uTime: { value: 0 }, uHead: { value: 0 }, uCap: { value: 1 }, uFadeFar: { value: 1e5 }, uAtlas: { value: null }, uLight: { value: null },
     }]),
     vertexShader: VERT, fragmentShader: FRAG,
     transparent: true, depthWrite: false, fog: true, side: THREE.DoubleSide,
@@ -149,6 +152,7 @@ export function createDecals(game, lightUniform) {
     const u = material.uniforms;
     u.uTime.value = time;
     u.uHead.value = head;
+    { const l = game.lod, q = game.quality || {}; u.uFadeFar.value = l && !l.isStub && l.enabled && l.profile ? Math.max(40, (q.drawDistance || 480) * l.profile.fxFar) : 1e5; }
     if (dirtyMax >= 0) {
       range.start = dirtyMin * STRIDE;
       range.count = (dirtyMax - dirtyMin + 1) * STRIDE;

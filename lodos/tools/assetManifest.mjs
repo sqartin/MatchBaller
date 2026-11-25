@@ -1,5 +1,6 @@
 // Builds the asset manifest (assets/manifest.json shape) from the lodos/assets folder. Shared by build.mjs and the harnesses.
 // textures[slot] = { albedo, normal, arm, sizes?: { 512: {...}, 256: {...} } } (1024² originals + mobile variants).
+// voice = { index: 'voice/index.json', count } when assets/voice exists (Turkish voice-over mp3s).
 import { readdir, readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -27,10 +28,15 @@ export async function buildAssetManifest(assetsSrc) {
   }
   const idx = path.join(assetsSrc, 'models', 'index.json');
   if (existsSync(idx)) manifest.models = JSON.parse(await readFile(idx, 'utf8'));
+  // Turkish voice-over (tools/voice-gen.mjs, offline ElevenLabs): voice = { index, count } — src/audio/voice.js
+  const vIdx = path.join(assetsSrc, 'voice', 'index.json');
+  if (existsSync(vIdx)) {
+    try { manifest.voice = { index: 'voice/index.json', count: Object.keys(JSON.parse(await readFile(vIdx, 'utf8'))).length }; } catch (e) { /* broken index: no voices */ }
+  }
   return manifest;
 }
 
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.glb': 'model/gltf-binary', '.map': 'application/json', '.md': 'text/plain; charset=utf-8' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.glb': 'model/gltf-binary', '.map': 'application/json', '.md': 'text/plain; charset=utf-8', '.mp3': 'audio/mpeg' };
 
 /** Tiny static server: `pageDir` at /, lodos/assets at /assets/ (with a generated manifest.json). Returns { url, close }. */
 export async function serveWithAssets(pageDir, assetsSrc) {

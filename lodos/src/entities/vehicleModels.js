@@ -16,7 +16,8 @@
 //     setLights({ head: 0..1, brake: 0..1, reverse: 0..1, indicatorL: 0..1, indicatorR: 0..1, siren: bool, time: seconds })
 //     setColor(hex)             repaint
 //     setDamage(0..1)           visual wear / crumple
-//     setLOD(level)             0 = full detail, 1 = far (cheap). Called by vehicles.js from camera distance.
+//     setLOD(level)             0 = full detail, 1 = far (cheap), 2 = very far: one box-ish paint mesh (body + cabin,
+//                               ~20 triangles), no contact blob (added for core/lod.js). Called by vehicles.js from camera distance.
 //     dispose()
 //   }
 //   PAINT_COLORS: hex[]         tasteful palette used for random traffic colours
@@ -44,6 +45,7 @@ import { getStyle } from './vehicleModelStyles.js';
 import { buildDetails } from './vehicleModelDetail.js';
 import { buildWheel, buildWheelSimple } from './vehicleModelWheel.js';
 import { buildTankModel } from '../ai/armorModel.js';
+import { mergeGeometries } from '../core/lod.js';
 import { allocPlate, freePlate, plateOffset, randomPlate } from './vehicleModelAtlas.js';
 import {
   LIGHT, WEAR_STEPS, createDetailMaterial, wheelMaterial, burntWheelMaterial, acquirePaint, releasePaint, glassMaterial, blobMaterial, beamMaterial, unitPlane,
@@ -97,11 +99,24 @@ function buildType(def) {
     paintGeo: paint.build(), glassGeo: glass.build(), detGeo: det.build(), wheelGeo: wheel.build(), farGeo: far.build(),
     anchors: { ...info.anchors, ...seatAnchors(def, st, sh) }, castDetail: !!(st.box || st.bed),
     tris0: paint.triangles + glass.triangles + det.triangles + wheel.triangles * 4, tris1: far.triangles,
+    boxGeo: buildBoxGeo(def, st),
   };
   types.set(def.id, t);
   return t;
 }
 const getType = (def) => types.get(def.id) || buildType(def);
+
+/** LOD2: lower body box + cabin box (vans / trucks / pickups: a taller box over the front), no bottoms. */
+function buildBoxGeo(def, st) {
+  const L = def.length, Wd = def.width, H = def.height, y0 = def.wheelRadius * 0.55, yb = Math.max(y0 + 0.3, H * 0.56);
+  const tall = !!(st && (st.box || st.bed));
+  const lower = new THREE.BoxGeometry(Wd * 0.98, yb - y0, L * 0.98); lower.translate(0, (y0 + yb) / 2, 0);
+  const cl = tall ? (st.bed ? L * 0.36 : L * 0.9) : L * 0.52, cz = tall ? (st.bed ? L * 0.28 : 0.02 * L) : -L * 0.04;
+  const upper = new THREE.BoxGeometry(Wd * 0.86, H - yb, cl); upper.translate(0, (yb + H) / 2, cz);
+  const g = mergeGeometries([{ geometry: lower }, { geometry: upper }], ['position', 'normal']);
+  lower.dispose(); upper.dispose();
+  return g;
+}
 
 /**
  * Seat cushion points + headroom from the cabin the interior builder draws (vehicleModelDetail.js: seats squashed by
@@ -206,11 +221,13 @@ export function buildVehicleModel(def, opts = {}) {
   const glassMesh = new THREE.Mesh(type.glassGeo, glassMaterial(0));
   const detMesh = new THREE.Mesh(type.detGeo, detMat);
   const farMesh = new THREE.Mesh(type.farGeo, detMat);
+  const boxMesh = new THREE.Mesh(type.boxGeo, paintMat);
+  boxMesh.visible = false; boxMesh.castShadow = false;
   paintMesh.castShadow = true; paintMesh.receiveShadow = true;
   detMesh.castShadow = type.castDetail; detMesh.receiveShadow = type.castDetail;
   farMesh.castShadow = true; farMesh.visible = false;
   glassMesh.renderOrder = 2;
-  group.add(paintMesh, detMesh, glassMesh, farMesh);
+  group.add(paintMesh, detMesh, glassMesh, farMesh, boxMesh);
 
   const wheels = [], wheelMeshes = [];
   for (const [sx, sz] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
@@ -247,7 +264,7 @@ export function buildVehicleModel(def, opts = {}) {
   const applyPaint = () => {
     releasePaint(paintMat);
     paintMat = acquirePaint(colorHex, wearStep);
-    paintMesh.material = paintMat;
+    paintMesh.material = paintMat; boxMesh.material = paintMat;
     u.uPaint.value.copy(paintMat.color);
   };
 
@@ -299,13 +316,15 @@ export function buildVehicleModel(def, opts = {}) {
       if (d >= 0.999) { lights.fill(0); if (beam.visible) beam.visible = false; }
     },
     setLOD(level) {
-      level = level ? 1 : 0;
+      level = level >= 2 ? 2 : level ? 1 : 0;
       if (disposed || level === lod) return;
       lod = level; model.lod = level;
       const near = level === 0;
       paintMesh.visible = near; glassMesh.visible = near; detMesh.visible = near;
       for (let i = 0; i < 4; i++) wheelMeshes[i].visible = near;
-      farMesh.visible = !near;
+      farMesh.visible = level === 1;
+      boxMesh.visible = level === 2;
+      blob.visible = level !== 2;
       beam.visible = near && headOn;
     },
     dispose() {

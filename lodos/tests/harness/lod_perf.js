@@ -135,6 +135,8 @@ try {
   game.sky.setTimePaused?.(true);
   game.sky.setWeather?.('clear', 0);
   R.lodInit = lodSys() ? { ...lodSys().stats } : null;
+  { const tc = game.world.terrain && game.world.terrain.chunks; if (tc) { const k = {}; for (const c of tc) { const n = c.mesh.name.replace(/-?\d+/g, '#'); k[n] = (k[n] || 0) + 1; } R.terrainChunks = k; } }
+  R.buildingStats = { ...game.world.buildings.stats };
   for (const v of views) {
     try { R.rows.push(await measureView(v)); } catch (err) { R.fails.push(v.name + ': ' + (err && err.stack || err)); }
     console.log('[lod_perf] ' + JSON.stringify(R.rows[R.rows.length - 1]));

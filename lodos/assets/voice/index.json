@@ -1,0 +1,534 @@
+{
+ "66755689": {
+  "file": "voice/66755689.mp3",
+  "speaker": "Deniz",
+  "text": "Para şimdi nerede?",
+  "duration": 1.358,
+  "kind": "story"
+ },
+ "1329722f": {
+  "file": "voice/1329722f.mp3",
+  "speaker": "Deniz",
+  "text": "Beş yıl. Üsküdar vapuru aynı vapur, martılar aynı martılar. Bir tek ben biraz daha borçluyum.",
+  "duration": 6.426,
+  "kind": "story"
+ },
+ "eff2d94d": {
+  "file": "voice/eff2d94d.mp3",
+  "speaker": "Deniz",
+  "text": "İstanbul. Evim. Maalesef.",
+  "duration": 2.429,
+  "kind": "story"
+ },
+ "13c9d220": {
+  "file": "voice/13c9d220.mp3",
+  "speaker": "Rıza Usta",
+  "text": "Deniz! Vapurdan indin mi? İskelenin ucuna Sardalya'yı bıraktım. Anahtar güneşlikte.",
+  "duration": 6.296,
+  "kind": "story"
+ },
+ "45ebfc95": {
+  "file": "voice/45ebfc95.mp3",
+  "speaker": "Deniz",
+  "text": "Güneşlikte mi? Usta, bu şehirde araba böyle mi bırakılır?",
+  "duration": 4.049,
+  "kind": "story"
+ },
+ "653a33fc": {
+  "file": "voice/653a33fc.mp3",
+  "speaker": "Rıza Usta",
+  "text": "O arabayı çalan iki sokak sonra pişman olup geri getirir. Hadi, yürü.",
+  "duration": 5.224,
+  "kind": "story"
+ },
+ "3a9aed27": {
+  "file": "voice/3a9aed27.mp3",
+  "speaker": "Rıza Usta",
+  "text": "Debriyaj biraz yukarıdan kavrar. Fren biraz aşağıdan. Direksiyon da kendi bildiğini okur.",
+  "duration": 6.008,
+  "kind": "story"
+ },
+ "ba3fed38": {
+  "file": "voice/ba3fed38.mp3",
+  "speaker": "Deniz",
+  "text": "Yani her şey bıraktığım gibi.",
+  "duration": 2.116,
+  "kind": "story"
+ },
+ "b277e7d4": {
+  "file": "voice/b277e7d4.mp3",
+  "speaker": "Rıza Usta",
+  "text": "Radyo çalışıyor ama. Onu ben tamir ettim.",
+  "duration": 2.769,
+  "kind": "story"
+ },
+ "cb028033": {
+  "file": "voice/cb028033.mp3",
+  "speaker": "Rıza Usta",
+  "text": "Bak sen. Beş yılda bir kart atmadın ama arabayı çizmeden getirdin. Önceliklerin belli.",
+  "duration": 5.642,
+  "kind": "story"
+ },
+ "6af3f29c": {
+  "file": "voice/6af3f29c.mp3",
+  "speaker": "Deniz",
+  "text": "Dükkân ne durumda usta?",
+  "duration": 1.593,
+  "kind": "story"
+ },
+ "4ccc3cac": {
+  "file": "voice/4ccc3cac.mp3",
+  "speaker": "Rıza Usta",
+  "text": "Dükkân ayakta. Ben ayaktayım. Baron denen adam da kapıda, elinde ipotek kâğıdıyla bekliyor.",
+  "duration": 6.792,
+  "kind": "story"
+ },
+ "b9f6d601": {
+  "file": "voice/b9f6d601.mp3",
+  "speaker": "Deniz",
+  "text": "Haldun Vural mı? Haydarpaşa'daki?",
+  "duration": 2.534,
+  "kind": "story"
+ },
+ "2240b1ef": {
+  "file": "voice/2240b1ef.mp3",
+  "speaker": "Rıza Usta",
+  "text": "Limanın yarısı onun. Öbür yarısı ona borçlu. Biz ikinci yarıdayız.",
+  "duration": 5.224,
+  "kind": "story"
+ },
+ "c6415dee": {
+  "file": "voice/c6415dee.mp3",
+  "speaker": "Rıza Usta",
+  "text": "Neyse. Yarın iş var. Sardalya sende kalsın; zaten senden başka isteyen yok.",
+  "duration": 6.609,
+  "kind": "story"
+ },
+ "19a43015": {
+  "file": "voice/19a43015.mp3",
+  "speaker": "Rıza Usta",
+  "text": "Moda'da, Kalamış marinasında Selin Aksoy diye biri var. Tekne tamircisi. En azından tabelada öyle yazıyor.",
+  "duration": 9.3,
+  "kind": "story"
+ },
+ "054f57ab": {
+  "file": "voice/054f57ab.mp3",
+  "speaker": "Rıza Usta",
+  "text": "Yörük'ün kasasında siparişi duruyor: yenilenmiş bir enjeksiyon pompası. Yanında da annemin tarifinden bir kasa turşu.",
+  "duration": 8.647,
+  "kind": "story"
+ },
+ "36d290b2": {
+  "file": "voice/36d290b2.mp3",
+  "speaker": "Deniz",
+  "text": "Hangisi daha kırılgan?",
+  "duration": 1.593,
+  "kind": "story"
+ },
+ "e725795b": {
+  "file": "voice/e725795b.mp3",
+  "speaker": "Rıza Usta",
+  "text": "Pompa sigortalı. Turşu değil.",
+  "duration": 2.534,
+  "kind": "story"
+ },
+ "8419b836": {
+  "file": "voice/8419b836.mp3",
+  "speaker": "Selin",
+  "text": "Deniz Karaca? Rıza Usta'nın çırağı. Ben Selin. Pompam nerede?",
+  "duration": 4.023,
+  "kind": "story"
+ },
+ "043edb0b": {
+  "file": "voice/043edb0b.mp3",
+  "speaker": "Deniz",
+  "text": "Yolda. Turşularla birlikte.",
+  "duration": 2.299,
+  "kind": "story"
+ },
+ "e67576e1": {
+  "file": "voice/e67576e1.mp3",
+  "speaker": "Selin",
+  "text": "Turşu mu? Rıza Usta beni seviyor galiba. Süren işliyor; köprüde sirkeyi sarsma.",
+  "duration": 5.303,
+  "kind": "story"
+ },
+ "5695fb03": {
+  "file": "voice/5695fb03.mp3",
+  "speaker": "Selin",
+  "text": "Bu şehirde nazik sürülmesi gereken çok yük var. Çoğu da turşu değil.",
+  "duration": 4.519,
+  "kind": "story"
+ },
+ "bc459131": {
+  "file": "voice/bc459131.mp3",
+  "speaker": "Selin",
+  "text": "Baron'un muhasebecisi yarın akşam bir bagaj dolusu evrak taşıyacak. Onu uzaktan izleyecek biri lazım. Bir düşün.",
+  "duration": 7.863,
+  "kind": "story"
+ },
+ "67c966df": {
+  "file": "voice/67c966df.mp3",
+  "speaker": "Selin",
+  "text": "Siyah Meltem, plakası VRL 13. Dolmabahçe'deki saat kulesinin dibindeki kahvede her akşam aynı masada oturur, sonra evrakları bir yere götürür.",
+  "duration": 9.77,
+  "kind": "story"
+ },
+ "1aaf8746": {
+  "file": "voice/1aaf8746.mp3",
+  "speaker": "Deniz",
+  "text": "Nereye?",
+  "duration": 0.888,
+  "kind": "story"
+ },
+ "33d63501": {
+  "file": "voice/33d63501.mp3",
+  "speaker": "Selin",
+  "text": "Bilsem seni çağırmazdım. Gri Meltem senin; şehrin en sıkıcı arabası, kimse dönüp bakmaz.",
+  "duration": 6.243,
+  "kind": "story"
+ },
+ "7f65ff96": {
+  "file": "voice/7f65ff96.mp3",
+  "speaker": "Selin",
+  "text": "Dibine girme, fark eder. Fazla da kopma, kaybedersin. İlişkiler gibi düşün.",
+  "duration": 4.885,
+  "kind": "story"
+ },
+ "c98d29b3": {
+  "file": "voice/c98d29b3.mp3",
+  "speaker": "Selin",
+  "text": "Nasıl gidiyor?",
+  "duration": 1.228,
+  "kind": "story"
+ },
+ "ec407b1c": {
+  "file": "voice/ec407b1c.mp3",
+  "speaker": "Deniz",
+  "text": "Köprüye çıktı, sinyal vermeden şerit değiştiriyor. Muhasebeci olduğuna emin misin?",
+  "duration": 5.224,
+  "kind": "story"
+ },
+ "62b129c5": {
+  "file": "voice/62b129c5.mp3",
+  "speaker": "Selin",
+  "text": "Baron'un muhasebecisi. Kurallar onlara ayrı işler.",
+  "duration": 3.448,
+  "kind": "story"
+ },
+ "aaa7f663": {
+  "file": "voice/aaa7f663.mp3",
+  "speaker": "Selin",
+  "text": "Gördün mü? Gri takım elbiseli. Haldun Vural. Nam-ı diğer Baron.",
+  "duration": 3.736,
+  "kind": "story"
+ },
+ "e3c51bb5": {
+  "file": "voice/e3c51bb5.mp3",
+  "speaker": "Deniz",
+  "text": "Muhasebecisini depoda mı karşılıyor?",
+  "duration": 2.56,
+  "kind": "story"
+ },
+ "a752a871": {
+  "file": "voice/a752a871.mp3",
+  "speaker": "Selin",
+  "text": "Haydarpaşa'da on üç numaralı depo. Resmî kayıtlarda boş. Gayriresmî kayıtlarda… işte onu öğreneceğiz.",
+  "duration": 7.811,
+  "kind": "story"
+ },
+ "13e248ed": {
+  "file": "voice/13e248ed.mp3",
+  "speaker": "Selin",
+  "text": "Fotoğrafı aldım. Şimdi kimse plakanı ezberlemeden uzaklaş.",
+  "duration": 3.37,
+  "kind": "story"
+ },
+ "cf06879a": {
+  "file": "voice/cf06879a.mp3",
+  "speaker": "Selin",
+  "text": "Boğaz Gecesi. Ayda bir, belediyenin ışıkları \"arızalanır\", Moda'dan Üsküdar'a bütün sahil yolu piste döner.",
+  "duration": 7.079,
+  "kind": "story"
+ },
+ "8a60497a": {
+  "file": "voice/8a60497a.mp3",
+  "speaker": "Deniz",
+  "text": "Ve sen beni buraya manzara için çağırmadın.",
+  "duration": 2.769,
+  "kind": "story"
+ },
+ "fb644c0c": {
+  "file": "voice/fb644c0c.mp3",
+  "speaker": "Selin",
+  "text": "Birincilik ödülünü Baron'un yeğeni koyuyor. Parayı ondan almak hoşuma gider. Poyraz GT senin, ödülün yarısı benim.",
+  "duration": 7.445,
+  "kind": "story"
+ },
+ "42ef74db": {
+  "file": "voice/42ef74db.mp3",
+  "speaker": "Deniz",
+  "text": "Arabanın geri kalanı?",
+  "duration": 1.593,
+  "kind": "story"
+ },
+ "60db06b7": {
+  "file": "voice/60db06b7.mp3",
+  "speaker": "Selin",
+  "text": "Çizilirse o da senin.",
+  "duration": 1.541,
+  "kind": "story"
+ },
+ "8d0b0f63": {
+  "file": "voice/8d0b0f63.mp3",
+  "speaker": "Selin",
+  "text": "Yeğenin suratını görmeliydin. Amcasına telefon ediyor, ağlamaklı.",
+  "duration": 4.389,
+  "kind": "story"
+ },
+ "752e9215": {
+  "file": "voice/752e9215.mp3",
+  "speaker": "Selin",
+  "text": "Para temiz, araba neredeyse temiz. Bu arada artık seni bu şehirde tanıyorlar; yarış arayan seni bulur.",
+  "duration": 6.844,
+  "kind": "story"
+ },
+ "b81709ca": {
+  "file": "voice/b81709ca.mp3",
+  "speaker": "Rıza Usta",
+  "text": "Baron'un tahsilatçıları dün geldi. Kasadaki parayı \"koruma bedeli\" diye aldılar. Fiş de kesmediler.",
+  "duration": 7.549,
+  "kind": "story"
+ },
+ "991f1c56": {
+  "file": "voice/991f1c56.mp3",
+  "speaker": "Rıza Usta",
+  "text": "Haydarpaşa'da, on üç numaralı depoda sayıyorlarmış. Selin öyle diyor. O kız her şeyi biliyor, ürkütücü.",
+  "duration": 8.281,
+  "kind": "story"
+ },
+ "25cffb4f": {
+  "file": "voice/25cffb4f.mp3",
+  "speaker": "Rıza Usta",
+  "text": "Al şunu. Kırlangıç. Ben hiç kullanmadım; sen de mecbur kalmadıkça kullanma.",
+  "duration": 6.113,
+  "kind": "story"
+ },
+ "3b3c4259": {
+  "file": "voice/3b3c4259.mp3",
+  "speaker": "Deniz",
+  "text": "Mecbur kalacağım gibi duruyor usta.",
+  "duration": 2.429,
+  "kind": "story"
+ },
+ "9458bb7c": {
+  "file": "voice/9458bb7c.mp3",
+  "speaker": "Rıza Usta",
+  "text": "O zaman ıskalama. Mermi pahalı.",
+  "duration": 2.769,
+  "kind": "story"
+ },
+ "7b29aaba": {
+  "file": "voice/7b29aaba.mp3",
+  "speaker": "Deniz",
+  "text": "Üç çanta. Fişini de ben keseyim bari.",
+  "duration": 3.03,
+  "kind": "story"
+ },
+ "cd1c6420": {
+  "file": "voice/cd1c6420.mp3",
+  "speaker": "Rıza Usta",
+  "text": "Ses seda yok. Yaşıyor musun?",
+  "duration": 1.881,
+  "kind": "story"
+ },
+ "412ad61b": {
+  "file": "voice/412ad61b.mp3",
+  "speaker": "Deniz",
+  "text": "Yaşıyorum. Para da tamam. Faiziyle.",
+  "duration": 2.717,
+  "kind": "story"
+ },
+ "1273cf9a": {
+  "file": "voice/1273cf9a.mp3",
+  "speaker": "Rıza Usta",
+  "text": "Faizi istemem, haramdır. Onu Selin'e ver, o hayır işlerine harcar. Yani kendine.",
+  "duration": 7.027,
+  "kind": "story"
+ },
+ "165a5743": {
+  "file": "voice/165a5743.mp3",
+  "speaker": "Selin",
+  "text": "Baron'un yeğeni kaybettiği yarışı hazmedememiş. Yeni oyuncağıyla Beylerbeyi'ndeki yalıda hava atıyor: sarı bir Fırtına.",
+  "duration": 7.549,
+  "kind": "story"
+ },
+ "ff2a965b": {
+  "file": "voice/ff2a965b.mp3",
+  "speaker": "Deniz",
+  "text": "Ve sen o oyuncağı istiyorsun.",
+  "duration": 2.116,
+  "kind": "story"
+ },
+ "1337a6a9": {
+  "file": "voice/1337a6a9.mp3",
+  "speaker": "Selin",
+  "text": "Torpido gözünde amcasının Haydarpaşa Limanı geçiş kartları var. Arabayı al, Gökkuşağı Oto Boya'ya götür. Rengi değişsin, kartlar bana gelsin.",
+  "duration": 9.953,
+  "kind": "story"
+ },
+ "9a43a1ab": {
+  "file": "voice/9a43a1ab.mp3",
+  "speaker": "Deniz",
+  "text": "Yalının korumaları?",
+  "duration": 1.541,
+  "kind": "story"
+ },
+ "825670ed": {
+  "file": "voice/825670ed.mp3",
+  "speaker": "Selin",
+  "text": "İki kişi. Biri sürekli telefonda. Öbürü maalesef değil.",
+  "duration": 3.788,
+  "kind": "story"
+ },
+ "df22f55e": {
+  "file": "voice/df22f55e.mp3",
+  "speaker": "Selin",
+  "text": "Alarm doğrudan Emniyet'e bağlıymış. Küçük bir ayrıntı. Kusura bakma.",
+  "duration": 3.814,
+  "kind": "story"
+ },
+ "4f520f47": {
+  "file": "voice/4f520f47.mp3",
+  "speaker": "Deniz",
+  "text": "Küçük ayrıntı arkamda üç ekip arabası olarak duruyor Selin.",
+  "duration": 3.37,
+  "kind": "story"
+ },
+ "4fcfbf61": {
+  "file": "voice/4fcfbf61.mp3",
+  "speaker": "Selin",
+  "text": "Boyahaneye polisle girme. Usta misafir sevmez.",
+  "duration": 3.135,
+  "kind": "story"
+ },
+ "f66df7b4": {
+  "file": "voice/f66df7b4.mp3",
+  "speaker": "Selin",
+  "text": "Mavi. Cesur seçim. Kartlar torpidoda mı?",
+  "duration": 2.664,
+  "kind": "story"
+ },
+ "00d82cc5": {
+  "file": "voice/00d82cc5.mp3",
+  "speaker": "Deniz",
+  "text": "Kartlar, bir güneş gözlüğü ve yarım simit.",
+  "duration": 2.978,
+  "kind": "story"
+ },
+ "07cc7dec": {
+  "file": "voice/07cc7dec.mp3",
+  "speaker": "Selin",
+  "text": "Simit senin. Haydarpaşa'nın kapıları artık bize de açık.",
+  "duration": 3.553,
+  "kind": "story"
+ },
+ "be65f6d2": {
+  "file": "voice/be65f6d2.mp3",
+  "speaker": "Selin",
+  "text": "Geçiş kartları işe yaradı. Konteyner Sahası'nda dört Hamal var; Baron bu gece onlarla \"sigortasız elektronik\" taşıyacak.",
+  "duration": 7.576,
+  "kind": "story"
+ },
+ "e986605e": {
+  "file": "voice/e986605e.mp3",
+  "speaker": "Deniz",
+  "text": "Polise haber versek?",
+  "duration": 1.541,
+  "kind": "story"
+ },
+ "14d04851": {
+  "file": "voice/14d04851.mp3",
+  "speaker": "Selin",
+  "text": "Komiser Tekin'in masasına üç dosya bıraktım. Üçü de çekmecede duruyor. Dördüncüyü sen yazacaksın. Yüksek sesle.",
+  "duration": 7.576,
+  "kind": "story"
+ },
+ "3bcf4097": {
+  "file": "voice/3bcf4097.mp3",
+  "speaker": "Selin",
+  "text": "Aynada iki siyah Meltem. Baron selam yollamış.",
+  "duration": 3.135,
+  "kind": "story"
+ },
+ "9d8cc80f": {
+  "file": "voice/9d8cc80f.mp3",
+  "speaker": "Baron",
+  "text": "Yeter! Yeter… Dur.",
+  "duration": 2.194,
+  "kind": "story"
+ },
+ "c815161b": {
+  "file": "voice/c815161b.mp3",
+  "speaker": "Komiser Tekin",
+  "text": "Güzel. Dönmemiş biri için fena iş çıkardın.",
+  "duration": 3.03,
+  "kind": "story"
+ },
+ "8779cbcd": {
+  "file": "voice/8779cbcd.mp3",
+  "speaker": "civ_m_adult",
+  "text": "Merhaba!",
+  "duration": 0.81,
+  "kind": "ambient",
+  "tag": "greet"
+ },
+ "2f4cffbc": {
+  "file": "voice/2f4cffbc.mp3",
+  "speaker": "civ_m_adult",
+  "text": "Kolay gelsin.",
+  "duration": 1.123,
+  "kind": "ambient",
+  "tag": "greet"
+ },
+ "4468ca7a": {
+  "file": "voice/4468ca7a.mp3",
+  "speaker": "civ_f_adult",
+  "text": "Merhaba!",
+  "duration": 0.94,
+  "kind": "ambient",
+  "tag": "greet"
+ },
+ "101e0676": {
+  "file": "voice/101e0676.mp3",
+  "speaker": "civ_m_old",
+  "text": "Selamünaleyküm.",
+  "duration": 1.358,
+  "kind": "ambient",
+  "tag": "greet"
+ },
+ "f6d98323": {
+  "file": "voice/f6d98323.mp3",
+  "speaker": "cop",
+  "text": "Dur! Polis!",
+  "duration": 1.463,
+  "kind": "ambient",
+  "tag": "chase"
+ },
+ "011cfe5c": {
+  "file": "voice/011cfe5c.mp3",
+  "speaker": "civ_f_young",
+  "text": "İmdat!",
+  "duration": 0.94,
+  "kind": "ambient",
+  "tag": "scared"
+ },
+ "700d69d5": {
+  "file": "voice/700d69d5.mp3",
+  "speaker": "civ_m_young",
+  "text": "Kaçın!",
+  "duration": 0.94,
+  "kind": "ambient",
+  "tag": "scared"
+ }
+}

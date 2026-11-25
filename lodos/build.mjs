@@ -45,10 +45,10 @@ const assetsOut = path.join(dist, 'assets');
 await rm(assetsOut, { recursive: true, force: true });
 const manifest = await buildAssetManifest(assetsSrc);
 if (manifest) {
-  for (const d of ['textures', 'sky', 'models']) {
+  for (const d of ['textures', 'sky', 'models', 'voice']) {   // voice: mp3 + index.json (usage.json stays out)
     if (existsSync(path.join(assetsSrc, d))) await cp(path.join(assetsSrc, d), path.join(assetsOut, d), { recursive: true, filter: (p) => !p.endsWith('.json') || p.endsWith('index.json') });
   }
   if (existsSync(path.join(assetsSrc, 'CREDITS.md'))) await cp(path.join(assetsSrc, 'CREDITS.md'), path.join(assetsOut, 'CREDITS.md'));
   await writeFile(path.join(assetsOut, 'manifest.json'), JSON.stringify(manifest));
-  console.log(`[build] assets: ${Object.keys(manifest.textures).length} texture sets, ${manifest.skies.length} skies, ${Object.keys(manifest.models).length} models`);
+  console.log(`[build] assets: ${Object.keys(manifest.textures).length} texture sets, ${manifest.skies.length} skies, ${Object.keys(manifest.models).length} models, ${manifest.voice ? manifest.voice.count : 0} voice lines`);
 }

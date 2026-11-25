@@ -11,6 +11,9 @@
 //
 // Extras: landmarks.stats { meshes, triangles, colliders, containers, boats, mosques, ferries },
 //         landmarks.wheelSpeed (legacy), landmarks.ferrySpeed (m/s, default 7.5),
+//         landmarks.material (the shared vertex-coloured landmark material), landmarks.lodMeshes() → the static meshes
+//         drawn with it (no instancing, no moving parts) that core/lod.js gives simplified far meshes / HLOD proxies
+//         (it toggles their visible flag while game.lod.manages('landmarks')),
 //         landmarks.objects { lighthouse, beam (first ones), lighthouses, beams, clock, mosques, galata, maiden, bridge,
 //         cables (first bridge), cablesAll, fortresses, tv, ferries … }.
 import * as THREE from 'three';
@@ -437,6 +440,11 @@ export function createLandmarks(game, data) {
   const landmarks = {
     name: 'landmarks', stats, objects, wheelSpeed: 0.07, ferrySpeed: 7.5, initMs: 0,
     init, update,
+    get material() { return mat; },
+    lodMeshes() {
+      const ferr = new Set(objects.ferries || []);
+      return meshes.filter((m) => m.material === mat && !m.isInstancedMesh && m.matrixAutoUpdate === false && m.parent === game.scene && !ferr.has(m));
+    },
     dispose() {
       ready = false;
       for (const o of [objects.lighthouse, objects.beam, objects.clock, objects.dials, objects.ferris, objects.cranes, objects.containers, objects.radio, objects.tanks, objects.stadium, objects.gate, objects.galata, objects.maiden, objects.cables, objects.tv, objects.bazaar, objects.blink, objects.signs, ...(objects.mosques || []), ...(objects.bridge || []), ...(objects.ferries || []), ...(objects.fortresses || []), ...(objects.cablesAll || []), ...(objects.lighthouses || []), ...(objects.beams || [])]) if (o && o.parent) o.parent.remove(o);

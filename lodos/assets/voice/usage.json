@@ -1,0 +1,31 @@
+{
+ "charsSent": 4561,
+ "runs": [
+  {
+   "at": "2026-11-25T08:18:48.662Z",
+   "mode": "audition",
+   "chars": 293
+  },
+  {
+   "at": "2026-11-25T08:19:30.556Z",
+   "mode": "all",
+   "chars": 4201,
+   "generated": 64,
+   "stopped": "HTTP 401: {\"detail\":{\"type\":\"invalid_request\",\"code\":\"quota_exceeded\",\"message\":\"This request exceeds your quota of 10000. You have 68 credits remaining, while 77 credits are required for this request.\",\"status\":\"quota_exceeded\",\"request_id\":\"d899d2238db80660c624dcd8dafd92cd\"}}"
+  },
+  {
+   "at": "2026-11-25T08:20:30.755Z",
+   "mode": "ambient",
+   "chars": 67,
+   "generated": 7,
+   "stopped": "budget 67 reached"
+  },
+  {
+   "at": "2026-11-25T08:20:39.571Z",
+   "mode": "all",
+   "chars": 0,
+   "generated": 0,
+   "stopped": "budget 0 reached"
+  }
+ ]
+}

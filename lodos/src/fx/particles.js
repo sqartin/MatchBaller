@@ -25,6 +25,8 @@
 //   fx.dispose()
 // Smoke, dust, debris and decals are dimmed and tinted by the ambient light (game.sky.nightFactor / hemi / lightning)
 // so nothing glows at night; smoke is carried by game.sky.wind.
+// Distance LOD (core/lod.js): emit / emitter spawn counts are multiplied by game.lod.fxFactor(position) (1 near,
+// fading to 0 between fxNear and fxFar × drawDistance: far bursts cost nothing); decals fade out by view distance.
 import * as THREE from 'three';
 import { GRAVITY } from '../core/config.js';
 import { createParticleAtlas, SPRITE, ATLAS_COLS, ATLAS_ROWS } from './fxAtlas.js';
@@ -370,8 +372,9 @@ export function createFx(game) {
     if (!def) return;
     if (!setContext(opts.position, opts.velocity, opts.normal, opts.scale, opts.color)) return;
     const count = opts.count;
-    const mult = count > 0 && count < 1e4 ? count / def.unit : 1;
-    spawnLayers(def, mult, 0);
+    const k = distFactor(ex, ey, ez);
+    const mult = (count > 0 && count < 1e4 ? count / def.unit : 1) * k;
+    if (k > 0) spawnLayers(def, mult, 0);
     if (type === 'explosion') lightFlash(ex, ey + 1.2 * eScale, ez, 1, 0.62, 0.3, 9 * eScale, 0.55);
   }
 
@@ -380,6 +383,12 @@ export function createFx(game) {
     this.active = false;
     const i = emitters.indexOf(this);
     if (i >= 0) { emitters[i] = emitters[emitters.length - 1]; emitters.pop(); }
+  }
+
+  /** Distance LOD multiplier from game.lod (1 without it). */
+  function distFactor(x, y, z) {
+    const l = game.lod;
+    return l && !l.isStub && typeof l.fxFactor === 'function' ? l.fxFactor(x, y, z) : 1;
   }
 
   function emitter(type, opts) {
@@ -410,7 +419,9 @@ export function createFx(game) {
         let units = Math.floor(h._acc);
         h._acc -= units;
         if (units > MAX_UNITS_PER_FRAME) units = MAX_UNITS_PER_FRAME;
-        const mult = 1 / def.unit;
+        const dk = distFactor(p.x, p.y, p.z);
+        if (dk <= 0) units = 0;
+        const mult = dk / def.unit;
         for (let k = 0; k < units; k++) {
           const f = Math.random();                    // spread along the path travelled this frame: no clumps at speed
           _ep.x = q.x + (p.x - q.x) * f; _ep.y = q.y + (p.y - q.y) * f; _ep.z = q.z + (p.z - q.z) * f;

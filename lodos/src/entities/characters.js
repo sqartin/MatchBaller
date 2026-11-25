@@ -11,6 +11,8 @@
 //              seaLevel, waterColumn(x, z) → sea depth over the terrain (decks ignored), findShore(x, z, outV3) → bool,
 //              splash(character, strength), vehicleOver(x, y, z) → bool
 //   Animation LOD also skips characters (> 20 m) that game.culling hid as occluded on the previous frame.
+//   Distances come from game.lod (core/lod.js) when present: hidden beyond lod.charHideDist(), animation at ~4 Hz
+//   (every 16th frame) beyond lod.charFreezeDist().
 //   Character  id, preset, look, model, anim (Animator), seat (index | -1), invulnerable (bool), punching (bool),
 //              speed (horizontal m/s, relative to a moving platform), mass, lastHitDamage, runOverCount
 //              kill(info?)                 immediate death (same events as lethal damage)
@@ -87,6 +89,7 @@ const _yAxis = new THREE.Vector3(0, 1, 0);
 const _cv = new CANNON.Vec3(), _cp = new CANNON.Vec3();
 const _frustum = new THREE.Frustum(), _pm = new THREE.Matrix4(), _sphere = new THREE.Sphere();
 let _cull = null;   // game.culling (core/culling.js): characters hidden behind buildings last frame skip their animation
+let _freeze2 = Infinity; // squared distance beyond which far characters animate at ~4 Hz (game.lod.charFreezeDist())
 const _fallInfo = { type: 'fall' }, _killInfo = { type: 'fall' };
 const _au = { position: null, volume: 1, pitch: 1 };
 
@@ -967,7 +970,7 @@ class Character {
     if (this._phase === DEAD && this._deadT > 1.6) return false;           // settled corpse: pose is final
     _sphere.center.set(this.position.x, this.position.y + 0.9, this.position.z); _sphere.radius = 1.5;
     if (!_frustum.intersectsSphere(_sphere) || (_cull && d2 > 400 && _cull.isOccluded(this.group))) { if (this._adt > 0.25) { this._adt = 0.25; this._adist = 0; } return false; }
-    const every = d2 < 625 ? 1 : d2 < 3600 ? 2 : 4;
+    const every = d2 < 625 ? 1 : d2 < 3600 ? 2 : d2 < _freeze2 ? 4 : 16;
     if (every > 1 && (frame + this.id) % every !== 0) return false;
 
     const adt = Math.min(this._adt, 0.12);
@@ -1110,7 +1113,9 @@ export function createCharacters(game) {
       _frustum.setFromProjectionMatrix(_pm);
       const camPos = _v4.setFromMatrixPosition(cam.matrixWorld);
       _camPos.copy(camPos);
-      const lodFar = num(game.quality && game.quality.drawDistance, 480) * 0.6;
+      const lod = game.lod && !game.lod.isStub && typeof game.lod.charHideDist === 'function' ? game.lod : null;
+      const lodFar = lod ? lod.charHideDist() : num(game.quality && game.quality.drawDistance, 480) * 0.6;
+      const fz = lod ? lod.charFreezeDist() : Infinity; _freeze2 = fz * fz;
       const frame = game.time.frame | 0;
       let animated = 0, visible = 0;
       for (let i = 0; i < list.length; i++) {

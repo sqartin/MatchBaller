@@ -2,11 +2,17 @@
 // when the line ends or is skipped (input action 'skip', Enter, or a tap on the line). Honours settings.subtitles:
 // with subtitles off nothing is drawn but lines keep their timing and still resolve.
 // Beyond the contract: update(realDt), skip() → bool, clear() (resolves everything pending), active (getter), dispose().
+// Voice-over: when a line is shown, game.audio.voice({ speaker: who, text }) plays its bundled Turkish recording (if
+// there is one). The line then lasts max(voice duration + 0.3 s, reading time, explicit seconds); skipping / clearing
+// the line stops the voice; while the recording is still loading the countdown waits (≤ 1.5 s).
+// readingSeconds(text) is exported (reading time used when no duration is given).
 import { h, str, num } from './uiDom.js';
 
 const MIN_SEC = 1.6, MAX_SEC = 9;
 /** Reading time from length: ~15 characters per second plus a beat. */
 const autoSeconds = (text) => Math.max(MIN_SEC, Math.min(MAX_SEC, 1.1 + text.length / 15));
+export const readingSeconds = autoSeconds;
+const VOICE_TAIL = 0.3, VOICE_WAIT = 1.5;
 
 export function createDialogue(game, stackEl) {
   const wrap = h('div', 'lh-subs');
@@ -17,10 +23,21 @@ export function createDialogue(game, stackEl) {
   stackEl.insertBefore(wrap, stackEl.firstChild);
 
   const queue = []; // { who, text, seconds, resolve }
-  let cur = null, t = 0, gap = 0, lastSkip = -1;
+  let cur = null, t = 0, gap = 0, lastSkip = -1, wait = 0;
+
+  function startVoice(line) {
+    const audio = game.audio;
+    if (!audio || audio.isStub || typeof audio.voice !== 'function') return;
+    try { line.voice = audio.voice({ speaker: line.who, text: line.text }) || null; } catch (err) { line.voice = null; }
+    if (line.voice) line.seconds = Math.max(line.seconds, line.voice.duration + VOICE_TAIL);
+  }
+  function stopVoice(line) {
+    if (line && line.voice) { try { line.voice.stop(0.08); } catch (err) { /* gone */ } line.voice = null; }
+  }
 
   function show(line) {
-    cur = line; t = line.seconds;
+    startVoice(line);
+    cur = line; t = line.seconds; wait = VOICE_WAIT;
     const on = game.settings.subtitles !== false;
     if (on) {
       whoEl.textContent = line.who;
@@ -35,6 +52,7 @@ export function createDialogue(game, stackEl) {
   function finish() {
     const line = cur;
     cur = null;
+    stopVoice(line);
     if (!queue.length) box.classList.remove('on');
     gap = 0.12;
     if (line) line.resolve();
@@ -42,7 +60,7 @@ export function createDialogue(game, stackEl) {
 
   function subtitle(who, text, seconds) {
     const line = {
-      who: str(who, ''), text: str(text, ''), seconds: 0, resolve: null,
+      who: str(who, ''), text: str(text, ''), seconds: 0, resolve: null, voice: null,
     };
     line.seconds = num(seconds, 0) > 0 ? seconds : autoSeconds(line.text);
     const p = new Promise((res) => { line.resolve = res; });
@@ -67,6 +85,7 @@ export function createDialogue(game, stackEl) {
     const pending = queue.splice(0);
     const line = cur;
     cur = null; box.classList.remove('on');
+    stopVoice(line);
     if (line) line.resolve();
     for (const l of pending) l.resolve();
   }
@@ -74,6 +93,7 @@ export function createDialogue(game, stackEl) {
   function update(realDt) {
     if (game.paused) return;
     if (cur) {
+      if (cur.voice && cur.voice.pending && wait > 0) { wait -= realDt; return; }   // recording still loading
       t -= realDt;
       if (t <= 0) finish();
     } else if (queue.length) {

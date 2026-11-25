@@ -16,8 +16,15 @@
 //     metal_corrugated, concrete_wall and concrete are packed into two more arrays (albedo+roughness, normal) and mapped
 //     at real scale under the window tiles, tinted per building. Without assets the procedural tiles carry the look.
 //   · One static box collider per building (physics.addStaticBox with yaw).
-// Beyond the contract: stats { buildings, chunks, colliders, triangles, farTriangles, initMs, photo, layers },
-//   chunks (array, read-only), material, setNight(v | null) (override the night uniform for tools; null = follow the sky).
+// Beyond the contract: stats { buildings, chunks, colliders, triangles, midTriangles, farTriangles, initMs, photo, layers },
+//   chunks (array, read-only: { near, mid, far, minX, maxX, minZ, maxZ, state }), material, farMaterial,
+//   setNight(v | null) (override the night uniform for tools; null = follow the sky), legacyLod() (re-run the built-in
+//   near / far selection now).
+// LOD (wave 3, core/lod.js): every chunk also has a MID mesh (genBuilding 'mid': no balconies, signs, neon, roof plant /
+//   solar heaters / roof signs, parapets) drawn with farMaterial = the same shader minus the wall normal map and the
+//   grime fetch (define B_MID); far shells use farMaterial too. While game.lod.manages('buildings') the lod system
+//   picks near / mid / far / HLOD per chunk (and merges far shells into HLOD cell proxies); otherwise update() keeps
+//   the legacy two-level swap at detailDistance / drawDistance.
 // Mobile (wave 3): low-end presets (isLowEnd) use 256² surface arrays (the 256 file variants), 128² facade tiles and no
 //   wall normal map; quality.lambert (potato) shades the city with MeshLambertMaterial (no PBR / env-map reflections,
 //   glass stays a dark tile that lights up at night) and skips the grime fetch.
@@ -63,7 +70,7 @@ float bRough = 0.85;
   vec4 bPh = texture(uSurfA, vec3(vSuv, bSlot));
   if (vFx.w >= 0.0) {
     // large-scale weathering from the old-plaster set breaks up the tiling and flat colour
-#ifdef B_CHEAP
+#if defined(B_CHEAP) || defined(B_MID)
     float bGrime = 0.62;
 #else
     float bGrime = dot(texture(uSurfA, vec3(vSuv * 0.173 + 0.31, 1.0)).rgb, vec3(0.34));
@@ -95,7 +102,7 @@ bEmis += bGlass * (1.0 - uNight) * vec3(0.16, 0.24, 0.34) * (0.7 + 0.3 * smooths
 `;
 const FRAG_NORMAL = `
 #ifdef B_PHOTO
-#ifdef B_NORMAL
+#if defined(B_NORMAL) && !defined(B_MID)
 {
   vec3 mapN = texture(uSurfN, vec3(vSuv, bSlot)).xyz * 2.0 - 1.0;
   mapN.xy *= bPhoto * 1.2;
@@ -114,10 +121,10 @@ const FRAG_NORMAL = `
 export function createBuildings(game, data) {
   const chunks = [];
   const bodies = [];
-  let material = null, tiles = null, surf = null, group = null, built = false, disposed = false;
+  let material = null, farMaterial = null, tiles = null, surf = null, group = null, built = false, disposed = false;
   let nightRef = { value: 0 }, nightOverride = null, tick = 0;
   const own = { value: 0 };
-  const stats = { buildings: 0, chunks: 0, colliders: 0, triangles: 0, farTriangles: 0, initMs: 0, photo: false, layers: LAYER_COUNT };
+  const stats = { buildings: 0, chunks: 0, colliders: 0, triangles: 0, midTriangles: 0, farTriangles: 0, initMs: 0, photo: false, layers: LAYER_COUNT };
 
   function resolveNight() {
     const sky = game.sky, u = sky && !sky.isStub ? sky.uniforms : null;
@@ -142,13 +149,14 @@ export function createBuildings(game, data) {
     } catch (err) { return null; }
   }
 
-  function makeMaterial(photo) {
+  function makeMaterial(photo, mid = false) {
     const lambert = !!(game.quality && game.quality.lambert);
     const m = lambert ? new THREE.MeshLambertMaterial({ vertexColors: true })
       : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0 });
     m.defines = {};
     if (photo) { m.defines.B_PHOTO = ''; if (!isLowEnd(game.quality)) m.defines.B_NORMAL = ''; }
     if (lambert) m.defines.B_CHEAP = '';
+    if (mid) m.defines.B_MID = '';
     m.onBeforeCompile = (sh) => {
       sh.uniforms.uTiles = { value: tiles };
       sh.uniforms.uNight = nightRef;
@@ -163,11 +171,11 @@ export function createBuildings(game, data) {
         .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + FRAG_NORMAL)
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += bEmis;');
     };
-    m.customProgramCacheKey = () => 'lodos-buildings' + (photo ? '-photo' : '') + (m.defines.B_NORMAL !== undefined ? '-n' : '') + (lambert ? '-l' : '');
+    m.customProgramCacheKey = () => 'lodos-buildings' + (photo ? '-photo' : '') + (m.defines.B_NORMAL !== undefined ? '-n' : '') + (lambert ? '-l' : '') + (mid ? '-mid' : '');
     return m;
   }
 
-  function toMesh(W, shadows) {
+  function toMesh(W, shadows, mat = material) {
     if (!W.ni) return null;
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(W.pos.slice(0, W.nv * 3), 3));
@@ -178,14 +186,30 @@ export function createBuildings(game, data) {
     g.setAttribute('aFx', new THREE.BufferAttribute(W.fx.slice(0, W.nv * 4), 4));
     g.setIndex(new THREE.BufferAttribute(W.nv > 65535 ? W.idx.slice(0, W.ni) : new Uint16Array(W.idx.subarray(0, W.ni)), 1));
     g.computeBoundingBox(); g.computeBoundingSphere();
-    const mesh = new THREE.Mesh(g, material);
+    const mesh = new THREE.Mesh(g, mat);
     mesh.matrixAutoUpdate = false; mesh.castShadow = shadows; mesh.receiveShadow = true;
     return mesh;
+  }
+
+  /** Built-in two-level swap (near < detailDistance < far shell < drawDistance), used while core/lod.js is not in charge. */
+  function legacyLod() {
+    if (!built) return;
+    const cam = game.camera.position, q = game.quality || {};
+    const detail = q.detailDistance || 130, draw = q.drawDistance || 480;
+    for (let i = 0; i < chunks.length; i++) {
+      const c = chunks[i];
+      const dx = cam.x < c.minX ? c.minX - cam.x : cam.x > c.maxX ? cam.x - c.maxX : 0;
+      const dz = cam.z < c.minZ ? c.minZ - cam.z : cam.z > c.maxZ ? cam.z - c.maxZ : 0;
+      const d = Math.sqrt(dx * dx + dz * dz), hy = c.state === 1 ? 10 : 0, hz = c.state !== 0 ? 15 : 0;
+      const state = d > draw + hz ? 0 : d < detail + hy ? 1 : 2;
+      if (state !== c.state) { c.state = state; c.near.visible = state === 1; c.far.visible = state === 2; if (c.mid.visible) c.mid.visible = false; }
+    }
   }
 
   const api = {
     stats, chunks,
     get material() { return material; },
+    get farMaterial() { return farMaterial || material; },
     setNight(v) { nightOverride = v; },
 
     async init() {
@@ -202,6 +226,7 @@ export function createBuildings(game, data) {
       tiles.anisotropy = aniso;
       if (surf) { surf.albedo.anisotropy = aniso; surf.normal.anisotropy = Math.min(aniso, 4); }
       material = makeMaterial(photo);
+      farMaterial = makeMaterial(photo, true);
       group = new THREE.Group(); group.name = 'buildings'; group.matrixAutoUpdate = false;
 
       const layout = data.layout, list = layout.buildings, b0 = layout.bounds, map = new Map();
@@ -211,8 +236,9 @@ export function createBuildings(game, data) {
         if (!(b.w > 0 && b.d > 0 && b.height > 0)) continue;
         const key = Math.floor((b.x - b0.minX) / CHUNK) + 1000 * Math.floor((b.z - b0.minZ) / CHUNK);
         let c = map.get(key);
-        if (!c) { c = { near: new MeshWriter(photo), far: new MeshWriter(photo, 256) }; map.set(key, c); }
+        if (!c) { c = { near: new MeshWriter(photo), mid: new MeshWriter(photo), far: new MeshWriter(photo, 256) }; map.set(key, c); }
         genBuilding(c.near, b, true);
+        genBuilding(c.mid, b, 'mid');
         genBuilding(c.far, b, false);
         stats.buildings++;
         if (physics) {
@@ -221,13 +247,13 @@ export function createBuildings(game, data) {
         }
       }
       for (const c of map.values()) {
-        const near = toMesh(c.near, true), far = toMesh(c.far, false);
-        if (!near || !far) continue;
+        const near = toMesh(c.near, true), mid = toMesh(c.mid, true, farMaterial), far = toMesh(c.far, false, farMaterial);
+        if (!near || !far || !mid) continue;
         const bb = near.geometry.boundingBox;
-        near.visible = false; far.visible = false;
-        group.add(near, far);
-        chunks.push({ near, far, minX: bb.min.x, maxX: bb.max.x, minZ: bb.min.z, maxZ: bb.max.z, state: 0 });
-        stats.triangles += c.near.ni / 3; stats.farTriangles += c.far.ni / 3;
+        near.visible = false; mid.visible = false; far.visible = false;
+        group.add(near, mid, far);
+        chunks.push({ near, mid, far, minX: bb.min.x, maxX: bb.max.x, minZ: bb.min.z, maxZ: bb.max.z, state: 0 });
+        stats.triangles += c.near.ni / 3; stats.midTriangles += c.mid.ni / 3; stats.farTriangles += c.far.ni / 3;
       }
       stats.chunks = chunks.length; stats.colliders = bodies.length;
       game.scene.add(group);
@@ -241,29 +267,25 @@ export function createBuildings(game, data) {
       const src = resolveNight();
       own.value = nightOverride !== null ? nightOverride : src.value;
       if ((tick++ & 3) !== 0 && tick > 1) return;                 // LOD selection every 4th frame
-      const cam = game.camera.position, q = game.quality || {};
-      const detail = q.detailDistance || 130, draw = q.drawDistance || 480;
-      for (let i = 0; i < chunks.length; i++) {
-        const c = chunks[i];
-        const dx = cam.x < c.minX ? c.minX - cam.x : cam.x > c.maxX ? cam.x - c.maxX : 0;
-        const dz = cam.z < c.minZ ? c.minZ - cam.z : cam.z > c.maxZ ? cam.z - c.maxZ : 0;
-        const d = Math.sqrt(dx * dx + dz * dz), hy = c.state === 1 ? 10 : 0, hz = c.state !== 0 ? 15 : 0;
-        const state = d > draw + hz ? 0 : d < detail + hy ? 1 : 2;
-        if (state !== c.state) { c.state = state; c.near.visible = state === 1; c.far.visible = state === 2; }
-      }
+      const lod = game.lod;
+      if (lod && !lod.isStub && typeof lod.manages === 'function' && lod.manages('buildings')) return;
+      legacyLod();
     },
+
+    legacyLod() { legacyLod(); },
 
     dispose() {
       disposed = true;
-      if (group) { if (group.parent) group.parent.remove(group); for (const c of chunks) { c.near.geometry.dispose(); c.far.geometry.dispose(); } }
+      if (group) { if (group.parent) group.parent.remove(group); for (const c of chunks) { c.near.geometry.dispose(); c.mid.geometry.dispose(); c.far.geometry.dispose(); } }
       chunks.length = 0;
       if (material) material.dispose();
+      if (farMaterial) farMaterial.dispose();
       if (tiles) tiles.dispose();
       if (surf) { surf.albedo.dispose(); surf.normal.dispose(); }
       const physics = game.physics && !game.physics.isStub ? game.physics : null;
       if (physics) for (const body of bodies) physics.removeBody(body);
       bodies.length = 0;
-      material = tiles = surf = group = null; built = false;
+      material = farMaterial = tiles = surf = group = null; built = false;
     },
   };
   return api;

@@ -5,7 +5,9 @@
 //   M(layer, { lb?, bias?=1, paint?, tint?=[1,1,1], wet?=0 }) → material record (bias: 0 markings · 1 roads · 2 underlay · 3 ground)
 //   createBuilder(chunkSize) → { quad(a, b, c, d, m, hint?, mixes?), tri(a, b, c, m, hint?, mixes?), fan(centre, pts, m, closed),
 //                               box(cx, cy, cz, ux, uz, hl, hy, hw, m, faces?), group (set to route into a named big mesh),
-//                               build(materialOf(key)) → [{ mesh, cx, cy, cz, radius }], triangles }
+//                               build(materialOf(key)) → [{ mesh, cx, cy, cz, radius, triangles, farCount }], triangles }
+//   Each chunk's index buffer lists the painted markings (bias level 0 + paint) LAST; farCount = number of index entries
+//   before them, so a far LOD is geometry.setDrawRange(0, farCount) (core/lod.js) without a second buffer.
 //   createColliders() → { box(desc), seg(x0, z0, x1, z1, halfWidth, top, depth), list() → box descriptors (segments merged) }
 import * as THREE from 'three';
 
@@ -91,6 +93,14 @@ export function createBuilder(chunkSize) {
     const out = [];
     for (const [key, c] of chunks) {
       if (!c.idx.length) continue;
+      // markings last (flags === 4: bias 0 + paint on all three corners)
+      const idx = c.idx, keep = [], marks = [];
+      for (let t = 0; t < idx.length; t += 3) {
+        const a = idx[t], b2 = idx[t + 1], d = idx[t + 2];
+        if (c.mat[a * 4 + 3] === 4 && c.mat[b2 * 4 + 3] === 4 && c.mat[d * 4 + 3] === 4) marks.push(a, b2, d); else keep.push(a, b2, d);
+      }
+      const farCount = keep.length;
+      c.idx = marks.length ? keep.concat(marks) : idx;
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(c.pos), 3));
       g.setAttribute('normal', new THREE.BufferAttribute(new Int8Array(c.nrm), 4, true));
@@ -101,7 +111,7 @@ export function createBuilder(chunkSize) {
       const mesh = new THREE.Mesh(g, materialOf(key));
       mesh.name = 'terrain:' + key; mesh.receiveShadow = true; mesh.matrixAutoUpdate = false;
       const s = g.boundingSphere;
-      out.push({ mesh, cx: s.center.x, cy: s.center.y, cz: s.center.z, radius: s.radius, triangles: c.idx.length / 3 });
+      out.push({ mesh, cx: s.center.x, cy: s.center.y, cz: s.center.z, radius: s.radius, triangles: c.idx.length / 3, farCount });
     }
     chunks.clear();
     return out;

@@ -27,6 +27,14 @@
 //   meter()                 { peak, rms } of the last ~46 ms of the master output (debug HUD, tests)
 //   dispose()
 //   events: 'audio:unlocked' {} (first time the context runs)
+// Voice-over (voice.js / voiceBarks.js; Turkish lines pre-generated offline into assets/voice by tools/voice-gen.mjs):
+//   voice(ref, opts?) → handle|null   ref = line id | { speaker, text } | index entry; opts { position?, character?, volume?,
+//                                     duck?, key? }. Spatial with position / character, otherwise a dialogue line (music
+//                                     ducked). One voice per speaker. handle { duration, playing, pending, stop(fade) }.
+//   voices                            { ready, available, count, entry(ref), find(speaker, text), pick(set, tag),
+//                                       preload(refs | lines), stopAll(fade?), active, stats() }
+//   barks                             ambient world barks (greetings, panic, police, gang): { enabled, stats, last,
+//                                       speak(character, tag), voiceSet(character) } → 'voice:bark' { character, tag, id, text }
 // The system installs its own gesture listeners (pointerdown / touchend / keydown), so unlock() from other modules
 // is welcome but not required; they also recover an iOS 'interrupted' context.
 import { AudioContextClass, createRig, measureMakeup, Patch, silentBuffer, driveCurve, glide, makeImpulse } from './synth.js';
@@ -35,6 +43,8 @@ import { LOOPS, LOOP_NAMES } from './loops.js';
 import { EngineManager } from './engineSound.js';
 import { STATIONS, CUES, createKit } from './music.js';
 import { createAmbience } from './ambient.js';
+import { createVoice } from './voice.js';
+import { createBarks } from './voiceBarks.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const num = (v, d) => (typeof v === 'number' && v === v && v !== Infinity && v !== -Infinity ? v : d);
@@ -186,6 +196,10 @@ export function createAudio(game) {
     get aiVoices() { return budget[1]; },
   });
 
+  // ---- voice-over (bundled mp3 lines) + world barks
+  const voiceSys = createVoice(game, { ctx: () => ctx, rig: () => rig, running: () => running && !disposed });
+  let barks = null;
+
   // ============================================================================ context / unlock
   function applyVolumes() {
     if (!rig) return;
@@ -247,6 +261,7 @@ export function createAudio(game) {
   function setPaused(p) {
     paused = !!p;
     if (rig) rig.setPaused(paused);
+    voiceSys.setPaused(paused);
   }
 
   // ============================================================================ one-shots
@@ -527,6 +542,9 @@ export function createAudio(game) {
     get cue() { return cue; },
     createEngine(def) { return engines.create(def); },
     duck(amount, seconds) { if (rig) rig.duck(num(amount, 0), num(seconds, 1)); },
+    voice(ref, opts) { return voiceSys.voice(ref, opts); },
+    voices: voiceSys.voices,
+    get barks() { return barks; },
     names: SFX_NAMES, loopNames: LOOP_NAMES,
     has(name) { return !!SFX[name]; },
     ready: null,
@@ -575,6 +593,9 @@ export function createAudio(game) {
           offs.push(() => window.removeEventListener(type, onGesture, o));
         }
       }
+      voiceSys.load();
+      barks = createBarks(game, audio);
+      barks.init();
       // background work that needs no user gesture: compressor make-up calibration, then the one-shot bank
       audio.ready = measureMakeup()
         .then((m) => { makeup = m; if (rig) rig.setMakeup(m); })
@@ -590,6 +611,7 @@ export function createAudio(game) {
       const t = ctx.currentTime;
       applyListener(t);
       sweepSlots(sfxSlots, t); sweepSlots(uiSlots, t);
+      voiceSys.update();
       sweepGraveyard(t);
       updateLoops(realDt, t);
       pumpMusic();
@@ -599,6 +621,8 @@ export function createAudio(game) {
         ambience.update(realDt, t, env);
       }
     },
+    /** Simulated frames only: world voice barks (reads peds / npcs / player state). */
+    update(dt) { if (barks && running) barks.update(dt); },
     /** Simulated frames only: engines (vehicles have written their state during update). */
     lateUpdate(dt) { if (dt > 0) engines.update(dt); },
 
@@ -609,6 +633,7 @@ export function createAudio(game) {
       offs.length = 0;
       if (pumpTimer) clearInterval(pumpTimer);
       engines.reset();
+      voiceSys.dispose(); if (barks) barks.dispose();
       for (let k = 0; k < LOOP_NAMES.length; k++) loops[LOOP_NAMES[k]].length = 0;
       if (ctx) { ctx.onstatechange = null; try { const p = ctx.close(); if (p && p.catch) p.catch(noop); } catch (err) { /* closed */ } }
     },

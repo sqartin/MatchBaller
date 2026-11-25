@@ -1,4 +1,6 @@
 // Cutscenes and dialogue for mission scripts. installCutscenes(m, io) adds to the mission context:
+//   Voice-over: every line whose { who, text } has a bundled recording (assets/voice, game.audio.voice) is spoken by
+//   ui.subtitle itself; dialogue / cutscene preload their lines' recordings up front (game.audio.voices.preload).
 //   m.dialogue(lines, { cast? })   lines [{ who, text, seconds? }] → ui.subtitle one by one; the speaker (looked up by name
 //                                  in m.cast / opts.cast) turns to the player and gestures; music is ducked; skippable per line.
 //   m.say(who, text)               one line, not awaited (banter while driving)
@@ -28,8 +30,11 @@ export function installCutscenes(m, io) {
     return ch && ch.alive !== false && !ch.vehicle ? ch : null;
   }
 
+  const preload = (lines) => safe(() => { const v = game.audio && game.audio.voices; if (v && v.preload && lines) v.preload(lines); });
+
   m.dialogue = (lines, o = {}) => quiet((async () => {
     const ui = sys('ui');
+    preload(lines);
     try {
       for (const l of lines) {
         const ch = speaker(l.who, o.cast);
@@ -51,6 +56,7 @@ export function installCutscenes(m, io) {
   m.say = (who, text, seconds) => { m.dialogue([{ who, text, seconds }]); };
 
   m.phone = (lines) => quiet((async () => {
+    preload(lines);
     safe(() => game.audio.play('phone_ring'));
     await m.wait(1.4);
     await m.dialogue(lines);
@@ -80,6 +86,7 @@ export function installCutscenes(m, io) {
     if (!shots || !shots.length) return;
     const ui = sys('ui'), cam = sys('cameraRig'), input = sys('input');
     const cs = { skip: false, hold: 0 };
+    for (const shot of shots) if (shot && shot.lines) preload(shot.lines);
     const wasPlay = game.mode === 'play';
     if (wasPlay) game.setMode('cutscene');
     safe(() => m.player.setControl(false));

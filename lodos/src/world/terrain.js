@@ -12,6 +12,9 @@
 //   terrain.stats                 { chunks, triangles, bodies, initMs, photographic, textureSize }
 //   terrain.surfaceY(x, z)        height of the visible / collidable surface: layout.heightAt, +0.15 on road-side sidewalks
 //   terrain.SIDEWALK_Y            0.15
+//   terrain.chunks                [{ mesh, cx, cy, cz, radius, backdrop, farCount }] (read-only; farCount = index entries
+//                                 without the lane markings, see terrainBuild.js). While game.lod.manages('terrain') the
+//                                 lod system (core/lod.js) drives chunk visibility / marking LOD / HLOD instead of update().
 import * as THREE from 'three';
 import { createTerrainMaterial } from './terrainMaterial.js';
 import { createBuilder, createColliders } from './terrainBuild.js';
@@ -27,6 +30,7 @@ export function createTerrain(game, data) {
   let chunks = [], bodies = [], mat = null;
   const terrain = {
     group, SIDEWALK_Y,
+    get chunks() { return chunks; },
     stats: { chunks: 0, triangles: 0, bodies: 0, initMs: 0, photographic: false, textureSize: 0 },
 
     async init() {
@@ -65,6 +69,8 @@ export function createTerrain(game, data) {
 
     /** Chunk visibility by game.quality.drawDistance (every frame: ~100 distance tests; frustum culling is three's). */
     update() {
+      const lod = game.lod;
+      if (lod && !lod.isStub && typeof lod.manages === 'function' && lod.manages('terrain')) return;
       const cam = game.camera.position, far = ((game.quality && game.quality.drawDistance) || 480) + 10;   // sky fog is opaque at drawDistance
       for (let i = 0; i < chunks.length; i++) {
         const c = chunks[i];

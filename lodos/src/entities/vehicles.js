@@ -2,6 +2,7 @@
 // (vehicleModels.js) with the dynamics in vehiclePhysics.js (tuning: vehicleHandling.js) and adds the entity
 // layer: modes, occupants, damage → smoke → fire → explosion, lights, fx and audio feedback.
 // See ARCHITECTURE.md ("vehicles") for the contract.
+// Model LOD by camera distance: 0 < detailDistance·0.35 < 1 < game.lod.vehLod2Dist() (core/lod.js) < 2 (box mesh).
 //
 // API beyond the contract
 //   system   get(id) → Vehicle|null, dispose()
@@ -28,6 +29,7 @@
 //   explosion damage detonates after a short fuse (chain reactions); 'water' wrecks without a blast.
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
+let _lod2Dist = Infinity;            // LOD2 (box mesh) distance from game.lod (core/lod.js), refreshed every update
 import { VEHICLE_DEFS } from './vehicleDefs.js';
 import { buildVehicleModel, PAINT_COLORS } from './vehicleModels.js';
 import { getHandling, SURFACES } from './vehicleHandling.js';
@@ -283,8 +285,8 @@ class Vehicle {
     const d2 = dx * dx + dy * dy + dz * dz;
     const visible = d2 < quality.drawDistance * quality.drawDistance;
     if (this.group.visible !== visible) this.group.visible = visible;
-    const lodDist = quality.detailDistance * 0.35;
-    const lod = d2 < lodDist * lodDist ? 0 : 1;
+    const lodDist = quality.detailDistance * 0.35, lod2 = _lod2Dist;
+    const lod = d2 < lodDist * lodDist ? 0 : d2 < lod2 * lod2 ? 1 : 2;
     if (lod !== this._lod) { this._lod = lod; this.model.setLOD(lod); }
     this._near = d2 < quality.detailDistance * quality.detailDistance;
 
@@ -839,6 +841,8 @@ export function createVehicles(game) {
       const cam = game.camera.position, quality = game.quality;
       const night = num(game.sky && game.sky.nightFactor);
       const time = game.time.elapsed;
+      const lod = game.lod;
+      _lod2Dist = lod && !lod.isStub && typeof lod.vehLod2Dist === 'function' ? Math.max(quality.detailDistance * 0.4, lod.vehLod2Dist()) : Infinity;
       for (let i = 0; i < list.length; i++) list[i]._update(dt, cam, quality, night, time);
     },
 

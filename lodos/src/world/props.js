@@ -25,6 +25,10 @@
 //                              meshes that cast no shadow; casters use the sun-swept box) are uploaded, count =
 //                              visible. null = show the whole window (culling off / absent).
 //   → event 'prop:knocked' { kind, position, by (entity|null), speed }   (payload reused)
+// LOD (wave 3, core/lod.js): trees (palm, pine, cypress, olive, plane) beyond game.lod.treeImpostorDist() are drawn as
+//   crossed-quad impostors (trunk + crown polygon, per-kind size / crown colour baked into the instance matrix / tint)
+//   — ONE InstancedMesh 'treeImp' for every tree kind; each kind's visible radius is also capped where the prop would
+//   cover fewer than game.lod.profile.pxMin pixels (game.lod.tinyPropDist(size)): bollards, cones, bags … vanish first.
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { clamp, smoothstep } from '../core/util.js';
@@ -102,6 +106,7 @@ export function createProps(game, data) {
   const knockEvent = { kind: '', position: new THREE.Vector3(), by: null, speed: 0 };
   const last = { x: 1e9, z: 1e9, cx: 1e9, cz: 1e9 };
   let ownClock = true, dirty = true, colDirty = true, stamp = 1, signalT = 0, radiusFar = 300, radiusNear = 130, nearBudget = 42000;
+  let impRec = null, impR2 = Infinity;
   let lens = null, lensMats = null, lensState = null, visPoles = null, nVisPoles = 0, glowMat = null, poolMat = null, ready = false, disposed = false;
 
   // ------------------------------------------------------------------------------------------- materials
@@ -231,6 +236,24 @@ export function createProps(game, data) {
       // close-up vegetation LOD (denser crowns, real shadows)
       if (def.hi && geosHi[def.geo]) { kd.near = addMesh('hi_' + kd.name, geosHi[def.geo], mats.veg, def.hi, { tint: true, cast: realShadows }); kd.nearR = 42; kd.nearFree = true; }
     }
+    // far tree impostors (crossed quads), one InstancedMesh for every tree kind
+    {
+      let cap = 0; const trees = kindList.filter((kd) => kd.def.mat === 'veg' && kd.name !== 'shrub');
+      for (const kd of trees) cap += kd.n;
+      if (cap) {
+        const ig = impostorGeometry(); disposables.push(ig);
+        impRec = addMesh('treeImp', ig, mats.veg, cap, { tint: true, cast: false });
+        for (const kd of trees) {
+          const g = geos[kd.def.geo]; if (!g.boundingBox) g.computeBoundingBox();
+          const bb = g.boundingBox, P = g.attributes.position, C = g.attributes.color, top = bb.max.y;
+          let r = 0, gg = 0, bl = 0, n = 0;
+          if (C) for (let i = 0; i < P.count; i++) if (P.getY(i) > top * 0.45) { r += C.getX(i); gg += C.getY(i); bl += C.getZ(i); n++; }
+          kd.imp = impRec; kd.impW = Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z) * 0.92; kd.impH = top;
+          kd.impC = n ? [r / n, gg / n, bl / n] : [0.35, 0.5, 0.3];
+        }
+      }
+    }
+    applyRadii();
     // traffic-light lenses (6 per pole: two heads × red / yellow / green)
     const tl = kinds.tlPole;
     if (tl) {
@@ -275,7 +298,8 @@ export function createProps(game, data) {
     for (const k in placed.counts) props.counts[k] = placed.counts[k];
     if (tl) for (let i = 0; i < tl.n; i++) props.signalHeads.push({ x: tl.px[i], z: tl.pz[i], node: tlNodeArr[i], edge: tlEdgeArr[i] });
     stats.meshes = meshList.length + (lens ? 1 : 0);
-    offs.push(game.events.on('quality:changed', () => { dirty = true; }));
+    offs.push(game.events.on('quality:changed', () => { applyRadii(); dirty = true; }));
+    offs.push(game.events.on('lod:changed', () => { applyRadii(); dirty = true; }));
     allocCull();
     ready = true;
     props.initMs = Math.round(performance.now() - t0);
@@ -304,6 +328,60 @@ export function createProps(game, data) {
       if (i) { rec.parts.push(r.im); rec.tris += r.tris; delete meshes[r.key]; meshList.pop(); } else rec = r;
     });
     meshes[key] = rec;
+  }
+
+  /** Per-kind visible radius: preset radii, capped by the screen-size threshold of game.lod (tiny props vanish first). */
+  function applyRadii() {
+    const q = game.quality || {}, lod = game.lod && !game.lod.isStub && typeof game.lod.tinyPropDist === 'function' ? game.lod : null;
+    radiusNear = q.detailDistance || 130; radiusFar = clamp((q.drawDistance || 480) * 0.5, 150, 400);
+    for (const kd of kindList) {
+      const base = kd.def.far ? radiusFar : radiusNear;
+      if (!lod) { kd.radius = base; continue; }
+      if (kd.size === undefined) {
+        const g = kd.far && kd.far.im.geometry; let sz = 1;
+        if (g) { if (!g.boundingBox) g.computeBoundingBox(); const b2 = g.boundingBox; sz = Math.max(b2.max.x - b2.min.x, b2.max.y - b2.min.y, b2.max.z - b2.min.z); }
+        kd.size = sz;
+      }
+      kd.radius = Math.min(base, Math.max(24, lod.tinyPropDist(kd.size)));
+    }
+  }
+  /** Crossed vertical quads: trunk strip (y 0 … 0.34) + hexagonal crown (0.26 … 1), unit width / height. */
+  function impostorGeometry() {
+    const pos = [], nor = [], col = [], aux = [], idx = [];
+    const crown = [[0, 0.26], [0.34, 0.36], [0.5, 0.62], [0.36, 0.9], [0, 1], [-0.36, 0.9], [-0.5, 0.62], [-0.34, 0.36]];
+    for (const [cx, cz] of [[1, 0], [0, 1]]) {
+      const v = (u, y, c) => { pos.push(u * cx, y, u * cz); nor.push(0, 1, 0); col.push(c, c * 0.86, c * 0.72); aux.push(0); return pos.length / 3 - 1; };
+      const a = v(-0.05, 0, 0.55), b = v(0.05, 0, 0.55), c = v(0.05, 0.34, 0.55), d = v(-0.05, 0.34, 0.55);
+      idx.push(a, b, c, a, c, d);
+      const ctr = pos.length / 3; pos.push(0, 0.62, 0); nor.push(0, 1, 0); col.push(1, 1, 1); aux.push(0);
+      const first = pos.length / 3;
+      for (const [u, y] of crown) { pos.push(u * cx, y, u * cz); nor.push(0, 1, 0); col.push(1, 1, 1); aux.push(0); }
+      for (let k = 0; k < crown.length; k++) idx.push(ctr, first + k, first + (k + 1) % crown.length);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    g.setAttribute('aux', new THREE.Float32BufferAttribute(aux, 1));
+    g.setIndex(idx); g.computeBoundingSphere();
+    return g;
+  }
+  /** copyTo for the impostor batch: per-kind width / height scale and crown colour × instance tint. */
+  function copyImp(kd, i) {
+    const rec = kd.imp, s = rec.n;
+    if (s >= rec.cap) return -1;
+    const src = kd.mats, o = i * 16, dst = rec.stM, d = s * 16, w = kd.impW, h = kd.impH;
+    for (let k = 0; k < 16; k++) dst[d + k] = src[o + k];
+    for (let k = 0; k < 3; k++) { dst[d + k] *= w; dst[d + 4 + k] *= h; dst[d + 8 + k] *= w; }
+    const c = rec.stC, t = kd.tint;
+    c[s * 3] = kd.impC[0] * (t ? t[i * 3] : 1); c[s * 3 + 1] = kd.impC[1] * (t ? t[i * 3 + 1] : 1); c[s * 3 + 2] = kd.impC[2] * (t ? t[i * 3 + 2] : 1);
+    const x = src[o + 12], z = src[o + 14];
+    if (x < rec.x0) rec.x0 = x; if (x > rec.x1) rec.x1 = x; if (z < rec.z0) rec.z0 = z; if (z > rec.z1) rec.z1 = z;
+    const cc = cellOf(x, z);
+    rec.cell[s] = cc;
+    if (!touched[cc]) { touched[cc] = 1; winCells[nWin++] = cc; }
+    rec.n = s + 1;
+    return s;
   }
 
   // ------------------------------------------------------------------------------------------- instance window
@@ -398,6 +476,7 @@ export function createProps(game, data) {
     for (let w = 0; w < nWin; w++) touched[winCells[w]] = 0;
     nWin = 0;
     nVisPoles = 0;
+    { const l = game.lod; const r = l && !l.isStub && typeof l.treeImpostorDist === 'function' ? l.treeImpostorDist() : Infinity; impR2 = r * r; }
     let nearTris = 0, nearCount = 0, visible = 0;
     for (let ki = 0; ki < kindList.length; ki++) {
       const kd = kindList[ki], R = kd.radius, R2 = R * R, N2 = kd.near ? kd.nearR * kd.nearR : -1, isTl = kd === kinds.tlPole;
@@ -413,6 +492,7 @@ export function createProps(game, data) {
           }
           if (d2 > R2) continue;
           if (kd.ownK && kd.ownK[i] && kd.ownK[i].state[kd.ownI[i]] !== ALIVE) continue;
+          if (kd.imp && d2 > impR2) { copyImp(kd, i); visible++; continue; }
           if (d2 < N2 && kd.near.n < kd.near.cap && (kd.nearFree || nearTris + kd.near.tris <= nearBudget)) { copyTo(kd.near, kd, i); if (!kd.nearFree) { nearTris += kd.near.tris; nearCount++; } }
           else copyTo(kd.far, kd, i);
           visible++;

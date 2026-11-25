@@ -29,6 +29,9 @@
 //   registerInstanced(instancedMesh, { cell = 40, pad = 2 }) → handle | null    static instances only; compacts
 //                                 the instance buffer to the visible cells (frustum; + occlusion when it casts no shadow)
 //   isOccluded(object3D) → bool   hidden as occluded on the last rendered frame (characters skip animation with it)
+//   addStatic(mesh, { kind?, sphere?, dynamic? })   register one more static mesh (frustum + occlusion tested, its own
+//                                 visible flag respected) — core/lod.js adds HLOD proxies and landmark far meshes
+// Building chunks are registered with all three LOD meshes (near, mid, far).
 import * as THREE from 'three';
 import { createCullRaster } from './cullRaster.js';
 import { isLowEnd } from './config.js';
@@ -107,7 +110,7 @@ export function createCulling(game) {
     }
     // static meshes
     const bld = w.buildings;
-    if (bld && bld.chunks) for (const c of bld.chunks) { addStatic(c.near, { kind: 'building' }); addStatic(c.far, { kind: 'building' }); }
+    if (bld && bld.chunks) for (const c of bld.chunks) { addStatic(c.near, { kind: 'building' }); if (c.mid) addStatic(c.mid, { kind: 'building' }); addStatic(c.far, { kind: 'building' }); }
     const ter = w.terrain;
     if (ter && ter.group) for (const m of ter.group.children) addStatic(m, { kind: 'terrain' });
     const lm = w.landmarks;
@@ -422,6 +425,7 @@ export function createCulling(game) {
     testBox(x0, y0, z0, x1, y1, z1, occlude = true) { return raster.testBox(x0, y0, z0, x1, y1, z1, budget.margin, occlude && occOn); },
     testBoxShadow,
     registerInstanced,
+    addStatic(obj, o = {}) { try { addStatic(obj, o); } catch (err) { game._report && game._report('culling', 'addStatic', err); } },
     /** Hidden as occluded on the previous rendered frame (or this one). */
     isOccluded(obj) { const f = occFrame.get(obj); return f !== undefined && game.time.frame - f <= 1; },
     dispose() {
