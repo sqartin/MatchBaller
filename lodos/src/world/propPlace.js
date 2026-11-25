@@ -11,7 +11,7 @@
 // The tree kinds are the existing ones (plane stands in for oak / beech).
 import { RNG, valueNoise2 } from '../core/rng.js';
 import { distSqToSeg, pointInRect } from './layoutGeom.js';
-import { inlandX, coastX, euroX, euroInlandX, BEACH_WIDTH, BEACH_Z0, BEACH_Z1, ISLAND } from './layoutCoast.js';
+import { inlandX, coastX, euroX, euroInlandX, BEACH_WIDTH, BEACH_Z0, BEACH_Z1, ISLAND, offshore } from './layoutCoast.js';
 import { PROMENADES } from './layoutCity.js';
 import { LAMP_HEAD_Y, TALL_LAMP } from './propGeo.js';
 
@@ -541,7 +541,7 @@ export function placeProps(data, opts = {}) {
       case 'oyun': case 'park': case 'site': {
         ring(2, 11, (x, z) => G(x, z, rng.chance(0.35) ? 'shrub' : rng.pick(sp)));
         const cx = a.x, cz = a.z, play = k !== 'park' && a.w > 16 && a.d > 16;
-        lattice(13, 7, 2.2, 30, (x, z, i, j) => {
+        lattice(10, 6, 2.2, 40, (x, z, i, j) => {
           if (play && Math.hypot(x - cx, z - cz) < 7) return false;
           if ((i + j) % 3 === 0 && keep(rng, 0.9)) { put('bench', x, z, Math.atan2(cx - x, cz - z), 1.45); return true; }
           return T(x, z);
@@ -608,7 +608,11 @@ export function placeProps(data, opts = {}) {
       }
       case 'otopark': case 'tir': {
         lattice(28, 1.5, 0, 6, (x, z) => { lampTall(x, z, rng.range(0, TAU)); return true; });
-        if (k === 'otopark') ring(0.8, 9, (x, z) => { if (keep(rng, 0.8)) G(x, z, 'shrub'); });
+        if (k === 'otopark') {
+          ring(0.8, 9, (x, z) => { if (keep(rng, 0.8)) G(x, z, 'shrub'); });
+          // long-stay cars under tarps (cheap static instances; the live parked cars come from the lot bays)
+          lattice(8, 5, 0.6, 16, (x, z, i) => { if (i % 2 || !keep(rng, 0.7)) return false; put('covcar', x, z, rng.chance(0.5) ? 0 : Math.PI); return true; });
+        }
         else {
           ring(1.2, 12, (x, z) => { if (keep(rng, 0.6)) clutter(x, z, rng, ['tyre', 'tyre', 'barrelA', 'barrelB', 'pcrate']); });
           lattice(14, 12, 2, 10, (x, z, i, j) => { if ((i + j) % 4 === 0) { put('covcar', x, z, rng.range(0, TAU)); return true; } if ((i + j) % 2) { put('barrier', x, z, rng.chance(0.5) ? 0 : Math.PI / 2, 1.1); return true; } clutter(x, z, rng, ['tyre', 'barrelA', 'pcrate']); return true; }, true);
@@ -684,6 +688,28 @@ export function placeProps(data, opts = {}) {
       default: {
         lattice(12, 4, 2, 30, (x, z) => T(x, z));
       }
+    }
+  }
+  // ---- sahil (wave 3b "İstanbul havası"): the bare shore strip everywhere outside the authored promenades becomes a
+  // seaside walk — a tree row, benches facing the water, old lanterns, the odd çay table and fisherman's chair / bucket.
+  {
+    const B = layout.bounds, ST = 9, rng = root.fork(9100);
+    for (let z = B.minZ + 20; z < B.maxZ - 20; z += ST) for (let x = B.minX + 20; x < B.maxX - 20; x += ST) {
+      const u = offshore(x, z);
+      if (u < -16 || u > -5) continue;
+      const px = x + rng.range(-1.5, 1.5), pz = z + rng.range(-1.5, 1.5);
+      if (!offRoad(px, pz) || inBuilding(px, pz, 1.5) || nearLandmark(px, pz, 2) || inReserved(px, pz) || !roadClear(px, pz, 2)) continue;
+      const sf = layout.surfaceAt(px, pz); if (sf === 'sand' || sf === 'water') continue;
+      const dk = layout.districtAt(px, pz).id;
+      // seaward direction (offshore grows towards the water)
+      const gx = offshore(px + 2, pz) - offshore(px - 2, pz), gz = offshore(px, pz + 2) - offshore(px, pz - 2), face = Math.atan2(gx, gz);
+      const h = ((Math.floor(x / ST) * 73856093) ^ (Math.floor(z / ST) * 19349663)) >>> 0, q = h % 7;
+      if (u > -10) {                                               // water's edge: benches, lanterns, fishermen
+        if (q === 0) lamp(px, pz, face, true);
+        else if (q === 2 || q === 5) { if (keep(rng, 0.9)) put('bench', px, pz, face + Math.PI, 1.45); }
+        else if (q === 3 && keep(rng, 0.5)) { put('chair', px, pz, face); put('wbarrel', px + Math.sin(face + 1.6) * 0.8, pz + Math.cos(face + 1.6) * 0.8, 0, 0.45); }
+      } else if (q % 2 === 0) tree(dk === 'kordon' && q === 0 ? 'palm' : q === 4 ? 'cypress' : 'plane', px, pz, rng, 0.95);
+      else if (q === 3 && keep(rng, 0.4)) cafeSet(px, pz, rng.range(0, TAU), rng);
     }
   }
   // benches + lanterns along park paths

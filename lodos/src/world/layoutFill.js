@@ -132,8 +132,11 @@ export function findVacant(occ, minSideAt, maxSide = 120) {
   return out;
 }
 
-export const FILL_MIN = { merkez: 22, eski_carsi: 18, kordon: 34, sanayi: 32, liman: 32, yamaclar: 0 };
-const OUTSKIRTS_MIN = 34;
+export const FILL_MIN = { merkez: 16, eski_carsi: 14, kordon: 20, sanayi: 20, liman: 24, yamaclar: 0 };
+// wave 3b ("İstanbul havası"): the vacant lots are packed with mahalle rows; new buildings ≤ FILL_CAP × the generated ones
+// (far shells ~12 triangles each, near / mid meshes streamed per 200 m chunk, HLOD-merged: draw calls do not grow)
+const FILL_CAP = 3.8;
+const OUTSKIRTS_MIN = 22;
 // power lines over the outskirts: [[x, z] …] polylines, a pylon every ~230 m where the ground is free
 const PYLON_LINES = [
   [[-3760, -1292], [-1520, -1292]],                                   // Kemerburgaz, north of the Kuzey Otoyolu
@@ -150,8 +153,8 @@ const PYLON_LINES = [
  */
 export function fillVacant({ occ, areas, buildings, landmarks, edges, districtAt, rng }) {
   const roads = createRoadIndex(edges);
-  const cap = Math.round(buildings.length * 0.24);
-  const c = { areas, buildings, landmarks, districtAt, rng, roads, cap: 0, used: 0, n: 0, mosques: 12, mosqueNames: 0, turbines: 12, quarries: 3, pace: () => 1e9 };
+  const cap = Math.round(buildings.length * FILL_CAP);
+  const c = { areas, buildings, landmarks, districtAt, rng, roads, cap: 0, used: 0, n: 0, mosques: 30, mosqueNames: 0, turbines: 12, quarries: 3, pace: () => 1e9 };
   const recipes = createRecipes(c);
   roadside({ occ, edges, landmarks, districtAt });
   pylons({ occ, landmarks });
@@ -165,7 +168,7 @@ export function fillVacant({ occ, areas, buildings, landmarks, edges, districtAt
       fn(r, f, d, front);
     });
   };
-  pass(findVacant(occ, (x, z) => FILL_MIN[districtAt(x, z).id] || 0), Math.round(cap * 0.7), recipes.urban);
+  pass(findVacant(occ, (x, z) => FILL_MIN[districtAt(x, z).id] || 0), Math.round(cap * 0.84), recipes.urban);
   pass(findVacant(occ, (x, z) => (districtAt(x, z).id === 'yamaclar' ? OUTSKIRTS_MIN : 0), 160), cap - c.used, recipes.outskirts);
   return c.n;
 }

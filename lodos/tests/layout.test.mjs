@@ -21,7 +21,7 @@ for (let i = 0; i < 5; i++) { const t = performance.now(); layout = generateLayo
 times.sort((a, b) => a - b);
 const second = generateLayout(WORLD_SEED);
 check(layoutHash(layout) === layoutHash(second) && JSON.stringify(layout) === JSON.stringify(second, null, 0).replace(/"generationMs":[\d.]+/, `"generationMs":${layout.stats.generationMs}`), `same seed → identical data (hash ${layoutHash(layout)})`);
-check(times[0] < 450, `generation takes ${times[0].toFixed(1)} ms best of 5 (< 450 ms for the 51.1 km² square map; median ${times[2].toFixed(1)}, max ${times[4].toFixed(1)})`);
+check(times[0] < 520, `generation takes ${times[0].toFixed(1)} ms best of 5 (< 520 ms for the 51.1 km² square map with ~10k buildings; median ${times[2].toFixed(1)}, max ${times[4].toFixed(1)})`);
 check(layout.warnings.length === 0, `self-validation clean${layout.warnings.length ? ': ' + layout.warnings.join(' | ') : ''}`);
 for (const seed of [1, 7, 424242]) {
   const other = generateLayout(seed);
@@ -33,7 +33,7 @@ const kinds = {}; for (const e of edges) kinds[e.kind] = (kinds[e.kind] || 0) + 
 console.log('  edges by kind', JSON.stringify(kinds));
 const styles = {}; for (const b of buildings) styles[b.style] = (styles[b.style] || 0) + 1;
 console.log('  buildings by style', JSON.stringify(styles));
-check(buildings.length >= 1500 && buildings.length <= 2700, `${buildings.length} buildings (1500–2700; the square map adds sea, forest and villages; the vacant-lot fill ≤ +24 %)`);
+check(buildings.length >= 1500 && buildings.length <= 12000, `${buildings.length} buildings (1500–12000; the square map adds sea, forest and villages; the vacant-lot fill packs mahalle rows, ≤ 3.8 × the generated ones)`);
 check(parkingSpots.length >= 150, `${parkingSpots.length} parking spots (≥ 150)`);
 
 // ---------------------------------------------------------------- road graph
@@ -401,9 +401,9 @@ section('Lodos Havalimanı + Poyraz Askeri Bölgesi + vacant lots');
     if (layout.isWater(l.x, l.z) || nav.nearestRoad(l.x, l.z, 200) && nav.nearestRoad(l.x, l.z, 200).dist < (l.type === 'mosque' ? l.radius : l.radius + 4)) lmBad++;
     else if (buildings.some((b) => Math.abs(b.x - l.x) < 90 && Math.abs(b.z - l.z) < 90 && circleObbOverlap(l.x, l.z, l.radius, b.x, b.z, Math.cos(b.yaw), -Math.sin(b.yaw), b.w / 2, b.d / 2))) lmBad++;
   }
-  const spaced = small.every((m) => layout.landmarks.every((o) => o === m || o.type !== 'mosque' || Math.hypot(o.x - m.x, o.z - m.z) >= 500));
+  const spaced = small.every((m) => layout.landmarks.every((o) => o === m || o.type !== 'mosque' || Math.hypot(o.x - m.x, o.z - m.z) >= 330));
   check(small.length >= 6 && spaced && turb.length >= 6 && pyl.length >= 10 && lmBad === 0,
-    `${small.length} neighbourhood mosques (≥ 500 m apart), ${turb.length} wind turbines, ${pyl.length} pylons, ${layout.landmarks.filter((q) => q.type === 'billboard').length} billboards — off roads, water and buildings (${lmBad})`);
+    `${small.length} neighbourhood mosques (≥ 330 m apart), ${turb.length} wind turbines, ${pyl.length} pylons, ${layout.landmarks.filter((q) => q.type === 'billboard').length} billboards — off roads, water and buildings (${lmBad})`);
   let oBare = 0, oTested = 0;
   for (let i = 0; i < 3000; i++) {
     const x = rng.range(B.minX + 30, B.maxX - 30), z = rng.range(B.minZ + 30, B.maxZ - 30), d = layout.districtAt(x, z);

@@ -17,7 +17,11 @@
 //   garden:          'mezarlik' (cemetery: cypress rows + headstones), 'tarla' (fenced farm field), 'zeytinlik' (olive grove),
 //                    'meyve' (orchard), 'bahce' (villa / house garden)
 //   woods:           'koru' (small wood on the outskirts: sparse pines / oaks)
-// plus landmarks: 'mosque' (≤ 12 neighbourhood mosques), 'wind_turbine' (Black Sea plateau), 'pylon' (power line pylons,
+// Wave 3b ("İstanbul havası"): the urban recipes now PACK lots with rows of buildings (pack(): back-to-back pairs facing
+// the street and a lane, tight party-wall gaps, the odd pocket area): mahalle (4–7 storey apartments + "blok" slabs in the
+// outer districts), carsi (shop rows with awnings across a 6 m lane), oldRows (Ottoman / Pera houses), sanayiSitesi
+// (garage workshop rows), village (köy houses + köy camii in the outskirts); open kinds are now the exception.
+// plus landmarks: 'mosque' (≤ 30 neighbourhood mosques, ≥ 330 m apart), 'wind_turbine' (Black Sea plateau), 'pylon' (power line pylons,
 // `line` / `index` fields, wires span consecutive pylons of one line) and more roadside 'billboard's along expressways.
 import { round2, distSqToSeg } from './layoutGeom.js';
 import { offshore } from './layoutCoast.js';
@@ -41,7 +45,9 @@ function cutSide(r, f, t, g = 0) {
 const ok = (r, a = 6, b = a) => W(r) >= a && D(r) >= b;
 
 const MOSQUE_NAMES = ['Çınarlı Camii', 'Hacı Ahmet Camii', 'Yeni Mahalle Camii', 'Pınarbaşı Camii', 'Çarşı Camii', 'Tepebaşı Mescidi', 'Şerefiye Camii',
-  'Kemeraltı Camii', 'Hürriyet Camii', 'Bahçelievler Camii', 'Selamet Camii', 'Nur Camii', 'Hidayet Camii', 'Gülbahar Camii'];
+  'Kemeraltı Camii', 'Hürriyet Camii', 'Bahçelievler Camii', 'Selamet Camii', 'Nur Camii', 'Hidayet Camii', 'Gülbahar Camii',
+  'Kocataş Camii', 'Yokuşbaşı Mescidi', 'Değirmen Camii', 'Hacı Hüsnü Camii', 'Köy Camii', 'Sarnıçlı Mescit', 'Ayazma Camii', 'Mimar Kasım Camii',
+  'Bostanbaşı Camii', 'Tekke Camii', 'Kuyulu Camii', 'Fıstıklı Camii', 'Mollahüsrev Mescidi', 'Çeşmeli Camii', 'Hacı Emine Camii', 'Yeşil Camii'];
 const OUTER_MERKEZ = new Set(['kagithane', 'esenler', 'umraniye', 'pendik', 'kartal', 'zeytinburnu', 'atasehir']);
 const FOREST_KEYS = new Set(['belgrad', 'polonezkoy', 'kemerburgaz', 'cekmekoy', 'camlica', 'kandilli', 'sariyer']);
 const COAST_KEYS = new Set(['tarabya', 'rumelikavagi', 'anadolukavagi', 'beylerbeyi', 'kandilli', 'kilyos', 'riva', 'sariyer', 'beykoz']);
@@ -127,6 +133,70 @@ export function createRecipes(c) {
     }
     return made;
   }
+  /**
+   * "İstanbul havası" (wave 3b): pack a lot with ROWS of buildings parallel to the front, the way a mahalle fills its
+   * block — row 0 faces the street, the next one stands back to back with it (3 m back yards), then a 6–8 m lane and
+   * the next pair (facing the lane), … Widths come from spec(); gaps are tight (party walls) and now and then a slot is
+   * left to `pocket(rect, face)` (cep parkı, çay bahçesi, bakkal, otopark …) so no two rows read alike.
+   * spec() → [w, d, style, floors, height, roof]; opts { gap: [a, b], yard, lane, pocketP, pocket, maxRows }.
+   */
+  function pack(r, f, spec, o = {}) {
+    const [g0, g1] = o.gap || [0.4, 2.5], yard = o.yard ?? 3, lane = o.lane ?? 7, maxRows = o.maxRows ?? 8;
+    let rest = r, made = 0, rowI = 0;
+    while (rowI < maxRows) {
+      const s0 = spec(), depth = s0[1];
+      if (deep(rest, f) < depth + 1) break;
+      const [strip, next] = cutFront(rest, f, depth + 1.5, rowI % 2 ? lane : yard);
+      const face = rowI % 2 ? (f + 2) % 4 : f;                     // back-to-back pairs; the second faces the lane behind
+      // walk along the strip: buildings of spec widths, tight gaps, the odd pocket
+      const A = along(strip, f) - 1;
+      let t = 0, first = true, pend = s0;
+      while (t < A - 7.5) {
+        const s = first ? pend : spec(); first = false;
+        let w = s[0];
+        if (o.pocket && t > 0 && rng.chance(o.pocketP ?? 0.1) && A - t > 14) {
+          const pw = Math.min(A - t - 0.7, rng.range(14, 26)), sub = sliceAlong(strip, f, t + 0.7, pw);   // 0.7: clear of the last house
+          if (sub) o.pocket(sub, face);
+          t += pw + 1.4; continue;
+        }
+        if (t + w > A - 1.1) { w = A - 1.1 - t; if (w < 8) break; }
+        if (!canBuild()) {                                          // budget spent: the rest of the lot stays green / parking
+          const tail = sliceAlong(strip, f, t + 0.7, A - t - 0.7); if (tail && o.pocket && ok(tail, 8)) area(tail, rng.chance(0.5) ? 'parking' : 'park', rng.chance(0.5) ? 'otopark' : 'park');
+          if (next && ok(next, 8)) area(next, 'park', 'park');
+          return made;
+        }
+        const sub = sliceAlong(strip, f, t, w + 1.1);
+        if (sub && building(sub, face, w, Math.min(s[1], deep(sub, f) - 0.9), 0.3, 0, s[2], s[3], s[4], s[5])) made++;
+        t += w + rng.range(g0, g1);
+      }
+      rowI++;
+      rest = next;
+      if (!next || deep(next, f) < 8) { rest = null; break; }
+    }
+    // leftover depth behind the last row (never the rows just built): a back garden / lane
+    if (rest && rowI > 0 && deep(rest, f) >= 8 && along(rest, f) >= 8 && o.back) o.back(rest, f);
+    return made;
+  }
+  /** Sub-rect of r: length w along the front, starting t metres from the left end of the front. */
+  function sliceAlong(r, f, t, w) {
+    if (f & 1) { const z0 = r.z0 + 0.5 + t; return z0 + w <= r.z1 + 0.01 ? { ...r, z0, z1: z0 + w } : null; }
+    const x0 = r.x0 + 0.5 + t; return x0 + w <= r.x1 + 0.01 ? { ...r, x0, x1: x0 + w } : null;
+  }
+  // per district key: storeys of the mahalle apartments (Istanbul: 4–7, now and then a taller one)
+  const MAH_FLOORS = { kagithane: [4, 7], esenler: [4, 6], eyup: [3, 5], zeytinburnu: [4, 7], bakirkoy: [5, 8], umraniye: [4, 7], atasehir: [6, 10], kartal: [4, 7],
+    pendik: [4, 6], maltepe: [4, 6], altunizade: [5, 8], sisli: [6, 9], yenikapi: [4, 6], bostanci: [5, 8], beykoz: [2, 4], buyukdere: [3, 5], tarabya: [3, 4], buyukada: [2, 3] };
+  const BLOK_KEYS = new Set([...OUTER_MERKEZ, 'yenikapi', 'maltepe', 'bostanci', 'bakirkoy', 'altunizade']);
+  const mahSpec = (key, dk) => () => {
+    const [a, b] = MAH_FLOORS[key] || (dk === 'kordon' ? [3, 6] : dk === 'eski_carsi' ? [2, 4] : [4, 7]);
+    // outer districts: now and then a 1980s–2000s "blok" (long slab, 7–11 storeys) between the mahalle apartments
+    if (BLOK_KEYS.has(key) && rng.chance(0.3)) { const fl = rng.int(Math.max(7, b), b + 4); return [rng.range(24, 34), rng.range(13, 16), 'apartment', fl, fl * 3.0, 'flat']; }
+    const fl = rng.chance(0.08) ? b + rng.int(1, 3) : rng.int(a, b);
+    return [rng.range(14, 24), rng.range(11, 15), 'apartment', fl, fl * 3.05, rng.chance(0.8) ? 'flat' : 'hip'];
+  };
+  const oldSpec = () => { const fl = rng.int(2, 3); return [rng.range(8, 13), rng.range(9, 12), 'oldtown', fl, fl * 3.2, rng.chance(0.6) ? 'gable' : 'hip']; };
+  const shopSpec = () => { const fl = rng.int(1, 3); return [rng.range(8, 13), rng.range(9, 12), 'shop', fl, fl * 3.4, 'flat']; };
+  const workSpec = () => [rng.range(14, 24), rng.range(12, 16), 'workshop', 1 + (rng.chance(0.35) ? 1 : 0), rng.range(4.5, 7.5), rng.chance(0.6) ? 'flat' : 'gable'];
+  const houseSpec = () => { const fl = rng.int(1, 3); return [rng.range(8, 12), rng.range(8, 11), rng.chance(0.55) ? 'oldtown' : 'villa', fl, fl * 2.95, rng.chance(0.75) ? 'gable' : 'hip']; };
   const aptSpec = (dk) => () => { const fl = dk === 'merkez' ? rng.int(5, 9) : dk === 'kordon' ? rng.int(4, 6) : dk === 'sanayi' ? rng.int(3, 5) : rng.int(3, 4); return [rng.range(20, 30), rng.range(12, 16), 'apartment', fl, fl * 3.05, rng.chance(0.75) ? 'flat' : 'hip']; };
 
   // ------------------------------------------------------------------ pieces
@@ -193,12 +263,12 @@ export function createRecipes(c) {
       const A = along(r, f), Dp = deep(r, f), mx = (r.x0 + r.x1) / 2, mz = (r.z0 + r.z1) / 2;
       const dome = Math.min(7, Math.max(5, Math.min(A, Dp) / 5.2)), rad = dome * 1.6 + 4, S = dome * 2.3;
       const cw = Math.min(A - 1, Math.max(2 * rad + 2, S + 12)), cd = Math.min(Dp - 1, Math.max(2 * rad + 2, S + 18));
-      if (c.mosques <= 0 || cw < 2 * rad + 1 || cd < Math.max(2 * rad + 1, S + 15) || c.landmarks.some((l) => l.type === 'mosque' && Math.hypot(l.x - mx, l.z - mz) < 450)) return then(r, f);
+      if (c.mosques <= 0 || cw < 2 * rad + 1 || cd < Math.max(2 * rad + 1, S + 15) || c.landmarks.some((l) => l.type === 'mosque' && Math.hypot(l.x - mx, l.z - mz) < 330)) return then(r, f);
       const [a, b] = cutFront(r, f, cd, 1.5);
       const [cr] = cutSide(a, f, (along(a, f) - cw) / 2 + cw);
       const court = cutSide(cr, f, (along(a, f) - cw) / 2)[1];
       const x = (court.x0 + court.x1) / 2, z = (court.z0 + court.z1) / 2, i = c.landmarks.filter((l) => l.type === 'mosque').length;
-      if (c.landmarks.some((l) => l.type === 'mosque' && Math.hypot(l.x - x, l.z - z) < 520)) return then(r, f);
+      if (c.landmarks.some((l) => l.type === 'mosque' && Math.hypot(l.x - x, l.z - z) < 360)) return then(r, f);
       const name = MOSQUE_NAMES[(c.mosqueNames++) % MOSQUE_NAMES.length], minarets = dome >= 6.2 && rng.chance(0.5) ? 2 : 1;
       c.landmarks.push({
         id: `mosque_${i + 1}`, type: 'mosque', name, x: round2(x), z: round2(z), yaw: Math.round(YAW[f] * 1000) / 1000, size: Math.round(dome * 3.4 + 8), radius: round2(rad),
@@ -240,13 +310,68 @@ export function createRecipes(c) {
       if (ok(b, 10)) R.garden(b, f);
     },
     garden(r) { area(r, 'garden', 'bahce'); },
+    // ---- wave 3b: dense İstanbul fabric
+    /** a small gap in a row of houses: cep parkı, çay bahçesi, bakkal / büfe, otopark, halı saha or a tiny cemetery */
+    pocket(r, f, dk) {
+      const s = Math.min(W(r), D(r));
+      const k = pickW([['playground', 2], ['tea', dk === 'sanayi' ? 0.6 : 1.4], ['kiosk', 1.6], ['carpark', 1.4], ['cemetery', dk === 'eski_carsi' ? 1.2 : 0.4], ['park', 0.8]]);
+      if (k === 'kiosk') {                                         // bakkal / büfe: one-storey shop + a tiny meydan
+        if (canBuild() && along(r, f) >= 10 && deep(r, f) >= 10) {
+          const [a, b] = cutFront(r, f, 10, 0.5);
+          if (building(a, f, Math.min(12, along(a, f) - 1.2), Math.min(9, deep(a, f) - 1), 0.5, 0, 'shop', 1, 3.6, 'flat')) { if (ok(b, 6)) area(b, 'plaza', 'meydan'); return; }
+        }
+        return area(r, 'plaza', 'meydan');
+      }
+      if (s < 12 && k !== 'carpark') return area(r, 'plaza', 'meydan');
+      return R[k](r, f, dk);
+    },
+    /** dense mahalle: rows of 4–7 storey apartments (cumba, balconies, roof tanks come with the style) */
+    mahalle(r, f, dk, key) {
+      const n = pack(r, f, mahSpec(key, dk), { gap: [0.3, 2.6], yard: 3, lane: rng.range(6, 8), pocketP: 0.09, pocket: (q, ff) => R.pocket(q, ff, dk), back: (q, ff) => R.pocket(q, ff, dk) });
+      if (!n) R.playground(r, f);
+    },
+    /** çarşı: a bazaar lane — shop rows (awnings, kepenk) facing each other across a 6 m lane, old houses behind */
+    carsi(r, f, dk, key) {
+      if (deep(r, f) < 30) return R.mahalle(r, f, dk, key);
+      const n = pack(r, f, shopSpec, { gap: [0, 0.6], yard: 2, lane: 6, maxRows: 2, pocketP: 0.05, pocket: (q, ff) => R.pocket(q, ff, dk),
+        back: (q, ff) => (dk === 'eski_carsi' ? R.oldRows(q, ff, dk, key) : R.mahalle(q, ff, dk, key)) });
+      if (!n) R.oldRows(r, f, dk, key);
+    },
+    /** old town: rows of 2–3 storey Ottoman wooden / Pera houses, almost no gaps, a hazire / çay bahçesi now and then */
+    oldRows(r, f, dk) {
+      const n = pack(r, f, oldSpec, { gap: [0, 0.8], yard: 3, lane: rng.range(5, 7), pocketP: 0.08, pocket: (q, ff) => R.pocket(q, ff, dk), back: (q, ff) => R.garden(q, ff) });
+      if (!n) R.cemetery(r, f);
+    },
+    /** sanayi sitesi: rows of small garage workshops facing service lanes, a warehouse at the back of big lots */
+    sanayiSitesi(r, f, dk) {
+      const n = pack(r, f, workSpec, { gap: [0, 1.2], yard: 2.5, lane: rng.range(9, 12), maxRows: 4, pocketP: 0.12,
+        pocket: (q, ff) => (rng.chance(0.5) ? R.depot : rng.chance(0.5) ? R.scrap : R.carpark)(q, ff), back: (q, ff) => (deep(q, f) >= 30 ? R.warehouse(q, ff) : R.depot(q, ff)) });
+      if (!n) R.yard(r, f);
+    },
+    /** köy: houses with gardens along the road, a köy camii on big lots, fields behind */
+    village(r, f, dk) {
+      if (deep(r, f) > 50 && rng.chance(0.25)) return R.mosque(r, f, (b, ff) => (b === r ? R.gecekondu(b, ff) : R.village(b, ff, dk)));
+      const depth = Math.min(deep(r, f), 40), [a, b] = deep(r, f) > 46 ? cutFront(r, f, depth, 2) : [r, null];
+      const n = pack(a, f, houseSpec, { gap: [9, 20], yard: 6, lane: 5, maxRows: 2, pocketP: 0.15, pocket: (q) => R.garden(q), back: (q) => R.garden(q) });
+      if (!n) R.gecekondu(a, f);
+      if (b && ok(b, 10)) R[pickW([['field', 3], ['olive', 2], ['orchard', 2]])](b, f);
+    },
     // ---- industry
     warehouse(r, f) {
       const A = along(r, f), n = A > 90 ? 2 : 1;
       if (!canBuild(n) || deep(r, f) < 30) return R.yard(r, f);
       const depth = Math.min(deep(r, f) - 14, rng.range(22, 30)), [a, b] = cutFront(r, f, depth + 3, 2);
       row(a, f, n, 10, 2, () => [rng.range(30, 46), depth, 'warehouse', 1, rng.range(8, 12), 'gable']);
-      if (ok(b, 10)) (deep(b, f) > 24 && rng.chance(0.5) ? R.truck : R.depot)(b, f);
+      if (!ok(b, 10)) return;
+      // wave 3b: big lots get a second row of warehouses across a 14 m truck lane, the yard only at the very back
+      if (deep(b, f) > depth + 18 && canBuild(n)) {
+        const [lane, back] = cutFront(b, f, 14, 0), [a2, b2] = cutFront(back, f, Math.min(deep(back, f), depth + 3), 1);
+        area(lane, 'truck_park', 'tir');
+        row(a2, (f + 2) % 4, n, 10, 2, () => [rng.range(30, 46), Math.min(depth, deep(a2, f) - 3), 'warehouse', 1, rng.range(8, 12), 'gable']);
+        if (ok(b2, 10)) (deep(b2, f) > 30 ? R.sanayiSitesi : R.depot)(b2, f);
+        return;
+      }
+      (deep(b, f) > 24 && rng.chance(0.5) ? R.truck : R.depot)(b, f);
     },
     workshop(r, f) {
       if (!canBuild() || deep(r, f) < 22) return R.yard(r, f);
@@ -279,26 +404,27 @@ export function createRecipes(c) {
   function urban(r, f, d, front) {
     const s = Math.min(W(r), D(r)), dk = d.id, key = d.key, outer = OUTER_MERKEZ.has(key), main = front && front.e.rank >= 3;
     let mix;
+    // wave 3b: dense mahalle fabric first (rows of apartments / old houses / shops / workshops); open kinds are the exception
     if (dk === 'merkez') {
-      mix = s >= 68 ? [['site', 4], ['school', 2], ['mosque', 1.2], ['market', 1], ['pitch', 1], ['gecekondu', outer ? 1 : 0]]
-        : s >= 44 ? [['apartments', 4], ['school', 1], ['mosque', 1], ['pitch', 2], ['carpark', 1.5], ['market', 1], ['playground', 1.5], ['petrol', main ? 1.2 : 0], ['gecekondu', outer ? 1.5 : 0]]
-          : s >= 30 ? [['apartments', 3], ['pitch', 1.2], ['playground', 3], ['carpark', 1.5], ['petrol', main ? 1 : 0], ['square', 1], ['gecekondu', outer ? 1.5 : 0]]
-            : [['playground', 3], ['square', 1.5], ['carpark', 1], ['apartments', s >= 20 ? 1 : 0]];
+      mix = s >= 68 ? [['mahalle', 9], ['site', 1], ['school', 1.2], ['mosque', 1.4], ['market', 0.6], ['pitch', 0.6], ['carsi', main ? 1.5 : 0.4], ['gecekondu', outer ? 0.6 : 0]]
+        : s >= 44 ? [['mahalle', 8], ['school', 0.6], ['mosque', 0.9], ['pitch', 0.8], ['carpark', 0.6], ['market', 0.4], ['playground', 0.4], ['petrol', main ? 0.6 : 0], ['carsi', main ? 1.5 : 0.3], ['gecekondu', outer ? 0.8 : 0]]
+          : s >= 24 ? [['mahalle', 6], ['pitch', 0.4], ['playground', 0.6], ['carpark', 0.6], ['petrol', main ? 0.4 : 0], ['square', 0.5], ['carsi', main ? 1 : 0], ['gecekondu', outer ? 0.8 : 0]]
+            : [['mahalle', 4], ['playground', 1], ['square', 1], ['carpark', 0.6]];
     } else if (dk === 'eski_carsi') {
-      mix = s >= 44 ? [['mosque', 2], ['market', 2], ['oldHouses', 3], ['cemetery', 1.5], ['park', 1], ['tea', 1]]
-        : s >= 26 ? [['oldHouses', 3], ['cemetery', 2], ['tea', 1], ['mosque', 1], ['playground', 1]]
-          : [['cemetery', 1.5], ['tea', 1], ['square', 2], ['oldHouses', 2], ['playground', 1]];
+      mix = s >= 44 ? [['mosque', 1.6], ['carsi', 3], ['oldRows', 5], ['cemetery', 0.6], ['tea', 0.6], ['mahalle', 1]]
+        : s >= 24 ? [['oldRows', 5], ['carsi', 1.5], ['cemetery', 0.7], ['tea', 0.5], ['mosque', 0.6]]
+          : [['oldRows', 4], ['cemetery', 0.6], ['tea', 0.6], ['square', 0.6]];
     } else if (dk === 'kordon') {
       const sea = offshore((r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2) > -200;
-      mix = s >= 44 ? [['villas', 2], ['apartments', 2], ['park', 2], ['tea', sea ? 1.5 : 0.3], ['pitch', 1], ['carpark', 1], ['playground', 1]]
-        : [['tea', sea ? 1.5 : 0.5], ['playground', 2], ['villas', 2], ['carpark', 1], ['park', 1.5]];
+      mix = s >= 44 ? [['mahalle', 5], ['villas', 1.5], ['park', 0.6], ['tea', sea ? 1.2 : 0.2], ['pitch', 0.5], ['carpark', 0.4], ['mosque', 0.6], ['carsi', main ? 1 : 0]]
+        : [['mahalle', 4], ['tea', sea ? 1 : 0.3], ['villas', 1.2], ['playground', 0.5], ['carpark', 0.4]];
     } else {
-      mix = s >= 44 ? [['warehouse', 4], ['depot', 1.5], ['truck', 2], ['scrap', 0.7], ['petrol', main ? 0.8 : 0], ['gecekondu', dk === 'sanayi' ? 0.5 : 0]]
-        : [['workshop', 3], ['truck', 2], ['depot', 2], ['scrap', 1], ['carpark', 0.5]];
+      mix = s >= 44 ? [['sanayiSitesi', 3], ['warehouse', 5], ['depot', 0.6], ['truck', 0.6], ['scrap', 0.3], ['petrol', main ? 0.5 : 0], ['gecekondu', dk === 'sanayi' ? 0.4 : 0]]
+        : [['sanayiSitesi', 4], ['workshop', 2], ['truck', 0.4], ['depot', 0.4], ['scrap', 0.3], ['carpark', 0.3]];
     }
     const k = pickW(mix.filter((m) => m[1] > 0));
-    if (k === 'mosque') return R.mosque(r, f, (b, ff) => (b === r ? R.apartments(b, ff, dk) : (dk === 'eski_carsi' ? R.tea : R.park)(b, ff)));
-    return R[k](r, f, dk);
+    if (k === 'mosque') return R.mosque(r, f, (b, ff) => (b === r ? (dk === 'eski_carsi' ? R.oldRows : R.mahalle)(b, ff, dk, key) : (dk === 'eski_carsi' ? R.oldRows : R.mahalle)(b, ff, dk, key)));
+    return R[k](r, f, dk, key);
   }
 
   /** Outskirts lot (yamaçlar: forests, villages, farmland, coast). */
@@ -320,13 +446,13 @@ export function createRecipes(c) {
     if (roadside) {
       if (s >= 70 && deep(r, f) > 60) {                             // village front + farmland behind
         const [a, b] = cutFront(r, f, 34, 2);
-        R[pickW([['villas', 3], ['farm', 2], ['gecekondu', forest ? 0 : 1], ['cemetery', 0.6]])](a, f);
+        R[pickW([['village', 4], ['villas', 2], ['farm', 1.5], ['gecekondu', forest ? 0 : 1], ['cemetery', 0.5]])](a, f, d.id);
         return R[pickW([['field', 3], ['olive', 2], ['orchard', 2], ['wood', forest ? 3 : 0.5], ['quarry', forest ? 0.3 : 0]])](b, f);
       }
-      return R[pickW([['villas', 3], ['farm', 2.5], ['olive', 1.5], ['orchard', 1.5], ['cemetery', 0.8], ['picnic', forest ? 1.5 : 0.3], ['gecekondu', forest ? 0.3 : 1]])](r, f);
+      return R[pickW([['village', 4], ['villas', 2.5], ['farm', 2], ['olive', 0.8], ['orchard', 0.8], ['cemetery', 0.5], ['picnic', forest ? 0.8 : 0.15], ['gecekondu', forest ? 0.3 : 1]])](r, f, d.id);
     }
-    if (forest) return R[pickW([['wood', 6], ['field', 1], ['olive', 0.6], ['picnic', 0.8], ['quarry', 0.25]])](r, f);
-    return R[pickW([['field', 3], ['olive', 2], ['orchard', 2], ['wood', 2], ['cemetery', 0.4]])](r, f);
+    if (forest) return R[pickW([['wood', 8], ['field', 1], ['olive', 0.6], ['picnic', 0.4], ['quarry', 0.25]])](r, f);
+    return R[pickW([['field', 3], ['olive', 2], ['orchard', 2], ['wood', 2.5], ['cemetery', 0.3]])](r, f);
   }
 
   return { urban, outskirts, area };

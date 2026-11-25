@@ -95,9 +95,10 @@
 //       The elevated corridor from the west ramp foot (a) to the east one (b): s = metres from a along (dirX, dirZ);
 //       profile = piecewise-linear deck height (same stations as the road nodes). half = corridor half width where
 //       heightAt returns the deck. Terrain builds deck / ramps / railings / piers, landmarks the towers and cables.
-//   buildings [{ id, x, z, w, d, yaw, height, floors, style, roof, district, seed, poi }]   (1500–2700; towers in Levent + Ataşehir;
-//       the vacant-lot fill appends its buildings — apartment sites, schools ('civic'), villas, gecekondu, old-town houses,
-//       warehouses / workshops, kiosks, barns — after every POI / airport / base building, ≤ 24 % of the generated ones)
+//   buildings [{ id, x, z, w, d, yaw, height, floors, style, roof, district, seed, poi }]   (1500–12000; towers in Levent + Ataşehir;
+//       the vacant-lot fill appends its buildings — mahalle rows of apartments, çarşı shop rows, old-town house rows, sanayi
+//       sitesi workshops, schools ('civic'), villas, village houses, warehouses, kiosks, barns — after every POI / airport /
+//       base building, ≤ 3.8 × the generated ones (wave 3b "İstanbul havası", layoutFillKinds.pack))
 //       style: 'tower'|'office'|'apartment'|'oldtown'|'hotel'|'villa'|'warehouse'|'workshop'|'shop'|'civic';
 //       roof: 'flat'|'gable'|'hip' (ridge along local X); height = eaves height (m); seed = per-building int for variation;
 //       poi = POI name this building houses, or null.
@@ -474,6 +475,7 @@ export function generateLayout(seed = WORLD_SEED) {
   // vacant land → content (after the POIs / airport / base claimed their buildings: fill buildings are appended)
   const occ = createOccupancy(BOUNDS);
   markCity(occ, { edges, nodes, areas, landmarks, decks, buildings, shoreClear });
+  for (const p of pois) occ.markCircle(p.x, p.z, 30);         // mission / shop spots: offsets around a POI stay clear of fill
   occ.markRect({ x: OFFROAD.cx, z: OFFROAD.cz, w: OFFROAD.x1 - OFFROAD.x0, d: OFFROAD.z1 - OFFROAD.z0, yaw: 0 }, 6);
   occ.markRect(TRAILHEAD, 8);
   for (const t of FOREST_TRAILS) for (let i = 0; i + 1 < t.length; i++) occ.markSeg(t[i][0], t[i][1], t[i + 1][0], t[i + 1][1], 5);
@@ -542,7 +544,7 @@ export function generateLayout(seed = WORLD_SEED) {
   for (let i = 1; i <= 12; i++) if (!poiByName.has(`package_${i}`)) warnings.push(`missing POI "package_${i}"`);
   for (let i = 1; i <= 6; i++) if (!poiByName.has(`race_${i}`)) warnings.push(`missing POI "race_${i}"`);
   for (const p of pois) if (p.edge >= 0 && !isRoad(p.x, p.z)) warnings.push(`POI "${p.name}" is not on a road`);
-  if (buildings.length < 1500 || buildings.length > 2700) warnings.push(`building count ${buildings.length} outside 1500–2700`);
+  if (buildings.length < 1500 || buildings.length > 12000) warnings.push(`building count ${buildings.length} outside 1500–12000`);
   if (parkingSpots.length < 150) warnings.push(`only ${parkingSpots.length} parking spots`);
   if (walkGraph.dropped > 0) warnings.push(`${walkGraph.dropped} sidewalk nodes were not connected`);
   for (const e of edges) {
