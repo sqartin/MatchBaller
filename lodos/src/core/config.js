@@ -120,6 +120,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   sfxVolume: 0.9,
   lookSensitivity: 1.0,
   invertY: false,
+  invertX: true,            // horizontal look direction (true = drag right turns the view the other way; player preference)
   vibration: true,
   steerMode: 'joystick',    // touch steering: 'joystick' | 'buttons'
   touchStick: 'floating',   // touch move stick: 'floating' | 'fixed' (input engineer)

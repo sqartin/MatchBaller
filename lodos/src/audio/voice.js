@@ -20,7 +20,7 @@ import { SpatialOut, spatialGain } from './synth.js';
 
 const CACHE_SECONDS = 80;
 /** Dialogue level into the sfx bus. Was 1.7 (+4.6 dB): loud lines were pushed into the master clipper (distortion). */
-const DIALOGUE_GAIN = 1.25, SPATIAL_GAIN = 1.2;
+const DIALOGUE_GAIN = 1.5, SPATIAL_GAIN = 1.65; // NPC voices were too quiet on phones
 const MAX_VOICES = 6;
 const BASE = 'assets/';
 

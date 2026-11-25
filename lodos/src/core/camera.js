@@ -144,9 +144,13 @@ export function createCameraRig(game) {
   }
 
   // ------------------------------------------------------------------ third-person character boom
+  // Horizontal look direction. Players reported the standard mapping (drag right = turn right) as backwards on their
+  // phone, so 'invertX' (default true) swaps it; the settings menu exposes "Yatay bakışı ters çevir".
+  function lookXSign() { const st = game.settings; return st && st.invertX === false ? 1 : -1; }
+
   function updateCharacter(dt, lx, ly, looking, pose) {
     const t = target;
-    if (looking) { yaw = wrapAngle(yaw - lx); pitch = clamp(pitch + ly, PITCH_MIN, PITCH_MAX); idleLook = 0; } else idleLook += dt;
+    if (looking) { yaw = wrapAngle(yaw - lx * lookXSign()); pitch = clamp(pitch + ly, PITCH_MIN, PITCH_MAX); idleLook = 0; } else idleLook += dt;
     aimBlend = damp(aimBlend, aiming ? 1 : 0, 11, dt);
 
     const v = t.velocity;
@@ -222,7 +226,7 @@ export function createCameraRig(game) {
       vHead = wrapAngle(want + (change + temp) * e);
     }
 
-    if (looking) { freeYaw = wrapAngle(freeYaw - lx); freePitch = clamp(freePitch + ly, -0.5, 0.6); freeT = 0; }
+    if (looking) { freeYaw = wrapAngle(freeYaw - lx * lookXSign()); freePitch = clamp(freePitch + ly, -0.5, 0.6); freeT = 0; }
     else {
       freeT += dt;
       if (freeT > (spd > 1.5 ? FREE_RETURN : FREE_RETURN_PARKED)) { freeYaw = dampAngle(freeYaw, 0, 4.5, dt); freePitch = damp(freePitch, 0, 4.5, dt); }
@@ -289,7 +293,7 @@ export function createCameraRig(game) {
     const bank = Math.atan2(-_right.y, _to.y);
     aRoll = damp(aRoll, clamp(bank, -1.4, 1.4) * AIR_ROLL, 3.5, dt);
 
-    if (looking) { freeYaw = wrapAngle(freeYaw - lx); freePitch = clamp(freePitch + ly, -0.9, 0.9); freeT = 0; }
+    if (looking) { freeYaw = wrapAngle(freeYaw - lx * lookXSign()); freePitch = clamp(freePitch + ly, -0.9, 0.9); freeT = 0; }
     else { freeT += dt; if (freeT > FREE_RETURN) { freeYaw = dampAngle(freeYaw, 0, 3.5, dt); freePitch = damp(freePitch, 0, 3.5, dt); } }
     const back = rig.lookBack ? Math.PI : 0;
     yaw = wrapAngle(head + back + freeYaw);

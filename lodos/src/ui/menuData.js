@@ -24,6 +24,7 @@ export const SETTINGS_TABS = [
     { key: 'lookSensVehicle', label: 'Araç bakış hassasiyeti', type: 'slider', min: 0.3, max: 2, step: 0.1, format: 'factor', def: 1 },
     { key: 'lookSmoothing', label: 'Bakış yumuşatma', type: 'toggle', def: true },
     { key: 'invertY', label: 'Dikey ekseni ters çevir', type: 'toggle' },
+    { key: 'invertX', label: 'Yatay bakışı ters çevir', hint: 'Sağa sürükleyince kamera ters yöne dönüyorsa değiştir.', type: 'toggle' },
     { key: 'touchLook', label: 'Dokunmatik bakış', hint: 'Ekranı sürükleyerek ya da sağ joystick ile etrafa bak.', type: 'seg', options: [['drag', 'Sürükle'], ['joystick', 'Joystick']], def: 'drag' },
     { key: 'touchStick', label: 'Sol çubuk', hint: 'Serbest: parmağını koyduğun yerde belirir. Sabit: hep aynı yerde durur.', type: 'seg', options: [['floating', 'Serbest'], ['fixed', 'Sabit']], def: 'floating' },
     { key: 'steerMode', label: 'Dokunmatik direksiyon', hint: 'Aracı joystick ya da sol / sağ düğmeleriyle yönlendir.', type: 'seg', options: [['joystick', 'Joystick'], ['buttons', 'Düğmeler']] },
