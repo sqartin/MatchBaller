@@ -1,0 +1,32 @@
+// e2e (built game): swimming in the real city — walk off the European quay, tread water, crawl, sprint crawl,
+// camera above the surface. node tools/e2e.mjs tests/e2e/swim.js --name swim --mobile --quality potato --timeout 300
+await sleep(1200);
+const r = {};
+const p = game.flow.newGame(); if (game.flow.finish) game.flow.finish(); await p;
+await sleep(3000);
+for (const k of ['peds', 'traffic', 'police']) if (game[k] && game[k].setEnabled) game[k].setEnabled(false);
+const pl = game.player, ch = () => pl.character;
+pl.teleport(-227, game.world.heightAt(-227, -200) + 0.05, -200, Math.PI / 2);
+game.cameraRig.snap(true);
+await sleep(1500);
+await key('KeyW', 'down');
+for (let i = 0; i < 120 && !ch().swimming; i++) await sleep(250);
+r.enterPos = [+pl.position.x.toFixed(1), +pl.position.y.toFixed(1)];
+r.entered = ch().swimming;
+assert(ch().swimming, 'walked into the sea and swims');
+await sleep(6000);
+await shot('crawl');
+r.crawl = { speed: +ch().speed.toFixed(2), mode: ch().anim.swimMode, fps: game.stats.fps };
+await key('ShiftLeft', 'down'); await sleep(5000);
+r.sprint = { speed: +ch().speed.toFixed(2) };
+await shot('sprint');
+await key('ShiftLeft', 'up'); await key('KeyW', 'up');
+await sleep(7000);
+r.tread = { speed: +ch().speed.toFixed(2), mode: ch().anim.swimMode, camY: +game.camera.position.y.toFixed(2), sea: game.characters.seaLevel };
+assert(game.camera.position.y > game.characters.seaLevel, 'camera above the water');
+await shot('tread');
+game.cameraRig.yaw += 2.8; await sleep(1500);
+await shot('tread_front');
+r.errors = game.errors.map((e) => e.system + '.' + e.hook + ':' + e.message).slice(0, 8);
+assert(r.errors.length === 0, 'no game errors');
+return r;

@@ -528,7 +528,10 @@ export function createCameraRig(game) {
           out.pos.copy(position); out.quat.copy(cam.quaternion); out.fov = FOV_DRIVE; smValid = false; vHeadVel = 0; blendT = blendDur;
         }
         if (source === 'character' || source === 'vehicle' || source === 'aircraft') {
-          const floor = groundAt(o.x, o.z) + 0.22;
+          let floor = groundAt(o.x, o.z) + 0.22;
+          // never under the sea surface (the ocean is one-sided: from below the swimmer would hang in the sky)
+          const w = game.world, coast = w && w.layout && w.layout.coast;
+          if (coast && typeof w.isSea === 'function' && w.isSea(o.x, o.z)) floor = Math.max(floor, num(coast.seaLevel, -0.5) + 0.3);
           if (o.y < floor && o.y > floor - 30) o.y = floor;
         }
         hasPose = true;

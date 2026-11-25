@@ -6,8 +6,14 @@
 //                IK from a ground-fixed stance path, so feet do not slide and never sink below the floor.
 //   layers       airborne (jump / fall), landing spring, scripted poses (talk, cower, hands_up, sit, lean, phone, point,
 //                cheer + drive / passenger), aim (torso twist + arms with pitch), punch, recoil, flinch, look-at,
-//                ragdoll limpness, get-up, dead, swimming (front crawl while moving, treading water when still:
-//                body pitched forward, arms circling, flutter kick, head up, gentle bob).
+//                ragdoll limpness, get-up, dead, swimming, climbing out of the water.
+//   swimming     three styles blended by the smoothed swim speed: treading water (upright, waterline at the shoulders,
+//                sculling hands, eggbeater legs, bob) · breaststroke (< ~1.2 m/s: glide, outsweep, insweep with the
+//                head rising to breathe, shoot forward, whip kick) · front crawl (alternating arms: entry, catch,
+//                high-elbow pull under the body, high-elbow recovery over the water; body roll towards the recovering
+//                arm, breath to the right, six-beat flutter kick; stroke rate follows the speed). Body / legs are FK,
+//                the hands follow stroke paths in the chest frame through the two-bone arm IK, so the procedural body
+//                and the realistic skins (which copy these bones) swim the same way.
 //
 // API
 //   POSES                                   names accepted by Animator.in.pose
@@ -22,6 +28,11 @@
 //   model.handCurl {L, R}                   finger curl (rad) written every update for skinned hands (characterSkins)
 //   anim.holster()                          play the holster motion (drawK → 0); the owner removes the model afterwards
 //   anim.holstering                         true while that motion plays
+//   anim.stroke                             0 | 1 (left hand entered the water) | 2 (right hand) | 3 (breaststroke hands
+//                                           shoot forward) during the last update; anim.strokePos = that hand (world)
+//   anim.swimMode {tread, breast, crawl}    current swim style weights (sum 1)
+//   anim.in.climb / anim.in.ledge           climbing out of the water: progress 0..1 (-1 = none) and the world point
+//                                           on the edge where both hands are planted (arm IK)
 //
 // Motion-capture clips (wave 4): anim.setClips(clipSet) (characterSkins ClipSet: baked walk / run / idle / talk in this
 //   skeleton's local Euler angles) replaces the synthesised base pose by mocap where it fits: grounded, upright, moving
@@ -109,6 +120,42 @@ const worldQuat = (o, out) => { o.matrixWorld.decompose(_ts, out, _t2); return o
 const ARMS = [B.SHL, B.UAL, B.LAL, B.HAL, B.SHR, B.UAR, B.LAR, B.HAR];
 const LEGS = [B.ULL, B.LLL, B.FTL, B.ULR, B.LLR, B.FTR];
 
+// ---- swim strokes: hand (wrist) paths relative to the shoulder in the chest frame (x outward, y towards the head,
+// z out of the chest = down when prone; metres) + elbow pole direction, written into o (see Animator._swimBody)
+const _hp = { x: 0, y: 0, z: 0, px: 0, py: 0, pz: 0 };
+/** sin bump between a and b (0 outside). */
+const bump = (v, a, b) => (v > a && v < b ? Math.sin(Math.PI * (v - a) / (b - a)) : 0);
+/** Front crawl, u = this arm's phase: 0 entry in front of the head → catch → pull under the body (0.5 exit at the hip)
+ *  → high-elbow recovery over the water. */
+function crawlHand(u, o) {
+  if (u < 0.5) {
+    const s = u / 0.5;
+    if (s < 0.2) {
+      const g = sstep(0, 0.2, s);                       // entry → reach / catch
+      o.x = 0.06 + 0.04 * g; o.y = 0.5 + 0.06 * g; o.z = 0.06 + 0.12 * g;
+      o.px = 1; o.py = 0.2; o.pz = -0.6;
+    } else {
+      const p = (s - 0.2) / 0.8, e = p * p * (3 - 2 * p), sp = Math.sin(Math.PI * p);
+      o.x = 0.1 - 0.17 * sp + 0.08 * p; o.y = 0.56 - 1.0 * e; o.z = 0.18 + 0.24 * sp - 0.1 * p;
+      const k = sstep(0, 0.35, p);
+      o.px = 1 - 0.5 * k; o.py = 0.2 - 0.2 * k; o.pz = -0.6 - 0.4 * k;   // elbow stays high (up, a little out) through the pull
+    }
+  } else {
+    const s = (u - 0.5) / 0.5, e = s * s * (3 - 2 * s), sp = Math.sin(Math.PI * s);
+    o.x = 0.18 + 0.07 * sp - 0.12 * s; o.y = -0.44 + 0.94 * e; o.z = 0.08 - 0.2 * sp - 0.02 * s;
+    const k = sstep(0.65, 1, s);
+    o.px = 0.6 + 0.4 * k; o.py = -0.3 + 0.5 * k; o.pz = -1 + 0.4 * k;   // high elbow, forearm hanging, into the entry
+  }
+}
+/** Breaststroke, v = cycle phase: glide → outsweep → insweep (breath) → shoot forward → glide. */
+function breastHand(v, o) {
+  o.px = 1; o.py = -0.2; o.pz = -0.8;
+  if (v < 0.15 || v >= 0.86) { o.x = -0.13; o.y = 0.5; o.z = 0.2; return; }
+  if (v < 0.42) { const g = sstep(0.15, 0.42, v); o.x = -0.13 + 0.42 * g; o.y = 0.5 - 0.06 * g; o.z = 0.2 + 0.02 * g; return; }
+  if (v < 0.66) { const g = sstep(0.42, 0.66, v); o.x = 0.29 - 0.39 * g; o.y = 0.44 - 0.4 * g; o.z = 0.22 + 0.06 * g + 0.08 * Math.sin(Math.PI * g); return; }
+  const g = sstep(0.66, 0.86, v); o.x = -0.1 - 0.03 * g; o.y = 0.04 + 0.46 * g; o.z = 0.28 - 0.08 * g;
+}
+
 export class Animator {
   constructor(model, seed = 1) {
     this.model = model;
@@ -131,6 +178,8 @@ export class Animator {
       swim: false,       // floating in deep water (speed = swim speed)
       steer: 0,          // -1..1 (+ = right) for the 'drive' pose
       ragdoll: false, tumble: 0, dead: false, getup: -1,
+      climb: -1,         // 0..1 progress of climbing out of the water onto an edge (with getup / crouch), -1 = none
+      ledge: null,       // world point on the edge top where the hands are planted while climbing (Vector3 | null)
       lookYaw: null, lookPitch: 0,   // head look target relative to the body, null = none
       stoop: model.look.stoop || 0,
     };
@@ -141,12 +190,14 @@ export class Animator {
     this.seed = (seed >>> 0) || 1;
     this.step = 0;
     this.punching = false;
+    this.strokePos = new THREE.Vector3();
     this.reset();
   }
 
   reset() {
-    this.w = { loco: 0, run: 0, air: 0, pose: 0, aim: 0, rag: 0, look: 0, seat: 0, swim: 0, prone: 0 };
-    this.swimPh = 0;
+    this.w = { loco: 0, run: 0, air: 0, pose: 0, aim: 0, rag: 0, look: 0, seat: 0, swim: 0 };
+    this.swimPh = 0; this.swimSpd = 0; this.swimRoll = 0; this.stroke = 0;
+    this.swimMode = { tread: 1, breast: 0, crawl: 0 };
     this.poseName = null; this.poseDrop = 0; this.poseLegs = 0;
     this.punchT = -1; this.recoilK = 0; this.flinchK = 0; this.flinchDir = 1;
     this.dropPos = 0; this.dropVel = 0;
@@ -197,7 +248,7 @@ export class Animator {
     const I = this.in, W = this.w, T = this.T, P = this.P;
     this.time += dt;
     const t = this.time;
-    this.step = 0;
+    this.step = 0; this.stroke = 0;
     const speed = I.speed === I.speed ? Math.abs(I.speed) : 0;
     const seated = I.pose === 'drive' || I.pose === 'passenger' || (I.pose === 'sit');
     const limp = I.ragdoll || I.dead;
@@ -208,7 +259,6 @@ export class Animator {
     W.loco += (sstep(0.12, 0.9, speed) * (grounded ? 1 : 0.35) - W.loco) * dampK(12, dt);
     W.run += (sstep(2.3, 4.9, speed) - W.run) * dampK(10, dt);
     W.swim += ((swim ? 1 : 0) - W.swim) * dampK(swim ? 6 : 9, dt);
-    W.prone += ((swim ? sstep(0.35, 1.3, speed) : 0) - W.prone) * dampK(3, dt);
     W.air += ((!I.onGround && !limp && !I.seated && !swim ? 1 : 0) - W.air) * dampK(I.onGround ? 16 : 9, dt);
     W.aim += ((I.aim && !limp ? 1 : 0) - W.aim) * dampK(14, dt);
     W.rag += ((limp ? 1 : 0) - W.rag) * dampK(limp ? 16 : 3.2, dt);
@@ -373,34 +423,11 @@ export class Animator {
       hipsY *= 1 - a; hipsX *= 1 - a;
     }
 
-    // ---- swimming: crawl (prone, by speed) blended with treading water (upright)
+    // ---- swimming (see _swimBody / _swimArms): treading water ↔ breaststroke ↔ front crawl by the smoothed speed
     if (W.swim > 0.002) {
-      const a = W.swim, pr = W.prone, tr = 1 - pr;
-      this.swimPh = (this.swimPh + dt * (0.55 + 0.32 * speed)) % 1;
-      const ph = this.swimPh * TAU, q = t * 2.6, k = t * 7.5 + speed * 0.3;
-      // body: pitched forward while crawling, slightly forward when treading; hips raised so the back is at the surface
-      this._blend(B.HIPS, 0.12 * tr + 1.28 * pr, 0.12 * pr * Math.sin(ph), 0.1 * pr * Math.sin(ph), a);
-      this._blend(B.SPINE, 0.06 * tr - 0.1 * pr, 0.1 * pr * Math.sin(ph), 0, a);
-      this._blend(B.CHEST, 0.04 * tr - 0.08 * pr, 0.14 * pr * Math.sin(ph), 0, a);
-      this._blend(B.NECK, -0.05 * tr - 0.55 * pr, 0, 0, a);
-      this._blend(B.HEAD, -0.05 * tr - 0.35 * pr, 0.25 * pr * Math.max(0, Math.sin(ph)) ** 3, 0, a);
-      // arms: front crawl circles (x continuous; recovery over the water a bit wide) + sculling when treading
-      const aL = ph - Math.PI, aR = (ph + Math.PI) % TAU - Math.PI;
-      const recL = Math.max(0, -Math.sin(ph)), recR = Math.max(0, Math.sin(ph));
-      this._blend(B.UAL, pr * aL + tr * (-0.55 + 0.12 * Math.sin(q)), 0, pr * (0.12 + 0.35 * recL) + tr * (0.55 + 0.3 * Math.sin(q)), a);
-      this._blend(B.UAR, pr * aR + tr * (-0.55 + 0.12 * Math.sin(q + 0.4)), 0, -pr * (0.12 + 0.35 * recR) - tr * (0.55 + 0.3 * Math.sin(q + 0.4)), a);
-      this._blend(B.LAL, -0.25 - 0.7 * pr * recL - 0.6 * tr, 0, 0, a); this._blend(B.LAR, -0.25 - 0.7 * pr * recR - 0.6 * tr, 0, 0, a);
-      this._blend(B.HAL, 0.1, 0, 0, a); this._blend(B.HAR, 0.1, 0, 0, a);
-      this._blend(B.SHL, 0, 0, 0.1 * pr * recL, a); this._blend(B.SHR, 0, 0, -0.1 * pr * recR, a);
-      // legs: flutter kick (crawl) / slow bicycle (treading)
-      const fl = Math.sin(k), bl = Math.sin(q * 0.9), bc = Math.cos(q * 0.9);
-      this._blend(B.ULL, pr * (-0.05 + 0.28 * fl) + tr * (-0.55 - 0.35 * bl), 0, 0.05, a);
-      this._blend(B.ULR, pr * (-0.05 - 0.28 * fl) + tr * (-0.55 + 0.35 * bl), 0, -0.05, a);
-      this._blend(B.LLL, pr * (0.25 + 0.18 * Math.max(0, -fl)) + tr * (0.85 + 0.45 * bc), 0, 0, a);
-      this._blend(B.LLR, pr * (0.25 + 0.18 * Math.max(0, fl)) + tr * (0.85 - 0.45 * bc), 0, 0, a);
-      this._blend(B.FTL, 0.65 * pr + 0.3 * tr, 0, 0, a); this._blend(B.FTR, 0.65 * pr + 0.3 * tr, 0, 0, a);
-      hipsY = hipsY * (1 - a) + (0.28 * pr + 0.03 * Math.sin(t * 2.1)) * a; hipsX *= 1 - a;
-    }
+      const r = this._swimBody(dt, t, speed, W.swim);
+      hipsY = hipsY * (1 - W.swim) + r * W.swim; hipsX *= 1 - W.swim; hipsZ *= 1 - W.swim;
+    } else this.swimSpd = Math.min(speed, 2);          // enter the water at the pace we came in with
 
     // ---- scripted pose
     if (W.pose > 0.002 && this.poseName) {
@@ -483,7 +510,16 @@ export class Animator {
     }
 
     // ---- get-up: hands and torso towards the ground while the controller raises the hips
-    if (I.getup >= 0 && !limp) {
+    if (I.climb >= 0 && !limp) {
+      // climbing out of the water: hands up onto the edge → press down beside the hips while the body rises → step up
+      const u = I.climb, up = sstep(0.05, 0.3, u) * (1 - sstep(0.3, 0.62, u)), push = sstep(0.3, 0.55, u) * (1 - sstep(0.7, 0.95, u));
+      const g = 1 - sstep(0.8, 1, u);
+      this._blend(B.SPINE, 0.25 + 0.4 * push, 0, 0, g); this._blend(B.CHEST, 0.1 + 0.2 * push, 0, 0, g); this._blend(B.NECK, -0.3 - 0.2 * push, 0, 0, g); this._blend(B.HEAD, -0.15, 0, 0, g);
+      const ax = -0.55 - 1.6 * up + 0.35 * push, ez = -0.5 * up - 0.12 * push - 0.6 * (1 - up - push);
+      this._blend(B.UAL, ax, 0, 0.22 - 0.06 * push, g); this._blend(B.UAR, ax, 0, -0.22 + 0.06 * push, g);
+      this._blend(B.LAL, ez, 0, 0, g); this._blend(B.LAR, ez, 0, 0, g);
+      this._blend(B.HAL, -0.9 * push, 0, 0, g); this._blend(B.HAR, -0.9 * push, 0, 0, g);
+    } else if (I.getup >= 0 && !limp) {
       const g = 1 - sstep(0.25, 1, I.getup);
       this._blend(B.SPINE, 0.7, 0, 0, g); this._blend(B.CHEST, 0.35, 0, 0, g); this._blend(B.NECK, -0.45, 0, 0, g);
       this._blend(B.UAL, -0.75, 0, 0.25, g); this._blend(B.UAR, -0.75, 0, -0.25, g); this._blend(B.LAL, -0.55, 0, 0, g); this._blend(B.LAR, -0.55, 0, 0, g);
@@ -510,10 +546,12 @@ export class Animator {
     bones[B.HIPS].position.y = this.hipsRestY + hipsY;
     bones[B.HIPS].position.x = hipsX;
     bones[B.HIPS].position.z = hipsZ * (1 - W.rag);
+    if (W.swim > 0.002) this._swimArms();
+    if (I.climb >= 0 && I.ledge && !limp) this._ledgeHands(I.climb, I.ledge);
     this._weaponHold(dt, limp);
     // finger curl for skinned hands (characterSkins reads model.handCurl): relaxed, gripping a gun / the wheel, fist
     const hc = this.model.handCurl || (this.model.handCurl = { L: 0.3, R: 0.3 });
-    const wheel = this.poseName === 'drive' ? W.pose : 0, fist = this.punching ? 1 : 0, lax = 0.3 + 0.25 * W.rag;
+    const wheel = this.poseName === 'drive' ? W.pose : 0, fist = this.punching ? 1 : 0, lax = 0.3 + 0.25 * W.rag - 0.16 * W.swim;
     hc.R = lax + Math.max(1.2 * Math.min(1, this.holdW * this.holdIn), 0.9 * wheel, 1.25 * fist) * (1 - W.rag);
     hc.L = lax + Math.max(1.1 * Math.min(1, this.supportW || 0), 0.9 * wheel, 1.25 * fist) * (1 - W.rag);
   }
@@ -701,11 +739,125 @@ export class Animator {
     _q.setFromUnitVectors(_t2, _t);
     L.quaternion.slerp(_q, w);
     L.updateWorldMatrix(false, false);
+    if (!Q) { Hb.updateWorldMatrix(false, false); return; }      // null: the wrist keeps its local rotation
     // wrist: absolute world rotation
     worldQuat(L, _qp);
     _q.copy(_qp).invert().multiply(Q);
     Hb.quaternion.slerp(_q, w);
     Hb.updateWorldMatrix(false, false);
+  }
+
+  // ------------------------------------------------------------------ swimming
+  // Three styles blended by the smoothed swim speed (swimMode weights): treading water (upright, sculling hands,
+  // eggbeater legs, bobbing) · breaststroke (slow: glide → outsweep → insweep + breath → shoot, whip kick) · front crawl
+  // (alternating arms: entry → catch → high-elbow pull under the body → push → high-elbow recovery over the water,
+  // body roll towards the recovering arm, breath to the right, six-beat flutter kick from the hips). One phase drives
+  // the stroke; its rate follows the speed so the distance per stroke stays plausible. Body / legs are FK (here),
+  // the hands follow paths in the chest frame through the arm IK (_swimArms, after the bones are written).
+  _swimBody(dt, t, speed, a) {
+    const I = this.in, M = this.swimMode;
+    this.swimSpd += (Math.min(speed, 3.2) - this.swimSpd) * dampK(2.4, dt);
+    const s = this.swimSpd;
+    const mv = sstep(0.12, 0.6, s), cr = mv * sstep(1.0, 1.4, s), br = mv - cr, tr = 1 - mv;
+    M.tread = tr; M.breast = br; M.crawl = cr;
+    // stroke cycles / s: crawl 0.8 at 1.8 m/s (≈2.2 m per cycle), 1.0 sprinting; breaststroke ≈0.65
+    const f = tr * 0.5 + br * (0.5 + 0.15 * s) + cr * (0.42 + 0.21 * s);
+    const prev = this.swimPh;
+    this.swimPh = (prev + dt * f) % 1;
+    const ph = this.swimPh, P = TAU * ph;
+    if (a > 0.5) {
+      if (cr > 0.5) { if (ph < prev) this.stroke = 1; else if (prev < 0.5 && ph >= 0.5) this.stroke = 2; }
+      else if (br > 0.5 && prev < 0.7 && ph >= 0.7) this.stroke = 3;
+    }
+    this.swimRoll += (clamp(-(I.turnRate === I.turnRate ? I.turnRate : 0) * 0.16, -0.4, 0.4) * mv - this.swimRoll) * dampK(4, dt);
+    // crawl: shoulder roll (+ = left shoulder up, peaks mid left recovery), breath to the right mid right recovery
+    const R = 0.42 + 0.1 * sstep(1.8, 2.8, s);
+    const roll = -R * Math.sin(P), breath = Math.max(0, Math.sin(P)) ** 2;
+    // breaststroke: head and shoulders rise during the insweep
+    const rise = bump(ph, 0.32, 0.78);
+    const q = t * 2.9 + (this.seed % 11), sway = 0.03 * Math.sin(t * 1.3 + (this.seed % 7));
+    const iy = this.idleYaw * tr;
+    this._blend(B.HIPS, tr * 0.1 + br * (1.26 - 0.15 * rise) + cr * 1.38, cr * roll * 0.45 + this.swimRoll, cr * 0.04 * Math.sin(P), a);
+    this._blend(B.SPINE, tr * 0.07 + br * (-0.06 - 0.1 * rise) + cr * -0.03, cr * roll * 0.3 + this.swimRoll * 0.3, 0, a);
+    this._blend(B.CHEST, tr * 0.05 + br * (-0.05 - 0.12 * rise) + cr * -0.02, cr * roll * 0.3, 0, a);
+    this._blend(B.NECK, tr * -0.06 + br * (-0.5 - 0.15 * rise) + cr * (-0.48 + 0.12 * breath), cr * (-roll * 0.35 - 0.3 * breath) + iy * 0.4 - this.swimRoll * 0.4, 0, a);
+    this._blend(B.HEAD, tr * -0.06 + br * (-0.32 - 0.1 * rise) + cr * -0.26, cr * (-roll * 0.35 - 0.45 * breath) + iy * 0.6 - this.swimRoll * 0.5, cr * 0.12 * breath, a);
+    this._blend(B.SHL, 0, 0, 0.06 * cr, a); this._blend(B.SHR, 0, 0, -0.06 * cr, a);
+    // rough arm FK under the IK (only visible while the IK blends in)
+    this._blend(B.UAL, -1.2 * mv - 0.5 * tr, 0, 0.5 * tr + 0.2 * mv, a); this._blend(B.UAR, -1.2 * mv - 0.5 * tr, 0, -0.5 * tr - 0.2 * mv, a);
+    this._blend(B.LAL, -0.6, 0, 0, a); this._blend(B.LAR, -0.6, 0, 0, a);
+    this._blend(B.HAL, 0.12, 0, 0.05, a); this._blend(B.HAR, 0.12, 0, -0.05, a);
+    // legs: flutter (6 beats per cycle) · whip kick · eggbeater
+    const k = 3 * P;
+    const rec = sstep(0.5, 0.72, ph) * (1 - sstep(0.72, 0.88, ph)), out = bump(ph, 0.68, 0.92);
+    for (let side = 0; side < 2; side++) {
+      const sg = side === 0 ? 1 : -1, ks = Math.sin(k + side * Math.PI), kc = Math.sin(k + side * Math.PI + 0.9);
+      const qe = q + side * Math.PI;
+      const ux = cr * (-0.08 + 0.11 * ks) + br * (-0.06 - 0.8 * rec) + tr * (-1.05 + 0.12 * Math.sin(qe));
+      const uy = sg * (cr * 0.08 + br * 0.45 * rec + tr * (0.3 + 0.25 * Math.cos(qe)));
+      const uz = sg * (cr * 0.04 + br * (0.03 + 0.22 * rec + 0.3 * out) + tr * 0.5);
+      const lx = cr * (0.1 + 0.26 * Math.max(0, kc)) + br * (0.06 + 1.95 * rec + 0.25 * out) + tr * (1.35 + 0.35 * Math.sin(qe + 0.8));
+      const fx = cr * (0.75 + 0.18 * ks) + br * (0.7 - 1.05 * rec) + tr * (-0.1 + 0.25 * Math.sin(qe + 1.6));
+      this._blend(side === 0 ? B.ULL : B.ULR, ux, uy, uz, a);
+      this._blend(side === 0 ? B.LLL : B.LLR, lx, 0, 0, a);
+      this._blend(side === 0 ? B.FTL : B.FTR, fx, sg * -0.12 * cr, 0, a);
+    }
+    // hips height: shoulders / back at the surface, head out; eggbeater bob, breaststroke rise, a slow swell
+    return tr * (-0.12 + 0.035 * Math.sin(2 * q)) + br * (0.15 + 0.06 * rise) + cr * (0.21 + 0.015 * Math.sin(2 * P)) + sway;
+  }
+
+  /** Climbing out: both hands planted on the edge (arm IK) while the body rises past them, released at the end. */
+  _ledgeHands(u, ledge) {
+    const w = sstep(0, 0.14, u) * (1 - sstep(0.6, 0.85, u));
+    if (w < 0.01) return;
+    const bones = this.bones;
+    bones[B.CHEST].updateWorldMatrix(true, false);
+    const e = this.model.group.matrixWorld.elements;
+    setV(_bx, e, 0); setV(_by, e, 4); setV(_bz, e, 8);
+    const sc = _bx.length() || 1;
+    _bx.divideScalar(sc); _by.normalize(); _bz.normalize();
+    for (let side = 0; side < 2; side++) {
+      const sg = side === 0 ? 1 : -1, sh = side === 0 ? B.SHL : B.SHR, ua = side === 0 ? B.UAL : B.UAR;
+      bones[sh].updateWorldMatrix(false, false); bones[ua].updateWorldMatrix(false, false);
+      _W.copy(ledge).addScaledVector(_bx, sg * 0.24 * sc); _W.y += 0.06 * sc;
+      _p.set(0, 0, 0).addScaledVector(_bz, -0.7).addScaledVector(_bx, sg * 0.5).addScaledVector(_by, -0.2);
+      this._arm(sh, ua, side === 0 ? B.LAL : B.LAR, side === 0 ? B.HAL : B.HAR, _W, null, _p, sc, w);
+    }
+  }
+
+  /** Swim arm IK: hand paths in the chest frame (x outward, y towards the head, z out of the chest), see _swimBody. */
+  _swimArms() {
+    const bones = this.bones, M = this.swimMode, w = this.w.swim, ph = this.swimPh;
+    const cr = M.crawl, br = M.breast, tr = M.tread, q = this.time * 3.1 + (this.seed % 5);
+    bones[B.CHEST].updateWorldMatrix(true, false);
+    const e = bones[B.CHEST].matrixWorld.elements;
+    setV(_bx, e, 0); setV(_by, e, 4); setV(_bz, e, 8);
+    const sc = _bx.length() || 1;
+    _bx.divideScalar(sc); _by.normalize(); _bz.normalize();
+    for (let side = 0; side < 2; side++) {
+      const sg = side === 0 ? 1 : -1, sh = side === 0 ? B.SHL : B.SHR, ua = side === 0 ? B.UAL : B.UAR;
+      bones[sh].updateWorldMatrix(false, false); bones[ua].updateWorldMatrix(false, false);
+      let x = 0, y = 0, z = 0, px = 0, py = 0, pz = 0;
+      if (cr > 0.001) {
+        const u = (ph + side * 0.5) % 1;
+        crawlHand(u, _hp);
+        x += _hp.x * cr; y += _hp.y * cr; z += _hp.z * cr; px += _hp.px * cr; py += _hp.py * cr; pz += _hp.pz * cr;
+      }
+      if (br > 0.001) {
+        breastHand(ph, _hp);
+        x += _hp.x * br; y += _hp.y * br; z += _hp.z * br; px += _hp.px * br; py += _hp.py * br; pz += _hp.pz * br;
+      }
+      if (tr > 0.001) {
+        // sculling: hands sweep out and in just under the surface, elbows out
+        x += (0.1 + 0.15 * Math.sin(q)) * tr; y += (-0.2 + 0.03 * Math.cos(q)) * tr; z += (0.34 + 0.05 * Math.cos(q)) * tr;
+        px += 0.6 * tr; py -= tr; pz -= 0.3 * tr;
+      }
+      setV(_H, bones[ua].matrixWorld.elements, 12);
+      _W.copy(_H).addScaledVector(_bx, sg * x * sc).addScaledVector(_by, y * sc).addScaledVector(_bz, z * sc);
+      _p.set(0, 0, 0).addScaledVector(_bx, sg * px).addScaledVector(_by, py).addScaledVector(_bz, pz);
+      this._arm(sh, ua, side === 0 ? B.LAL : B.LAR, side === 0 ? B.HAL : B.HAR, _W, null, _p, sc, w);
+      if (this.stroke === side + 1 || (this.stroke === 3 && side === 0)) this.strokePos.copy(_W);
+    }
   }
 
   _blend(i, x, y, z, w) {

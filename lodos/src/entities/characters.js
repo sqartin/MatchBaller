@@ -9,7 +9,7 @@
 // API beyond the contract
 //   system     WALK / RUN / SPRINT, stats { updateMs, fixedMs, animated, visible }, get(id), dispose()
 //              seaLevel, waterColumn(x, z) → sea depth over the terrain (decks ignored), findShore(x, z, outV3) → bool,
-//              splash(character, strength), vehicleOver(x, y, z) → bool
+//              splash(character, strength, x?, z?), vehicleOver(x, y, z) → bool
 //   Animation LOD also skips characters (> 20 m) that game.culling hid as occluded on the previous frame.
 //   Distances come from game.lod (core/lod.js) when present: hidden beyond lod.charHideDist(), animation at ~4 Hz
 //   (every 16th frame) beyond lod.charFreezeDist().
@@ -44,6 +44,8 @@
 //   It stands again where the sea bed comes within reach (beaches) and climbs out automatically onto any edge up to
 //   CLIMB_AUTO above the water (all quays, piers, decks); higher edges (up to CLIMB_MAX) are climbed with jump() or
 //   after pushing against them for a moment. A ragdoll that lands in deep water floats and (alive) starts swimming.
+//   Animation (characterAnim.js): treading water / breaststroke / front crawl by speed; a small splash where each hand
+//   enters the water (anim.stroke); climbing out plants both hands on the edge (anim.in.climb / in.ledge).
 // Vehicle hits: any vehicle contact above KNOCK_SPEED knocks the character down (small bumps: a short fall and a
 //   scratch; damage grows with closing speed and vehicle mass). Downed / dead bodies do not collide with vehicles
 //   (VEHICLE is filtered out of their mask), so cars roll over them: every wheel that passes over a downed body
@@ -155,8 +157,8 @@ class Character {
     this.swimming = false;
     this.autoSwim = this.kind !== 'player';
     this.swimTime = 0;
-    this._climbT = -1; this._climbReq = 0; this._push = 0; this._scanT = 0; this._strokeT = 0;
-    this._c0 = new THREE.Vector3(); this._c1 = new THREE.Vector3();
+    this._climbT = -1; this._climbReq = 0; this._push = 0; this._scanT = 0;
+    this._c0 = new THREE.Vector3(); this._c1 = new THREE.Vector3(); this._ledge = new THREE.Vector3();
     this._shoreT = 0; this._shoreX = NaN; this._shoreZ = NaN; this._swimStuck = 0;
     this._roVeh = null; this._roMask = 0; this._roEvT = 0;
     this.seatFit = { drop: 0, recline: 0, scale: 1 };
@@ -933,6 +935,7 @@ class Character {
         if (!sys.spotFree(_v1, _v2, b)) continue;
         this._climbT = 0;
         this._c0.set(p.x, p.y - H0, p.z); this._c1.copy(_v2);
+        this._ledge.set(_v2.x - dx * 0.4, fy, _v2.z - dz * 0.4);          // where the hands go on the edge
         this.yaw = Math.atan2(_v2.x - p.x, _v2.z - p.z); this._prevYaw = this.yaw;
         b.velocity.set(0, 0, 0);
         this._setMask();
@@ -1037,9 +1040,10 @@ class Character {
     I.accel = adt > 0 ? clamp((fwd - this._prevFwd) / adt, -40, 40) : 0;
     I.onGround = this.onGround || !!v;
     I.swim = this.swimming && this._climbT < 0 && this._phase === NORMAL;
+    I.climb = -1; I.ledge = null;
     if (this._climbT >= 0) {
       const u = clamp(this._climbT / CLIMB_TIME, 0, 1);
-      I.getup = 0.12 + 0.88 * u; I.crouch = 0.5 * (1 - sstep(0.45, 1, u)); I.onGround = true;
+      I.getup = 0.12 + 0.88 * u; I.crouch = 0.5 * (1 - sstep(0.45, 1, u)); I.onGround = true; I.climb = u; I.ledge = this._ledge;
     }
     I.vy = this.velocity.y - this._pvy;
     I.ragdoll = this._phase === RAG;
@@ -1063,9 +1067,10 @@ class Character {
     if (v && this._fitT < 1.8) { this._fitT += adt; if (this._fitT > 0.6) this._seatFeedback(v); }
     this._adt = 0; this._adist = 0; this._prevYaw = this.yaw; this._prevFwd = fwd;
 
-    if (I.swim && this.speed > 0.5 && d2 < 900) {
-      this._strokeT -= adt;
-      if (this._strokeT <= 0) { this._strokeT = 0.85; sys.splash(this, 0.45); }
+    if (I.swim && d2 < 900) {
+      // a splash where each hand enters the water (crawl) / as the hands shoot forward (breaststroke)
+      const st = this.anim.stroke;
+      if (st) { const sp = this.anim.strokePos; sys.splash(this, st === 3 ? 0.25 : 0.35, sp.x, sp.z); }
     }
     if (this.anim.step && d2 < 900 && this._stepCd <= 0) { sys.sound('footstep', this, clamp(0.25 + this.speed * 0.09, 0.25, 0.9)); this._stepCd = 0.12; }
     if (this._stepCd > 0) this._stepCd -= adt;
@@ -1266,10 +1271,10 @@ export function createCharacters(game) {
     },
 
     /** Water splash fx (+ 'splash' audio for strong ones) at the character's spot on the surface. */
-    splash(c, strength) {
+    splash(c, strength, x, z) {
       const fx = game.fx;
       if (c._lodHidden) return;
-      _sp.set(c.position.x, sys.seaLevel + 0.05, c.position.z);
+      _sp.set(x === x && x !== undefined ? x : c.position.x, sys.seaLevel + 0.05, z === z && z !== undefined ? z : c.position.z);
       if (fx && !fx.isStub && typeof fx.emit === 'function') {
         _fxo.count = Math.round(clamp(2 + strength * 5, 2, 24)); _fxo.scale = clamp(0.4 + strength * 0.3, 0.4, 1.6);
         fx.emit('water_splash', _fxo);
