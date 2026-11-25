@@ -46,6 +46,12 @@ TEXTURES = {
     'roof_tiles': ['clay_roof_tiles_02', 'clay_roof_tiles', 'roof_tiles'],
     'metal_corrugated': ['corrugated_iron_02', 'corrugated_iron'],
     'concrete_wall': ['concrete_block_wall', 'concrete_tile_facade'],
+    # building facades (world/buildingAtlas.js SLOTS): weathered, stained Istanbul surfaces
+    'facade_plaster': ['painted_plaster_wall', 'plastered_wall_02'],
+    'facade_old': ['concrete_wall_003', 'concrete_wall_007'],
+    'facade_brick': ['brick_wall_006', 'mixed_brick_wall'],
+    'facade_stone': ['large_sandstone_blocks', 'old_stone_wall_02'],
+    'facade_wood': ['dark_planks', 'blue_painted_planks'],
 }
 
 # time-of-day sky keyframes (hours) -> Poly Haven HDRI id. One location shot through a whole day.
@@ -184,11 +190,13 @@ def process_sky(key, hdr_path):
 VARIANT_SIZES = (512, 256)
 
 
-def make_variants():
+def make_variants(only=None):
     """Half / quarter resolution copies of every texture slot map (decode 4-16x less on phones)."""
     root = os.path.join(OUT, 'textures')
     n = 0
     for slot in sorted(os.listdir(root)):
+        if only and slot not in only:
+            continue
         for name in ('albedo', 'normal', 'arm'):
             src = os.path.join(root, slot, name + '.jpg')
             if not os.path.exists(src):
@@ -199,12 +207,37 @@ def make_variants():
     print('texture variants:', n)
 
 
+def fetch_texture(slot, tid):
+    files = api('/files/' + tid)
+    maps = {'albedo': ('Diffuse', 'diff'), 'normal': ('nor_gl', 'nor_gl'), 'arm': ('arm', 'arm')}
+    for name, (key, _) in maps.items():
+        entry = files.get(key, {}).get('1k', {}).get('jpg') or files.get(key, {}).get('1k', {}).get('png')
+        if not entry:
+            print('! missing', key, 'for', tid)
+            continue
+        src = curl(entry['url'], os.path.join(CACHE, 'tex', tid, os.path.basename(entry['url'])))
+        save_jpg(src, os.path.join(OUT, 'textures', slot, name + '.jpg'), 1024, 84 if name == 'albedo' else 80)
+
+
 def main():
     if '--variants' in sys.argv:
         make_variants()
         return 0
     os.makedirs(CACHE, exist_ok=True)
     tex_cat = api('/assets?t=textures')
+    if '--slots' in sys.argv:
+        # --slots a,b: download / convert only these texture slots (+ their variants); prints the CREDITS.md lines
+        # to add by hand (the full run rewrites CREDITS.md)
+        only = sys.argv[sys.argv.index('--slots') + 1].split(',')
+        for slot in only:
+            tid = first_existing(TEXTURES.get(slot, []), tex_cat)
+            if not tid:
+                print('! no texture for', slot)
+                continue
+            fetch_texture(slot, tid)
+            print(f'- textures/{slot}: "{tex_cat[tid]["name"]}" (polyhaven.com/a/{tid})')
+        make_variants(set(only))
+        return 0
     hdr_cat = api('/assets?t=hdris')
     mdl_cat = api('/assets?t=models')
     credits = []
@@ -214,15 +247,7 @@ def main():
         if not tid:
             print('! no texture for', slot)
             continue
-        files = api('/files/' + tid)
-        maps = {'albedo': ('Diffuse', 'diff'), 'normal': ('nor_gl', 'nor_gl'), 'arm': ('arm', 'arm')}
-        for name, (key, _) in maps.items():
-            entry = files.get(key, {}).get('1k', {}).get('jpg') or files.get(key, {}).get('1k', {}).get('png')
-            if not entry:
-                print('! missing', key, 'for', tid)
-                continue
-            src = curl(entry['url'], os.path.join(CACHE, 'tex', tid, os.path.basename(entry['url'])))
-            save_jpg(src, os.path.join(OUT, 'textures', slot, name + '.jpg'), 1024, 84 if name == 'albedo' else 80)
+        fetch_texture(slot, tid)
         credits.append(f'- textures/{slot}: "{tex_cat[tid]["name"]}" (polyhaven.com/a/{tid})')
         print('texture', slot, '<-', tid)
 

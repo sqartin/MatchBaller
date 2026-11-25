@@ -5,6 +5,9 @@ import * as THREE from 'three';
 import { Geo } from './propGeo.js';
 
 const TAU = Math.PI * 2;
+/** Masonry aux (landmarks.js shader): aux ≤ −1 draws coursed ashlar + weathering on the vertex colour; the night glow
+ *  rides on top (aux = −1 − glow). */
+export const STONE_AUX = (glow = 0) => -1 - glow;
 const STONE = 0xcbbf9f, WHITE = 0xf1eee6, RED = 0xb8322a, DARK = 0x2b2f33, STEEL = 0x8b9197, GLASS = 0xffe2a6;
 
 // ------------------------------------------------------------------------------------------------ lighthouse (32 m)
@@ -303,7 +306,7 @@ function dome(g, r, x, y, z, color, o = {}) {
 function minaret(g, x, z, h, r, balconies, night) {
   const shaft = h * 0.82, cone = h - shaft;
   g.box(r * 2.6, h * 0.08, r * 2.6, x, h * 0.04, z, LIMESTONE);
-  g.cyl(r * 0.95, r * 1.05, shaft - h * 0.08, 10, x, h * 0.08, z, LIMESTONE, { aux: night * 0.25 });
+  g.cyl(r * 0.95, r * 1.05, shaft - h * 0.08, 10, x, h * 0.08, z, LIMESTONE, { aux: STONE_AUX(night * 0.25) });
   for (let i = 0; i < balconies; i++) {
     const y = shaft * (0.55 + (0.4 * (i + 1)) / (balconies + 0.5));
     g.cyl(r * 1.7, r * 1.25, 0.7, 10, x, y - 0.7, z, 0xcdc4ac).cyl(r * 1.75, r * 1.75, 0.9, 10, x, y, z, 0xe9e2cf, { open: true, aux: night });
@@ -321,7 +324,7 @@ export function buildMosque(domeR, minarets, court) {
   const cw = court ? court[0] : S * 1.6, cd = court ? court[1] : S * 2.2, hallZ = -cd / 2 + S / 2 + 4, flood = 0.3;
   // prayer hall
   g.box(S + 1.2, 1.2, S + 1.2, 0, 0.6, hallZ, 0xc9bfa5);
-  g.box(S, Hb, S, 0, 1.2 + Hb / 2, hallZ, LIMESTONE, { aux: flood });
+  g.box(S, Hb, S, 0, 1.2 + Hb / 2, hallZ, LIMESTONE, { aux: STONE_AUX(flood) });
   for (let s = 0; s < 4; s++) {                                   // arched window rows
     const a = (s * Math.PI) / 2, sx = Math.sin(a), sz = Math.cos(a);
     for (let i = -2; i <= 2; i++) for (const y of [Hb * 0.35, Hb * 0.72]) g.box(S * 0.07, Hb * 0.18, 0.3, sx * (S / 2 + 0.05) + sz * i * S * 0.17, 1.2 + y, hallZ + sz * (S / 2 + 0.05) - sx * i * S * 0.17, 0x2a2e33, { ry: a, aux: 0.55 });
@@ -330,18 +333,18 @@ export function buildMosque(domeR, minarets, court) {
   // semi-domes and corner domes / turrets
   if (big) for (let s = 0; s < 4; s++) {
     const a = (s * Math.PI) / 2, sx = Math.sin(a), sz = Math.cos(a);
-    g.cyl(domeR * 0.62, domeR * 0.62, domeR * 0.3, 12, sx * S * 0.3, top, hallZ + sz * S * 0.3, LIMESTONE, { aux: flood });
+    g.cyl(domeR * 0.62, domeR * 0.62, domeR * 0.3, 12, sx * S * 0.3, top, hallZ + sz * S * 0.3, LIMESTONE, { aux: STONE_AUX(flood) });
     dome(g, domeR * 0.62, sx * S * 0.3, top + domeR * 0.3, hallZ + sz * S * 0.3, LEAD, { seg: 14, rings: 4 });
   }
   for (const [cx, cz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
     const x = cx * S * 0.4, z = hallZ + cz * S * 0.4;
-    g.cyl(domeR * 0.2, domeR * 0.24, domeR * 0.55, 8, x, top, z, LIMESTONE, { aux: flood });
+    g.cyl(domeR * 0.2, domeR * 0.24, domeR * 0.55, 8, x, top, z, LIMESTONE, { aux: STONE_AUX(flood) });
     dome(g, domeR * 0.21, x, top + domeR * 0.55, z, LEAD, { seg: 8, rings: 3 });
     g.cyl(0.04, 0.07, 1.4, 4, x, top + domeR * 0.76, z, GOLD);
   }
   // drum with windows + the main dome + finial
   const drumH = domeR * 0.32, dy = top + (big ? domeR * 0.35 : 0);
-  g.cyl(domeR * 1.02, domeR * 1.06, drumH + (big ? domeR * 0.35 : 0), 20, 0, top, hallZ, LIMESTONE, { aux: flood });
+  g.cyl(domeR * 1.02, domeR * 1.06, drumH + (big ? domeR * 0.35 : 0), 20, 0, top, hallZ, LIMESTONE, { aux: STONE_AUX(flood) });
   for (let i = 0; i < 16; i++) { const a = (i / 16) * TAU; g.box(domeR * 0.12, drumH * 0.6, 0.3, Math.sin(a) * domeR * 1.05, dy + drumH * 0.5, hallZ + Math.cos(a) * domeR * 1.05, 0x2a2e33, { ry: a, aux: 0.8 }); }
   dome(g, domeR, 0, dy + drumH, hallZ, LEAD, { seg: 20, rings: 7 });
   g.cyl(0.12, 0.3, domeR * 0.25, 6, 0, dy + drumH + domeR - 0.2, hallZ, GOLD).cyl(0.03, 0.05, domeR * 0.15, 4, 0, dy + drumH + domeR * 1.2, hallZ, GOLD);
@@ -350,13 +353,13 @@ export function buildMosque(domeR, minarets, court) {
   for (const [x0, z0, x1, z1] of [[-aw / 2, c0 + 2, aw / 2, c0 + 2], [-aw / 2, c1 - 2, aw / 2, c1 - 2], [-aw / 2, c0 + 2, -aw / 2, c1 - 2], [aw / 2, c0 + 2, aw / 2, c1 - 2]]) {
     if (z0 === c0 + 2 && z1 === c0 + 2) continue;                // the hall wall closes that side
     const len = Math.hypot(x1 - x0, z1 - z0), n = Math.max(1, Math.round(len / arc)), ux = (x1 - x0) / len, uz = (z1 - z0) / len;
-    g.box(Math.abs(ux) * len + Math.abs(uz) * arc, 5.2, Math.abs(uz) * len + Math.abs(ux) * arc, (x0 + x1) / 2, 2.6, (z0 + z1) / 2, 0xe1d9c4, { aux: flood * 0.6 });
+    g.box(Math.abs(ux) * len + Math.abs(uz) * arc, 5.2, Math.abs(uz) * len + Math.abs(ux) * arc, (x0 + x1) / 2, 2.6, (z0 + z1) / 2, 0xe1d9c4, { aux: STONE_AUX(flood * 0.6) });
     for (let i = 0; i < n; i++) { const t = (i + 0.5) / n; dome(g, arc * 0.48, x0 + (x1 - x0) * t, 5.2, z0 + (z1 - z0) * t, LEAD, { seg: 8, rings: 3 }); }
   }
   g.cyl(2.6, 2.8, 2.2, 8, 0, 0, cmz, 0xcfc6ad).cyl(3.4, 0.4, 1.6, 8, 0, 3.6, cmz, LEAD).cyl(0.4, 0.4, 1.4, 8, 0, 2.2, cmz, 0xcfc6ad);
   const wallH = 3, gate = 7;
   for (const [x, z, w, d] of [[-cw / 2, 0, 0.8, cd], [cw / 2, 0, 0.8, cd], [-(cw / 4 + gate / 4), cd / 2, cw / 2 - gate / 2, 0.8], [cw / 4 + gate / 4, cd / 2, cw / 2 - gate / 2, 0.8], [-(cw / 4 + gate / 4), -cd / 2, cw / 2 - gate / 2, 0.8], [cw / 4 + gate / 4, -cd / 2, cw / 2 - gate / 2, 0.8]]) {
-    g.box(w, wallH, d, x, wallH / 2, z, 0xcfc6ad).box(w + 0.3, 0.3, d + 0.3, x, wallH + 0.15, z, 0xb9af96);
+    g.box(w, wallH, d, x, wallH / 2, z, 0xcfc6ad, { aux: STONE_AUX() }).box(w + 0.3, 0.3, d + 0.3, x, wallH + 0.15, z, 0xb9af96);
   }
   // minarets
   const mh = domeR * (minarets >= 4 ? 4.1 : 3.4) + 8, mr = Math.max(1.0, domeR * 0.085), corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
@@ -368,19 +371,55 @@ export function buildMosque(domeR, minarets, court) {
   return { geometry: g.build(), hall: { z: hallZ, half: S / 2, height: top + drumH + domeR }, minarets: spots.slice(0, minarets).map(([x, z]) => ({ x, z, r: mr, h: mh })), court: { w: cw, d: cd, wallH, gate } };
 }
 
-/** Galata Kulesi: round stone tower, gallery, conical cap (≈ 63 m). */
+/**
+ * Galata Kulesi (≈ 70 m with the finial): rubble-stone shaft on a plinth, arched entrance with a small vaulted porch, slit windows in
+ * staggered rows, string courses, a ring of corbels carrying the gallery (iron railing), the arcaded upper drum with
+ * tall arched windows (lit at night), a moulded cornice and the steep lead cone with its finial.
+ */
 export function buildGalataTower() {
-  const g = new Geo();
-  g.cyl(9.2, 9.6, 3, 16, 0, 0, 0, 0xb7ab8e);
-  g.cyl(8.0, 8.6, 33, 16, 0, 3, 0, 0xc8b894, { aux: 0.25 });
-  for (let k = 0; k < 4; k++) for (let i = 0; i < 8; i++) { const a = (i / 8) * TAU + k * 0.4; g.box(1.0, 2.0, 0.3, Math.sin(a) * 8.2, 8 + k * 7, Math.cos(a) * 8.2, 0x2a2e33, { ry: a, aux: 0.6 }); }
-  g.cyl(9.4, 8.0, 1.4, 16, 0, 36, 0, 0xb7ab8e).cyl(9.4, 9.4, 0.15, 16, 0, 37.4, 0, 0x55595c);
-  for (let i = 0; i < 24; i++) { const a = (i / 24) * TAU; g.box(0.08, 1.1, 0.08, Math.sin(a) * 9.2, 38, Math.cos(a) * 9.2, DARK); }
-  g.cyl(9.25, 9.25, 0.08, 16, 0, 38.5, 0, DARK, { open: true });
-  g.cyl(7.0, 7.4, 8, 16, 0, 37.4, 0, 0xd2c39f);
-  for (let i = 0; i < 12; i++) { const a = (i / 12) * TAU; g.box(1.6, 3.6, 0.3, Math.sin(a) * 7.25, 41.6, Math.cos(a) * 7.25, GLASS, { ry: a, aux: 1 }); }
-  g.cyl(7.6, 7.6, 0.6, 16, 0, 45.4, 0, 0xb7ab8e);
-  g.cyl(0.25, 7.6, 16, 16, 0, 46, 0, 0x55616a).cyl(0.08, 0.14, 2.2, 4, 0, 62, 0, GOLD);
+  const g = new Geo(), S = STONE_AUX(), SF = STONE_AUX(0.1), seg = 28;
+  const SH = 0xb4ab97, SH_D = 0x9a917f, TRIM = 0xcdc3ad, WIN = 0x1d2226, LEADC = 0x4c555c;
+  // plinth (two steps) and the shaft, slightly tapering
+  g.cyl(9.7, 10.1, 1.2, seg, 0, 0, 0, SH_D, { aux: S }).cyl(9.25, 9.55, 2.4, seg, 0, 1.2, 0, SH_D, { aux: S });
+  g.cyl(8.25, 8.75, 43.4, seg, 0, 3.6, 0, SH, { aux: SF });
+  for (const [y, r] of [[3.4, 8.9], [17.2, 8.65], [31.0, 8.5]]) g.cyl(r, r, 0.45, seg, 0, y, 0, TRIM, { aux: S });   // string courses
+  // entrance (local +Z): stone porch with an arched doorway
+  g.box(5.6, 5.2, 2.4, 0, 2.6, 9.0, SH_D, { aux: S }).box(6.0, 0.4, 2.8, 0, 5.4, 9.0, TRIM, { aux: S });
+  g.box(2.2, 3.0, 0.2, 0, 1.5, 10.25, WIN, { aux: 0.5 }).cyl(1.1, 1.1, 0.2, 10, 0, 3.0, 10.15, WIN, { rx: Math.PI / 2, aux: 0.5 });
+  g.box(2.9, 0.35, 0.25, 0, 4.35, 10.3, TRIM, { aux: S });
+  // slit windows with light stone lintels, staggered per level
+  for (let k = 0; k < 5; k++) {
+    const y = 8 + k * 7.2, n = 6, rr = 8.45 - k * 0.07;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * TAU + (k & 1) * (Math.PI / n) + 0.25;
+      if (k === 0 && Math.abs(Math.sin(a)) < 0.3 && Math.cos(a) > 0) continue;          // keep the porch clear
+      const sx = Math.sin(a), cz = Math.cos(a);
+      g.box(0.85, 2.0, 0.3, sx * rr, y, cz * rr, WIN, { ry: a, aux: k > 2 ? 0.35 : 0.15 });
+      g.box(1.35, 0.35, 0.35, sx * (rr + 0.05), y + 1.2, cz * (rr + 0.05), TRIM, { ry: a, aux: S });
+      g.box(1.15, 0.18, 0.4, sx * (rr + 0.05), y - 1.08, cz * (rr + 0.05), TRIM, { ry: a, aux: S });
+    }
+  }
+  // corbel ring under the gallery
+  g.cyl(8.9, 8.35, 1.0, seg, 0, 45.6, 0, TRIM, { aux: S });
+  for (let i = 0; i < 24; i++) { const a = (i / 24) * TAU; g.box(0.7, 1.5, 1.3, Math.sin(a) * 8.85, 46.3, Math.cos(a) * 8.85, SH, { ry: a, aux: S }); }
+  g.cyl(9.75, 9.6, 0.55, seg, 0, 47.0, 0, TRIM, { aux: S });
+  // gallery railing
+  for (let i = 0; i < 36; i++) { const a = (i / 36) * TAU; g.box(0.07, 1.05, 0.07, Math.sin(a) * 9.55, 48.07, Math.cos(a) * 9.55, DARK); }
+  g.cyl(9.58, 9.58, 0.07, seg, 0, 48.55, 0, DARK, { open: true }).cyl(9.58, 9.58, 0.05, seg, 0, 47.85, 0, DARK, { open: true });
+  // upper drum: arcade of tall arched windows between piers
+  g.cyl(7.55, 7.7, 7.8, seg, 0, 47.55, 0, 0xb3a994, { aux: SF });
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * TAU + Math.PI / 16, sx = Math.sin(a), cz = Math.cos(a), r = 7.62;
+    g.box(1.3, 3.6, 0.25, sx * r, 50.6, cz * r, GLASS, { ry: a, aux: 0.9 });
+    g.cyl(0.65, 0.65, 0.25, 8, sx * (r - 0.12), 52.4, cz * (r - 0.12), GLASS, { rx: Math.PI / 2, ry: a, aux: 0.9 });
+    g.box(1.7, 0.22, 0.4, sx * (r + 0.08), 48.7, cz * (r + 0.08), TRIM, { ry: a, aux: S });
+  }
+  g.cyl(7.9, 7.6, 0.5, seg, 0, 54.1, 0, TRIM, { aux: S }).cyl(8.15, 7.9, 0.45, seg, 0, 54.6, 0, TRIM, { aux: S });
+  g.cyl(7.75, 7.75, 0.9, seg, 0, 55.05, 0, 0xb3a994, { aux: S });
+  // lead cone, collar and finial
+  g.cyl(8.3, 8.3, 0.3, seg, 0, 55.95, 0, LEADC);
+  g.cyl(0.3, 8.1, 11.2, seg, 0, 56.25, 0, LEADC);
+  g.cyl(0.16, 0.34, 1.3, 6, 0, 67.4, 0, GOLD).cyl(0.4, 0.4, 0.55, 8, 0, 68.1, 0, GOLD).cyl(0.03, 0.12, 1.5, 4, 0, 68.65, 0, GOLD);
   return g.build();
 }
 
@@ -483,8 +522,8 @@ const FORT = 0xb9ad92, FORT_DARK = 0x9a8f78, FORT_TOP = 0xa89d84;
 export function buildFortress(kind, lw, ld) {
   const g = new Geo(), walls = [], towers = [], flood = 0.25;
   const tower = (x, z, r, h, seg = 12, cap = true) => {
-    g.cyl(r + 0.6, r + 1.0, 2.2, seg, x, 0, z, FORT_DARK);
-    g.cyl(r, r + 0.4, h - 2.2, seg, x, 2.2, z, FORT, { aux: flood });
+    g.cyl(r + 0.6, r + 1.0, 2.2, seg, x, 0, z, FORT_DARK, { aux: STONE_AUX() });
+    g.cyl(r, r + 0.4, h - 2.2, seg, x, 2.2, z, FORT, { aux: STONE_AUX(flood) });
     g.cyl(r + 0.5, r + 0.5, 1.1, seg, x, h - 1.1, z, FORT_TOP);
     for (let i = 0; i < seg; i += 2) { const a = (i / seg) * TAU; g.box(1.2, 1.3, 0.9, x + Math.sin(a) * (r + 0.1), h + 0.65, z + Math.cos(a) * (r + 0.1), FORT_TOP, { ry: a }); }
     for (let k = 0; k < 3; k++) { const a = k * 2.1 + x * 0.1; g.box(0.5, 1.6, 0.3, x + Math.sin(a) * (r + 0.42), h * (0.45 + k * 0.15), z + Math.cos(a) * (r + 0.42), 0x2a2e33, { ry: a, aux: 0.5 }); }
@@ -496,7 +535,7 @@ export function buildFortress(kind, lw, ld) {
     const parts = gap > 0 ? [[0, (L - gap) / 2], [(L + gap) / 2, L]] : [[0, L]];
     for (const [s0, s1] of parts) {
       const len = s1 - s0, mx = ax + ux * (s0 + s1) / 2, mz = az + uz * (s0 + s1) / 2;
-      g.box(t, h, len, mx, h / 2, mz, FORT, { ry, aux: flood }).box(t + 0.4, 0.5, len, mx, h + 0.25, mz, FORT_TOP, { ry });
+      g.box(t, h, len, mx, h / 2, mz, FORT, { ry, aux: STONE_AUX(flood) }).box(t + 0.4, 0.5, len, mx, h + 0.25, mz, FORT_TOP, { ry });
       for (let s = s0 + 1.5; s < s1 - 1; s += 3) for (const side of [-1, 1]) g.box(0.5, 1.2, 1.4, ax + ux * s - uz * side * (t / 2 - 0.1), h + 1.1, az + uz * s + ux * side * (t / 2 - 0.1), FORT_TOP, { ry });
       walls.push({ ax: ax + ux * s0, az: az + uz * s0, bx: ax + ux * s1, bz: az + uz * s1, h, t });
     }
@@ -525,7 +564,7 @@ export function buildFortress(kind, lw, ld) {
     for (let i = 0; i < 4; i++) { const a = C[i], b = C[(i + 1) % 4]; wall(a[0], a[1], b[0], b[1], 8, 2.6, i === 2 ? 6 : 0); }
     for (const [x, z] of C) tower(x, z, 3.6, 11, 10);
     // the keep (square donjon) with a pyramid lead roof
-    g.box(11, 22, 11, 0, 11, -1, FORT, { aux: flood }).box(12, 0.8, 12, 0, 22.4, -1, FORT_TOP);
+    g.box(11, 22, 11, 0, 11, -1, FORT, { aux: STONE_AUX(flood) }).box(12, 0.8, 12, 0, 22.4, -1, FORT_TOP);
     for (let i = -1; i <= 1; i++) for (const s of [-1, 1]) g.box(1.3, 1.3, 0.8, i * 4, 23.4, -1 + s * 5.6, FORT_TOP).box(0.8, 1.3, 1.3, s * 5.6, 23.4, -1 + i * 4, FORT_TOP);
     const roof = new THREE.ConeGeometry(7.6, 6, 4, 1); roof.rotateY(Math.PI / 4); roof.translate(0, 3, 0); g.add(roof, 0, 22.8, -1, LEAD);
     for (const y of [8, 15]) for (const s of [-1, 1]) g.box(0.6, 1.8, 0.3, 0, y, -1 + s * 5.6, 0x2a2e33, { aux: 0.6 });

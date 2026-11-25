@@ -53,12 +53,18 @@
 //   grime fetch (define B_MID); far shells use farMaterial too. While game.lod.manages('buildings') the lod system
 //   picks near / mid / far / HLOD per chunk (and merges far shells into HLOD cell proxies); otherwise update() keeps
 //   the legacy two-level swap at detailDistance / drawDistance.
+// Moody pass (İstanbul, "hafif karamsar"): weathered photographic facade sets (buildingAtlas SLOTS facade_plaster /
+//   facade_old / facade_brick / facade_stone / facade_wood, with the older generic slots as fallback), muted palettes
+//   (buildingGeom mute()), and in FRAG_MAP a grade on every facade tile (≈ 50 % saturation, slightly cool and darker,
+//   clay roofs keep more colour), broad 3–6 m discolouration patches, a damp splash zone at the foot of the walls and
+//   dirty drips under every window (the tile 0.22 floor above is sampled: glass there → streak; near meshes only).
+//   Same chunk for near / mid / far / HLOD, so the LOD levels and the skyline stay consistent.
 // Mobile (wave 3): low-end presets (isLowEnd) use 256² surface arrays (the 256 file variants), 128² facade tiles and no
 //   wall normal map; quality.lambert (potato) shades the city with MeshLambertMaterial (no PBR / env-map reflections,
 //   glass stays a dark tile that lights up at night) and skips the grime fetch.
 import * as THREE from 'three';
 import { isLowEnd } from '../core/config.js';
-import { createFacadeTexture, createSurfaceArrays, SLOTS, LAYER_COUNT } from './buildingAtlas.js';
+import { createFacadeTexture, createSurfaceArrays, SLOTS, SLOT_FALLBACK, LAYER_COUNT } from './buildingAtlas.js';
 import { MeshWriter, genBuilding, colliderHeight } from './buildingGeom.js';
 import { planVariety } from './buildingVariety.js';
 
@@ -107,7 +113,7 @@ float bSL = bResi * (bH2 < 0.07 ? 1.0 : bH2 < 0.19 ? 0.55 : bH2 < 0.36 ? 0.28 : 
 float bCov = min(1.0, bGlass + bFab) * step(0.01, bSL) * step(0.765 - bSL * 0.5, bFv);
 vec3 bAlb = bTile.rgb;
 bAlb = mix(bAlb, bAlb * (0.78 + 0.44 * bH3), bGlass);                                  // glass panes reflect unevenly
-bAlb = mix(bAlb, bAlb * mix(vec3(1.0), 0.58 + 0.42 * cos(6.2832 * (bH1 + vec3(0.0, 0.33, 0.67))), 0.4 * bResi), bFab);   // curtain colours (homes)
+bAlb = mix(bAlb, bAlb * mix(vec3(1.0), 0.7 + 0.3 * cos(6.2832 * (bH1 + vec3(0.0, 0.33, 0.67))), 0.22 * bResi) * mix(1.0, 0.62 + 0.2 * bH3, bResi), bFab);   // curtain colours (homes): faded, seen through dim glass
 bAlb = mix(bAlb, bAlb * (0.85 + 0.3 * bH1), bFab * (1.0 - bResi));                    // office blinds: brightness only
 vec3 bShC = bH3 < 0.5 ? vec3(0.62, 0.57, 0.48) : bH3 < 0.8 ? vec3(0.72, 0.72, 0.7) : vec3(0.36, 0.27, 0.2);
 bAlb = mix(bAlb, bShC * (0.82 + 0.18 * step(0.42, fract(bFv * 80.0))), bCov);
@@ -144,6 +150,28 @@ if (bMode >= 0.0) {
   float bDirt = bAge * bWall * (0.5 + 0.5 * smoothstep(9.0, 0.0, vBy)) * (0.75 + 0.5 * bHash(floor(vTuv * vec2(0.5, 0.34)) + 3.1));
   float bLum = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11));
   diffuseColor.rgb = mix(diffuseColor.rgb, bLum * vec3(0.93, 0.88, 0.8), 0.24 * bDirt) * (1.0 - 0.13 * bDirt + 0.05 * (1.0 - bAge) * bWall);
+}
+// moody pass (İstanbul on a grey day): muted, slightly cool paint; broad discolouration patches, damp splash zone at
+// the foot of the walls, dirty drips running down from every window sill (tile above sampled: glass → streak below)
+if (bMode >= 0.0) {
+  float bLm = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+  float bRoofS = step(abs(vFx.w - 3.0), 0.25);                                        // clay roof tiles keep more colour
+  diffuseColor.rgb = mix(vec3(bLm), diffuseColor.rgb, mix(mix(0.7, 0.85, max(bGlass, bFab)), 0.9, bRoofS)) * vec3(0.94, 0.95, 0.97);
+  vec2 bP = vSuv * vec2(0.42, 0.6) + fract(vFx.y * 0.618) * 37.0;
+  vec2 bI = floor(bP), bF = fract(bP); bF = bF * bF * (3.0 - 2.0 * bF);
+  float bN = mix(mix(bHash(bI), bHash(bI + vec2(1.0, 0.0)), bF.x), mix(bHash(bI + vec2(0.0, 1.0)), bHash(bI + vec2(1.0, 1.0)), bF.x), bF.y);
+  diffuseColor.rgb *= 1.0 - bWall * (0.1 + 0.16 * bAge) * (bN - 0.4);
+  float bSplash = bWall * (1.0 - smoothstep(0.0, 0.7 + 1.1 * bN, vBy));
+  diffuseColor.rgb *= 1.0 - (0.22 + 0.12 * bAge) * bSplash;
+#ifndef B_MID
+  float bAbove = texture(uTiles, vec3(vTuv + vec2(0.0, 0.22), bBase + min(floor(bH0 * (bFamN + 1.0)), bFamN))).a;
+  float bCol = bHash(vec2(floor(vTuv.x * 26.0), floor(vTuv.y) + floor(vFx.y + 0.5)));
+  float bDrip = smoothstep(0.42, 0.6, bAbove) * bWall * smoothstep(0.25, 0.9, bCol) * (0.55 + 0.45 * bAge);
+  diffuseColor.rgb *= 1.0 - 0.3 * bDrip;
+#endif
+#ifdef B_CHEAP
+  diffuseColor.rgb *= 1.08;                     // Lambert (potato) shades darker than PBR + env map: keep the grade, not the gloom
+#endif
 }
 // baked-looking ambient occlusion where the walls meet the pavement, and rain-darkened (wet) plaster
 float bAo = mix(0.58, 1.0, smoothstep(0.0, 2.8, vBy) * 0.75 + smoothstep(0.0, 0.45, vBy) * 0.25);
@@ -457,9 +485,11 @@ export function createBuildings(game, data) {
     const assets = game.assets;
     try {
       if (!assets || assets.isStub || !assets.ready) return null;
-      if (!(await assets.ready) || !SLOTS.every((s) => assets.hasTexture(s))) return null;
+      if (!(await assets.ready)) return null;
+      const names = SLOTS.map((s) => (assets.hasTexture(s) ? s : SLOT_FALLBACK[s]));
+      if (!names.every((s) => s && assets.hasTexture(s))) return null;
       const size = isLowEnd(game.quality) ? 256 : 512;
-      const sets = await Promise.all(SLOTS.map((s) => assets.texture(s, { size })));
+      const sets = await Promise.all(names.map((s) => assets.texture(s, { size })));
       if (sets.some((s) => !s || !s.albedo || !s.albedo.image)) return null;
       return createSurfaceArrays(sets, size);
     } catch (err) { return null; }

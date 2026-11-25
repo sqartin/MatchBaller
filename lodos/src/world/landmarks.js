@@ -13,6 +13,10 @@
 // sagging wires (instanced, site material). Geometry: landmarkGeo.js (merged, vertex-coloured, night
 // glow attribute). createLandmarks(game, data) → { init, update(dt), dispose } — world/world.js calls it.
 // Static box / cylinder colliders (moving ferries have none). Billboards are drawn by props.js.
+// Moody pass: the landmark material draws coursed ashlar masonry (world-space courses, mortar joints, block tones, rain
+// streaks, damp foot) on vertices with aux ≤ −1 (landmarkGeo STONE_AUX(glow)): Galata Kulesi (rebuilt in detail:
+// plinth + porch, slit windows, string courses, corbelled gallery, arched drum, lead cone), mosque halls / drums /
+// minarets / courtyard walls, Rumeli + Anadolu Hisarı walls and towers.
 //
 // Extras: landmarks.stats { meshes, triangles, colliders, containers, boats, mosques, ferries },
 //         landmarks.wheelSpeed (legacy), landmarks.ferrySpeed (m/s, default 7.5),
@@ -67,6 +71,31 @@ void main() {
 #include <fog_fragment>
 }`;
 
+// Masonry on the landmark material (aux ≤ −1, landmarkGeo STONE_AUX): coursed ashlar in world space (course ≈ 0.6 m,
+// running bond; vertical joints follow the dominant horizontal axis of the face normal), per-block tone, mortar joints,
+// rain streaks and soot, a damp darker foot. Night glow = −aux − 1 on stone, aux otherwise.
+const LM_STONE_PARS = `
+float lmHash(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+`;
+const LM_STONE = `
+float lmStone = clamp(-vAux, 0.0, 1.0);
+float lmGlow = vAux < 0.0 ? max(0.0, -vAux - 1.0) : vAux;
+if (lmStone > 0.01) {
+  vec3 ln = normalize(vLmN);
+  float lu = abs(ln.x) > abs(ln.z) ? vLmW.z : vLmW.x;
+  float lcy = vLmW.y / 0.62, lrow = floor(lcy);
+  float lbu = lu / 1.25 + lrow * 0.5, lfy = fract(lcy), lfx = fract(lbu);
+  float lside = 1.0 - smoothstep(0.55, 0.8, abs(ln.y));
+  float lj = (1.0 - smoothstep(0.0, 0.07, lfy) * smoothstep(1.0, 0.93, lfy) * smoothstep(0.0, 0.04, lfx) * smoothstep(1.0, 0.96, lfx)) * lside;
+  float lid = lmHash(vec2(floor(lbu), lrow));
+  float lstreak = lmHash(vec2(floor(lu * 2.3), 7.0)) * smoothstep(0.0, 1.0, fract(vLmW.y * 0.045 + lmHash(vec2(floor(lu * 2.3), 3.0))));
+  float lsh = (0.84 + 0.26 * lid) * (1.0 - 0.32 * lj) * (1.0 - 0.22 * lstreak * lside);
+  lsh *= 1.0 - 0.18 * (1.0 - smoothstep(0.0, 6.0, vLmW.y - 0.0)) * lside;
+  diffuseColor.rgb *= mix(1.0, lsh, lmStone);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11))) * vec3(0.97, 0.98, 1.0), 0.25 * lmStone);
+}
+`;
+
 export function createLandmarks(game, data) {
   const { layout, nav } = data;
   const meshes = [], disposables = [], bodies = [], boats = [], fleetMeshes = [], ferryList = [];
@@ -118,9 +147,11 @@ export function createLandmarks(game, data) {
     mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
     mat.onBeforeCompile = (sh) => {
       sh.uniforms.uNight = night;
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aux;\nvarying float vAux;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvAux = aux;');
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vAux;\nuniform float uNight;')
-        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vColor.rgb * vAux * ( 0.12 + uNight * 2.4 );');
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aux;\nvarying float vAux;\nvarying vec3 vLmW;\nvarying vec3 vLmN;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvAux = aux; vLmW = (modelMatrix * vec4(transformed, 1.0)).xyz; vLmN = mat3(modelMatrix) * objectNormal;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vAux;\nvarying vec3 vLmW;\nvarying vec3 vLmN;\nuniform float uNight;\n' + LM_STONE_PARS)
+        .replace('#include <color_fragment>', '#include <color_fragment>\n' + LM_STONE)
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vColor.rgb * lmGlow * ( 0.12 + uNight * 2.4 );');
     };
     beamMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false, opacity: 0 });
     blinkMat = new THREE.MeshBasicMaterial({ color: 0x300000 });
@@ -393,7 +424,9 @@ export function createLandmarks(game, data) {
   function galata(l) {
     const y = ground(l.x, l.z);
     objects.galata = add(mesh(buildGalataTower(), l.x, y, l.z, l.yaw));
-    cyl(l.x, l.z, 8.6, 38.6, y); cyl(l.x, l.z, 9.5, 2.6, y + 36); cyl(l.x, l.z, 7.6, 7.4, y + 38.6); cyl(l.x, l.z, 3.6, 10, y + 46);   // body + gallery, upper drum, cone
+    // plinth + shaft, corbels + gallery, upper drum, cone, entrance porch
+    cyl(l.x, l.z, 9.6, 3.6, y); cyl(l.x, l.z, 8.75, 42, y + 3.6); cyl(l.x, l.z, 9.7, 2.4, y + 45.6); cyl(l.x, l.z, 7.7, 8.4, y + 48); cyl(l.x, l.z, 4.2, 11.2, y + 56.4);
+    box(l, 0, 9.0, 2.8, 2.7, 1.2, y);
   }
   function maiden(l) {
     const y = Math.max(0, ground(l.x, l.z));

@@ -15,7 +15,8 @@
 //      SIGNS.shop[i] | .work[i] | .roof[i] | .poi[name] = { layer, v0, v1, aspect }   (u spans 0..1)
 //      LAYER_COUNT, createFacadeTexture(size = 256, photo = false) → THREE.DataArrayTexture
 //        photo = true paints flat wall areas (no procedural grain / ribs): the photographic surface arrays supply the material.
-//      SLOTS / SLOT_SIZE: photographic surface slots (game.assets texture slots) and their real-world tile size in metres
+//      SLOTS / SLOT_SIZE: photographic surface slots (game.assets texture slots) and their real-world tile size in metres;
+//        SLOT_FALLBACK[slot] = older generic slot used when a facade set is missing from the asset manifest
 //      createSurfaceArrays(sets, size) → { albedo (rgb sRGB, a = roughness), normal } texture arrays, exposure-normalised
 //        so a per-building tint multiplies a ~white material (brick / clay tiles keep their own colour).
 import * as THREE from 'three';
@@ -272,6 +273,7 @@ def('DISH', 1, (P) => {
 /** Wooden clapboard siding: boards take the house colour, trims stay a little lighter. */
 def('CLAP', 2, (P) => { clapboard(P); });
 function clapboard(P, rows = 16) {
+  if (P.photo) { P.clear('#e2dfd8'); return; }        // the photographic timber set (slot 8) supplies the boards
   P.clear('#dedbd4');
   for (let r = 0; r < rows; r++) {
     const y = r / rows;
@@ -503,11 +505,12 @@ def('BRK_W', 3.6, (P, k) => {
   else { P.r(x, y, w * 0.22, h, '#cdbf9f', FAB); P.r(x + w * 0.78, y, w * 0.22, h, '#cdbf9f', FAB); }
 }, 2);
 function brick(P) {
-  P.clear('#7d6a5c');
+  P.clear('#6a5f56');
   const rows = 26;
   for (let r = 0; r < rows; r++) for (let c = 0; c < 9; c++) {
     const x = (c + (r & 1) * 0.5) / 9 - 0.05, y = r / rows;
-    const t = P.rnd(); P.r(x, y, 1 / 9 - 0.008, 1 / rows - 0.008, t < 0.3 ? '#9a4c33' : t < 0.6 ? '#b4644a' : t < 0.85 ? '#a3563c' : '#8d4a35');
+    // sooty, weathered Pera brick: dull reds and browns, a few blackened headers
+    const t = P.rnd(); P.r(x, y, 1 / 9 - 0.008, 1 / rows - 0.008, t < 0.3 ? '#7e4a3a' : t < 0.6 ? '#8e5a47' : t < 0.82 ? '#744537' : t < 0.94 ? '#5c4038' : '#4a3a34');
   }
   for (let r = 0; r < rows; r++) P.r(0, r / rows - 0.003, 1, 0.005, '#8c7f70');
   if (!P.photo) P.grain(0.18, 0.25);
@@ -821,12 +824,16 @@ export function createFacadeTexture(size = 256, photo = false) {
 }
 
 // ---------------------------------------------------------------- photographic surfaces (Poly Haven sets from game.assets)
-export const SLOTS = ['plaster', 'plaster_old', 'brick', 'roof_tiles', 'metal_corrugated', 'concrete_wall', 'concrete'];
-export const SLOT_SIZE = [3, 4, 1.3, 2.6, 3, 1.8, 4];
-/** Linear max-channel level each slot is normalised to, and how much of its own contrast it keeps. */
-const SLOT_LEVEL = [1.0, 0.95, 0.4, 0.42, 0.95, 0.95, 0.95];
-const SLOT_CONTRAST = [1.8, 0.4, 0.8, 1, 0.9, 0.6, 0.7];
-const SLOT_BUMP = [1.4, 0.5, 0.9, 1, 1, 0.8, 0.7];
+// Moody pass: weathered facade sets (facade_*, tools/fetch-assets.py) with the older generic slots as fallback
+// (SLOT_FALLBACK); slot 7 = ashlar stone (Pera ground floors, civic), slot 8 = timber clapboard (Ottoman houses).
+export const SLOTS = ['facade_plaster', 'facade_old', 'facade_brick', 'roof_tiles', 'metal_corrugated', 'concrete_wall', 'concrete', 'facade_stone', 'facade_wood'];
+export const SLOT_FALLBACK = { facade_plaster: 'plaster', facade_old: 'plaster_old', facade_brick: 'brick', facade_stone: 'concrete_wall', facade_wood: 'plaster' };
+export const SLOT_SIZE = [3.2, 4.5, 1.7, 2.6, 3, 1.8, 4, 3.2, 2.2];
+/** Linear max-channel level each slot is normalised to, how much of its own contrast it keeps, and its saturation. */
+const SLOT_LEVEL = [0.95, 0.9, 0.36, 0.34, 0.95, 0.95, 0.95, 0.9, 0.92];
+const SLOT_CONTRAST = [1.5, 0.42, 0.85, 1.1, 0.9, 0.6, 0.7, 0.9, 0.75];
+const SLOT_SAT = [0.6, 0.55, 0.72, 0.78, 1, 1, 1, 0.35, 0.25];
+const SLOT_BUMP = [1.1, 0.8, 0.9, 1, 1, 0.8, 0.7, 1.0, 1.2];
 
 /** sets[i] = { albedo, normal, arm } THREE textures (loaded images) in SLOTS order. */
 export function createSurfaceArrays(sets, size = 512) {
@@ -844,15 +851,16 @@ export function createSurfaceArrays(sets, size = 512) {
     let ar = 0, ag = 0, ab = 0;
     for (let i = 0; i < px * 4; i += 16) { ar += toLin[al[i]]; ag += toLin[al[i + 1]]; ab += toLin[al[i + 2]]; }
     const k = 4 / px; ar *= k; ag *= k; ab *= k;
-    const gain = SLOT_LEVEL[l] / Math.max(ar, ag, ab, 1e-4), ct = SLOT_CONTRAST[l];
+    const gain = (SLOT_LEVEL[l] ?? 0.95) / Math.max(ar, ag, ab, 1e-4), ct = SLOT_CONTRAST[l] ?? 1, sat = SLOT_SAT[l] ?? 1;
     for (let i = 0; i < px * 4; i += 4) {
-      const r = (ar + (toLin[al[i]] - ar) * ct) * gain, g = (ag + (toLin[al[i + 1]] - ag) * ct) * gain, b = (ab + (toLin[al[i + 2]] - ab) * ct) * gain;
+      let r = (ar + (toLin[al[i]] - ar) * ct) * gain, g = (ag + (toLin[al[i + 1]] - ag) * ct) * gain, b = (ab + (toLin[al[i + 2]] - ab) * ct) * gain;
+      if (sat !== 1) { const y = r * 0.2126 + g * 0.7152 + b * 0.0722; r = y + (r - y) * sat; g = y + (g - y) * sat; b = y + (b - y) * sat; }
       A[base + i] = toS[r <= 0 ? 0 : r >= 1 ? 4096 : (r * 4096) | 0]; A[base + i + 1] = toS[g <= 0 ? 0 : g >= 1 ? 4096 : (g * 4096) | 0]; A[base + i + 2] = toS[b <= 0 ? 0 : b >= 1 ? 4096 : (b * 4096) | 0];
       A[base + i + 3] = 215;
     }
     if (set.arm) { const arm = read(set.arm); for (let i = 0; i < px * 4; i += 4) A[base + i + 3] = arm[i + 1]; }
     if (set.normal) {
-      const nm = read(set.normal), bump = SLOT_BUMP[l];
+      const nm = read(set.normal), bump = SLOT_BUMP[l] ?? 1;
       for (let i = 0; i < px * 4; i += 4) {
         const x = (nm[i] - 127.5) * bump, y = (nm[i + 1] - 127.5) * bump, z = nm[i + 2] - 127.5, k2 = 127.5 / Math.hypot(x, y, z);
         N[base + i] = 127.5 + x * k2; N[base + i + 1] = 127.5 + y * k2; N[base + i + 2] = 127.5 + z * k2; N[base + i + 3] = 255;

@@ -42,9 +42,9 @@ export const zoneGroup = (zone) => (zone && ZONE_G[zone]) || '';
 
 const HEX = {
   pastel: {
-    apt: ['#ecc9c2', '#f2dca6', '#c9dfc9', '#c4d7e6', '#e2cde2', '#f3d1b0', '#d3e4d8', '#f5e6c6', '#e7b8a6', '#bcd5d8', '#efe0cf', '#d8c8e8', '#f4cdc0', '#cfe2bf', '#e9d79e', '#bdd0e8'],
-    mas: ['#f0d6cc', '#efe0b8', '#d4e3d0', '#cfdce8', '#ead8e4', '#f2dcc0', '#dfe8dc', '#f6ead0', '#ecc8b8', '#cde0e0', '#f1e6d8', '#e0d4ea'],
-    wood: ['#d98c7a', '#e8c46a', '#7fa8c8', '#9cc29a', '#e0a070', '#f1e6cc', '#c890a8', '#a8c4d4', '#e6b8a0', '#88b0a8', '#f0d890', '#b8a8d0'],
+    apt: ['#ecc9c2', '#f2dca6', '#c9dfc9', '#c4d7e6', '#e2d4c8', '#f3d1b0', '#d3e4d8', '#f5e6c6', '#e7b8a6', '#bcd5d8', '#efe0cf', '#d0d4d8', '#f4cdc0', '#cfe2bf', '#e9d79e', '#bdd0e8'],
+    mas: ['#f0d6cc', '#efe0b8', '#d4e3d0', '#cfdce8', '#e6dcd0', '#f2dcc0', '#dfe8dc', '#f6ead0', '#ecc8b8', '#cde0e0', '#f1e6d8', '#d8dade'],
+    wood: ['#d98c7a', '#e8c46a', '#7fa8c8', '#9cc29a', '#e0a070', '#f1e6cc', '#c4a088', '#a8c4d4', '#e6b8a0', '#88b0a8', '#f0d890', '#a8b0b4'],
   },
   ochre: {
     apt: ['#d7b27a', '#c9a46a', '#b9b2a6', '#a8a39a', '#dac08f', '#c4b9a3', '#bfa57e', '#a29d94', '#d8c7a4', '#c7a978', '#b5aa98', '#cdbb94', '#ad9e87', '#d2b98c', '#bbb5ab', '#c2a173'],
@@ -62,13 +62,13 @@ const HEX = {
   },
   wood: {
     apt: ['#e8d6b8', '#d9c4a4', '#c7d3c4', '#d4c0a8', '#e6cfc0', '#cbd3d8', '#e2d8c0', '#d8c8b0', '#c4cdb8', '#e9dfcc', '#d2bca0', '#ccd6d0', '#e4c8b4', '#d6d0bc', '#c8beb0', '#ebe0c8'],
-    wood: ['#a44c3a', '#d6b765', '#5f8fa8', '#7fa37a', '#c97b4a', '#e8dcbc', '#b56f8a', '#8f7aa8', '#d99a6c', '#6f9a96', '#e3c75a', '#9fb5c9', '#c5574a', '#f0e6d0', '#88a35e', '#b88a5a'],
+    wood: ['#a44c3a', '#d6b765', '#5f8fa8', '#7fa37a', '#c97b4a', '#e8dcbc', '#9a6a5a', '#8a8f86', '#d99a6c', '#6f9a96', '#e3c75a', '#9fb5c9', '#c5574a', '#f0e6d0', '#88a35e', '#b88a5a'],
     villa: ['#f6f0e2', '#f0e2d0', '#e8eef0', '#f4e8c8', '#eef0e6'],
   },
 };
 let PALZ = null;
 function initPal() {
-  const P = GH.PAL, C = GH.C;
+  const P = GH.PAL, C = GH.CM || GH.C;          // CM: moody mute (weathered paint, see buildingGeom.js mute())
   PALZ = new Map([[P.apt, 'apt'], [P.mas, 'mas'], [P.wood, 'wood'], [P.office, 'office'], [P.villa, 'villa'], [P.hotel, 'hotel']]);
   for (const g in HEX) for (const k in HEX[g]) HEX[g][k] = HEX[g][k].map(C);
 }

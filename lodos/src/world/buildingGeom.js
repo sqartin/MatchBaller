@@ -52,17 +52,26 @@ import { TILES as T, SIGNS, SLOT_SIZE } from './buildingAtlas.js';
 import { zonePal, genVariant } from './buildingVariety.js';
 
 const C = (hex) => { const n = parseInt(hex.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255].map((v) => { const c = v / 255; return Math.round(255 * (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4))); }); };
+/** Moody pass: weathered paint — 30 % towards grey, no candy pinks / lilacs (blue never above the red-green mean), a
+ *  touch darker. Linear 0..255 in and out. Applied to every wall palette (here and the district palettes, buildingVariety). */
+function mute(c) {
+  const y = c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
+  let r = y + (c[0] - y) * 0.7, g = y + (c[1] - y) * 0.7, b = y + (c[2] - y) * 0.7;
+  const m = (r + g) / 2; if (b > m && r > g) b = m + (b - m) * 0.4;
+  return [Math.round(r * 0.95), Math.round(g * 0.95), Math.round(Math.min(b, 255) * 0.95)];
+}
+const CM = (hex) => mute(C(hex));
 const PAL = {
-  apt: ['#d9c7b0', '#e3cfa8', '#d8b8b0', '#bfc8b4', '#d8d2c4', '#e6d3c0', '#b8b2a6', '#cdb49a', '#c9d3d8', '#c7ccd0', '#e0c9b6', '#cfae96', '#ebe6dc', '#b9a690', '#d2c0c8', '#d6c2a4'].map(C),
-  mas: ['#e8dcc4', '#dcc9a8', '#d9b89a', '#cbbfae', '#e2d6c0', '#c9b8a0', '#d8c4b4', '#bcb3a5', '#e6d8b8', '#cfc0a8', '#d6cfc2', '#e0c6a8'].map(C),
-  wood: ['#a44c3a', '#c8964f', '#d6b765', '#b5b0a5', '#a7b894', '#a5b8c2', '#e8dcbc', '#b06a48', '#dcaaa0', '#9a7a5e', '#efe9dc', '#98a580'].map(C),
-  roof: ['#a8503a', '#9c4a34', '#b45e40', '#8e4632', '#a8654a', '#7f4a3a'].map(C),
+  apt: ['#d9c7b0', '#e3cfa8', '#d8b8b0', '#bfc8b4', '#d8d2c4', '#e6d3c0', '#b8b2a6', '#cdb49a', '#c9d3d8', '#c7ccd0', '#e0c9b6', '#cfae96', '#ebe6dc', '#b9a690', '#d2c0c8', '#d6c2a4'].map(CM),
+  mas: ['#e8dcc4', '#dcc9a8', '#d9b89a', '#cbbfae', '#e2d6c0', '#c9b8a0', '#d8c4b4', '#bcb3a5', '#e6d8b8', '#cfc0a8', '#d6cfc2', '#e0c6a8'].map(CM),
+  wood: ['#a44c3a', '#c8964f', '#d6b765', '#b5b0a5', '#a7b894', '#a5b8c2', '#e8dcbc', '#b06a48', '#dcaaa0', '#9a7a5e', '#efe9dc', '#98a580'].map(CM),
+  roof: ['#9a523c', '#8a4a38', '#a8634a', '#74443a', '#8e6656', '#5e463e'].map(C),
   glass: ['#b4c4cf', '#a9c2c0', '#c3ccd3', '#c8b8a2', '#9fb3c4', '#b8d0d0', '#d2d8dc', '#8fa6ad', '#bccab8', '#a3abb3'].map(C),
-  office: ['#e6e0d4', '#d9d4c8', '#cfd6da', '#e9dcc4', '#c9c2b4', '#f0ece4', '#bdb9b2'].map(C),
-  hotel: ['#fbf8f2', '#f6ecd8', '#f4dcc8', '#eef2f4', '#f9e9c9'].map(C),
-  villa: ['#fbf9f4', '#f4ecdc', '#f2dfd0', '#f8f0d8', '#eef0ea'].map(C),
+  office: ['#e6e0d4', '#d9d4c8', '#cfd6da', '#e9dcc4', '#c9c2b4', '#f0ece4', '#bdb9b2'].map(CM),
+  hotel: ['#fbf8f2', '#f6ecd8', '#f4dcc8', '#eef2f4', '#f9e9c9'].map(CM),
+  villa: ['#fbf9f4', '#f4ecdc', '#f2dfd0', '#f8f0d8', '#eef0ea'].map(CM),
   metal: ['#9aa7b0', '#7f97a8', '#a8b0a0', '#a46a4a', '#c9c2b0', '#5f7f8f', '#8a9a7a', '#b9b9b4'].map(C),
-  work: ['#d8d0c0', '#c9bfae', '#b8c0c0', '#d9c8a8', '#c0a890', '#e0dcd0'].map(C),
+  work: ['#d8d0c0', '#c9bfae', '#b8c0c0', '#d9c8a8', '#c0a890', '#e0dcd0'].map(CM),
   neon: ['#ff3b6b', '#35e0ff', '#ffd23f', '#7dff6a', '#ff8a2a', '#c77dff', '#ffffff'].map(C),
   led: ['#fff4e0', '#e8f4ff', '#ffe2b0', '#d8fff8', '#ffffff'].map(C),
   flat: ['#a9a59c', '#8f8b84', '#b7b2a6', '#77736e', '#a39a8e', '#9a8f86'].map(C),
@@ -70,7 +79,7 @@ const PAL = {
 const WHITE = [255, 255, 255], ROOFGREY = C('#a9a59c'), METALROOF = C('#b4b8ba'), STONE = C('#f0e8d6'), DARKC = C('#3a3d42'), LIGHTM = C('#d9dcde'), RED = C('#ff2a1a');
 const SURF = {
   plaster: [T.PLASTER, 0, 0], old: [T.PLASTER, 1, 0], brick: [T.PLASTER, 2, 1], roof: [T.ROOFTILE, 3, 1], metal: [T.CORR, 4, 0],
-  block: [T.CONCRETE, 5, 0], conc: [T.CONCRETE, 6, 0], stone: [T.STONE, 5, 0],
+  block: [T.CONCRETE, 5, 0], conc: [T.CONCRETE, 6, 0], stone: [T.STONE, 7, 0], wood: [T.CLAP, 8, 0],
 };
 const LIT = new Map([[T.SHOP, 0.9], [T.MAS_G, 0.8], [T.HOTEL_G, 1], [T.CW_G, 1], [T.OFF_G, 0.85], [T.CIV_D, 1], [T.APT_E, 0.8], [T.WOOD_G, 0.45], [T.ROLL, 0.3],
   [T.WH, 0.3], [T.WS, 0.4], [T.FACT, 0.35], [T.STAIR, 0.75], [T.BAL, 0.5], [T.SAW, 0.3]]);
@@ -757,8 +766,8 @@ function genWood(W, b, det, yali) {
   const type = CTX.v && (CTX.v.roof === 'gable' || CTX.v.roof === 'hip') ? CTX.v.roof : b.roof === 'gable' ? 'gable' : 'hip', ov = yali ? 1.3 : 0.85 + R() * 0.35, step = fl > 1 ? Math.min(0.55, 1.1 / (fl - 1)) : 0, rh = Math.min(hw, hd) * (yali ? 0.42 : 0.5);
   const stone = C('#e8e1d2'), cumba = fl >= 2 && (yali || R() < 0.7), cf = yali && CTX.water >= 0 ? CTX.water : 0;
   if (!det) {
-    ring(W, 0, 0, hw, hd, 0, H, fl > 1 ? T.WOOD_W : WOOD_GW, fl, 0, fl > 1 ? rgb : stone, 0.5, null);
-    pitched(W, type, hw, hd, H, rh, ov * 0.7, 'roof', roofRgb, T.CLAP, rgb, false);
+    ring(W, 0, 0, hw, hd, 0, H, fl > 1 ? T.WOOD_W : WOOD_GW, fl, 0, fl > 1 ? rgb : stone, 0.5, fl > 1 ? 'wood' : 'stone');
+    pitched(W, type, hw, hd, H, rh, ov * 0.7, 'roof', roofRgb, 'wood', rgb, false);
     return;
   }
   // floors oversail the one below on the front and the back: top floor on the footprint, each lower floor `step` in
@@ -770,9 +779,9 @@ function genWood(W, b, det, yali) {
       if (f === 0) {
         const nb = bays(F.hl * 2, 2.8);
         W.fac(blind ? T.FIRE : WOOD_GW, stone, 0.4, 'stone'); fq(W, -F.hl, F.hl, y0, y1, 0, s * 40, s * 40 + nb, 0, 1);
-      } else { W.fac(blind ? T.CLAP : T.WOOD_W, rgb, 0.5, null); fq(W, -F.hl, F.hl, y0, y1, 0, s * 40, s * 40 + bays(F.hl * 2, 2.8), f, f + 1); }
+      } else { W.fac(blind ? T.CLAP : T.WOOD_W, rgb, 0.5, 'wood'); fq(W, -F.hl, F.hl, y0, y1, 0, s * 40, s * 40 + bays(F.hl * 2, 2.8), f, f + 1); }
     }
-    if (f > 0 && step > 0) { W.fac(T.CLAP, shade(rgb, 0.7), 0, null); W.bottom(-hw, hw, hd - ins - step, hd - ins, y0); W.bottom(-hw, hw, -hd + ins, -hd + ins + step, y0); }
+    if (f > 0 && step > 0) { W.fac(T.CLAP, shade(rgb, 0.7), 0, 'wood'); W.bottom(-hw, hw, hd - ins - step, hd - ins, y0); W.bottom(-hw, hw, -hd + ins, -hd + ins + step, y0); }
   }
   // the door: a double wooden door in the middle of the front ground floor
   face(0, hw, hd - (fl - 1) * step);
@@ -780,18 +789,18 @@ function genWood(W, b, det, yali) {
   if (cumba) { // projecting bay on the upper floors (to the sea for a yalı)
     face(cf, hw, hd); const cw = Math.min(F.hl * 1.1, 4.8 + R() * 1.5), cu = yali ? 0 : (R() - 0.5) * (F.hl - cw / 2) * 0.8, cd = 0.7, y0 = fh + 0.15, y1 = H - 0.1;
     const nb = Math.max(1, Math.round(cw / 2.4));
-    W.fac(T.CUMBA, rgb, 0.55, null); fq(W, cu - cw / 2, cu + cw / 2, y0, y1, cd, 30, 30 + nb, 1, fl);
+    W.fac(T.CUMBA, rgb, 0.55, 'wood'); fq(W, cu - cw / 2, cu + cw / 2, y0, y1, cd, 30, 30 + nb, 1, fl);
     const ax = F.px + F.tx * (cu - cw / 2), az = F.pz + F.tz * (cu - cw / 2), bx = F.px + F.tx * (cu + cw / 2), bz = F.pz + F.tz * (cu + cw / 2);
     W.wall(ax, az, ax + F.nx * cd, az + F.nz * cd, y0, y1, 36, 36.3, 1, fl); W.wall(bx + F.nx * cd, bz + F.nz * cd, bx, bz, y0, y1, 37, 37.3, 1, fl);
-    W.fac(T.CLAP, shade(rgb, 0.75), 0, null); fquad(W, [cu - cw / 2, y0, 0, cu + cw / 2, y0, 0, cu + cw / 2, y0 - 0.5, cd * 0.3, cu - cw / 2, y0 - 0.5, cd * 0.3]);
-    W.fac(T.CLAP, shade(rgb, 0.85), 0, null); fquad(W, [cu - cw / 2, y0 - 0.5, cd * 0.3, cu + cw / 2, y0 - 0.5, cd * 0.3, cu + cw / 2, y0, cd, cu - cw / 2, y0, cd]);
+    W.fac(T.CLAP, shade(rgb, 0.75), 0, 'wood'); fquad(W, [cu - cw / 2, y0, 0, cu + cw / 2, y0, 0, cu + cw / 2, y0 - 0.5, cd * 0.3, cu - cw / 2, y0 - 0.5, cd * 0.3]);
+    W.fac(T.CLAP, shade(rgb, 0.85), 0, 'wood'); fquad(W, [cu - cw / 2, y0 - 0.5, cd * 0.3, cu + cw / 2, y0 - 0.5, cd * 0.3, cu + cw / 2, y0, cd, cu - cw / 2, y0, cd]);
   }
   // corner boards + eaves
   if (!MID) { // white corner boards on every oversailing floor
-    W.fac(T.CLAP, lighten(rgb), 0, null);
+    W.fac(T.CLAP, lighten(rgb), 0, 'wood');
     for (let f = 1; f < fl; f++) { const e = hd - (fl - 1 - f) * step; for (const sx of [-1, 1]) for (const sz of [-1, 1]) W.box(sx * hw - 0.08, sx * hw + 0.08, f * fh, (f + 1) * fh, sz * e - 0.08, sz * e + 0.08, 3); }
   }
-  pitched(W, type, hw, hd, H, rh, ov, 'roof', roofRgb, T.CLAP, shade(rgb, 0.8), true);
+  pitched(W, type, hw, hd, H, rh, ov, 'roof', roofRgb, 'wood', shade(rgb, 0.8), true);
   seedR(b.seed ^ 0x51ed27);
   if (!MID) { const x = (R() - 0.5) * hw, zc = (R() < 0.5 ? -1 : 1) * hd * 0.3; W.surf('old', C('#d8cfc0')); W.box(x - 0.35, x + 0.35, H, H + rh * 0.7 + 1.2, zc - 0.35, zc + 0.35); if (R() < 0.6) dishAt(W, -x * 0.6, H + rh * 0.5, hd * 0.4, 0.38, 0.2); }
   if (b.poi === 'baron_villa') belvedere(W, hw, hd, H, rgb, roofRgb);
@@ -1046,7 +1055,7 @@ export function genSub(W, sb, det, sctx) {
 }
 /** Helpers shared with buildingVariety.js (same module state: seeded R, current face F, MID / CTX). */
 export const GH = {
-  R, seedR, pick, C, PAL, T, SIGNS, shade, lighten, jitter, face, F, fq, fbox, fquad, ring, columns, flatTop, pitched, roofClutter, balcony, awning,
+  R, seedR, pick, C, CM, PAL, T, SIGNS, shade, lighten, jitter, face, F, fq, fbox, fquad, ring, columns, flatTop, pitched, roofClutter, balcony, awning,
   panel, shopSign, acOn, bays, neon, sign, mansard, cafeTables, palPick, adj,
   get MID() { return MID; }, get CTX() { return CTX; }, WHITE, ROOFGREY, LIGHTM, DARKC, STONE, RED,
 };
