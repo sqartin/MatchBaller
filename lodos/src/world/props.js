@@ -96,10 +96,10 @@ const STATE_ID = { red: 0, yellow: 1, green: 2 };
 // city-light emitters per owner kind (linear colour, intensity in scene units at the light, radius m, spot cone cosines:
 // lamps point down with a wide soft cone so the pavement / road gets the pool and upper floors only a little)
 const LAMP_LIGHT = {
-  lamp: { r: 1.0, g: 0.78, b: 0.52, i: 9, radius: 17, cosO: -0.25, cosI: 0.5 },          // modern warm-white LED
-  lampOld: { r: 1.0, g: 0.56, b: 0.22, i: 8, radius: 14, cosO: -0.25, cosI: 0.5 },       // sodium
-  lampTall: { r: 1.0, g: 0.64, b: 0.32, i: 11, radius: 22, cosO: -0.3, cosI: 0.4 },      // avenue mast, sodium-ish
-  seclight: { r: 0.82, g: 0.9, b: 1.0, i: 6, radius: 11, cosO: -0.2, cosI: 0.4 },        // wall floodlight, cool
+  lamp: { r: 1.0, g: 0.78, b: 0.52, i: 20, radius: 17, cosO: -0.25, cosI: 0.5 },          // modern warm-white LED
+  lampOld: { r: 1.0, g: 0.56, b: 0.22, i: 17, radius: 14, cosO: -0.25, cosI: 0.5 },       // sodium
+  lampTall: { r: 1.0, g: 0.64, b: 0.32, i: 24, radius: 22, cosO: -0.3, cosI: 0.4 },      // avenue mast, sodium-ish
+  seclight: { r: 0.82, g: 0.9, b: 1.0, i: 10, radius: 11, cosO: -0.2, cosI: 0.4 },        // wall floodlight, cool
   poster: { r: 0.78, g: 0.84, b: 1.0, i: 1.6, radius: 6, y: 1.3, out: 0.5, reach: 70 },
   billboard: { r: 0.9, g: 0.9, b: 1.0, i: 3.5, radius: 15, y: 5.5, out: 1.5, reach: 140 },
 };
@@ -785,7 +785,7 @@ export function createProps(game, data) {
         const c = LENS_ON[s], ux = Math.sin(tl.yaw[i]) * 0.45, uz = Math.cos(tl.yaw[i]) * 0.45;
         for (let h = 0; h < 2; h++) {
           const o = (i * 6 + h * 3 + s) * 16;
-          cl.point(lensMats[o + 12] + ux, lensMats[o + 13], lensMats[o + 14] + uz, c[0] * 0.55, c[1] * 0.55, c[2] * 0.55, 6.5);
+          cl.point(lensMats[o + 12] + ux, lensMats[o + 13], lensMats[o + 14] + uz, c[0] * 0.22, c[1] * 0.22, c[2] * 0.22, 5);
         }
       }
     }

@@ -306,8 +306,8 @@ export function createCityLights(game) {
     const p = v.position;
     if (kind === 2) {
       P[o] = p.x - f.x * (half + 0.3); P[o + 1] = p.y + 0.75; P[o + 2] = p.z - f.z * (half + 0.3);
-      const brake = v.lights && v.lights.brake ? 1 : 0.25;
-      C[o] = 1.6 * brake; C[o + 1] = 0.08 * brake; C[o + 2] = 0.05 * brake; C[o + 3] = -2;
+      const brake = v.lights && v.lights.brake ? 1 : 0.15;
+      C[o] = 1.2 * brake; C[o + 1] = 0.06 * brake; C[o + 2] = 0.04 * brake; C[o + 3] = -2;
       S[o] = 0; S[o + 1] = -1; S[o + 2] = 0; S[o + 3] = 1;
     } else {
       P[o] = p.x + f.x * (half - 0.1); P[o + 1] = p.y + 0.72; P[o + 2] = p.z + f.z * (half - 0.1);
@@ -316,7 +316,7 @@ export function createCityLights(game) {
       S[o] = dx; S[o + 1] = dy; S[o + 2] = dz; S[o + 3] = HEAD.cosI;
     }
   }
-  function poseCand(i, v) { poseVehicle(v, cKind[i] === 2 ? 2 : 1, cP, cC, cS, i * 4); cP[i * 4 + 3] = cKind[i] === 2 ? 6 : HEAD.radius; }
+  function poseCand(i, v) { poseVehicle(v, cKind[i] === 2 ? 2 : 1, cP, cC, cS, i * 4); cP[i * 4 + 3] = cKind[i] === 2 ? 5 : HEAD.radius; }
 
   // ---------------------------------------------------------------- selection + binning
   function rebin() {
@@ -438,7 +438,7 @@ export function createCityLights(game) {
     CITY.grid.w = nSel > 0 ? 1 : 0;
     const wet = sky ? sky.wetness || 0 : 0;
     CITY.params.y = wet > 0.05 ? Math.min(nSel, q().cityStreaks ?? 8) : 0;
-    CITY.params.z = 0.09;
+    CITY.params.z = 0.45;
     CITY.params.w = 45;        // painted headlight quads (vehicleModelMaterials beamMaterial) fade in beyond this distance
   }
   // gatherX / gatherZ kept for debugging tools

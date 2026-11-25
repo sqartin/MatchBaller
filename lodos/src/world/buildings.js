@@ -341,6 +341,11 @@ export function buildingContexts(list, data, variety = true, chunkOf = null, bud
 }
 
 // ---------------------------------------------------------------- per-chunk triangle budget for the variety plan
+/** MeshWriter that only counts (budget pass): same generators, no vertex data. */
+class CountWriter extends MeshWriter {
+  constructor() { super(false, 4); }
+  quad(x0, y0, z0, x1, y1, z1, x2, y2, z2, x3, y3, z3, u0, v0, u1, v1, u2, v2, u3, v3, tri) { if (tri) { this.nv += 3; this.ni += 3; } else { this.nv += 4; this.ni += 6; } }
+}
 const NEAR_BASE = { apartment: 370, shop: 158, oldtown: 139, villa: 98, workshop: 63, warehouse: 67, tower: 190, civic: 208, office: 105, hotel: 388 };
 const MID_BASE = { apartment: 89, shop: 38, oldtown: 43, villa: 63, workshop: 30, warehouse: 64, tower: 166, civic: 134, office: 43, hotel: 68 };
 /** Estimated near / mid triangle factor of a variety plan against the plain building (calibrated on the whole city). */
@@ -360,7 +365,7 @@ function costFactor(b, v, out) {
 }
 /** Plain variant: keeps colours, weathering, extra floors, ground floor and rhythm; drops the costly massing / roofs / balconies. */
 function plainVariety(b, v, cx, level) {
-  if (level >= 2) { cx.eb = null; v.rhythm = 0; v.bay = 0; v.gf = ''; v.clad = ''; v.roof = ''; return; }
+  if (level >= 2) { cx.eb = null; v.rhythm = 0; v.bay = 0; v.gf = ''; v.clad = ''; v.roof = ''; v.par = 0; return; }
   v.mass = 'rect'; v.bal = -1; v.setback = 0; v.roof = b.style === 'apartment' ? (b.roof === 'hip' ? 'hip' : 'flat') : '';
   if (v.clad === 'mosaic' || v.clad === 'ceramic') v.clad = 'plaster';
   if (v.gf === 'cafe') v.gf = 'shops';
@@ -370,7 +375,7 @@ function plainVariety(b, v, cx, level) {
  * the most expensive plans of an over-budget chunk fall back to plainVariety() until it fits. Deterministic.
  */
 export function budgetVariety(list, ctxs, chunkOf, limit = 1.2, exact = true) {
-  const W = new MeshWriter(false, 2048), chunks = new Map(), tmp = [0, 0];
+  const W = new CountWriter(), chunks = new Map(), tmp = [0, 0];
   const tris = (b, cx, det) => { W.nv = 0; W.ni = 0; genBuilding(W, b, det, cx); return W.ni / 3; };
   for (const b of list) {
     const cx = ctxs.get(b); if (!cx) continue;

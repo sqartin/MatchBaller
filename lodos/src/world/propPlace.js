@@ -5,6 +5,10 @@
 // to the kerb (never on the carriageway, never inside a junction box), back-of-pavement items hug the building line,
 // free-standing greenery keeps clear of road corridors, buildings, landmarks and paths.
 // opts = { density (game.quality.propDensity), vegetation (game.quality.vegetation), seed }
+// Wave 3: the big woods areas (Belgrad Ormanı, Polonezköy, Emirgan …) are DENSE walkable forests (denseForest(): trunk
+// spacing ≥ 3.1 m, stands, clearings, undergrowth, trails kept clear; sparse trees inside the off-road park away from its
+// track / stream), picnic sets in the forest clearings, tyre walls along the off-road track, barrels at the trailhead.
+// The tree kinds are the existing ones (plane stands in for oak / beech).
 import { RNG, valueNoise2 } from '../core/rng.js';
 import { distSqToSeg, pointInRect } from './layoutGeom.js';
 import { inlandX, coastX, euroX, euroInlandX, BEACH_WIDTH, BEACH_Z0, BEACH_Z1, ISLAND } from './layoutCoast.js';

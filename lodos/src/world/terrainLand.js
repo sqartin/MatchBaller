@@ -5,6 +5,8 @@
 // barrier, the mountain backdrop on all four sides and all non-road colliders (land slabs, shore slabs along the
 // traced waterlines, beach slope, islet, decks, railings, portals, world walls).
 //
+// The OFF-ROAD PARKURU rect (layout.relief) is left out of the flat inland grid and the land slabs: terrainOffroad.js
+// builds its relief mesh + heightfield colliders. Area type 'trailhead' gets a dirt underlay (no painted bays).
 // API: buildLand(layout, b /* builder */, col /* colliders */, { promenadeY, lazyCol? })
 //   lazyCol(x0, z0, x1, z1, fn(col)) — optional: the shore-band gap-filler colliders of each 20 m band cell are produced
 //   on demand (fn writes into the col-like object it is given) instead of up front.
