@@ -1,12 +1,14 @@
 // "No empty city": an occupancy raster of the generated city (roads + sidewalks, junction discs, the shore strip,
-// areas, landmarks, decks, buildings) and a greedy filler that turns every vacant lot left between the buildings
-// into a paved / green area that suits its district: parks, plazas (meydan / pazar yeri), car parks, cemeteries
-// (mezarlık, cypress gardens), truck parks, container and scrap yards. Used only by world/layout.js.
+// areas, landmarks, decks, buildings) and a greedy vacant-rectangle finder; fillVacant turns every vacant lot of the
+// paved districts AND of the outskirts into content that suits its district and position (recipes in
+// layoutFillKinds.js: buildings, neighbourhood mosques, wind turbines, kind-tagged areas) and adds roadside billboards
+// and power-line pylons. Used only by world/layout.js.
 //
-// Filled areas are ordinary layout.areas entries (shape 'rect', reserved: true) with `fill: true` so cheaper
-// consumers can treat them lightly (props scatter a sparse set, the walk graph skips them, lots get one bay row).
+// Filled areas are ordinary layout.areas entries (shape 'rect', reserved: true) with `fill: true` and a `kind` (see
+// layoutFillKinds.js) so consumers can treat them lightly (propPlace dresses them by kind, the walk graph skips them).
 import { distSqToSeg, pointInPoly, round2 } from './layoutGeom.js';
 import { offshore } from './layoutCoast.js';
+import { createRecipes, createRoadIndex, frontOf } from './layoutFillKinds.js';
 
 const CELL = 4;
 
@@ -130,47 +132,86 @@ export function findVacant(occ, minSideAt, maxSide = 120) {
   return out;
 }
 
-// Fill recipes per district TYPE: [type, name, surface, weight]; minimum lot side (m) per type.
-const KINDS = {
-  park: ['park', 'Mahalle Parkı', 'grass'], pocket: ['park', 'Cep Parkı', 'grass'], pitch: ['park', 'Halı Saha', 'grass'],
-  plaza: ['plaza', 'Meydan', 'sidewalk'], market: ['plaza', 'Pazar Yeri', 'sidewalk'],
-  lot: ['parking', 'Otopark', 'asphalt'], cemetery: ['garden', 'Mezarlık', 'grass'], garden: ['garden', 'Bahçe', 'grass'],
-  truck: ['truck_park', 'Tır Parkı', 'asphalt'], yard: ['container_yard', 'Depolama Sahası', 'asphalt'], scrap: ['scrapyard', 'Hurda Sahası', 'dirt'],
-};
-const MIX = {
-  merkez: [['park', 5], ['lot', 2], ['plaza', 2], ['market', 1], ['pitch', 1]],
-  eski_carsi: [['plaza', 3], ['park', 3], ['market', 2], ['cemetery', 2], ['lot', 1]],
-  kordon: [['park', 5], ['lot', 2], ['plaza', 1]],
-  sanayi: [['truck', 4], ['yard', 1], ['lot', 2], ['scrap', 1], ['garden', 1]],
-  liman: [['truck', 3], ['yard', 1]],
-  yamaclar: [['garden', 1]],
-};
 export const FILL_MIN = { merkez: 22, eski_carsi: 18, kordon: 34, sanayi: 32, liman: 32, yamaclar: 0 };
+const OUTSKIRTS_MIN = 34;
+// power lines over the outskirts: [[x, z] …] polylines, a pylon every ~230 m where the ground is free
+const PYLON_LINES = [
+  [[-3760, -1292], [-1520, -1292]],                                   // Kemerburgaz, north of the Kuzey Otoyolu
+  [[1480, -1292], [3320, -1292]],                                     // Çekmeköy
+  [[2200, -1430], [2200, -3150]],                                     // through Polonezköy to the Black Sea
+];
 
 /**
- * Fills the vacant lots of the city with areas (pushed onto `areas`). Returns the number added.
- * ctx: { occ (marked), areas, districtAt, rng, skip(x, z) → true to leave a lot alone }.
+ * Fills the vacant land (wave 3: "boş arazi kalmasın"): roadside billboards along the expressways and power-line pylons
+ * first, then every vacant lot of the paved districts (min side FILL_MIN) and of the outskirts (yamaçlar, min side 34 m,
+ * up to 160 m) gets a district / position recipe (layoutFillKinds.js): buildings, small mosques, wind turbines and
+ * areas with a `kind`. New buildings ≤ 24 % of the city's. Pushes onto areas / buildings / landmarks; returns the number
+ * of areas added.
  */
-export function fillVacant({ occ, areas, districtAt, rng, skip }) {
-  const lots = findVacant(occ, (x, z) => (skip && skip(x, z) ? 0 : FILL_MIN[districtAt(x, z).id] || 0));
-  let n = 0;
-  for (const r of lots) {
-    const d = districtAt(r.x, r.z), mix = MIX[d.id];
-    if (!mix) continue;
-    const small = Math.min(r.w, r.d) < 30;
-    let total = 0; for (const [, wgt] of mix) total += wgt;
-    let pick = rng.next() * total, key = mix[0][0];
-    for (const [k, wgt] of mix) { pick -= wgt; if (pick <= 0) { key = k; break; } }
-    if (small && (key === 'pitch' || key === 'market')) key = d.id === 'eski_carsi' ? 'plaza' : 'pocket';
-    if (key === 'park' && small) key = 'pocket';
-    if (key === 'lot' && Math.min(r.w, r.d) < 20) key = d.id === 'sanayi' ? 'truck' : 'pocket';
-    const [type, name, surface] = KINDS[key];
-    // shrink by 1 m per side so neighbouring lots read as separate
-    areas.push({
-      id: `fill_${n}`, type, name: `${name} (${d.name})`, surface, shape: 'rect', reserved: true, fill: true,
-      x: round2(r.x), z: round2(r.z), w: r.w - 2, d: r.d - 2, yaw: 0,
+export function fillVacant({ occ, areas, buildings, landmarks, edges, districtAt, rng }) {
+  const roads = createRoadIndex(edges);
+  const cap = Math.round(buildings.length * 0.24);
+  const c = { areas, buildings, landmarks, districtAt, rng, roads, cap: 0, used: 0, n: 0, mosques: 12, mosqueNames: 0, turbines: 12, quarries: 3, pace: () => 1e9 };
+  const recipes = createRecipes(c);
+  roadside({ occ, edges, landmarks, districtAt });
+  pylons({ occ, landmarks });
+  const pass = (lots, cap1, fn) => {
+    rng.shuffle(lots);
+    c.cap = c.used + cap1; const u0 = c.used;
+    lots.forEach((r0, i) => {
+      c.pace = () => u0 + cap1 * (i + 1) / lots.length + 12;
+      const r = { x0: r0.x - r0.w / 2 + 1, x1: r0.x + r0.w / 2 - 1, z0: r0.z - r0.d / 2 + 1, z1: r0.z + r0.d / 2 - 1 };
+      const d = districtAt(r0.x, r0.z), [f, front] = frontOf(r, roads);
+      fn(r, f, d, front);
     });
-    n++;
+  };
+  pass(findVacant(occ, (x, z) => FILL_MIN[districtAt(x, z).id] || 0), Math.round(cap * 0.7), recipes.urban);
+  pass(findVacant(occ, (x, z) => (districtAt(x, z).id === 'yamaclar' ? OUTSKIRTS_MIN : 0), 160), cap - c.used, recipes.outskirts);
+  return c.n;
+}
+
+/** Free (vacant) cells within radius r of (x, z)? */
+function isFree(occ, x, z, r) {
+  const { nx, nz, g, cell, x0, z0 } = occ;
+  const i0 = Math.floor((x - r - x0) / cell), i1 = Math.floor((x + r - x0) / cell), j0 = Math.floor((z - r - z0) / cell), j1 = Math.floor((z + r - z0) / cell);
+  if (i0 < 0 || j0 < 0 || i1 >= nx || j1 >= nz) return false;
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (g[j * nx + i]) return false;
+  return true;
+}
+
+/** Roadside billboards along the at-grade expressways (≤ 24, every ~420 m, alternating sides, facing the road). */
+function roadside({ occ, edges, landmarks, districtAt }) {
+  let n = 0, k = landmarks.filter((l) => l.type === 'billboard').length, acc = 200;
+  for (const e of edges) {
+    if (e.kind !== 'expressway' || e.ya > 0 || e.yb > 0 || n >= 24) continue;
+    const rx = -e.dirZ, rz = e.dirX, off = e.width * 0.5 + e.sidewalk + 18;
+    for (let s = 40; s < e.length - 40 && n < 24; s += 20) {
+      if ((acc += 20) < 420) continue;
+      const side = (n + k) % 2 ? 1 : -1;
+      const x = e.ax + e.dirX * s + rx * side * off, z = e.az + e.dirZ * s + rz * side * off;
+      if (districtAt(x, z).id === 'eski_carsi' || offshore(x, z) > -40 || !isFree(occ, x, z, 5)) continue;
+      landmarks.push({ id: `billboard_${++k}`, type: 'billboard', name: 'Reklam Panosu', x: round2(x), z: round2(z), yaw: Math.round(Math.atan2(-side * rx, -side * rz) * 1000) / 1000, size: 14, radius: 3 });
+      occ.markCircle(x, z, 6); n++; acc = 0;
+    }
   }
-  return n;
+}
+
+/** Power-line pylons (landmark type 'pylon', line / index) on free ground along PYLON_LINES. */
+function pylons({ occ, landmarks }) {
+  let id = 0;
+  PYLON_LINES.forEach((pts, line) => {
+    let index = 0;
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const [ax, az] = pts[i], [bx, bz] = pts[i + 1], len = Math.hypot(bx - ax, bz - az), dx = (bx - ax) / len, dz = (bz - az) / len;
+      for (let s = 0; s <= len; s += 230) {
+        for (const o of [0, 15, -15, 30, -30, 45, -45]) {
+          const t = Math.max(0, Math.min(len, s + o)), x = ax + dx * t, z = az + dz * t;
+          if (!isFree(occ, x, z, 8)) continue;
+          landmarks.push({ id: `pylon_${++id}`, type: 'pylon', name: 'Enerji Hattı Direği', x: round2(x), z: round2(z), yaw: Math.round(Math.atan2(dx, dz) * 1000) / 1000, size: 30, radius: 4, line, index: index++ });
+          occ.markCircle(x, z, 8);
+          break;
+        }
+      }
+    }
+  });
 }

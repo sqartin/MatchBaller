@@ -33,7 +33,7 @@ const kinds = {}; for (const e of edges) kinds[e.kind] = (kinds[e.kind] || 0) + 
 console.log('  edges by kind', JSON.stringify(kinds));
 const styles = {}; for (const b of buildings) styles[b.style] = (styles[b.style] || 0) + 1;
 console.log('  buildings by style', JSON.stringify(styles));
-check(buildings.length >= 1500 && buildings.length <= 2300, `${buildings.length} buildings (1500–2300; the square map adds sea, forest and villages, not a denser city)`);
+check(buildings.length >= 1500 && buildings.length <= 2700, `${buildings.length} buildings (1500–2700; the square map adds sea, forest and villages; the vacant-lot fill ≤ +24 %)`);
 check(parkingSpots.length >= 150, `${parkingSpots.length} parking spots (≥ 150)`);
 
 // ---------------------------------------------------------------- road graph
@@ -294,7 +294,7 @@ section('coast and terrain');
   const lh = layout.poi('lighthouse'), fp = layout.poi('ferry_pier'), cw = layout.decks.find((d) => d.id === 'causeway'), gb = layout.decks.find((d) => d.id === 'galata_bridge');
   check(layout.heightAt(lh.x, lh.z) === 0 && layout.heightAt(fp.x, fp.z) === 0 && layout.heightAt(cw.x, cw.z) === 0 && layout.isWater(cw.x, cw.z + 12) && layout.heightAt(gb.x, gb.z) === 0 && layout.isWater(gb.x + 15, gb.z), 'Kız Kulesi causeway, Galata Köprüsü and the ferry pier are drivable at y = 0 above the water');
   const mm = layout.getMinimapData();
-  check(mm.roads.length === edges.length && mm.blocks.length === buildings.length && mm.water.length === 1 && mm.landmarks.length === layout.landmarks.length && mm === layout.getMinimapData(), 'getMinimapData shape');
+  check(mm.roads.length === edges.length && mm.blocks.length === buildings.length && mm.water.length === 1 && mm.landmarks.length === layout.landmarks.filter((l) => l.type !== 'pylon' && l.type !== 'wind_turbine').length && mm === layout.getMinimapData(), 'getMinimapData shape');
   const ids = new Set(['merkez', 'eski_carsi', 'kordon', 'liman', 'sanayi', 'yamaclar']); const used = new Set(buildings.map((b) => b.district));
   check([...ids].every((d) => used.has(d)), 'all six district types have buildings');
   const keys = new Set(buildings.map((b) => layout.districtAt(b.x, b.z).key));
@@ -392,6 +392,27 @@ section('Lodos Havalimanı + Poyraz Askeri Bölgesi + vacant lots');
     else if (layout.isRoad(a.x, a.z) || layout.isWater(a.x, a.z)) fillHits++;
   }
   check(fillHits === 0, `fill areas stay off buildings, roads and water (${fillHits})`);
+  // wave 3 fill: district recipes (kinds), new landmarks, building budget, outskirts covered
+  const fills = layout.areas.filter((a) => a.fill), kinds = new Set(fills.map((a) => a.kind));
+  check(fills.every((a) => a.kind) && kinds.size >= 18, `fill areas carry a kind (${kinds.size} kinds: ${[...kinds].join(', ')})`);
+  const small = layout.landmarks.filter((l) => l.type === 'mosque' && l.small), turb = layout.landmarks.filter((l) => l.type === 'wind_turbine'), pyl = layout.landmarks.filter((l) => l.type === 'pylon');
+  let lmBad = 0;
+  for (const l of [...small, ...turb, ...pyl, ...layout.landmarks.filter((q) => q.type === 'billboard' && +q.id.split('_')[1] > 4)]) {   // (billboard_1…4: authored)
+    if (layout.isWater(l.x, l.z) || nav.nearestRoad(l.x, l.z, 200) && nav.nearestRoad(l.x, l.z, 200).dist < (l.type === 'mosque' ? l.radius : l.radius + 4)) lmBad++;
+    else if (buildings.some((b) => Math.abs(b.x - l.x) < 90 && Math.abs(b.z - l.z) < 90 && circleObbOverlap(l.x, l.z, l.radius, b.x, b.z, Math.cos(b.yaw), -Math.sin(b.yaw), b.w / 2, b.d / 2))) lmBad++;
+  }
+  const spaced = small.every((m) => layout.landmarks.every((o) => o === m || o.type !== 'mosque' || Math.hypot(o.x - m.x, o.z - m.z) >= 500));
+  check(small.length >= 6 && spaced && turb.length >= 6 && pyl.length >= 10 && lmBad === 0,
+    `${small.length} neighbourhood mosques (≥ 500 m apart), ${turb.length} wind turbines, ${pyl.length} pylons, ${layout.landmarks.filter((q) => q.type === 'billboard').length} billboards — off roads, water and buildings (${lmBad})`);
+  let oBare = 0, oTested = 0;
+  for (let i = 0; i < 3000; i++) {
+    const x = rng.range(B.minX + 30, B.maxX - 30), z = rng.range(B.minZ + 30, B.maxZ - 30), d = layout.districtAt(x, z);
+    if (d.id !== 'yamaclar' || offshore(x, z) > -80) continue;
+    oTested++;
+    if (nav.nearestRoad(x, z).dist < 30 || covered(x, z) || near(x, z, 15) || layout.landmarks.some((l) => Math.hypot(l.x - x, l.z - z) < l.radius + 10)) continue;
+    oBare++;
+  }
+  check(oBare <= oTested * 0.03, `outskirts filled: ${oBare} of ${oTested} sampled points of the yamaçlar are bare (≤ 3 %)`);
   // density report
   const land = {}, cnt = {};
   for (let z = B.minZ + 10; z < B.maxZ; z += 20) for (let x = B.minX + 10; x < B.maxX; x += 20) if (!layout.isWater(x, z)) { const k = layout.districtAt(x, z).key; land[k] = (land[k] || 0) + 400; }
@@ -473,7 +494,7 @@ section('Belgrad Ormanı: off-road park (relief heightfield), Parkur Yolu, trail
   const th = M.trailhead, toPark = nav.findPath(layout.poi('ferry_pier'), { x: th.x + th.w / 2 + 2, z: th.z });
   const end = toPark[toPark.length - 1];
   check(toPark.length > 1 && Math.hypot(end.x - (th.x + th.w / 2), end.z - th.z) < 15, `GPS route ferry_pier → trailhead over Parkur Yolu (${Math.round(nav.pathLength(toPark))} m)`);
-  const spots = layout.parkingSpots.filter((s) => s.vehicle);
+  const spots = layout.parkingSpots.filter((s) => s.vehicle && s.area === 'trailhead_belgrad');
   check(spots.length >= 4 && spots.every((s) => (s.vehicle === 'suv' || s.vehicle === 'pickup') && layout.heightAt(s.x, s.z) === 0 && !layout.isRoad(s.x, s.z) && layout.surfaceAt(s.x, s.z) === 'dirt' && Math.abs(s.x - th.x) < th.w / 2 && Math.abs(s.z - th.z) < th.d / 2),
     `trailhead car park: ${spots.length} reserved SUV / pickup spots on flat dirt`);
   check(M.signs.length >= 2 && M.signs.every((s) => !layout.isRoad(s.x, s.z) && nav.nearestRoad(s.x, s.z, 60) && nav.nearestRoad(s.x, s.z, 60).dist < 60), `${M.signs.length} "OFF-ROAD PARKURU" signs beside the track`);

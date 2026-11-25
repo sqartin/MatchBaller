@@ -95,7 +95,9 @@
 //       The elevated corridor from the west ramp foot (a) to the east one (b): s = metres from a along (dirX, dirZ);
 //       profile = piecewise-linear deck height (same stations as the road nodes). half = corridor half width where
 //       heightAt returns the deck. Terrain builds deck / ramps / railings / piers, landmarks the towers and cables.
-//   buildings [{ id, x, z, w, d, yaw, height, floors, style, roof, district, seed, poi }]   (1500–2300; towers in Levent + Ataşehir)
+//   buildings [{ id, x, z, w, d, yaw, height, floors, style, roof, district, seed, poi }]   (1500–2700; towers in Levent + Ataşehir;
+//       the vacant-lot fill appends its buildings — apartment sites, schools ('civic'), villas, gecekondu, old-town houses,
+//       warehouses / workshops, kiosks, barns — after every POI / airport / base building, ≤ 24 % of the generated ones)
 //       style: 'tower'|'office'|'apartment'|'oldtown'|'hotel'|'villa'|'warehouse'|'workshop'|'shop'|'civic';
 //       roof: 'flat'|'gable'|'hip' (ridge along local X); height = eaves height (m); seed = per-building int for variation;
 //       poi = POI name this building houses, or null.
@@ -104,7 +106,9 @@
 //       'parking'|'truck_park'|'plaza'|'park'|'stadium'|'scrapyard'|'tank_farm'|'garden'|'woods' (scenery forest: sparse trees,
 //       no paths, no buildings unless reserved = false; terrain draws no underlay, the district ground is grass). shape 'rect' { x, z, w, d, yaw } | 'circle'
 //       { x, z, radius } | 'poly' { points: [[x, z]], x, z }. surface = what surfaceAt returns there. Roads override areas.
-//       Mosque courtyards are plazas named "… Avlusu".
+//       Mosque courtyards are plazas named "… Avlusu". Fill areas carry a `kind` (dressing; see layoutFillKinds.js header):
+//       park oyun|park|halisaha|site|piknik · plaza pazar|avlu|okul|cay|meydan · parking otopark|akaryakit · truck_park tir ·
+//       container_yard depo · scrapyard hurda|tasocagi · garden mezarlik|tarla|zeytinlik|meyve|bahce · woods koru.
 //       Added with the 3rd enlargement (pads are listed BEFORE their enclosing area, surfaceAt takes the first match):
 //       'runway' | 'taxiway' | 'apron' (asphalt) and 'airfield' (grass, the fenced airside rect) of the airport;
 //       'helipad' (sidewalk, circle) | 'motor_pool' (asphalt) | 'firing_range' (dirt) | 'parade_ground' (sidewalk) and
@@ -138,6 +142,8 @@
 //       minaret count, court [w, d] local; w / d = world-aligned courtyard extent) | 'galata_tower' | 'maiden_tower' |
 //       'bridge_tower' | 'bridge_anchor' (cable anchorages, clearance only; both carry bridge: 'bogaz' | 'fsm') | 'tv_tower'
 //       (outside the bounds, on the hills) | 'fortress' (key 'rumeli' | 'anadolu'; w / d world-aligned extent)
+//       | 'wind_turbine' (size = hub height, yaw = rotor facing; Black Sea plateau) | 'pylon' (power line: line, index —
+//       wires span consecutive indices of one line; size = height) | small neighbourhood mosques (small: true, 1–2 minarets)
 //       | 'lighthouse' | 'clock_tower' | 'crane' | 'oil_tank' | 'stadium' | 'fountain' | 'gate' (sign: 'airport' | 'military' |
 //       undefined = port) | 'billboard' | 'bazaar' | 'control_tower' | 'watchtower'; the tv_tower now stands on the Çamlıca hill;
 //       size = height (m), radius = footprint clearance (m), y = base height when not 0.
@@ -196,7 +202,7 @@
 //   surfaceAt(x, z) → 'asphalt'|'sidewalk'|'grass'|'sand'|'dirt'|'water'
 //   isRoad(x, z) → bool                    inside a carriageway (kerb to kerb)
 //   districtAt(x, z) → { id (TYPE), key, name, type, side }        shared frozen objects
-//   poi(name) → POI | null;   getMinimapData() → { bounds, roads, blocks, water, landmarks, islands (Kız Kulesi + Adalar + Büyükada), areas } (cached)
+//   poi(name) → POI | null;   getMinimapData() → { bounds, roads, blocks, water, landmarks (without pylons / wind turbines), islands (Kız Kulesi + Adalar + Büyükada), areas } (cached)
 //
 // Extra exports: getMinimapData(layout), signalStateOf(signal, edgeId, time), corridorHalf(edge), DISTRICTS, SEA_LEVEL.
 import { WORLD_SEED } from '../core/config.js';
@@ -462,12 +468,17 @@ export function generateLayout(seed = WORLD_SEED) {
   const areas = authorAreas();
   const landmarks = authorLandmarks(decks);
   const buildings = generateBuildings({ rng: rng.fork(2), nodes, edges, edgeGrid, areas, landmarks, decks, warnings });
-  const occ = createOccupancy(BOUNDS);
-  markCity(occ, { edges, nodes, areas, landmarks, decks, buildings, shoreClear });
-  const filled = fillVacant({ occ, areas, districtAt, rng: rng.fork(4) });
   const pois = resolvePois({ edges, buildings, decks, queries: coastQ, warnings });
   const airports = buildAirports({ buildings, edges, landmarks });
   const militaryBases = buildMilitaryBases({ buildings, edges, landmarks });
+  // vacant land → content (after the POIs / airport / base claimed their buildings: fill buildings are appended)
+  const occ = createOccupancy(BOUNDS);
+  markCity(occ, { edges, nodes, areas, landmarks, decks, buildings, shoreClear });
+  occ.markRect({ x: OFFROAD.cx, z: OFFROAD.cz, w: OFFROAD.x1 - OFFROAD.x0, d: OFFROAD.z1 - OFFROAD.z0, yaw: 0 }, 6);
+  occ.markRect(TRAILHEAD, 8);
+  for (const t of FOREST_TRAILS) for (let i = 0; i + 1 < t.length; i++) occ.markSeg(t[i][0], t[i][1], t[i + 1][0], t[i + 1][1], 5);
+  for (const cl of FOREST_CLEARINGS) occ.markCircle(cl.x, cl.z, cl.r + 4);
+  const filled = fillVacant({ occ, areas, buildings, landmarks, edges, districtAt, rng: rng.fork(4) });
   const parkingSpots = buildParking({ edges, nodes, areas, rng: rng.fork(3) });
   // Belgrad Ormanı: the OFF-ROAD PARKURU relief + its trailhead car park (SUVs / pickups ready to take)
   const T = TRAILHEAD;
@@ -531,7 +542,7 @@ export function generateLayout(seed = WORLD_SEED) {
   for (let i = 1; i <= 12; i++) if (!poiByName.has(`package_${i}`)) warnings.push(`missing POI "package_${i}"`);
   for (let i = 1; i <= 6; i++) if (!poiByName.has(`race_${i}`)) warnings.push(`missing POI "race_${i}"`);
   for (const p of pois) if (p.edge >= 0 && !isRoad(p.x, p.z)) warnings.push(`POI "${p.name}" is not on a road`);
-  if (buildings.length < 1500 || buildings.length > 2300) warnings.push(`building count ${buildings.length} outside 1500–2300`);
+  if (buildings.length < 1500 || buildings.length > 2700) warnings.push(`building count ${buildings.length} outside 1500–2700`);
   if (parkingSpots.length < 150) warnings.push(`only ${parkingSpots.length} parking spots`);
   if (walkGraph.dropped > 0) warnings.push(`${walkGraph.dropped} sidewalk nodes were not connected`);
   for (const e of edges) {
@@ -569,7 +580,8 @@ export function generateLayout(seed = WORLD_SEED) {
           roads: edges.map((e) => ({ ax: e.ax, az: e.az, bx: e.bx, bz: e.bz, width: e.width, kind: e.kind })),
           blocks: buildings.map((b) => ({ x: b.x, z: b.z, w: b.w, d: b.d, yaw: b.yaw, district: districtAt(b.x, b.z).key })),
           water: coast.water,
-          landmarks: landmarks.map((l) => ({ type: l.type, name: l.name, x: l.x, z: l.z, yaw: l.yaw, size: l.size })),
+          // (power-line pylons and wind turbines are scenery, not map landmarks)
+          landmarks: landmarks.filter((l) => l.type !== 'pylon' && l.type !== 'wind_turbine').map((l) => ({ type: l.type, name: l.name, x: l.x, z: l.z, yaw: l.yaw, size: l.size })),
           islands: [island, ...coast.adalar, coast.buyukada],
           areas: areas.map((a) => ({ type: a.type, shape: a.shape, x: a.x, z: a.z, w: a.w, d: a.d, yaw: a.yaw, radius: a.radius, points: a.points })),
         };

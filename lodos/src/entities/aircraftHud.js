@@ -8,34 +8,34 @@ import { injectTheme, injectCSS } from '../ui/theme.js';
 
 const CSS = `
 #flight-hud { position: absolute; z-index: 11; left: 50%; top: calc(var(--safe-t, 0px) + 58px); transform: translateX(-50%);
-  display: none; align-items: center; gap: 12px; padding: 7px 14px 7px 8px; border-radius: 14px; pointer-events: none;
-  background: rgba(7, 19, 31, 0.55); border: 1px solid rgba(150, 215, 230, 0.28); color: #eaf6f7;
-  font-family: var(--font-display, sans-serif); font-style: italic; box-shadow: 0 2px 12px rgba(0,0,0,.3); }
+  display: none; align-items: center; gap: 14px; padding: 7px 14px 7px 8px; border-radius: var(--radius, 2px); pointer-events: none;
+  background: rgba(8, 10, 13, 0.78); border-top: 2px solid var(--accent, #e2a640); color: var(--text, #ece5d8);
+  font-family: var(--font-display, sans-serif); }
 #flight-hud.on { display: flex; }
-#flight-hud .fh-att { position: relative; width: 58px; height: 58px; border-radius: 50%; overflow: hidden; flex: none;
-  border: 2px solid rgba(234, 246, 247, 0.75); background: #6b4a2b; }
+#flight-hud .fh-att { position: relative; width: 56px; height: 56px; border-radius: 50%; overflow: hidden; flex: none;
+  border: 1.5px solid var(--text, #ece5d8); background: #2a2219; }
 #flight-hud .fh-hz { position: absolute; left: -50%; top: -50%; width: 200%; height: 200%; will-change: transform;
-  background: linear-gradient(#3d8fd1 0%, #74b7e8 49.6%, #f2f2f2 49.6%, #f2f2f2 50.4%, #8a5a30 50.4%, #6b4a2b 100%); }
-#flight-hud .fh-wing { position: absolute; left: 50%; top: 50%; width: 34px; height: 3px; margin: -1.5px 0 0 -17px;
-  background: #ffb23e; border-radius: 2px; box-shadow: 0 0 0 1px rgba(0,0,0,.4); }
-#flight-hud .fh-wing::after { content: ''; position: absolute; left: 50%; top: -3px; width: 5px; height: 5px; margin-left: -2.5px;
-  border-radius: 50%; background: #ffb23e; }
-#flight-hud .fh-col { display: flex; flex-direction: column; align-items: flex-end; min-width: 64px; line-height: 1; }
-#flight-hud .fh-v { font-size: 25px; font-weight: 800; letter-spacing: .02em; font-variant-numeric: tabular-nums; }
-#flight-hud .fh-u { font-size: 10px; letter-spacing: .14em; color: rgba(234,246,247,.66); margin-top: 3px; font-style: normal; }
-#flight-hud .fh-vs { font-size: 11px; margin-top: 2px; color: rgba(234,246,247,.8); font-variant-numeric: tabular-nums; font-style: normal; }
-#flight-hud .fh-thr { position: relative; width: 12px; height: 54px; border-radius: 6px; background: rgba(255,255,255,.12);
-  border: 1px solid rgba(234,246,247,.35); overflow: hidden; flex: none; }
-#flight-hud .fh-thr i { position: absolute; left: 0; right: 0; bottom: 0; height: 100%; background: linear-gradient(#ffb23e, #ff7a2e);
+  background: linear-gradient(#2f4458 0%, #2f4458 49.4%, var(--text, #ece5d8) 49.4%, var(--text, #ece5d8) 50.6%, #3a2e22 50.6%, #3a2e22 100%); }
+#flight-hud .fh-wing { position: absolute; left: 50%; top: 50%; width: 32px; height: 2px; margin: -1px 0 0 -16px; background: var(--accent, #e2a640); }
+#flight-hud .fh-wing::after { content: ''; position: absolute; left: 50%; top: -2px; width: 6px; height: 6px; margin-left: -3px; background: var(--accent, #e2a640); }
+#flight-hud .fh-col { display: flex; flex-direction: column; align-items: flex-end; min-width: 62px; line-height: 1; }
+#flight-hud .fh-v { font-size: 26px; font-weight: 700; letter-spacing: .02em; font-variant-numeric: tabular-nums; }
+#flight-hud .fh-u { font-size: 10px; font-weight: 600; letter-spacing: .16em; color: var(--muted, #9a958c); margin-top: 4px; }
+#flight-hud .fh-vs { font-size: 11px; margin-top: 3px; color: var(--muted, #9a958c); font-variant-numeric: tabular-nums; }
+#flight-hud .fh-thr { position: relative; width: 8px; height: 52px; background: rgba(236, 229, 216, 0.1);
+  border: 1px solid rgba(236, 229, 216, 0.34); overflow: hidden; flex: none; }
+#flight-hud .fh-thr i { position: absolute; left: 0; right: 0; bottom: 0; height: 100%; background: var(--accent, #e2a640);
   transform-origin: bottom; will-change: transform; }
-#flight-hud .fh-tl { font-size: 10px; letter-spacing: .1em; color: rgba(234,246,247,.66); writing-mode: vertical-rl; transform: rotate(180deg); font-style: normal; }
+#flight-hud .fh-tl { font-size: 10px; font-weight: 600; letter-spacing: .16em; color: var(--muted, #9a958c); writing-mode: vertical-rl; transform: rotate(180deg); margin-left: -8px; }
 #flight-hud .fh-warn { position: absolute; left: 50%; top: 100%; transform: translate(-50%, 8px); white-space: nowrap;
-  padding: 4px 12px; border-radius: 999px; font-size: 13px; font-weight: 800; letter-spacing: .12em; display: none;
-  background: #d0242e; color: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.35); }
+  padding: 5px 12px 4px; border-radius: var(--radius, 2px); font-size: 13px; font-weight: 700; letter-spacing: .14em; display: none;
+  background: var(--coral, #e0464b); color: #fff; }
 #flight-hud .fh-warn.on { display: block; }
-#flight-hud .fh-warn.soft { background: #ffb23e; color: #0b0d10; }
-@media (max-height: 430px) { #flight-hud { top: calc(var(--safe-t, 0px) + 46px); padding: 5px 10px 5px 6px; gap: 9px; }
-  #flight-hud .fh-att { width: 48px; height: 48px; } #flight-hud .fh-v { font-size: 21px; } #flight-hud .fh-thr { height: 46px; } }
+#flight-hud .fh-warn.soft { background: var(--accent, #e2a640); color: var(--accent-ink, #120d04); }
+@media (max-height: 430px) { #flight-hud { top: calc(var(--safe-t, 0px) + 46px); padding: 5px 10px 5px 6px; gap: 10px; }
+  #flight-hud .fh-att { width: 46px; height: 46px; } #flight-hud .fh-v { font-size: 21px; } #flight-hud .fh-thr { height: 44px; } }
+@media (orientation: portrait) { #flight-hud { top: calc(var(--safe-t, 0px) + var(--pad, 10px) + var(--map, 100px) + 22px); padding: 5px 10px 5px 6px; gap: 10px; }
+  #flight-hud .fh-att { width: 44px; height: 44px; } #flight-hud .fh-v { font-size: 21px; } #flight-hud .fh-thr { height: 42px; } }
 `;
 
 export function createFlightHud(game) {
@@ -78,7 +78,7 @@ export function createFlightHud(game) {
       const a = Math.round(plane.position.y);
       if (a !== st.alt) { st.alt = a; alt.textContent = String(a); }
       const v = Math.round(plane.vs * 2) / 2;
-      if (v !== st.vs) { st.vs = v; vs.textContent = (v > 0 ? '▲ ' : v < 0 ? '▼ ' : '') + Math.abs(v).toFixed(1) + ' m/s'; }
+      if (v !== st.vs) { st.vs = v; vs.textContent = (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(1) + ' m/s'; }
       const t = Math.round(plane.controls.throttle * 50) / 50;
       if (t !== st.thr) { st.thr = t; thr.style.transform = `scaleY(${t.toFixed(2)})`; }
       // horizon: rotate opposite to the bank, shift with the pitch (≈ 1 px per 0.75°)

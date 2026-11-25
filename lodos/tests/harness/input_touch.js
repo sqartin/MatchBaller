@@ -25,7 +25,10 @@ function audit(label, ids) {
   for (let i = 0; i < vis.length; i++) for (let j = i + 1; j < vis.length; j++) {
     const a = vis[i], b = vis[j];
     if (a.id === 'skip' || b.id === 'skip') continue;
-    const gap = Math.hypot(a.cx - b.cx, a.cy - b.cy) - a.w / 2 - b.w / 2;
+    // circles: centre distance; a rectangular control (pedal, action plate: w ≠ h) on either side: box distance
+    const rectish = Math.abs(a.w - a.h) > 1 || Math.abs(b.w - b.h) > 1;
+    const gap = rectish ? Math.max(Math.abs(a.cx - b.cx) - (a.w + b.w) / 2, Math.abs(a.cy - b.cy) - (a.h + b.h) / 2)
+      : Math.hypot(a.cx - b.cx, a.cy - b.cy) - a.w / 2 - b.w / 2;
     if (gap < 5) bad.push(`${a.id}/${b.id} gap ${gap.toFixed(1)}`);
   }
   check('layout audit: ' + label, bad.length === 0, bad);

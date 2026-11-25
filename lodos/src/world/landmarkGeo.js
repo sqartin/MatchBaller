@@ -668,3 +668,63 @@ export function buildMilitaryGround(mb) {
   g.cyl(0.12, 0.18, 14, 6, p.x, 0, p.z - p.d / 2 + 4, PAINT).box(0.05, 2.2, 3.4, p.x, 12.6, p.z - p.d / 2 + 5.8, RED);
   return g.build();
 }
+
+/**
+ * Wind turbine tower (wave 3 fill, Black Sea plateau): tapered white steel tower `hub` m high, nacelle on top (facing
+ * local +Z), red aviation-light box. The rotor is separate (buildRotor) so landmarks.js can spin it.
+ */
+export function buildWindTower(hub = 58) {
+  const g = new Geo(), W = 0xeef0ee;
+  g.cyl(4.2, 4.6, 1.2, 12, 0, 0, 0, 0xb8b4aa);
+  g.cyl(1.25, 2.1, hub - 1.2, 12, 0, 1.2, 0, W, { grad: [0.86, 1.04] });
+  g.box(2.6, 2.8, 7.2, 0, hub + 0.6, -0.9, W).cyl(1.1, 1.3, 1.6, 10, 0, hub + 0.8, 3.4, W, { rx: Math.PI / 2 });
+  g.box(0.5, 0.35, 0.5, 0, hub + 2.2, -3.4, 0xd03020, { aux: 1 });
+  return g.build();
+}
+/** Three-blade rotor (blades 26 m) in the local XY plane, hub at the origin, facing +Z. */
+export function buildRotor(len = 26) {
+  const g = new Geo(), W = 0xf3f4f2;
+  g.cyl(0.9, 1.25, 2.2, 10, 0, 0, -0.4, W, { rx: Math.PI / 2 });
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2, sx = Math.sin(a), sy = Math.cos(a);
+    g.beam([sx * 0.8, sy * 0.8, 0.4], [sx * len * 0.35, sy * len * 0.35, 0.4], 1.5, W, { t2: 0.4 });
+    g.beam([sx * len * 0.35, sy * len * 0.35, 0.4], [sx * len, sy * len, 0.4], 0.7, W, { t2: 0.22 });
+  }
+  return g.build();
+}
+/** Power-line lattice pylon (`h` m): four legs tapering to a waist, two cross-arms with insulator strings. Arms along local X. */
+export function buildPylon(h = 30) {
+  const g = new Geo(), S = 0x7f868a, B = 3.2, top = 1.0, armY = [h * 0.72, h * 0.9];
+  const leg = (sx, sz) => g.beam([sx * B, 0, sz * B], [sx * top, h, sz * top], 0.28, S);
+  for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) leg(sx, sz);
+  for (const y of [h * 0.18, h * 0.38, h * 0.58]) {
+    const w = B + (top - B) * (y / h);
+    for (const [a, b] of [[[-1, -1], [1, -1]], [[1, -1], [1, 1]], [[1, 1], [-1, 1]], [[-1, 1], [-1, -1]]]) g.beam([a[0] * w, y, a[1] * w], [b[0] * w, y, b[1] * w], 0.14, S);
+    const w2 = B + (top - B) * ((y + h * 0.2) / h);
+    for (const s of [-1, 1]) { g.beam([-w, y, s * w], [w2, y + h * 0.2, s * w2], 0.1, S); g.beam([s * w, y, -w], [s * w2, y + h * 0.2, w2], 0.1, S); }
+  }
+  armY.forEach((y, i) => {
+    const L = i ? 6 : 8.5;
+    g.beam([-L, y, 0], [L, y, 0], 0.3, S, { t2: 0.6 });
+    for (const s of [-1, 1]) { g.beam([s * top, y - 2.2, 0], [s * L, y, 0], 0.14, S); g.cyl(0.18, 0.18, 1.8, 5, s * (L - 0.4), y - 1.8, 0, 0x9aa7b0); }
+  });
+  return g.build();
+}
+/** Sagging wires between consecutive pylons [{ x, y, z, yaw }] of one line (arm tips of buildPylon; world coordinates). */
+export function buildWires(list, h = 30) {
+  const g = new Geo(), C = 0x2a2d30, tips = [[-8.5 + 0.4, h * 0.72 - 1.8], [8.5 - 0.4, h * 0.72 - 1.8], [-6 + 0.4, h * 0.9 - 1.8], [6 - 0.4, h * 0.9 - 1.8]];
+  for (let i = 0; i + 1 < list.length; i++) {
+    const a = list[i], b = list[i + 1], span = Math.hypot(b.x - a.x, b.z - a.z);
+    if (span > 560) continue;
+    for (const [lx, ly] of tips) {
+      const pa = [a.x + lx * Math.cos(a.yaw), a.y + ly, a.z - lx * Math.sin(a.yaw)], pb = [b.x + lx * Math.cos(b.yaw), b.y + ly, b.z - lx * Math.sin(b.yaw)];
+      const N = 6; let prev = pa;
+      for (let k = 1; k <= N; k++) {
+        const t = k / N, sag = Math.sin(t * Math.PI) * span * 0.025;
+        const p = [pa[0] + (pb[0] - pa[0]) * t, pa[1] + (pb[1] - pa[1]) * t - sag, pa[2] + (pb[2] - pa[2]) * t];
+        g.beam(prev, p, 0.07, C); prev = p;
+      }
+    }
+  }
+  return g.build();
+}

@@ -203,10 +203,16 @@ export function buildParking({ edges, nodes, areas, rng }) {
     }
   }
   for (const a of areas) {
-    if (a.type !== 'parking') continue;
-    if (a.fill && (a.w < 30 || a.d < 18)) continue;                   // small neighbourhood lots: no painted bays
+    if (a.type === 'truck_park' && a.kind === 'tir' && a.w >= 24 && a.d >= 20 && rng.chance(0.6)) {   // fill truck parks: a few reserved truck bays
+      const n = Math.min(4, Math.floor((a.w - 6) / 4.6)), x0 = -(n - 1) * 2.3;
+      for (let i = 0; i < n; i++) { add(a.x + x0 + i * 4.6, a.z - a.d / 2 + 5.2, 0, 'lot', -1, a.id); spots[spots.length - 1].vehicle = 'truck'; }
+      continue;
+    }
+    if (a.type !== 'parking' || a.kind === 'akaryakit') continue;
+    const big = a.kind === 'otopark';                                 // neighbourhood car parks of the fill: up to 4 bay rows
+    if (a.fill && (a.w < (big ? 20 : 30) || a.d < 18)) continue;     // small neighbourhood lots: no painted bays
     const c = Math.cos(a.yaw), s = Math.sin(a.yaw);
-    const cols = Math.min(a.fill ? 12 : 999, Math.floor((a.w - 8) / 2.7)), x0 = -(cols - 1) * 1.35;
+    const cols = Math.min(a.fill ? (big ? 16 : 12) : 999, Math.floor((a.w - 8) / 2.7)), x0 = -(cols - 1) * 1.35;
     // double rows of bays separated by 6.4 m aisles, laid out across the depth
     let row = 0;
     for (let lz = -a.d * 0.5 + 3.6; lz + 2.6 <= a.d * 0.5 - 1; row++) {
@@ -215,7 +221,7 @@ export function buildParking({ edges, nodes, areas, rng }) {
         add(a.x + lx * c + lz * s, a.z - lx * s + lz * c, a.yaw + (row % 2 ? Math.PI : 0), 'lot', -1, a.id);
       }
       lz += row % 2 ? 5.4 : 5.2 + 6.4;
-      if (a.fill) break;                                                 // neighbourhood lots: one row of bays
+      if (a.fill && (!big || row >= 3)) break;                           // neighbourhood lots: one row of bays (car parks ≤ 4)
     }
   }
   return spots;

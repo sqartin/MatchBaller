@@ -4,10 +4,17 @@
 // work together with any number of fingers.
 //
 // Layouts: 'foot' (floating move stick, FIRE / JUMP / SPRINT / AIM / weapon / reload / contextual INTERACT),
-// 'vehicle' (steering stick or ◀ ▶ arrows per settings.steerMode, GAZ / FREN pedals, handbrake, exit, horn, camera,
-// radio, headlights, drive-by FIRE when armed), 'air' (aircraft: free stick = pitch / roll, GAZ + / GAZ − throttle
-// buttons, FREN wheel brakes, ◀ ▶ rudder, exit, camera, radio, lights), 'cutscene' (GEÇ only), 'locked' (gameplay
+// 'vehicle' (steering stick or ◀ ▶ paddles per settings.steerMode, gas / brake pedals, handbrake, exit, horn, camera,
+// radio, headlights, drive-by FIRE when armed), 'air' (aircraft: free stick = pitch / roll, throttle up / down
+// pedals, FREN wheel brakes, ◀ ▶ rudder, exit, camera, radio, lights), 'cutscene' (GEÇ only), 'locked' (gameplay
 // disabled: pause only).
+// Look (art direction of ui/theme.js): solid dark plates with 1.5 px bone hairlines and one pictogram each (same stroke
+// family as ui/uiDom.js ICONS); the shape says the role: large brass circle = primary (FIRE), circle = action,
+// 2 px square = utility, tread plate = pedal (gas brass, brake bone), D = steering paddle. Resting opacity is low and
+// comes up on touch; a press fills the plate brass. INTERACT is a plate with a brass key block (pictogram picked from
+// the prompt text) + the prompt text, sized to the text, left of AIM (landscape) / above the cluster (portrait).
+// The move stick is a thin ring with a dotted sprint band at the rim and a knob whose chevron points along the input;
+// in a vehicle it becomes a steering-wheel arc with a grip that rides it.
 //
 // API (exposed as game.input.touch):
 //   root                          the layer element
@@ -43,140 +50,179 @@ import { injectTheme, injectCSS } from './theme.js';
 const CSS = `
 #touch-layer { position: absolute; inset: 0; z-index: 20; display: none; overflow: hidden; pointer-events: auto;
   touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; contain: strict;
-  font-family: var(--font-display); color: var(--text); --tu: 60px; }
+  font-family: var(--font-display); color: var(--text); --tu: 60px;
+  --tc-plate: rgba(9, 11, 14, 0.66); --tc-line: rgba(236, 229, 216, 0.62); --tc-line-lo: rgba(236, 229, 216, 0.34);
+  --tc-brass-lo: rgba(226, 166, 64, 0.24); }
 #touch-layer.on { display: block; }
 #touch-layer .tc-probe { position: absolute; visibility: hidden; pointer-events: none; width: 0; height: 0;
   padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l); }
+#touch-layer svg { display: block; overflow: visible; }
+
+/* ---- buttons: solid dark plate, 1.5 px bone hairline, one pictogram. Shape = role:
+   circle = action (fire is the large brass one), square = utility, tall tread plate = pedal, D = steering paddle */
 #touch-layer .tc-b { position: absolute; left: 0; top: 0; display: none; align-items: center; justify-content: center; flex-direction: column;
-  border-radius: 50%; pointer-events: none; color: var(--text);
-  background: radial-gradient(circle at 50% 30%, rgba(30, 62, 84, 0.46), rgba(7, 19, 31, 0.50) 72%);
-  border: 1.5px solid rgba(150, 215, 230, 0.36);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.10);
-  transition: transform .09s ease-out, border-color .12s ease-out, box-shadow .12s ease-out, color .12s ease-out; }
+  pointer-events: none; color: var(--text); opacity: .8; border-radius: 50%;
+  background: var(--tc-plate); border: 1.5px solid var(--tc-line); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.32);
+  transition: transform .08s ease-out, opacity .14s ease-out, background-color .08s ease-out, border-color .12s ease-out, color .08s ease-out; }
 #touch-layer .tc-b.vis { display: flex; }
-#touch-layer .tc-b svg { width: 46%; height: 46%; overflow: visible; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.55)); }
-#touch-layer .tc-b.s svg { width: 52%; height: 52%; }
-#touch-layer .tc-b .tc-l { font-style: italic; font-weight: 700; letter-spacing: .06em; line-height: 1; font-size: calc(var(--tu) * .3);
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6); margin-top: .12em; }
-#touch-layer .tc-b.lbl svg { width: 34%; height: 34%; }
-/* tones */
-#touch-layer .tc-b.sun { border-color: rgba(255, 178, 62, 0.72); color: var(--sun);
-  background: radial-gradient(circle at 50% 30%, rgba(96, 62, 18, 0.44), rgba(20, 17, 16, 0.52) 74%); }
-#touch-layer .tc-b.coral { border-color: rgba(255, 90, 95, 0.62); color: #ffb3b5;
-  background: radial-gradient(circle at 50% 30%, rgba(92, 28, 34, 0.42), rgba(20, 13, 18, 0.52) 74%); }
-#touch-layer .tc-b.sea { border-color: var(--sea); color: var(--sea); }
-/* states */
-#touch-layer .tc-b.tog { border-color: var(--sea); color: var(--ink, #0b0d10);
-  background: radial-gradient(circle at 50% 30%, rgba(120, 240, 228, 0.92), rgba(214, 178, 110, 0.80) 74%);
-  box-shadow: 0 0 0 3px rgba(214, 178, 110, 0.20), 0 2px 10px rgba(0, 0, 0, 0.30); }
-#touch-layer .tc-b.tog svg { filter: none; }
-#touch-layer .tc-b.hint { border-color: var(--sea); box-shadow: 0 0 0 3px rgba(214, 178, 110, 0.22), 0 2px 10px rgba(0, 0, 0, 0.30); }
-#touch-layer .tc-b.on { transform: scale(.93); border-color: #bff6ef; color: #ffffff;
-  background: radial-gradient(circle at 50% 30%, rgba(78, 226, 212, 0.62), rgba(20, 120, 126, 0.58) 74%);
-  box-shadow: 0 0 0 4px rgba(214, 178, 110, 0.22), 0 2px 12px rgba(0, 0, 0, 0.34); }
-#touch-layer .tc-b.sun.on { border-color: #ffe2ae; color: #fff6e6;
-  background: radial-gradient(circle at 50% 30%, rgba(255, 196, 104, 0.74), rgba(196, 118, 22, 0.62) 74%);
-  box-shadow: 0 0 0 4px rgba(255, 178, 62, 0.24), 0 2px 12px rgba(0, 0, 0, 0.34); }
-#touch-layer .tc-b.coral.on { border-color: #ffd0d1; color: #ffffff;
-  background: radial-gradient(circle at 50% 30%, rgba(255, 128, 132, 0.72), rgba(184, 48, 56, 0.62) 74%);
-  box-shadow: 0 0 0 4px rgba(255, 90, 95, 0.24), 0 2px 12px rgba(0, 0, 0, 0.34); }
-/* pill (GEÇ) */
-#touch-layer .tc-b.pill { border-radius: 999px; flex-direction: row; gap: .35em; }
-#touch-layer .tc-b.pill svg { width: auto; height: 44%; aspect-ratio: 1; }
-#touch-layer .tc-b.pill .tc-l { margin: 0; font-size: calc(var(--tu) * .36); letter-spacing: .14em; }
-/* contextual interact */
-#touch-layer .tc-cap { position: absolute; white-space: nowrap; pointer-events: none; padding: .32em .8em .3em; border-radius: 999px;
-  font-style: italic; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; line-height: 1; font-size: calc(var(--tu) * .25);
-  color: var(--ink, #0b0d10); background: var(--sea); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35); display: none; }
+#touch-layer .tc-b > svg { width: 44%; height: 44%; flex: none; }
+#touch-layer .tc-b .tc-l { font-weight: 600; letter-spacing: .14em; line-height: 1; font-size: max(9px, calc(var(--tu) * .17)); margin-top: .5em;
+  color: var(--muted); text-transform: uppercase; white-space: nowrap; }
+/* primary: fire / gas / throttle -- brass, larger, inner bezel ring */
+#touch-layer .tc-b.pri { border-color: var(--accent); color: var(--accent); opacity: .86; }
+#touch-layer .tc-b.pri.ring::before { content: ''; position: absolute; inset: 11%; border-radius: 50%; border: 1px solid rgba(226, 166, 64, 0.34); }
+#touch-layer .tc-b.pri > svg { width: 40%; height: 40%; }
+/* utility: small squares, quieter */
+#touch-layer .tc-b.util { border-radius: var(--radius); border-color: var(--tc-line-lo); opacity: .72; }
+#touch-layer .tc-b.util > svg { width: 48%; height: 48%; }
+#touch-layer .tc-b.lbl > svg { width: 36%; height: 36%; }
+#touch-layer .tc-b.util .tc-l { margin-top: .3em; }
+/* pedals: tall plates with tread grooves */
+#touch-layer .tc-b.pedal { border-radius: 5px; justify-content: flex-start; padding-top: calc(var(--tu) * .16); }
+#touch-layer .tc-b.pedal::before { content: ''; position: absolute; left: 16%; right: 16%; top: 38%; bottom: 12%;
+  background: repeating-linear-gradient(180deg, currentColor 0 1.5px, transparent 1.5px 7px); opacity: .32; }
+#touch-layer .tc-b.pedal > svg { width: calc(var(--tu) * .36); height: calc(var(--tu) * .36); }
+#touch-layer .tc-b.pedal.lbl > svg { width: calc(var(--tu) * .3); height: calc(var(--tu) * .3); }
+#touch-layer .tc-b.pedal .tc-l { position: absolute; bottom: 9%; margin: 0; color: inherit; opacity: .9; }
+#touch-layer .tc-b.pedal.lbl::before { bottom: 30%; }
+/* steering paddles (steerMode 'buttons'): D-shapes facing outwards */
+#touch-layer .tc-b.padl { border-radius: 50% 4px 4px 50% / 50% 4px 4px 50%; }
+#touch-layer .tc-b.padr { border-radius: 4px 50% 50% 4px / 4px 50% 50% 4px; }
+#touch-layer .tc-b.padl > svg, #touch-layer .tc-b.padr > svg { width: 34%; height: 34%; }
+#touch-layer .tc-b.util.padl > svg, #touch-layer .tc-b.util.padr > svg { width: 46%; height: 46%; }
+/* states: hint (an action waiting), toggled (aim / sprint latched), pressed */
+#touch-layer .tc-b.hint { border-color: var(--accent); color: var(--accent); opacity: .92; }
+#touch-layer .tc-b.hint::after { content: ''; position: absolute; inset: -5px; border-radius: inherit; border: 1.5px solid var(--accent);
+  opacity: 0; animation: tc-pulse 1.6s ease-out infinite; }
+#touch-layer .tc-b.tog { border-color: var(--accent); color: var(--accent); background: rgba(38, 28, 10, 0.78); opacity: .95; }
+#touch-layer .tc-b.tog::before { content: ''; position: absolute; left: 30%; right: 30%; bottom: 13%; height: 2px; background: var(--accent); }
+#touch-layer .tc-b.on { transform: scale(.93); opacity: 1; background: var(--accent); border-color: var(--accent); color: var(--accent-ink); box-shadow: none; }
+#touch-layer .tc-b.on .tc-l { color: var(--accent-ink); }
+#touch-layer .tc-b.on::before { opacity: .4; border-color: var(--accent-ink); }
+/* context action plate (interact / GEÇ): brass key block with the pictogram + short text, like the HUD key prompt */
+#touch-layer .tc-b.ctx { flex-direction: row; justify-content: flex-start; border-radius: var(--radius); opacity: .94; padding: 0;
+  border-color: var(--accent); overflow: hidden; }
+#touch-layer .tc-b.ctx .tc-k { flex: none; display: flex; align-items: center; justify-content: center; height: 100%; aspect-ratio: 1;
+  background: var(--accent); color: var(--accent-ink); }
+#touch-layer .tc-b.ctx .tc-k svg { width: 52%; height: 52%; }
+#touch-layer .tc-b.ctx .tc-x { flex: 1 1 auto; min-width: 0; padding: 0 .9em 0 .75em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-weight: 600; font-size: max(13px, calc(var(--tu) * .27)); letter-spacing: .1em; text-transform: uppercase; color: var(--text); line-height: 1.4; }
+#touch-layer .tc-b.ctx.on { background: var(--accent); }
+#touch-layer .tc-b.ctx.on .tc-x { color: var(--accent-ink); }
+#touch-layer #tc-interact.vis { animation: tc-in .2s var(--ease) both; }
+/* caption beside the vehicle exit button (prompt text) */
+#touch-layer .tc-cap { position: absolute; right: 100%; top: 50%; transform: translate(-8px, -50%); white-space: nowrap; pointer-events: none;
+  padding: .42em .7em .4em; border-radius: var(--radius); font-weight: 600; letter-spacing: .12em; text-transform: uppercase; line-height: 1;
+  font-size: max(11px, calc(var(--tu) * .21)); color: var(--text); background: rgba(9, 11, 14, 0.82); border-left: 2px solid var(--accent); display: none; }
 #touch-layer .tc-cap.vis { display: block; }
-#touch-layer .tc-cap.top { left: 50%; bottom: 100%; transform: translate(-50%, -28%); }
-#touch-layer .tc-cap.side { right: 100%; top: 50%; transform: translate(-18%, -50%); }
-#touch-layer #tc-interact.vis { animation: tc-pop .18s ease-out; }
-#touch-layer #tc-interact::after, #touch-layer #tc-exit.hint::after { content: ''; position: absolute; inset: -5px; border-radius: 50%;
-  border: 2px solid var(--sea); opacity: 0; animation: tc-pulse 1.5s ease-out infinite; }
-@keyframes tc-pop { from { transform: scale(.7); opacity: 0; } to { transform: scale(1); opacity: 1; } }
-@keyframes tc-pulse { 0% { transform: scale(.92); opacity: .75; } 100% { transform: scale(1.22); opacity: 0; } }
-/* stick */
-#touch-layer .tc-stick { position: absolute; left: 0; top: 0; display: none; border-radius: 50%; pointer-events: none; opacity: .6;
-  border: 1.5px solid rgba(150, 215, 230, 0.34);
-  background: radial-gradient(circle, rgba(7, 19, 31, 0.10) 0%, rgba(7, 19, 31, 0.34) 68%, rgba(7, 19, 31, 0.46) 100%);
-  transition: opacity .16s ease-out, border-color .12s ease-out, box-shadow .12s ease-out; will-change: transform; }
+@keyframes tc-in { from { transform: translateX(10px); opacity: 0; } to { transform: none; opacity: .94; } }
+@keyframes tc-pulse { 0% { transform: scale(.94); opacity: .7; } 100% { transform: scale(1.16); opacity: 0; } }
+
+/* ---- sticks: thin ring + solid knob. Move stick: dotted sprint band at the rim, chevron on the knob points where you go.
+   Vehicle: the ring becomes a steering-wheel arc and the knob a grip that rides it. */
+#touch-layer .tc-stick { position: absolute; left: 0; top: 0; display: none; pointer-events: none; opacity: .62;
+  transition: opacity .16s ease-out; will-change: transform; color: var(--text); }
 #touch-layer .tc-stick.vis { display: block; }
 #touch-layer .tc-stick.act { opacity: 1; }
-#touch-layer .tc-stick.edge { border-color: var(--sea); box-shadow: 0 0 0 4px rgba(214, 178, 110, 0.22), inset 0 0 18px rgba(214, 178, 110, 0.26); }
-#touch-layer .tc-stick .tc-ax { position: absolute; inset: 0; display: none; align-items: center; justify-content: space-between; padding: 0 9%; color: rgba(234, 246, 247, 0.72); }
-#touch-layer .tc-stick .tc-ax svg { width: 20%; height: 20%; }
-#touch-layer .tc-stick.h .tc-ax { display: flex; }
-#touch-layer .tc-dz { position: absolute; left: 50%; top: 50%; border-radius: 50%; pointer-events: none;
-  border: 1px dashed rgba(190, 240, 240, 0.30); }
-#touch-layer .tc-stick.look { opacity: .58; }
-#touch-layer .tc-stick.look .tc-knob { background: radial-gradient(circle at 50% 30%, rgba(255, 214, 150, 0.46), rgba(255, 178, 62, 0.26) 74%);
-  border-color: rgba(255, 220, 170, 0.70); }
-#touch-layer .tc-stick.look.act { opacity: 1; border-color: rgba(255, 178, 62, 0.62); }
-#touch-layer .tc-stick .tc-eye { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: rgba(255, 226, 180, 0.55); }
-#touch-layer .tc-stick .tc-eye svg { width: 30%; height: 30%; }
+#touch-layer .tc-stick > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+#touch-layer .tc-stick .tc-rim { fill: rgba(9, 11, 14, 0.22); stroke: var(--tc-line); stroke-width: 1.5; }
+#touch-layer .tc-stick .tc-band { fill: none; stroke: var(--tc-line-lo); stroke-width: 4; stroke-dasharray: 1.2 4.2; transition: stroke .12s ease-out; }
+#touch-layer .tc-stick .tc-run { fill: none; stroke: var(--tc-line-lo); stroke-width: 1.5; stroke-linecap: square; stroke-linejoin: miter; transition: stroke .12s ease-out; }
+#touch-layer .tc-stick .tc-arc, #touch-layer .tc-stick .tc-tick { display: none; fill: none; stroke: var(--tc-line); stroke-width: 1.5; stroke-linecap: square; }
+#touch-layer .tc-stick .tc-tick { stroke: var(--tc-line-lo); }
+#touch-layer .tc-stick.edge .tc-band { stroke: var(--accent); }
+#touch-layer .tc-stick.edge .tc-run { stroke: var(--accent); }
+#touch-layer .tc-stick.h .tc-rim, #touch-layer .tc-stick.h .tc-band, #touch-layer .tc-stick.h .tc-run { display: none; }
+#touch-layer .tc-stick.h .tc-arc, #touch-layer .tc-stick.h .tc-tick { display: inline; }
 #touch-layer .tc-knob { position: absolute; left: 50%; top: 50%; border-radius: 50%; will-change: transform;
-  background: radial-gradient(circle at 50% 30%, rgba(150, 215, 230, 0.50), rgba(214, 178, 110, 0.30) 74%);
-  border: 1.5px solid rgba(190, 240, 240, 0.70); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35); }
+  display: flex; align-items: center; justify-content: center; color: var(--text);
+  background: rgba(14, 16, 20, 0.86); border: 1.5px solid var(--text); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4); }
+#touch-layer .tc-knob::after { content: ''; position: absolute; width: 4px; height: 4px; background: currentColor; }
+#touch-layer .tc-knob .tc-chev { position: absolute; inset: 0; opacity: 0; transition: opacity .1s ease-out; }
+#touch-layer .tc-knob .tc-chev svg { position: absolute; left: 50%; top: -6%; width: 44%; height: 44%; margin-left: -22%; }
+#touch-layer .tc-stick.act .tc-knob .tc-chev.go { opacity: 1; }
+#touch-layer .tc-stick.act .tc-knob { border-color: var(--accent); color: var(--accent); }
+#touch-layer .tc-stick.h .tc-knob { border-radius: var(--radius); }
+#touch-layer .tc-stick.h .tc-knob::after { width: 2px; height: 44%; }
+#touch-layer .tc-stick.look .tc-band, #touch-layer .tc-stick.look .tc-run { display: none; }
+#touch-layer .tc-stick.look .tc-rim { stroke: var(--tc-line-lo); }
+#touch-layer .tc-stick .tc-eye { position: absolute; left: 50%; top: 9%; width: 20%; height: 20%; margin-left: -10%; color: var(--tc-line-lo); }
+#touch-layer .tc-stick.look .tc-knob::after { border-radius: 50%; width: 6px; height: 6px; }
 @media (prefers-reduced-motion: reduce) {
   #touch-layer .tc-b, #touch-layer .tc-stick { transition: none; }
   #touch-layer .tc-b.on { transform: none; }
-  #touch-layer #tc-interact.vis, #touch-layer #tc-interact::after, #touch-layer #tc-exit.hint::after { animation: none; }
+  #touch-layer #tc-interact.vis, #touch-layer .tc-b.hint::after { animation: none; }
 }
 `;
 
-const svg = (inner, sw = 1.9) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
+// One pictogram language with ui/uiDom.js ICONS: 24 grid, square caps, mitred joins, a single stroke weight.
+const svg = (inner, sw = 2) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">${inner}</svg>`;
 const ICON = {
-  fire: svg('<circle cx="12" cy="12" r="6.4"/><path d="M12 2.2v5.2M12 16.6v5.2M2.2 12h5.2M16.6 12h5.2"/><circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none"/>'),
-  aim: svg('<path d="M3.5 8.5V5.2a1.7 1.7 0 0 1 1.7-1.7h3.3M15.500 3.5h3.3a1.7 1.7 0 0 1 1.7 1.7v3.3M20.5 15.500v3.3a1.7 1.7 0 0 1-1.7 1.7h-3.3M8.5 20.5H5.2a1.7 1.7 0 0 1-1.7-1.7v-3.3"/><circle cx="12" cy="12" r="2.4"/>'),
-  jump: svg('<path d="M5 12.500l7-7 7 7M5 19l7-7 7 7"/>', 2.2),
-  sprint: svg('<circle cx="15.300" cy="4.300" r="1.900" fill="currentColor" stroke="none"/><path d="M8.200 10.200l2.600-2.100 3.200.3 1.800 3 2.900.9M14 8.400l-2.300 5.200 3.300 2.500-.6 4.700M11.700 13.600l-1.900 3.500-4.300.5"/>', 2),
-  weapon: svg('<path d="M2.800 7h16.400l1.800 1.500v2.700h-9l-1.300 2.900H8.200l-1.500 5.700H3l1.600-8.600H2.800z"/><path d="M11.800 11.200v1.600"/>', 1.7),
-  reload: svg('<path d="M19.600 12a7.600 7.600 0 1 1-2.300-5.400"/><path d="M19.800 3.700v3.900h-3.900"/>', 2.1),
-  enter: svg('<path d="M14 4h3.500A1.500 1.500 0 0 1 19 5.500v13a1.500 1.500 0 0 1-1.500 1.500H14"/><path d="M4.500 12h9.500M10.300 8.200L14 12l-3.700 3.800"/>', 2.1),
-  exit: svg('<path d="M10 4H6.500A1.500 1.500 0 0 0 5 5.500v13A1.500 1.500 0 0 0 6.500 20H10"/><path d="M10 12h9.500M15.800 8.200l3.700 3.800-3.700 3.800"/>', 2),
-  horn: svg('<path d="M3.500 9.800v4.400h3.200l5.300 4V5.800l-5.300 4z"/><path d="M15.600 9.300a3.800 3.800 0 0 1 0 5.400M18.300 6.800a7.400 7.400 0 0 1 0 10.400"/>', 1.9),
-  camera: svg('<path d="M3.500 8.700A1.700 1.700 0 0 1 5.200 7h2.100l1.500-2.200h6.400L16.700 7h2.100a1.700 1.700 0 0 1 1.700 1.700v8.600a1.700 1.700 0 0 1-1.700 1.700H5.200a1.700 1.700 0 0 1-1.700-1.700z"/><circle cx="12" cy="12.900" r="3.300"/>', 1.8),
-  radio: svg('<path d="M9 17.500V6.200L19 4v11.500"/><circle cx="6.500" cy="17.500" r="2.500"/><circle cx="16.500" cy="15.500" r="2.500"/>', 1.9),
-  lights: svg('<path d="M11 5.800c-3.800 0-6.700 2.700-6.700 6.200s2.900 6.200 6.700 6.200c.9 0 1.500-.600 1.500-1.500V7.300c0-.900-.600-1.500-1.500-1.500z"/><path d="M15.500 7.800h5M15.500 12h5M15.500 16.200h5"/>', 1.9),
-  handbrake: svg('<circle cx="12" cy="12" r="5.600"/><path d="M12 9v3.500"/><circle cx="12" cy="15" r=".7" fill="currentColor" stroke="none"/><path d="M5.300 5.300a9.600 9.600 0 0 0 0 13.400M18.700 5.300a9.600 9.600 0 0 1 0 13.400"/>', 1.9),
-  gas: svg('<path d="M5 15l7-7 7 7"/>', 2.6),
-  brake: svg('<path d="M5 9l7 7 7-7"/>', 2.6),
-  pause: svg('<path d="M9 6.500v11M15 6.500v11"/>', 2.8),
-  skip: svg('<path d="M5.500 6l6 6-6 6M12.500 6l6 6-6 6"/>', 2.4),
-  left: svg('<path d="M14.800 5L7.800 12l7 7"/>', 2.8),
-  eye: svg('<path d="M2.500 12s3.500-6.500 9.500-6.500S21.500 12 21.500 12s-3.500 6.500-9.500 6.500S2.500 12 2.500 12z"/><circle cx="12" cy="12" r="2.800"/>', 1.8),
-  right: svg('<path d="M9.200 5l7 7-7 7"/>', 2.8),
+  fire: svg('<circle cx="12" cy="12" r="6.5"/><path d="M12 1.8v5.4M12 16.8v5.4M1.8 12h5.4M16.8 12h5.4"/><rect x="11" y="11" width="2" height="2" fill="currentColor" stroke="none"/>', 2.1),
+  aim: svg('<path d="M3.5 8.5v-5h5M15.5 3.5h5v5M20.5 15.5v5h-5M8.5 20.5h-5v-5"/><circle cx="12" cy="12" r="3"/>'),
+  jump: svg('<circle cx="12" cy="3.9" r="1.7" fill="currentColor" stroke="none"/><path d="M6.5 6.8 12 9.6l5.5-2.8M12 9.6v4.6M12 14.2l-3.6 2.2 1.2 3.6M12 14.2l3.6 2.2-1.2 3.6M4 22.5h4M16 22.5h4"/>', 1.9),
+  sprint: svg('<circle cx="15.6" cy="4.4" r="1.6" fill="currentColor" stroke="none"/><path d="M7.5 10.5 10.5 8h4l2 3 2.5 1M13.8 8.2 11.5 13.5l3.5 2.6-.8 4.9M11.5 13.5l-1.8 3.6-4.4.4"/>', 1.9),
+  weapon: svg('<path d="M3.5 8.5h14l-3-3M20.5 15.5h-14l3 3"/>'),
+  reload: svg('<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 3.5v4.5H15"/>'),
+  enter: svg('<path d="M13.5 3.5h7v17h-7M3.5 12h10M9.5 8l4 4-4 4"/>'),
+  exit: svg('<path d="M10.5 3.5h-7v17h7M9.5 12h11M16.5 8l4 4-4 4"/>'),
+  talk: svg('<path d="M3.5 4.5h17v11.5h-9.5l-4.5 4v-4h-3z"/><path d="M7.5 10.2h.1M12 10.2h.1M16.5 10.2h.1"/>', 2.2),
+  door: svg('<path d="M5.5 20.5v-17h13v17M3 20.5h18M14.5 12.5h.1"/>'),
+  hand: svg('<path d="M9.5 13V4.8a1.6 1.6 0 0 1 3.2 0V11l5.2 1.4c1 .3 1.6 1.2 1.5 2.2l-.7 5.9H11l-4.6-5.2a1.5 1.5 0 0 1 2.1-2.1z"/>', 1.9),
+  horn: svg('<path d="M3.5 9.5h3.5L12 5.5v13l-5-4H3.5zM15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>', 1.9),
+  camera: svg('<path d="M3.5 7.5h4l1.5-2.5h6l1.5 2.5h4v12h-17z"/><circle cx="12" cy="13" r="3.3"/>', 1.9),
+  radio: svg('<path d="M8.5 17.5v-12l12-2v12"/><circle cx="6" cy="17.5" r="2.5"/><circle cx="18" cy="15.5" r="2.5"/>', 1.9),
+  lights: svg('<path d="M11.5 5.5c-4.4 0-7 2.9-7 6.5s2.6 6.5 7 6.5zM15.5 7.5h5M15.5 12h5M15.5 16.5h5"/>', 1.9),
+  handbrake: svg('<circle cx="12" cy="12" r="6"/><path d="M10.4 15.3V8.7h2.2a1.8 1.8 0 0 1 0 3.6h-2.2M4.6 5.5a9.6 9.6 0 0 0 0 13M19.4 5.5a9.6 9.6 0 0 1 0 13"/>', 1.8),
+  gas: svg('<path d="M5 11.5l7-7 7 7M5 19l7-7 7 7"/>', 2.4),
+  brake: svg('<path d="M5 5l7 7 7-7M5 12.5l7 7 7-7"/>', 2.4),
+  thrUp: svg('<path d="M12 20V5M5.5 11.5 12 5l6.5 6.5"/>', 2.4),
+  thrDown: svg('<path d="M12 4v15M5.5 12.5 12 19l6.5-6.5"/>', 2.4),
+  pause: svg('<path d="M9 6v12M15 6v12"/>', 2.6),
+  skip: svg('<path d="M4.5 6l6 6-6 6M11.5 6l6 6-6 6M20.5 5.5v13"/>', 2.2),
+  left: svg('<path d="M15 4.5 7.5 12l7.5 7.5"/>', 2.6),
+  right: svg('<path d="M9 4.5l7.5 7.5L9 19.5"/>', 2.6),
+  eye: svg('<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>', 1.8),
+  chev: svg('<path d="M4 15l8-8 8 8"/>', 3),
 };
+/** Pictogram for the contextual action plate, picked from the prompt text (Turkish). */
+function ctxIcon(text) {
+  const t = String(text || '').toLocaleLowerCase('tr');
+  if (/konuş|sor|dinle|selam|anlaş/.test(t)) return 'talk';
+  if (/bin|sür|uça|tekne|motor/.test(t)) return 'enter';
+  if (/araçtan|(^|\s)in(\s|$)|çık|ayrıl/.test(t)) return 'exit';
+  if (/gir|dükkan|mağaza|kapı|içeri/.test(t)) return 'door';
+  return 'hand';
+}
 
-// id, action, kind (hold | toggle | pedal | steer), classes, icon, label
+// id, action, kind (hold | toggle | pedal | steer | axis), classes, icon, label (short tag, only where the pictogram is not enough)
 const DEFS = [
-  ['fire', 'fire', 'hold', 'sun', 'fire', ''],
+  ['fire', 'fire', 'hold', 'pri ring', 'fire', ''],
   ['jump', 'jump', 'hold', '', 'jump', ''],
   ['sprint', 'sprint', 'toggle', '', 'sprint', ''],
   ['aim', 'aim', 'toggle', '', 'aim', ''],
-  ['weapon', 'nextWeapon', 'hold', 's', 'weapon', ''],
-  ['reload', 'reload', 'hold', 's', 'reload', ''],
-  ['interact', 'interact', 'hold', 'sea', 'enter', ''],
-  ['gas', '', 'pedal', 'sun lbl', 'gas', 'GAZ'],
-  ['brake', '', 'pedal', 'coral lbl', 'brake', 'FREN'],
+  ['weapon', 'nextWeapon', 'hold', 'util', 'weapon', ''],
+  ['reload', 'reload', 'hold', 'util', 'reload', ''],
+  ['interact', 'interact', 'hold', 'ctx', 'enter', ''],
+  ['gas', '', 'pedal', 'pedal pri', 'gas', ''],
+  ['brake', '', 'pedal', 'pedal', 'brake', ''],
   ['handbrake', 'handbrake', 'hold', '', 'handbrake', ''],
-  ['vfire', 'fire', 'hold', 'sun', 'fire', ''],
-  ['exit', 'interact', 'hold', 's', 'exit', ''],
-  ['horn', 'horn', 'hold', 's', 'horn', ''],
-  ['camera', 'camera', 'hold', 's', 'camera', ''],
-  ['radio', 'radioNext', 'hold', 's', 'radio', ''],
-  ['lights', 'headlights', 'hold', 's', 'lights', ''],
-  ['pause', 'pause', 'hold', 's', 'pause', ''],
-  ['skip', 'skip', 'hold', 'sun pill', 'skip', 'GEÇ'],
-  ['steerL', '', 'steer', '', 'left', ''],
-  ['steerR', '', 'steer', '', 'right', ''],
+  ['vfire', 'fire', 'hold', 'pri', 'fire', ''],
+  ['exit', 'interact', 'hold', 'util', 'exit', ''],
+  ['horn', 'horn', 'hold', 'util', 'horn', ''],
+  ['camera', 'camera', 'hold', 'util', 'camera', ''],
+  ['radio', 'radioNext', 'hold', 'util', 'radio', ''],
+  ['lights', 'headlights', 'hold', 'util', 'lights', ''],
+  ['pause', 'pause', 'hold', 'util', 'pause', ''],
+  ['skip', 'skip', 'hold', 'ctx', 'skip', 'GEÇ'],
+  ['steerL', '', 'steer', 'padl', 'left', ''],
+  ['steerR', '', 'steer', 'padr', 'right', ''],
   // air (kind 'axis': the button writes ts[field])
-  ['thrUp', 'thrUp', 'axis', 'sun lbl', 'gas', 'GAZ +'],
-  ['thrDown', 'thrDown', 'axis', 'coral lbl', 'brake', 'GAZ −'],
-  ['abrake', 'abrake', 'axis', 's lbl', 'handbrake', 'FREN'],
-  ['rudL', 'rudL', 'axis', 's', 'left', ''],
-  ['rudR', 'rudR', 'axis', 's', 'right', ''],
+  ['thrUp', 'thrUp', 'axis', 'pedal pri lbl', 'thrUp', 'GAZ +'],
+  ['thrDown', 'thrDown', 'axis', 'pedal lbl', 'thrDown', 'GAZ −'],
+  ['abrake', 'abrake', 'axis', 'lbl', 'handbrake', 'FREN'],
+  ['rudL', 'rudL', 'axis', 'util padl', 'left', ''],
+  ['rudR', 'rudR', 'axis', 'util padr', 'right', ''],
 ];
 
 const ROLE_NONE = 0, ROLE_BTN = 1, ROLE_STICK = 2, ROLE_LOOK = 3, ROLE_PAD = 4, ROLE_LSTICK = 5, ROLE_ZONE = 6;
@@ -202,18 +248,31 @@ export function createTouchControls(game, bridge) {
   probe.className = 'tc-probe';
   root.appendChild(probe);
 
-  // ---- stick
+  // ---- stick (one SVG: rim + sprint band + run mark for walking, wheel arc + ticks for steering)
+  const ARC_R = 1.6;                                   // steering arc radius, in stick radii
+  const arcY = (x) => ARC_R * 50 - Math.sqrt(ARC_R * ARC_R * 2500 - x * x);
+  let arcTicks = '';
+  for (const tx of [-50, -25, 25, 50]) {
+    const a = Math.asin(tx / (ARC_R * 50)), y = arcY(tx), l = Math.abs(tx) === 50 ? 9 : 5;
+    arcTicks += `M${(tx - Math.sin(a) * l).toFixed(1)} ${(y - Math.cos(a) * l).toFixed(1)}L${(tx + Math.sin(a) * 2).toFixed(1)} ${(y + Math.cos(a) * 2).toFixed(1)}`;
+  }
+  const NS = 'vector-effect="non-scaling-stroke"';
+  const stickSvg = (move) => `<svg viewBox="-50 -50 100 100" aria-hidden="true"><circle class="tc-rim" r="49" ${NS}/>` +
+    (move ? `<circle class="tc-band" r="44.5"/><path class="tc-run" ${NS} d="M-5 -31l5-5 5 5M-5 -25l5-5 5 5"/>` +
+      `<path class="tc-arc bg" d="M-50 ${arcY(50).toFixed(2)}A${ARC_R * 50} ${ARC_R * 50} 0 0 1 50 ${arcY(50).toFixed(2)}" style="stroke:rgba(9,11,14,.4);stroke-width:10"/>` +
+      `<path class="tc-arc" ${NS} d="M-50 ${arcY(50).toFixed(2)}A${ARC_R * 50} ${ARC_R * 50} 0 0 1 50 ${arcY(50).toFixed(2)}"/>` +
+      `<path class="tc-tick" ${NS} d="M0 -13V-7${arcTicks}"/>` : '') + '</svg>';
   const stickEl = document.createElement('div');
   stickEl.className = 'tc-stick';
-  stickEl.innerHTML = `<div class="tc-ax">${ICON.left}${ICON.right}</div><div class="tc-dz"></div><div class="tc-knob"></div>`;
-  const knobEl = stickEl.lastChild, dzEl = stickEl.children[1];
+  stickEl.innerHTML = `${stickSvg(true)}<div class="tc-knob"><div class="tc-chev">${ICON.chev}</div></div>`;
+  const knobEl = stickEl.lastChild, chevEl = knobEl.firstChild;
   root.appendChild(stickEl);
-  const stick = { x: 0, y: 0, homeX: 0, homeY: 0, r: 60, kx: 0, ky: 0, slot: -1, horizontal: false, dirty: true, edge: false, vis: false, fixed: false };
+  const stick = { x: 0, y: 0, homeX: 0, homeY: 0, r: 60, kx: 0, ky: 0, slot: -1, horizontal: false, dirty: true, edge: false, vis: false, fixed: false, go: false };
   // right-hand look stick (settings.touchLook === 'joystick')
   const lookEl = document.createElement('div');
   lookEl.className = 'tc-stick look';
-  lookEl.innerHTML = `<div class="tc-eye">${ICON.eye}</div><div class="tc-dz"></div><div class="tc-knob"></div>`;
-  const lookKnob = lookEl.lastChild, lookDz = lookEl.children[1];
+  lookEl.innerHTML = `${stickSvg(false)}<div class="tc-eye">${ICON.eye}</div><div class="tc-knob"></div>`;
+  const lookKnob = lookEl.lastChild;
   root.appendChild(lookEl);
   const look = { x: 0, y: 0, r: 50, kx: 0, ky: 0, slot: -1, dirty: true, vis: false };
 
@@ -223,7 +282,8 @@ export function createTouchControls(game, bridge) {
     const el = document.createElement('div');
     el.id = 'tc-' + id;
     el.className = 'tc-b' + (cls ? ' ' + cls : '');
-    el.innerHTML = ICON[icon] + (label ? `<span class="tc-l">${label}</span>` : '');
+    el.innerHTML = cls.indexOf('ctx') >= 0 ? `<span class="tc-k">${ICON[icon]}</span><span class="tc-x">${label}</span>`
+      : ICON[icon] + (label ? `<span class="tc-l">${label}</span>` : '');
     root.appendChild(el);
     const c = {
       id, action, kind, el, x: 0, y: 0, r: 30, pad: 10, hw: 0, hh: 0, placed: false, vis: false, pressN: 0, toggled: false,
@@ -234,8 +294,9 @@ export function createTouchControls(game, bridge) {
     ctls.push(c); byId[id] = c;
   }
   const mkCap = (c, cls) => { const e = document.createElement('span'); e.className = 'tc-cap ' + cls; c.el.appendChild(e); c.cap = e; };
-  mkCap(byId.interact, 'top');
   mkCap(byId.exit, 'side');
+  const ctxKey = byId.interact.el.firstChild, ctxTxt = byId.interact.el.lastChild;
+  let ctxText = '', ctxIco = 'enter';
 
   const slots = [];
   for (let i = 0; i < MAX_POINTERS; i++) slots.push({ id: -1, role: ROLE_NONE, ctl: null, zone: null, x: 0, y: 0, sx: 0, sy: 0, looking: false });
@@ -268,6 +329,7 @@ export function createTouchControls(game, bridge) {
   let ox = 0, oy = 0, W = 0, H = 0, safeT = 0, safeR = 0, safeB = 0, safeL = 0, padMid = 0;
   let armed = null, armedOverride = null, armedTimer = 0;
   let sprintToggle = false, sprintEdge = false;
+  const ctxA = { right: 0, cy: 0, h: 44, minX: 0, fs: 14 };       // contextual action plate anchor (foot layout)
 
   // ---------------------------------------------------------------- layout
   function place(c, x, y, d, pad) {
@@ -276,6 +338,14 @@ export function createTouchControls(game, bridge) {
     const s = c.el.style;
     s.width = s.height = d.toFixed(1) + 'px';
     s.left = (x - d / 2).toFixed(1) + 'px'; s.top = (y - d / 2).toFixed(1) + 'px';
+  }
+
+  /** Rectangular control (pedals, action plates): hit-tested as a box (hw / hh). */
+  function placeRect(c, x, y, w, h, pad) {
+    c.x = x; c.y = y; c.r = Math.min(w, h) / 2; c.hw = w / 2; c.hh = h / 2; c.pad = Math.max(pad, 31 - c.r); c.placed = true;
+    const s = c.el.style;
+    s.width = w.toFixed(1) + 'px'; s.height = h.toFixed(1) + 'px';
+    s.left = (x - w / 2).toFixed(1) + 'px'; s.top = (y - h / 2).toFixed(1) + 'px';
   }
 
   /** Read the layer box and the safe-area insets. Returns true when anything changed since the last layout. */
@@ -315,12 +385,24 @@ export function createTouchControls(game, bridge) {
       pol(byId.aim, 3.05, 16, M, padM);
       pol(byId.sprint, 3.05, 44, M, padM);
       pol(byId.jump, 3.05, 72, M, padM);
-      pol(byId.interact, 4.38, portrait ? 40 : 9, M, padM);
       pol(byId.weapon, 4.32, portrait ? 60 : 33, S, padS);
       pol(byId.reload, 4.32, portrait ? 78 : 57, S, padS);
+      // contextual action plate: just left of AIM at thumb height (landscape) / right-aligned above the cluster (portrait);
+      // its width follows the prompt text (applyVisibility → placeCtx)
+      const ch = clampN(u * 0.8, 40, 58), a = byId.aim;
+      if (!portrait) {
+        ctxA.right = a.x - a.r - Math.max(10, u * 0.22); ctxA.cy = Math.min(a.y, H - sb - m - ch / 2);
+      } else {
+        let top = 1e9;
+        for (const c of [byId.fire, byId.aim, byId.sprint, byId.jump, byId.weapon, byId.reload]) top = Math.min(top, c.y - c.r);
+        ctxA.right = W - sr - m; ctxA.cy = top - Math.max(12, u * 0.24) - ch / 2;
+      }
+      // minX keeps the plate clear of the resting move stick
+      ctxA.h = ch; ctxA.minX = portrait ? sl + m : sl + m + u * 1.08 * 2 + u * 0.42 + 10; ctxA.fs = Math.max(13, u * 0.27);
+      byId.interact.placed = true; ctxText = '\u0000';      // force a re-fit
     } else if (mode === 'vehicle') {
-      pol(byId.gas, 1.6, 40, L, padM);
-      place(byId.brake, px - 3.0 * u, py - 0.86 * u, u * 1.16, padM);
+      placeRect(byId.gas, px - 1.2 * u, py - 0.94 * u, u * 1.04, u * 1.3, padM);
+      placeRect(byId.brake, px - 2.95 * u, py - 0.8 * u, u * 1.3, u * 1.0, padM);
       pol(byId.handbrake, 3.05, 47, M, padM);
       pol(byId.vfire, 3.05, 74, M, padM);
       if (portrait) {
@@ -338,21 +420,22 @@ export function createTouchControls(game, bridge) {
         if (byId.lights.y - S / 2 < st + 84) byId.lights.placed = false;   // no room under the HUD corner on very low screens
       }
     } else if (mode === 'air') {
-      pol(byId.thrUp, 1.6, 40, L, padM);
-      place(byId.thrDown, px - 3.0 * u, py - 0.86 * u, u * 1.16, padM);
+      placeRect(byId.thrUp, px - 1.2 * u, py - 0.94 * u, u * 1.04, u * 1.3, padM);
+      placeRect(byId.thrDown, px - 2.95 * u, py - 0.8 * u, u * 1.3, u * 1.0, padM);
       pol(byId.abrake, 3.05, 50, M, padM);
       pol(byId.camera, 3.05, 76, S, padS);
       if (portrait) {
-        pol(byId.rudL, 4.42, 36, S, padS);
-        pol(byId.rudR, 4.42, 52, S, padS);
-        pol(byId.exit, 4.42, 68, S, padS);
-        pol(byId.radio, 4.42, 84, S, padS);
+        place(byId.rudL, px - 4.0 * u, py - 2.0 * u, S, padS);     // rudder paddles side by side above the pedals
+        place(byId.rudR, px - 3.1 * u, py - 2.0 * u, S, padS);
+        pol(byId.exit, 4.42, 52, S, padS);
+        pol(byId.radio, 4.42, 68, S, padS);
       } else {
-        pol(byId.rudL, 4.42, 13, S, padS);
-        pol(byId.rudR, 4.42, 30, S, padS);
-        pol(byId.exit, 4.42, 47, S, padS);
-        pol(byId.radio, 4.42, 64, S, padS);
-        pol(byId.lights, 4.42, 80.5, S, padS);
+        // rudder: a pair of paddles on the bottom row, left of the throttle-down pedal
+        place(byId.rudR, px - 4.3 * u, py - 0.8 * u, S, padS);
+        place(byId.rudL, px - 5.22 * u, py - 0.8 * u, S, padS);
+        pol(byId.exit, 4.42, 30, S, padS);
+        pol(byId.radio, 4.42, 47, S, padS);
+        pol(byId.lights, 4.42, 64, S, padS);
         if (byId.lights.y - S / 2 < st + 84) byId.lights.placed = false;
       }
     } else if (mode === 'cutscene') {
@@ -362,7 +445,7 @@ export function createTouchControls(game, bridge) {
       s.width = w.toFixed(1) + 'px'; s.height = h.toFixed(1) + 'px'; s.left = (c.x - w / 2).toFixed(1) + 'px'; s.top = (c.y - h / 2).toFixed(1) + 'px';
     }
     if (mode !== 'cutscene') {
-      const d = clampN(u * 0.66, 36, 46);
+      const d = clampN(u * 0.64, 36, 44);
       place(byId.pause, W - sr - 8 - d / 2, st + 8 + d / 2, d, 8);
       layout.pause.x = byId.pause.x - 30; layout.pause.y = byId.pause.y - 30; layout.pause.w = 60; layout.pause.h = 60;
     }
@@ -378,11 +461,11 @@ export function createTouchControls(game, bridge) {
     if (useStick) {
       stick.vis = true;
       stick.x = stick.homeX; stick.y = stick.homeY; stick.kx = 0; stick.ky = 0; stick.dirty = true;
-      const d = stick.r * 2, k = u * 0.9;
+      const d = stick.r * 2, k = u * 0.78;
+      const kw = stick.horizontal ? k * 0.56 : k, kh = stick.horizontal ? k * 1.0 : k;
       stickEl.style.width = stickEl.style.height = d.toFixed(1) + 'px';
-      knobEl.style.width = knobEl.style.height = k.toFixed(1) + 'px';
-      knobEl.style.margin = (-k / 2).toFixed(1) + 'px 0 0 ' + (-k / 2).toFixed(1) + 'px';
-      sizeDz(dzEl, d * STICK_DEAD + k * 0.5);
+      knobEl.style.width = kw.toFixed(1) + 'px'; knobEl.style.height = kh.toFixed(1) + 'px';
+      knobEl.style.margin = (-kh / 2).toFixed(1) + 'px 0 0 ' + (-kw / 2).toFixed(1) + 'px';
     } else if (mode === 'vehicle') {
       // two large arrows; on a narrow screen they shrink just enough to stay clear of the brake pedal
       const room = byId.brake.x - byId.brake.r - 10 - (sl + m + u * 0.36);
@@ -398,11 +481,6 @@ export function createTouchControls(game, bridge) {
     applyVisibility();
   }
 
-  function sizeDz(el, d) {
-    el.style.width = el.style.height = d.toFixed(1) + 'px';
-    el.style.margin = (-d / 2).toFixed(1) + 'px 0 0 ' + (-d / 2).toFixed(1) + 'px';
-  }
-
   /** Right-hand look stick: in the free space left of the button cluster (landscape) or above it (portrait). */
   function layoutLook(portrait, u, m) {
     look.vis = false;
@@ -414,7 +492,7 @@ export function createTouchControls(game, bridge) {
       let minX = W - safeR;
       for (let i = 0; i < ctls.length; i++) {
         const c = ctls[i];
-        if (!c.placed || c.kind === 'steer' || c.id === 'pause') continue;
+        if (!c.placed || c.kind === 'steer' || c.id === 'pause' || c.id === 'interact') continue;
         if (c.y + c.r > H - safeB - m - r * 2.4) minX = Math.min(minX, c.x - c.r - c.pad);
       }
       x = Math.min(minX - r - 8, W * 0.66);
@@ -424,18 +502,21 @@ export function createTouchControls(game, bridge) {
       let minY = H - safeB;
       for (let i = 0; i < ctls.length; i++) {
         const c = ctls[i];
-        if (!c.placed || c.kind === 'steer' || c.id === 'pause') continue;
+        if (!c.placed || c.kind === 'steer' || c.id === 'pause' || c.id === 'interact') continue;
         if (c.x + c.r > W - safeR - r * 2.6) minY = Math.min(minY, c.y - c.r - c.pad);
       }
       x = W - safeR - m - r - u * 0.1;
       y = Math.max(safeT + 150 + r, minY - r - 10);
     }
     look.r = r; look.x = x; look.y = y; look.vis = true; look.dirty = true; look.kx = look.ky = 0;
-    const d = r * 2, k = r * 0.86;
+    if (mode === 'foot') {     // the action plate moves off the look stick: above it (landscape) / beside it (portrait)
+      if (!portrait) { ctxA.right = x + r; ctxA.cy = y - r - 12 - ctxA.h / 2; }
+      else { ctxA.right = x - r - 12; ctxA.cy = y; }
+    }
+    const d = r * 2, k = r * 0.74;
     lookEl.style.width = lookEl.style.height = d.toFixed(1) + 'px';
     lookKnob.style.width = lookKnob.style.height = k.toFixed(1) + 'px';
     lookKnob.style.margin = (-k / 2).toFixed(1) + 'px 0 0 ' + (-k / 2).toFixed(1) + 'px';
-    sizeDz(lookDz, d * LOOK_DEAD + k * 0.5);
   }
 
   function setting(key, def) {
@@ -443,9 +524,26 @@ export function createTouchControls(game, bridge) {
     return v === undefined || v === null ? def : v;
   }
 
+  /** Size the contextual action plate to its text (only when the prompt text or the layout changes). */
+  function placeCtx(text) {
+    ctxText = text;
+    const ico = ctxIcon(text);
+    if (ico !== ctxIco) { ctxIco = ico; ctxKey.innerHTML = ICON[ico]; }
+    ctxTxt.textContent = text.toLocaleUpperCase('tr');
+    // natural width, measured once per prompt change (shrink-to-fit with the width cleared)
+    const el = byId.interact.el, h = ctxA.h;
+    el.style.width = ''; el.style.left = '0px'; el.style.height = h.toFixed(1) + 'px';
+    el.classList.add('vis');
+    const nat = el.offsetWidth || (h + ctxA.fs * 1.75 + text.length * ctxA.fs * 0.62);
+    const w = Math.max(h * 2.2, Math.min(ctxA.right - ctxA.minX, nat + 2));
+    placeRect(byId.interact, ctxA.right - w / 2, ctxA.cy, w, h, 10);
+  }
+
   /** Dynamic visibility on top of the layout (prompt, armed). Also measures the right-hand cluster. */
   function applyVisibility() {
     let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    const it = prompts.interact || null;
+    if (it && byId.interact.placed && it !== ctxText) placeCtx(it);
     for (let i = 0; i < ctls.length; i++) {
       const c = ctls[i];
       let v = c.placed;
@@ -467,14 +565,11 @@ export function createTouchControls(game, bridge) {
     stickEl.classList.toggle('vis', stick.vis);
     lookEl.classList.toggle('vis', look.vis);
     stickEl.classList.toggle('h', stick.horizontal);
-    const it = prompts.interact || null;
-    byId.interact.cap.textContent = it || '';
-    byId.interact.cap.classList.toggle('vis', !!it);
     byId.exit.cap.textContent = it || '';
     byId.exit.cap.classList.toggle('vis', !!it && byId.exit.vis);
     for (let i = 0; i < ctls.length; i++) {
       const c = ctls[i];
-      if (c.action && c.id !== 'interact') c.el.classList.toggle('hint', !!prompts[c.action]);
+      if (c.action && c.id !== 'interact' && c.id !== 'skip') c.el.classList.toggle('hint', !!prompts[c.action]);
     }
   }
 
@@ -804,7 +899,16 @@ export function createTouchControls(game, bridge) {
       if (stick.dirty && stick.vis) {
         stick.dirty = false;
         stickEl.style.transform = tr(stick.x - stick.r, stick.y - stick.r);
-        knobEl.style.transform = tr(stick.kx, stick.ky);
+        if (stick.horizontal) {
+          // the grip rides the steering-wheel arc and leans with it
+          const ra = ARC_R * stick.r, kx = clampN(stick.kx, -stick.r, stick.r);
+          knobEl.style.transform = tr(kx, ra - Math.sqrt(ra * ra - kx * kx)) + ` rotate(${(Math.asin(kx / ra) / DEG).toFixed(1)}deg)`;
+        } else {
+          knobEl.style.transform = tr(stick.kx, stick.ky);
+          const go = stick.kx * stick.kx + stick.ky * stick.ky > stick.r * stick.r * STICK_DEAD * STICK_DEAD;
+          if (go !== stick.go) { stick.go = go; chevEl.classList.toggle('go', go); }
+          if (go) chevEl.style.transform = `rotate(${(Math.atan2(stick.ky, stick.kx) / DEG + 90).toFixed(0)}deg)`;
+        }
       }
       if (look.dirty && look.vis) {
         look.dirty = false;

@@ -7,43 +7,43 @@ import { injectTheme, injectCSS } from './theme.js';
 const CSS = `
 #dev-menu { position: absolute; inset: 0; z-index: 28; display: none; pointer-events: auto; font-family: var(--font-body); color: var(--text); }
 #dev-menu.on { display: block; }
-#dev-menu .dv-back { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(4, 11, 18, 0.0), rgba(4, 11, 18, 0.45)); }
+#dev-menu .dv-back { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(7, 8, 11, 0.0), rgba(7, 8, 11, 0.5)); }
 #dev-menu .dv-sheet { position: absolute; top: 0; right: 0; bottom: 0; width: min(440px, 100%); display: flex; flex-direction: column;
-  background: rgba(8, 22, 34, 0.95); border-left: 1px solid var(--line); box-shadow: var(--shadow);
+  background: var(--panel); border-left: 2px solid var(--accent); box-shadow: var(--shadow);
   padding: calc(var(--safe-t) + 6px) calc(var(--safe-r) + 6px) 0 10px; }
 #dev-menu .dv-head { display: flex; align-items: center; gap: 8px; padding: 4px 2px 6px; }
-#dev-menu .dv-title { flex: 1; font: italic 700 20px/1 var(--font-display); letter-spacing: .08em; text-transform: uppercase; }
-#dev-menu .dv-title small { color: var(--sun); font-size: 12px; letter-spacing: .14em; margin-left: .5em; }
-#dev-menu .dv-x { width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--line); background: transparent; color: var(--text);
+#dev-menu .dv-title { flex: 1; font: 700 20px/1 var(--font-display); letter-spacing: .1em; text-transform: uppercase; }
+#dev-menu .dv-title small { color: var(--accent); font-size: 12px; letter-spacing: .14em; margin-left: .5em; }
+#dev-menu .dv-x { width: 44px; height: 44px; border-radius: var(--radius); border: 1px solid rgba(236, 229, 216, 0.3); background: transparent; color: var(--text);
   font-size: 22px; line-height: 1; cursor: pointer; }
 #dev-menu .dv-nav { display: flex; gap: 6px; overflow-x: auto; padding: 2px 0 8px; scrollbar-width: none; touch-action: pan-x; flex: none; }
 #dev-menu .dv-nav::-webkit-scrollbar { display: none; }
-#dev-menu .dv-nav button { flex: none; height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.04);
-  color: var(--muted); font: italic 700 13px/1 var(--font-display); letter-spacing: .08em; text-transform: uppercase; cursor: pointer; }
+#dev-menu .dv-nav button { flex: none; height: 32px; padding: 0 12px; border-radius: var(--radius); border: 1px solid var(--line); background: rgba(236, 229, 216, 0.04);
+  color: var(--muted); font: 600 13px/1 var(--font-display); letter-spacing: .12em; text-transform: uppercase; cursor: pointer; }
 #dev-menu .dv-body { flex: 1; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y;
   padding: 0 4px calc(var(--safe-b) + 24px) 0; }
 #dev-menu section { padding: 10px 0 6px; border-top: 1px solid var(--line); }
-#dev-menu h3 { margin: 2px 0 8px; font: italic 700 15px/1 var(--font-display); letter-spacing: .14em; text-transform: uppercase; color: var(--sea); }
+#dev-menu h3 { margin: 2px 0 8px; font: 600 14px/1 var(--font-display); letter-spacing: .18em; text-transform: uppercase; color: var(--accent); }
 #dev-menu .dv-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; align-items: center; }
 #dev-menu .dv-lbl { width: 100%; color: var(--muted); font-size: 12px; letter-spacing: .04em; margin-top: 2px; }
-#dev-menu .dv-b { min-height: 44px; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.05);
+#dev-menu .dv-b { min-height: 44px; padding: 6px 12px; border-radius: var(--radius); border: 1px solid var(--line); background: rgba(236, 229, 216, 0.05);
   color: var(--text); font: 600 14px/1.15 var(--font-body); cursor: pointer; text-align: left; }
-#dev-menu .dv-b:active { background: rgba(31, 214, 199, 0.22); }
-#dev-menu .dv-b.on { border-color: var(--sea); background: rgba(31, 214, 199, 0.18); color: #fff; }
-#dev-menu .dv-b.sun { border-color: rgba(255, 178, 62, 0.6); color: var(--sun); }
+#dev-menu .dv-b:active { background: var(--accent); color: var(--accent-ink); }
+#dev-menu .dv-b.on { border-color: var(--accent); background: rgba(226, 166, 64, 0.16); color: #fff; }
+#dev-menu .dv-b.sun { border-color: rgba(226, 166, 64, 0.6); color: var(--accent); }
 #dev-menu .dv-b small { display: block; color: var(--muted); font-size: 11px; font-weight: 500; }
 #dev-menu .dv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 6px; margin-bottom: 8px; }
 #dev-menu .dv-t { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 46px; padding: 6px 4px 6px 2px;
-  background: none; border: 0; border-bottom: 1px dashed rgba(150, 215, 230, 0.10); color: var(--text); font: 600 14px/1.2 var(--font-body); cursor: pointer; text-align: left; }
-#dev-menu .dv-t i { flex: none; position: relative; width: 46px; height: 26px; border-radius: 13px; background: rgba(255, 255, 255, 0.12); border: 1px solid var(--line); transition: background .15s; }
-#dev-menu .dv-t i::after { content: ''; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 50%; background: var(--muted); transition: transform .15s, background .15s; }
-#dev-menu .dv-t[aria-checked="true"] i { background: rgba(31, 214, 199, 0.35); border-color: var(--sea); }
-#dev-menu .dv-t[aria-checked="true"] i::after { transform: translateX(20px); background: var(--sea); }
+  background: none; border: 0; border-bottom: 1px solid var(--line); color: var(--text); font: 600 14px/1.2 var(--font-body); cursor: pointer; text-align: left; }
+#dev-menu .dv-t i { flex: none; position: relative; width: 46px; height: 26px; border-radius: var(--radius); background: rgba(236, 229, 216, 0.1); border: 1px solid var(--line); transition: background .15s; }
+#dev-menu .dv-t i::after { content: ''; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 1px; background: var(--muted); transition: transform .15s, background .15s; }
+#dev-menu .dv-t[aria-checked="true"] i { background: rgba(226, 166, 64, 0.3); border-color: var(--accent); }
+#dev-menu .dv-t[aria-checked="true"] i::after { transform: translateX(20px); background: var(--accent); }
 #dev-menu .dv-sl { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; }
 #dev-menu .dv-sl span { min-width: 92px; font-size: 13px; color: var(--muted); }
 #dev-menu .dv-sl b { min-width: 52px; text-align: right; font: 700 14px/1 var(--font-display); color: var(--text); font-variant-numeric: tabular-nums; }
-#dev-menu input[type=range] { flex: 1; height: 32px; accent-color: var(--sea); touch-action: pan-x; }
-#dev-menu .dv-q { width: 100%; min-height: 44px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line); background: rgba(0, 0, 0, 0.25);
+#dev-menu input[type=range] { flex: 1; height: 32px; accent-color: var(--accent); touch-action: pan-x; }
+#dev-menu .dv-q { width: 100%; min-height: 44px; padding: 0 12px; border-radius: var(--radius); border: 1px solid var(--line); background: rgba(0, 0, 0, 0.3);
   color: var(--text); font: 15px var(--font-body); margin-bottom: 8px; }
 #dev-menu .dv-list { display: flex; flex-direction: column; gap: 4px; }
 #dev-menu .dv-list .dv-b { width: 100%; }

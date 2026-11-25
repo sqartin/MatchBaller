@@ -322,14 +322,15 @@ export function createDevMenu(game) {
   // ------------------------------------------------------------------ DEV button + tag
   const CSS = `
 #dev-btn { position: absolute; z-index: 26; right: calc(var(--safe-r) + 8px); top: calc(var(--safe-t) + 58px); display: none;
-  min-width: 44px; height: 26px; padding: 0 .6em; border-radius: 999px; border: 1px solid var(--line); background: var(--panel);
-  color: var(--muted); font: italic 700 12px/24px var(--font-display); letter-spacing: .14em; cursor: pointer; pointer-events: auto;
-  touch-action: manipulation; }
+  min-width: 44px; height: 26px; padding: 0 .6em; border-radius: var(--radius); border: 1px solid rgba(236, 229, 216, 0.34); background: rgba(9, 11, 14, 0.66);
+  color: var(--muted); font: 600 12px/24px var(--font-display); letter-spacing: .18em; cursor: pointer; pointer-events: auto;
+  touch-action: manipulation; transition: color .12s ease, border-color .12s ease, background-color .08s ease; }
 #dev-btn::before { content: ''; position: absolute; inset: -9px -6px; }
-#dev-btn:hover, #dev-btn:focus-visible { color: var(--text); border-color: var(--sea); outline: none; }
+#dev-btn:hover, #dev-btn:focus-visible { color: var(--text); border-color: var(--accent); outline: none; }
+#dev-btn:active { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 #dev-btn.vis, #dev-tag.vis { display: block; }
 #dev-tag { position: absolute; z-index: 26; right: calc(var(--safe-r) + 8px); top: calc(var(--safe-t) + 90px); display: none; pointer-events: none;
-  padding: .2em .6em; border-radius: 4px; background: var(--sun); color: var(--ink); font: italic 700 11px/1.2 var(--font-display); letter-spacing: .12em; }
+  padding: .3em .55em .26em; border-radius: var(--radius); background: var(--accent); color: var(--accent-ink); font: 700 10px/1.1 var(--font-display); letter-spacing: .16em; }
 `;
 
   function buildButton() {

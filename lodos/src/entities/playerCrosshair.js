@@ -17,24 +17,24 @@ const CSS = `
 #player-crosshair.on { opacity: .95; }
 #player-crosshair.hostile { color: var(--coral); }
 #player-crosshair i { position: absolute; background: currentColor; border-radius: 1px;
-  box-shadow: 0 0 0 1px rgba(6, 17, 27, .5), 0 0 6px rgba(6, 17, 27, .35);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .5), 0 0 5px rgba(0, 0, 0, .35);
   transition: transform .08s ease-out, background-color .12s ease; }
 #player-crosshair .t { left: -1px; bottom: 0; width: 2px; height: 7px; transform: translateY(calc(-1 * var(--gap))); }
 #player-crosshair .b { left: -1px; top: 0; width: 2px; height: 7px; transform: translateY(var(--gap)); }
 #player-crosshair .l { top: -1px; right: 0; width: 7px; height: 2px; transform: translateX(calc(-1 * var(--gap))); }
 #player-crosshair .r { top: -1px; left: 0; width: 7px; height: 2px; transform: translateX(var(--gap)); }
-#player-crosshair .d { left: -1.5px; top: -1.5px; width: 3px; height: 3px; border-radius: 50%; }
+#player-crosshair .d { left: -1px; top: -1px; width: 2px; height: 2px; border-radius: 0; }
 #player-crosshair.kick i { transition-duration: .02s; }
 #player-lock { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 11; pointer-events: none;
   opacity: 0; transition: opacity .12s ease; --s: 40px; will-change: transform; }
 #player-lock.on { opacity: 1; }
-#player-lock b { position: absolute; width: 9px; height: 9px; border: 2px solid var(--coral);
-  filter: drop-shadow(0 0 3px rgba(6, 17, 27, .7)); }
+#player-lock b { position: absolute; width: 9px; height: 9px; border: 1.5px solid var(--coral);
+  filter: drop-shadow(0 0 2px rgba(0, 0, 0, .7)); }
 #player-lock.on b { animation: player-lock-in .22s ease-out; }
-#player-lock .a { left: calc(var(--s) / -2); top: calc(var(--s) / -2); border-right: 0; border-bottom: 0; border-top-left-radius: 3px; }
-#player-lock .c { right: calc(var(--s) / -2); top: calc(var(--s) / -2); border-left: 0; border-bottom: 0; border-top-right-radius: 3px; }
-#player-lock .e { left: calc(var(--s) / -2); bottom: calc(var(--s) / -2); border-right: 0; border-top: 0; border-bottom-left-radius: 3px; }
-#player-lock .f { right: calc(var(--s) / -2); bottom: calc(var(--s) / -2); border-left: 0; border-top: 0; border-bottom-right-radius: 3px; }
+#player-lock .a { left: calc(var(--s) / -2); top: calc(var(--s) / -2); border-right: 0; border-bottom: 0; border-top-left-radius: var(--radius); }
+#player-lock .c { right: calc(var(--s) / -2); top: calc(var(--s) / -2); border-left: 0; border-bottom: 0; border-top-right-radius: var(--radius); }
+#player-lock .e { left: calc(var(--s) / -2); bottom: calc(var(--s) / -2); border-right: 0; border-top: 0; border-bottom-left-radius: var(--radius); }
+#player-lock .f { right: calc(var(--s) / -2); bottom: calc(var(--s) / -2); border-left: 0; border-top: 0; border-bottom-right-radius: var(--radius); }
 @keyframes player-lock-in { from { transform: scale(1.9); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { #player-lock.on b { animation: none; } }
 #player-scope { position: absolute; inset: 0; z-index: 9; pointer-events: none; overflow: hidden; opacity: 0;
@@ -42,7 +42,7 @@ const CSS = `
 #player-scope.on { opacity: 1; visibility: visible; transition: opacity .12s ease; }
 #player-scope .lens { position: absolute; left: 50%; top: 50%; width: calc(var(--r) * 2); height: calc(var(--r) * 2);
   margin: calc(var(--r) * -1) 0 0 calc(var(--r) * -1); border-radius: 50%; box-shadow: 0 0 0 200vmax #000;
-  background: radial-gradient(circle, rgba(140, 190, 230, .04) 0, rgba(0, 0, 0, 0) 62%, rgba(0, 0, 0, .55) 90%, #000 100%); }
+  background: radial-gradient(circle, rgba(236, 229, 216, .03) 0, rgba(0, 0, 0, 0) 62%, rgba(0, 0, 0, .55) 90%, #000 100%); }
 #player-scope .lens::after { content: ''; position: absolute; inset: -2px; border-radius: 50%; border: 3px solid #050607; }
 #player-scope i { position: absolute; left: 50%; top: 50%; background: #050607; }
 #player-scope .h { width: calc(var(--r) * 2); height: 1px; margin: -0.5px 0 0 calc(var(--r) * -1); }

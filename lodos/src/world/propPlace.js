@@ -102,11 +102,11 @@ export function placeProps(data, opts = {}) {
     for (const s of [-1, 1]) { const [gx, gz] = local(x, z, yaw, s * (TALL_LAMP.arm + 0.2), 0); put('glow', gx, gz, yaw, 1, { y: y + TALL_LAMP.height - 0.2, sx: 0.7, sy: 0.05, sz: 0.26, ok: 'lampTall', oi: i }); }
     put('pool', x, z, 0, 30, { y: y + 0.05, ok: 'lampTall', oi: i });
   }
-  function tree(kind, x, z, rng, s = 1) {
+  function tree(kind, x, z, rng, s = 1, shadow = true) {
     const sc = s * rng.range(0.82, 1.22);
     if (rng.next() >= vegDensity) return false;
     put(kind, x, z, rng.range(0, TAU), sc, { sy: sc * rng.range(0.92, 1.12), tint: rng.pick(LEAF_TINTS) });
-    put('shadow', x + 0.4, z + 0.3, 0, (kind === 'cypress' ? 2.6 : kind === 'palm' ? 5 : kind === 'shrub' ? 2 : kind === 'olive' ? 5 : 7.5) * sc, { y: gy(x, z) + 0.04 });
+    if (shadow) put('shadow', x + 0.4, z + 0.3, 0, (kind === 'cypress' ? 2.6 : kind === 'palm' ? 5 : kind === 'shrub' ? 2 : kind === 'olive' ? 5 : 7.5) * sc, { y: gy(x, z) + 0.04 });
     return true;
   }
   const keep = (rng, p = 1) => rng.next() < p * density;
@@ -496,25 +496,194 @@ export function placeProps(data, opts = {}) {
     return true;
   }
   function addTrunk(x, z) { const k = Math.floor(x / TC) * 65536 + Math.floor(z / TC); let l = trunks.get(k); if (!l) trunks.set(k, l = []); l.push(x, z); }
-  /** Vacant-lot fill areas (layoutFill.js): a light, budget-friendly dressing scaled by size. */
+  /**
+   * Vacant-lot fill areas (layoutFill.js / layoutFillKinds.js), dressed by `kind` on jittered lattices so that no stretch
+   * of a lot is bare (playgrounds, pitches, markets, tea gardens, car parks, petrol forecourts, yards, cemeteries,
+   * fields with crop rows, olive groves, orchards, gardens, small woods …). Vegetation honours quality.vegetation (tree()),
+   * furniture quality.propDensity (keep()); every list is capped per area.
+   */
   function fillProps(a, rng) {
-    const n = Math.max(1, Math.round((a.w * a.d) / 900));
-    const spot = (pad = 2) => { const [x, z] = local(a.x, a.z, a.yaw, rng.range(-a.w / 2 + pad, a.w / 2 - pad), rng.range(-a.d / 2 + pad, a.d / 2 - pad)); return offRoad(x, z) && roadClear(x, z, 1) && !inBuilding(x, z, 1.5) && !nearLandmark(x, z, 2) ? [x, z] : null; };
-    if (a.type === 'park') {
-      for (let i = 0; i < Math.min(14, n * 2); i++) { const p = spot(3); if (p) tree(rng.pick(['plane', 'pine', 'cypress', 'plane']), p[0], p[1], rng, rng.range(0.85, 1.1)); }
-      for (let i = 0; i < Math.min(3, n); i++) { const p = spot(2); if (p && keep(rng)) put('bench', p[0], p[1], rng.range(0, TAU), 1.45); }
-      if (a.w > 30 && a.d > 30) { const p = spot(4); if (p) lamp(p[0], p[1], rng.range(0, TAU), true); }
-    } else if (a.type === 'garden') {                // mezarlık / bahçe: rows of cypresses
-      for (let i = 0; i < Math.min(12, n * 3); i++) { const p = spot(2.5); if (p) tree(rng.chance(0.75) ? 'cypress' : 'olive', p[0], p[1], rng, 1); }
-    } else if (a.type === 'plaza') {
-      for (let i = 0; i < Math.min(4, n + 1); i++) { const p = spot(2); if (p && keep(rng)) put(rng.chance(0.5) ? 'bench' : 'planter', p[0], p[1], rng.range(0, TAU), rng.chance(0.5) ? 1.45 : 1); }
-      if (a.w > 26) { const p = spot(3); if (p) lamp(p[0], p[1], rng.range(0, TAU), true); }
-      if (a.name.startsWith('Pazar') && a.w > 30) for (let i = 0; i < Math.min(4, n); i++) { const p = spot(4); if (p && keep(rng, 0.9)) cafeSet(p[0], p[1], rng.range(0, TAU), rng); }
-    } else if (a.type === 'parking' || a.type === 'truck_park') {
-      for (const [sx, sz] of [[-1, -1], [1, 1]]) { const [x, z] = local(a.x, a.z, a.yaw, sx * (a.w / 2 - 1), sz * (a.d / 2 - 1)); if (offRoad(x, z) && !inBuilding(x, z, 1)) lampTall(x, z, a.yaw + Math.PI / 4 * sx * sz); }
-    } else if (a.type === 'scrapyard' || a.type === 'container_yard') {
-      for (let i = 0; i < Math.min(6, n * 2); i++) { const p = spot(3); if (p && keep(rng)) clutter(p[0], p[1], rng, a.type === 'scrapyard' ? ['tyre', 'tyre', 'barrelA', 'bag', 'crate'] : ['crate', 'crate', 'barrelB', 'pcrate']); }
-      if (a.type === 'scrapyard') { const p = spot(4); if (p) put('covcar', p[0], p[1], rng.range(0, TAU)); }
+    const hw = a.w / 2, hd = a.d / 2, k = a.kind;
+    // fill lots are vacant by construction (off roads + sidewalks, the shore strip, landmarks, trails; their own buildings sit in
+    // disjoint sub-rects): only a cheap building test (cost: thousands of lots on phones)
+    const free = (x, z) => !inBuilding(x, z, 0.4);
+    /** jittered lattice over the area (inset pad), fn(x, z, i, j) → true when it placed something; ≤ cap placements */
+    const lattice = (step, pad, jit, cap, fn, cover = false) => {
+      // cover lattices on big lots: widen the step (≤ 15 m, so nothing stays bare) instead of leaving the far part empty
+      const area = Math.max(1, (a.w - 2 * pad) * (a.d - 2 * pad));
+      if (cover) { step = Math.min(15, Math.max(step, Math.sqrt(area / cap))); cap = Math.max(cap, Math.ceil(area / 225) + 4); }
+      let n = 0; cap = Math.max(1, Math.round(cap * fd));
+      const nx = Math.max(1, Math.floor((a.w - 2 * pad) / step) + 1), nz = Math.max(1, Math.floor((a.d - 2 * pad) / step) + 1);
+      const sx = nx > 1 ? (a.w - 2 * pad) / (nx - 1) : 0, sz = nz > 1 ? (a.d - 2 * pad) / (nz - 1) : 0;
+      for (let j = 0; j < nz && n < cap; j++) for (let i = 0; i < nx && n < cap; i++) {
+        const x = a.x + (nx > 1 ? -hw + pad + i * sx : 0) + rng.range(-jit, jit), z = a.z + (nz > 1 ? -hd + pad + j * sz : 0) + rng.range(-jit, jit);
+        if (free(x, z) && fn(x, z, i, j)) n++;
+      }
+      return n;
+    };
+    /** points along the perimeter, inset `inset`, every `step` m: fn(x, z, yaw of the side, segment length) */
+    const ring = (inset, step, fn) => {
+      for (const [len, rot] of [[a.w, 0], [a.d, 1]]) for (const sg of [-1, 1]) {
+        const L = len - 2 * inset, n = Math.max(1, Math.round(L / step)), st = L / n;
+        for (let i = 0; i < n; i++) {
+          const t = -L / 2 + (i + 0.5) * st, x = rot ? a.x + sg * (hw - inset) : a.x + t, z = rot ? a.z + t : a.z + sg * (hd - inset);
+          if (free(x, z)) fn(x, z, rot ? Math.PI / 2 : 0, st);
+        }
+      }
+    };
+    const fence = (inset = 0.6, seg = 10) => { if (density >= 0.45 || rng.chance(density * 2)) ring(inset, seg, (x, z, yaw, st) => put('fence', x, z, yaw, 1, { sx: st / 3 })); };
+    const fd = Math.max(0.35, Math.min(1, density));                 // caps of the lattices scale with quality.propDensity
+    const district = layout.districtAt(a.x, a.z), dk = district.id, key = district.key;
+    const sp = dk === 'kordon' ? ['palm', 'plane', 'pine'] : dk === 'eski_carsi' ? ['plane', 'cypress', 'olive'] : dk === 'yamaclar' ? ['pine', 'oak', 'plane', 'cypress'] : ['plane', 'plane', 'pine', 'cypress'];
+    const T = (x, z, kind, s = 1) => tree(kind || rng.pick(sp), x, z, rng, s);
+    const G = (x, z, kind, s = 1) => tree(kind, x, z, rng, s, false);          // grove / wood / hedge tree: no ground shadow quad
+    switch (k) {
+      case 'oyun': case 'park': case 'site': {
+        ring(2, 11, (x, z) => G(x, z, rng.chance(0.35) ? 'shrub' : rng.pick(sp)));
+        const cx = a.x, cz = a.z, play = k !== 'park' && a.w > 16 && a.d > 16;
+        lattice(13, 7, 2.2, 30, (x, z, i, j) => {
+          if (play && Math.hypot(x - cx, z - cz) < 7) return false;
+          if ((i + j) % 3 === 0 && keep(rng, 0.9)) { put('bench', x, z, Math.atan2(cx - x, cz - z), 1.45); return true; }
+          return T(x, z);
+        }, true);
+        if (play) {                                                  // play corner: seats round a shade parasol, bins, a lamp
+          put('parasol', cx, cz, 0, 1.4, { tint: rng.pick(PARASOL_TINTS) });
+          for (let i = 0; i < 4; i++) { const an = i * Math.PI / 2 + 0.4; put('seat', cx + Math.sin(an) * 4.2, cz + Math.cos(an) * 4.2, an + Math.PI); }
+          put('bin', cx + 5.6, cz + 1, 0);
+        }
+        if (a.w > 30 && a.d > 30) lattice(36, 6, 1, 2, (x, z) => { lamp(x, z, rng.range(0, TAU), true); return true; });
+        break;
+      }
+      case 'halisaha': {
+        fence(0.5, 6);
+        for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { const x = a.x + sx * (hw - 1.2), z = a.z + sz * (hd - 1.2); if (free(x, z, 0.5)) lampTall(x, z, Math.atan2(-sx, -sz)); }
+        const long = a.w > a.d;
+        for (const sg of [-1, 1]) {                                  // goals: two barriers + a crossbar stand-in at each end
+          const x = long ? a.x + sg * (hw - 3) : a.x, z = long ? a.z : a.z + sg * (hd - 3);
+          if (free(x, z, 0.5)) put('barrier', x, z, long ? 0 : Math.PI / 2, 0.8);
+        }
+        for (let i = -1; i <= 1; i++) { const x = long ? a.x + i * 6 : a.x + hw - 1.6, z = long ? a.z + hd - 1.6 : a.z + i * 6; if (free(x, z, 0.5) && keep(rng)) put('bench', x, z, long ? Math.PI : -Math.PI / 2, 1.45); }
+        break;
+      }
+      case 'piknik': {
+        lattice(16, 6, 3, 8, (x, z) => {
+          if (!keep(rng, 0.8)) return false;
+          const yaw = rng.range(0, TAU); put('table', x, z, yaw);
+          for (const sd of [-1, 1]) { const [bx, bz] = local(x, z, yaw, 0, sd * 1.6); put('bench', bx, bz, yaw + (sd > 0 ? Math.PI : 0), 1.45); }
+          if (rng.chance(0.4)) put('wbarrel', x + 3.2, z + 1.5, rng.range(0, TAU));
+          return true;
+        });
+        lattice(13, 3, 3.5, 35, (x, z) => (rng.chance(0.75) ? G(x, z, rng.pick(['pine', 'oak', 'beech', 'pine'])) : false), true);
+        break;
+      }
+      case 'pazar': {                                                // stall rows (table + parasol + crates)
+        let n = 0;
+        for (let z = a.z - hd + 3.5; z < a.z + hd - 3 && n < 40; z += 7) for (let x = a.x - hw + 3; x < a.x + hw - 2.5 && n < 40; x += 4.2) {
+          if (!free(x, z) || !keep(rng, 0.92)) continue;
+          put('table', x, z, 0); put('parasol', x, z, 0, rng.range(1.05, 1.2), { tint: rng.pick(PARASOL_TINTS) });
+          if (rng.chance(0.6)) clutter(x + rng.range(-0.8, 0.8), z + 1.3, rng, ['crate', 'pcrate', 'pcrate', 'bag']);
+          n++;
+        }
+        lattice(40, 2, 0, 2, (x, z) => { lamp(x, z, 0, true); return true; });
+        break;
+      }
+      case 'avlu': break;                                            // the mosque landmark fills its courtyard
+      case 'okul': {
+        fence(0.5, 8);
+        ring(2.5, 12, (x, z) => T(x, z, rng.chance(0.5) ? 'cypress' : 'plane'));
+        lattice(14, 7, 2, 12, (x, z, i, j) => { if ((i + j) % 2) { put('bench', x, z, rng.range(0, TAU), 1.45); return true; } return rng.chance(0.5) ? T(x, z) : (put('bin', x, z, 0), true); }, true);
+        lattice(30, 4, 0, 3, (x, z) => { lamp(x, z, 0, true); return true; });
+        break;
+      }
+      case 'cay': {                                                  // çay bahçesi: tables under plane trees
+        lattice(7, 3, 0.6, 9, (x, z, i, j) => { if ((i % 3 === 1 && j % 3 === 1)) return T(x, z, 'plane', 1.1); if (!keep(rng, 0.85)) return false; cafeSet(x, z, rng.range(0, TAU), rng); return true; });
+        lattice(12, 4, 2, 8, (x, z) => T(x, z, 'plane', 1.1), true);
+        lattice(40, 2, 0, 2, (x, z) => { lamp(x, z, 0, true); return true; });
+        break;
+      }
+      case 'meydan': {
+        lattice(11, 4, 1.5, 24, (x, z, i, j) => { const q = (i + j) % 3; if (q === 0) return T(x, z, 'plane'); if (q === 1) { put(rng.chance(0.6) ? 'bench' : 'planter', x, z, rng.range(0, TAU), 1.45); return true; } if (keep(rng)) { pot(x, z, rng); return true; } return false; }, true);
+        lattice(34, 3, 0, 2, (x, z) => { lamp(x, z, 0, true); return true; });
+        break;
+      }
+      case 'otopark': case 'tir': {
+        lattice(28, 1.5, 0, 6, (x, z) => { lampTall(x, z, rng.range(0, TAU)); return true; });
+        if (k === 'otopark') ring(0.8, 9, (x, z) => { if (keep(rng, 0.8)) G(x, z, 'shrub'); });
+        else {
+          ring(1.2, 12, (x, z) => { if (keep(rng, 0.6)) clutter(x, z, rng, ['tyre', 'tyre', 'barrelA', 'barrelB', 'pcrate']); });
+          lattice(14, 12, 2, 10, (x, z, i, j) => { if ((i + j) % 4 === 0) { put('covcar', x, z, rng.range(0, TAU)); return true; } if ((i + j) % 2) { put('barrier', x, z, rng.chance(0.5) ? 0 : Math.PI / 2, 1.1); return true; } clutter(x, z, rng, ['tyre', 'barrelA', 'pcrate']); return true; }, true);
+        }
+        break;
+      }
+      case 'akaryakit': {                                            // forecourt: pump islands (utility boxes), bollards, masts
+        const long = a.w >= a.d, n = Math.min(3, Math.max(1, Math.floor((long ? a.w : a.d) / 9)));
+        for (let i = 0; i < n; i++) {
+          const t = (i - (n - 1) / 2) * 8, x = long ? a.x + t : a.x, z = long ? a.z : a.z + t;
+          if (!free(x, z, 0.5)) continue;
+          put('ubox', x, z, long ? 0 : Math.PI / 2, 1.2);
+          for (const sg of [-1, 1]) { const bx = long ? x + sg * 1.3 : x, bz = long ? z : z + sg * 1.3; put('bollard', bx, bz, 0); }
+        }
+        ring(1, 12, (x, z, yaw) => lampTall(x, z, yaw));
+        break;
+      }
+      case 'depo': case 'hurda': case 'tasocagi': {
+        fence(0.6, k === 'tasocagi' ? 10 : 8);
+        const set = k === 'depo' ? ['pcrate', 'crate', 'crate', 'barrelB', 'pcrate'] : k === 'hurda' ? ['tyre', 'tyre', 'barrelA', 'bag', 'crate'] : ['barrier', 'tyre', 'barrelA', 'crate'];
+        lattice(12, 4, 2.5, 12, (x, z) => {
+          if (!keep(rng, 0.85)) return false;
+          if (k === 'tasocagi' && rng.chance(0.4)) { put('barrier', x, z, rng.range(0, TAU), 1.2); put('barrier', x + 1.6, z + 0.4, rng.range(0, TAU), 1.2); return true; }
+          if (k !== 'depo' && rng.chance(0.18)) { put('covcar', x, z, rng.range(0, TAU)); return true; }
+          for (let q = rng.chance(0.5) ? 1 : 0; q < 2; q++) clutter(x + rng.range(-1.5, 1.5), z + rng.range(-1.5, 1.5), rng, set);
+          return true;
+        }, true);
+        if (k !== 'hurda') lattice(40, 2, 0, 2, (x, z) => { lampTall(x, z, rng.range(0, TAU)); return true; });
+        break;
+      }
+      case 'mezarlik': {                                             // cemetery: cypress rows + headstones (short posts)
+        fence(0.5, 8);
+        lattice(9, 2.5, 0.4, 16, (x, z) => (rng.chance(0.6) ? G(x, z, rng.chance(0.85) ? 'cypress' : 'olive') : false), true);
+        let n = 0;
+        for (let z = a.z - hd + 2.5; z < a.z + hd - 2 && n < 24; z += 4) for (let x = a.x - hw + 2.2; x < a.x + hw - 2 && n < 24; x += 3) {
+          if (rng.chance(0.5) || !free(x, z) || !keep(rng)) continue;
+          put('bollard', x, z, 0, rng.range(0.9, 1.15)); n++;
+        }
+        break;
+      }
+      case 'tarla': {                                                // fenced field, hedge trees, crop rows on most fields
+        if (rng.chance(0.6)) fence(0.6, 15);
+        ring(2.5, 20, (x, z) => { if (rng.chance(0.45)) G(x, z, rng.pick(['oak', 'olive', 'cypress', 'plane'])); });
+        if (rng.chance(0.65)) {
+          let n = 0; const tint = rng.pick(LEAF_TINTS), rowsAlongX = rng.chance(0.5);
+          for (let v = -(rowsAlongX ? hd : hw) + 4; v < (rowsAlongX ? hd : hw) - 4 && n < 50; v += 7) for (let t = -(rowsAlongX ? hw : hd) + 4; t < (rowsAlongX ? hw : hd) - 4 && n < 50; t += 6) {
+            if (rng.next() >= vegDensity) continue;
+            const x = a.x + (rowsAlongX ? t : v), z = a.z + (rowsAlongX ? v : t);
+            if (!free(x, z)) continue;
+            put('shrub', x, z, rng.range(0, TAU), 0.75, { sx: 1.3, sy: 0.32, sz: 0.75, tint }); n++;
+          }
+        } else lattice(18, 6, 4, 8, (x, z) => { clutter(x, z, rng, ['wbarrel', 'bag', 'pcrate']); return true; }, true);   // fallow: hay / sacks
+        break;
+      }
+      case 'zeytinlik': case 'meyve': {
+        if (rng.chance(0.4)) fence(0.6, 15);
+        const step = k === 'zeytinlik' ? 11 : 10;
+        lattice(step, 3, 0.5, 120, (x, z) => (k === 'zeytinlik' ? G(x, z, 'olive', rng.range(0.9, 1.15)) : G(x, z, rng.chance(0.6) ? 'plane' : 'olive', rng.chance(0.6) ? 0.55 : 0.85)), true);
+        break;
+      }
+      case 'bahce': {
+        lattice(9, 2.5, 1.5, 24, (x, z, i, j) => {
+          if ((i + j) % 4 === 1 && keep(rng, 0.7)) { if (rng.chance(0.5)) cafeSet(x, z, rng.range(0, TAU), rng); else pot(x, z, rng); return true; }
+          return G(x, z, rng.pick(['olive', 'plane', 'cypress', 'shrub']), rng.chance(0.5) ? 0.6 : 0.9);
+        }, true);
+        break;
+      }
+      case 'koru': {
+        const woodSp = dk === 'yamaclar' && (key === 'belgrad' || key === 'polonezkoy') ? ['oak', 'beech', 'pine', 'oak'] : ['pine', 'pine', 'oak', 'cypress', 'plane'];
+        lattice(14, 3, 3.5, 160, (x, z) => (rng.chance(0.9) ? G(x, z, rng.pick(woodSp), rng.range(0.95, 1.3)) : false), true);
+        break;
+      }
+      default: {
+        lattice(12, 4, 2, 30, (x, z) => T(x, z));
+      }
     }
   }
   // benches + lanterns along park paths

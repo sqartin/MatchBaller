@@ -8,7 +8,9 @@
 // the port gate, moored yachts, sailboats and fishing boats; Lodos Havalimanı (runway / taxiway / apron paint, edge,
 // threshold and approach lights, control tower, perimeter fence, cargo gate) and Poyraz Askeri Bölgesi (razor-wire fence with
 // "ASKERİ BÖLGE — GİRİLMEZ" plates, gate checkpoint, watchtowers, helipad, motor pool, firing range, parade ground) — the
-// flat site meshes use a separate material instance (not in lodMeshes()). Geometry: landmarkGeo.js (merged, vertex-coloured, night
+// flat site meshes use a separate material instance (not in lodMeshes()); wave 3 fill: small neighbourhood mosques (shared geometry
+// per size), wind turbines on the Black Sea plateau (instanced towers, spinning instanced rotors) and power-line pylons with
+// sagging wires (instanced, site material). Geometry: landmarkGeo.js (merged, vertex-coloured, night
 // glow attribute). createLandmarks(game, data) → { init, update(dt), dispose } — world/world.js calls it.
 // Static box / cylinder colliders (moving ferries have none). Billboards are drawn by props.js.
 //
@@ -29,7 +31,7 @@ import {
   buildLighthouse, buildBeam, buildClockTower, buildDials, buildFerrisBase, buildFerrisWheel, buildGondola, buildCrane, buildContainer,
   buildRadioTower, buildOilTank, buildStadium, buildFountain, buildGate, buildYacht, buildSailboat, buildFishingBoat, buildFerry,
   buildMosque, buildGalataTower, buildMaidenTower, buildBridgeTower, buildBridgeCables, buildAnchorage, buildTvTower, buildBazaar, buildFortress,
-  buildControlTower, buildWatchtower, buildFence, buildAirfield, buildMilitaryGround,
+  buildControlTower, buildWatchtower, buildFence, buildAirfield, buildMilitaryGround, buildWindTower, buildRotor, buildPylon, buildWires,
 } from './landmarkGeo.js';
 
 const TAU = Math.PI * 2, SEA = -0.5;
@@ -71,7 +73,7 @@ export function createLandmarks(game, data) {
   const stats = { meshes: 0, triangles: 0, colliders: 0, containers: 0, boats: 0, mosques: 0, ferries: 0 };
   const objects = {};
   let night = { value: 0 }, mat = null, siteMat = null, beamMat = null, blinkMat = null, signMat = null, dialMat = null, cableMat = null;
-  let wheel = null, gondolas = null, wheelAngle = 0, clock = 10.17, ready = false, t = 0;
+  let wheel = null, gondolas = null, wheelAngle = 0, clock = 10.17, ready = false, t = 0, turbineList = null;
   const lmOf = (type) => layout.landmarks.filter((l) => l.type === type);
   const ground = (x, z) => Math.max(0, layout.heightAt(x, z));
   const toWorld = (l, lx, lz) => [l.x + lx * Math.cos(l.yaw) + lz * Math.sin(l.yaw), l.z - lx * Math.sin(l.yaw) + lz * Math.cos(l.yaw)];
@@ -288,6 +290,48 @@ export function createLandmarks(game, data) {
     im.castShadow = !!game.quality.shadows; im.receiveShadow = true; im.computeBoundingSphere();
     objects.watchtowers = add(im);
   }
+  /** Wind turbines (wave 3 fill): instanced towers + instanced rotors spun in update(); a cylinder collider per tower. */
+  function windTurbines() {
+    const list = lmOf('wind_turbine'); if (!list.length) return;
+    const hub = list[0].size || 58, tg = buildWindTower(hub), rg = buildRotor(); disposables.push(tg, rg);
+    const towers = new THREE.InstancedMesh(tg, mat, list.length), rotors = new THREE.InstancedMesh(rg, mat, list.length);
+    list.forEach((l, i) => {
+      const gy = ground(l.x, l.z);
+      _m.compose(_p.set(l.x, gy, l.z), _q.setFromEuler(_e.set(0, l.yaw, 0)), _s.set(1, 1, 1)); towers.setMatrixAt(i, _m);
+      cyl(l.x, l.z, 2.1, hub, gy);
+    });
+    for (const im of [towers, rotors]) { im.castShadow = !!game.quality.shadows; im.receiveShadow = true; }
+    towers.computeBoundingSphere();
+    objects.turbines = add(towers); objects.rotors = add(rotors);
+    turbineList = list.map((l, i) => ({ x: l.x + Math.sin(l.yaw) * 4.4, y: ground(l.x, l.z) + hub + 0.8, z: l.z + Math.cos(l.yaw) * 4.4, yaw: l.yaw, phase: i * 1.7 }));
+    spinRotors(0);
+    rotors.computeBoundingSphere();
+  }
+  function spinRotors(time) {
+    const im = objects.rotors; if (!im || !turbineList) return;
+    for (let i = 0; i < turbineList.length; i++) {
+      const r = turbineList[i];
+      _m.compose(_p.set(r.x, r.y, r.z), _q.setFromEuler(_e.set(0, r.yaw, (time * 1.1 + r.phase) % TAU, 'YXZ')), _s.set(1, 1, 1)); im.setMatrixAt(i, _m);
+    }
+    im.instanceMatrix.needsUpdate = true;
+  }
+  /** Power-line pylons (wave 3 fill): instanced lattice towers, one merged wire mesh per line, a box collider each. */
+  function pylons() {
+    const list = lmOf('pylon'); if (!list.length) return;
+    const h = list[0].size || 30, g = buildPylon(h); disposables.push(g);
+    const im = new THREE.InstancedMesh(g, siteMat, list.length);
+    const lines = new Map();
+    list.forEach((l, i) => {
+      const gy = ground(l.x, l.z);
+      _m.compose(_p.set(l.x, gy, l.z), _q.setFromEuler(_e.set(0, l.yaw, 0)), _s.set(1, 1, 1)); im.setMatrixAt(i, _m);   // arms across the line
+      box({ x: l.x, z: l.z, yaw: l.yaw }, 0, 0, 2.6, h * 0.3, 2.6, gy);
+      let a = lines.get(l.line); if (!a) lines.set(l.line, (a = [])); a.push({ x: l.x, y: gy, z: l.z, yaw: l.yaw, index: l.index });
+    });
+    im.castShadow = !!game.quality.shadows; im.receiveShadow = true; im.computeBoundingSphere();
+    objects.pylons = add(im);
+    objects.wires = [];
+    for (const a of lines.values()) { a.sort((p, q) => p.index - q.index); objects.wires.push(add(mesh(buildWires(a, h), 0, 0, 0, 0, siteMat, false))); }
+  }
   /** Long thin static boxes along fence runs. */
   function fenceColliders(runs, height) {
     if (!physicsOk()) return;
@@ -327,8 +371,10 @@ export function createLandmarks(game, data) {
   // ------------------------------------------------------------------------------------------- İstanbul
   function mosques() {
     const list = lmOf('mosque'); objects.mosques = [];
+    const cache = new Map();                                       // neighbourhood mosques of the vacant-lot fill share geometries
     for (const l of list) {
-      const m = buildMosque(l.dome, l.minarets, l.court);
+      const ck = `${l.dome}|${l.minarets}|${l.court}`;
+      let m = cache.get(ck); if (!m) { m = buildMosque(l.dome, l.minarets, l.court); cache.set(ck, m); }
       const y = ground(l.x, l.z);
       objects.mosques.push(add(mesh(m.geometry, l.x, y, l.z, l.yaw)));
       // prayer hall body up to the drum, then the dome as a cylinder (one box to the dome top left invisible corners)
@@ -499,7 +545,7 @@ export function createLandmarks(game, data) {
       () => lmOf('stadium').forEach((l) => stadium(l, signs)), () => lmOf('fountain').forEach(fountain), () => lmOf('gate').forEach((l) => gate(l, signs)),
       mosques, () => lmOf('galata_tower').forEach(galata), () => lmOf('maiden_tower').forEach(maiden), () => bogaz(blink), () => lmOf('fortress').forEach(fortress),
       () => lmOf('tv_tower').forEach((l) => tvTower(l, blink)), () => lmOf('bazaar').forEach(bazaar), fleet, ferries,
-      () => lmOf('control_tower').forEach(controlTower), watchtowers, airports, () => militaryBases(signs),
+      () => lmOf('control_tower').forEach(controlTower), watchtowers, airports, () => militaryBases(signs), windTurbines, pylons,
     ];
     for (const step of steps) { try { step(); } catch (err) { game._report?.('landmarks', 'build', err); } }
     if (blink.triangles) objects.blink = add(mesh(blink.build(), 0, 0, 0, 0, blinkMat, false));
@@ -518,6 +564,7 @@ export function createLandmarks(game, data) {
     if (objects.beams) { for (let i = 0; i < objects.beams.length; i++) { const b = objects.beams[i]; b.visible = on > 0.02; b.rotation.y = (t * 0.5 + i * 1.3) % TAU; } beamMat.opacity = on * 0.22; }
     updateWheel(dt);
     if (ferryList.length) moveFerries(dt);
+    if (turbineList) spinRotors(t);
     bob();
     if (cableMat) { const h = (t * 0.015) % 1; _c.setHSL(h, 0.75, 0.55); cableMat.emissive.copy(_c).multiplyScalar(on * 0.9); }
     const lit = on > 0.2 && (t % 1.5) < 0.75;
@@ -535,7 +582,7 @@ export function createLandmarks(game, data) {
     },
     dispose() {
       ready = false;
-      for (const o of [objects.lighthouse, objects.beam, objects.clock, objects.dials, objects.ferris, objects.cranes, objects.containers, objects.radio, objects.tanks, objects.stadium, objects.gate, objects.galata, objects.maiden, objects.cables, objects.tv, objects.bazaar, objects.blink, objects.signs, objects.controlTower, objects.watchtowers, ...(objects.airports || []), ...(objects.military || []), ...(objects.mosques || []), ...(objects.bridge || []), ...(objects.ferries || []), ...(objects.fortresses || []), ...(objects.cablesAll || []), ...(objects.lighthouses || []), ...(objects.beams || [])]) if (o && o.parent) o.parent.remove(o);
+      for (const o of [objects.lighthouse, objects.beam, objects.clock, objects.dials, objects.ferris, objects.cranes, objects.containers, objects.radio, objects.tanks, objects.stadium, objects.gate, objects.galata, objects.maiden, objects.cables, objects.tv, objects.bazaar, objects.blink, objects.signs, objects.controlTower, objects.watchtowers, objects.turbines, objects.rotors, objects.pylons, ...(objects.wires || []), ...(objects.airports || []), ...(objects.military || []), ...(objects.mosques || []), ...(objects.bridge || []), ...(objects.ferries || []), ...(objects.fortresses || []), ...(objects.cablesAll || []), ...(objects.lighthouses || []), ...(objects.beams || [])]) if (o && o.parent) o.parent.remove(o);
       ferryList.length = 0;
       for (const m of meshes) { if (m.parent) m.parent.remove(m); if (m.isInstancedMesh) m.dispose(); }
       for (const d of disposables) d.dispose();
