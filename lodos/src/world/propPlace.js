@@ -459,7 +459,7 @@ export function placeProps(data, opts = {}) {
       if (relief && relief.inside(x, z)) {
         inRelief = true;
         const m = relief.meta, dEdge = Math.min(x - m.x0, m.x1 - x, z - m.z0, m.z1 - z);
-        if (relief.trackDist(x, z) < 10) continue;                       // the track runs out through the margin to the trailhead
+        if (relief.trackDist(x, z) < 15) continue;                       // the track runs out through the margin to the trailhead
         if (dEdge > 30) {
           if (relief.trackDist(x, z) < 16 || relief.streamDist(x, z) < 12 || relief.slopeAt(x, z) > 0.3) continue;
           dens *= 0.22;
@@ -581,10 +581,10 @@ export function placeProps(data, opts = {}) {
       const pts = layout.offroad.track;
       for (let i = 0; i + 1 < pts.length; i++) {
         const [ax, az] = pts[i], [bx, bz] = pts[i + 1], len = Math.hypot(bx - ax, bz - az), dx = (bx - ax) / len, dz = (bz - az) / len;
-        for (let d = 8; d < len - 8; d += 26) {
+        for (let d = 10; d < len - 10; d += 34) {
           if (rng.next() < 0.35) continue;
-          const sd = rng.chance(0.5) ? 1 : -1, x = ax + dx * d - dz * sd * 9, z = az + dz * d + dx * sd * 9;
-          if (!relief.inside(x, z) || relief.slopeAt(x, z) > 0.18 || relief.streamDist(x, z) < 9 || relief.trackDist(x, z) < 7.5) continue;
+          const sd = rng.chance(0.5) ? 1 : -1, x = ax + dx * d - dz * sd * 13, z = az + dz * d + dx * sd * 13;
+          if (!relief.inside(x, z) || relief.slopeAt(x, z) > 0.18 || relief.streamDist(x, z) < 9 || relief.trackDist(x, z) < 11.5) continue;
           const yaw = rng.range(0, TAU), n = rng.int(2, 3);
           for (let k = 0; k < 3; k++) { const ox = x + Math.cos(yaw) * (k - 1) * 0.95, oz = z + Math.sin(yaw) * (k - 1) * 0.95; for (let q = 0; q < n; q++) put('tyre', ox, oz, yaw + q, 1.25, { y: gy(ox, oz) + q * 0.21 }); }
         }

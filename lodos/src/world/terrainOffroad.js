@@ -155,7 +155,7 @@ export function createOffroadDecor(game, layout) {
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
-    const mat = new THREE.MeshPhongMaterial({ color: 0x4d3b26, specular: 0x3a3a30, shininess: 70, transparent: true, opacity: 0.88, depthWrite: false });
+    const mat = new THREE.MeshPhongMaterial({ color: 0x6e5a3c, specular: 0x8a8a80, shininess: 90, transparent: true, opacity: 0.82, depthWrite: false });
     const mesh = new THREE.Mesh(g, mat); mesh.name = 'offroad:stream'; mesh.renderOrder = 1; mesh.receiveShadow = true;
     g.computeBoundingSphere();
     disposables.push(g, mat);

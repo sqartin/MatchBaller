@@ -16,13 +16,13 @@ import { clamp01, smoothstep, lerp, damp } from '../core/util.js';
 // elevation keys (deg) → [gainR, gainG, gainB, liftR, liftG, liftB, saturation, contrast]
 const KEYS = [-14, -7, -2, 3, 9, 20, 45];
 const TABLE = [
-  [0.90, 0.97, 1.10, 0.000, 0.006, 0.016, 0.88, 0.00],   // night
+  [0.93, 0.97, 1.06, 0.000, 0.004, 0.012, 0.90, 0.04],   // night: less blue cast, moodier contrast (lamps carry the colour)
   [0.91, 0.98, 1.11, 0.000, 0.009, 0.020, 0.94, 0.00],   // blue hour
   [1.00, 0.97, 1.03, 0.006, 0.004, 0.014, 1.02, 0.02],   // civil dusk: rose / violet
-  [1.08, 0.99, 0.88, 0.004, 0.001, 0.000, 1.12, 0.07],   // sunset / sunrise
-  [1.06, 1.00, 0.92, 0.002, 0.001, 0.000, 1.10, 0.07],   // golden hour
-  [1.02, 1.00, 0.97, 0.000, 0.000, 0.001, 1.06, 0.06],   // afternoon
-  [1.00, 1.00, 1.00, 0.000, 0.000, 0.001, 1.06, 0.06],   // noon
+  [1.10, 0.99, 0.85, 0.005, 0.002, 0.000, 1.13, 0.08],   // sunset / sunrise
+  [1.08, 1.00, 0.89, 0.003, 0.001, 0.000, 1.11, 0.08],   // golden hour: warmer
+  [1.03, 1.00, 0.95, 0.000, 0.000, 0.001, 1.07, 0.08],   // afternoon
+  [1.02, 1.00, 0.97, 0.000, 0.000, 0.001, 1.06, 0.09],   // noon: a touch warm (the photo sky fill reads cool), more punch
 ];
 const N = TABLE[0].length;
 

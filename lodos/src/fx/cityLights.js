@@ -63,9 +63,9 @@ const gridTex = makeTex(CITY_GRID * 2, CITY_GRID);
 gridTex.image.data.fill(-1);
 
 const v4 = (x = 0, y = 0, z = 0, w = 0) => ({ x, y, z, w });
-/** Shared uniform values: grid = (origin x, origin z, 1 / cell, enabled); params = (slot texels 1|2, streak lights, streak gain,
+/** Shared uniform values: grid = (origin x, origin z, 1 / cell, enabled); params = (lights per pixel 1..8, streak lights, streak gain,
  *  distance beyond which painted light quads take over, 0 = system off). */
-export const CITY = { grid: v4(), params: v4(1, 0, 0, 0), lightTex, gridTex };
+export const CITY = { grid: v4(), params: v4(4, 0, 0, 0), lightTex, gridTex };
 const UNIFORM_NAMES = { cityGrid: 'grid', cityParams: 'params' };
 export function cityLightUniforms() {
   return { cityGrid: { value: CITY.grid }, cityParams: { value: CITY.params }, cityLightTex: { value: lightTex }, cityGridTex: { value: gridTex } };
@@ -86,11 +86,11 @@ vec3 cityLightsDiffuse( vec3 wp, vec3 wn ) {
 	if ( g.x < 0.0 || g.y < 0.0 || g.x >= float( CITY_GRID ) || g.y >= float( CITY_GRID ) ) return acc;
 	ivec2 c = ivec2( g );
 	for ( int s = 0; s < 2; s ++ ) {
-		if ( float( s ) >= cityParams.x ) break;
+		if ( float( s * 4 ) >= cityParams.x ) break;
 		vec4 ids = texelFetch( cityGridTex, ivec2( c.x + s * CITY_GRID, c.y ), 0 );
 		for ( int k = 0; k < 4; k ++ ) {
 			float id = ids[ k ];
-			if ( id < 0.0 ) break;
+			if ( id < 0.0 || float( s * 4 + k ) >= cityParams.x ) break;
 			int li = int( id + 0.5 );
 			vec4 P = texelFetch( cityLightTex, ivec2( li, 0 ), 0 );
 			vec3 L = P.xyz - wp;
@@ -118,11 +118,11 @@ if ( cityGrid.w > 0.5 ) {
 		ivec2 clC = ivec2( clG );
 		mat3 clV = mat3( viewMatrix );
 		for ( int clS = 0; clS < 2; clS ++ ) {
-			if ( float( clS ) >= cityParams.x ) break;
+			if ( float( clS * 4 ) >= cityParams.x ) break;
 			vec4 clIds = texelFetch( cityGridTex, ivec2( clC.x + clS * CITY_GRID, clC.y ), 0 );
 			for ( int clK = 0; clK < 4; clK ++ ) {
 				float clId = clIds[ clK ];
-				if ( clId < 0.0 ) break;
+				if ( clId < 0.0 || float( clS * 4 + clK ) >= cityParams.x ) break;
 				int clI = int( clId + 0.5 );
 				vec4 clP = texelFetch( cityLightTex, ivec2( clI, 0 ), 0 );
 				vec3 clL = clP.xyz - clW;
@@ -149,7 +149,7 @@ if ( cityGrid.w > 0.5 ) {
 		vec3 clVw = normalize( cameraPosition - clW );
 		vec3 clRm = vec3( - clVw.x, clVw.y, - clVw.z );
 		vec2 clRh = clRm.xz * inversesqrt( max( dot( clRm.xz, clRm.xz ), 1e-6 ) );
-		float clSharp = mix( 700.0, 2400.0, tPuddle );
+		float clSharp = mix( 1500.0, 5000.0, tPuddle );
 		vec3 clSum = vec3( 0.0 );
 		for ( int i = 0; i < 16; i ++ ) {
 			if ( float( i ) >= cityParams.y ) break;
@@ -159,10 +159,10 @@ if ( cityGrid.w > 0.5 ) {
 			vec3 clLd = clL / max( clD, 1e-3 );
 			vec2 clLh = clLd.xz * inversesqrt( max( dot( clLd.xz, clLd.xz ), 1e-6 ) );
 			float clAw = 1.0 - dot( clLh, clRh );
-			if ( clAw > 0.006 ) continue;
+			if ( clAw > 0.0035 ) continue;
 			float clDy = clLd.y - clRm.y;
 			// azimuth lobe windowed to exactly 0 at the cut-off (no hard edge), long in elevation = vertical streak
-			float clLobe = exp2( - clAw * clSharp - clDy * clDy * 40.0 ) * ( 1.0 - clAw / 0.006 );
+			float clLobe = exp2( - clAw * clSharp - clDy * clDy * 40.0 ) * ( 1.0 - clAw / 0.0035 );
 			vec4 clCo = texelFetch( cityLightTex, ivec2( i, 1 ), 0 );
 			clCo.rgb *= min( 1.0, 12.0 / max( max( clCo.r, clCo.g ), 1e-3 ) );
 			if ( clCo.w > -1.5 ) {
@@ -356,7 +356,7 @@ export function createCityLights(game) {
     lightTex.needsUpdate = true;
     // grid around the focus
     const ox = (Math.floor(focusX / CITY_CELL) - CITY_GRID / 2) * CITY_CELL, oz = (Math.floor(focusZ / CITY_CELL) - CITY_GRID / 2) * CITY_CELL;
-    const slots = (q().cityLightSlots ?? 4) > 4 ? 8 : 4;
+    const slots = clamp((q().cityLightSlots ?? 4) | 0, 1, 8);
     cellN.fill(0);
     for (let s = 0; s < N; s++) {
       const i = sel[s], o = i * 4;
@@ -390,7 +390,7 @@ export function createCityLights(game) {
     gridTex.needsUpdate = true;
     cl.stats.cellsUsed = used; cl.stats.maxPerCell = mx; cl.stats.lights = N; cl.stats.rebins++;
     CITY.grid.x = ox; CITY.grid.y = oz; CITY.grid.z = 1 / CITY_CELL;
-    CITY.params.x = slots > 4 ? 2 : 1;
+    CITY.params.x = slots;
     binX = camX; binZ = camZ; lastBin = frame;
   }
   function insertCell(c, s, w, slots) {
@@ -446,7 +446,7 @@ export function createCityLights(game) {
     CITY.grid.w = nSel > 0 ? 1 : 0;
     const wet = sky ? sky.wetness || 0 : 0;
     CITY.params.y = wet > 0.05 ? Math.min(nSel, q().cityStreaks ?? 8) : 0;
-    CITY.params.z = 0.45;
+    CITY.params.z = 0.35;
     CITY.params.w = 45;        // painted headlight quads (vehicleModelMaterials beamMaterial) fade in beyond this distance
   }
   // gatherX / gatherZ kept for debugging tools

@@ -31,6 +31,7 @@ const HILLS = [[-150, -150, 13, 44], [-245, -60, 8, 34], [0, 215, 7.5, 30], [190
 const BOWLS = [[40, -125, -3, 28], [-60, 120, -2.6, 30], [120, 30, -1.8, 24]];
 // kicker ramps: centre (u, v), heading (yaw of travel), height, run-up length, landing length, half width
 const RAMPS = [[-10, -240, 0, 2.3, 13, 6, 6], [-185, 215, 0, 2.1, 12, 6, 6], [-100, -8, 0, 1.8, 11, 5, 5.5]];
+const BUMPS = [...HILLS, ...BOWLS];
 const WHOOPS = { a: [150, -60], b: [180, -200], s0: 18, s1: 120, amp: 0.55, wave: 16, half: 9 };
 const STREAM = { depth: 1.5, r: 6, u0: -40, amp: 50, k: 0.011, ph: 0.5 };
 
@@ -50,6 +51,14 @@ function polyDist2(u, v, pts) {
   for (let i = 0; i + 1 < pts.length; i++) { const d = distSqToSeg(u, v, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]); if (d < best) best = d; }
   return best;
 }
+function nearPoly(u, v, pts, d2) {
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const a = pts[i], b = pts[i + 1];
+    if (u < Math.min(a[0], b[0]) - 8 || u > Math.max(a[0], b[0]) + 8 || v < Math.min(a[1], b[1]) - 8 || v > Math.max(a[1], b[1]) + 8) continue;
+    if (distSqToSeg(u, v, a[0], a[1], b[0], b[1]) < d2) return true;
+  }
+  return false;
+}
 const streamU = (v) => STREAM.u0 + STREAM.amp * Math.sin(v * STREAM.k + STREAM.ph);
 /** Horizontal distance (approx.) from (u, v) to the stream centre line. */
 function streamD(u, v) {
@@ -60,10 +69,10 @@ function streamD(u, v) {
 /** Analytic relief in park coordinates (before the edge blend). */
 function rawHeight(u, v) {
   let h = 2.0 * Math.sin(u * 0.021 + 0.4) * Math.cos(v * 0.017 - 0.3) + 1.2 * Math.sin((u + v) * 0.031 + 1.1) + 0.7 * Math.sin(u * 0.052 - v * 0.045 + 2.3);
-  for (const [hu, hv, hh, hr] of HILLS) { const d2 = ((u - hu) * (u - hu) + (v - hv) * (v - hv)) / (hr * hr); if (d2 < 9) h += hh * Math.exp(-d2); }
-  for (const [bu, bv, bh, br] of BOWLS) { const d2 = ((u - bu) * (u - bu) + (v - bv) * (v - bv)) / (br * br); if (d2 < 9) h += bh * Math.exp(-d2); }
-  for (const [ru, rv, yaw, H, up, down, hw] of RAMPS) {
-    const fx = Math.sin(yaw), fz = Math.cos(yaw), du = u - ru, dv = v - rv, s = du * fx + dv * fz, l = Math.abs(du * fz - dv * fx);
+  for (let i = 0; i < BUMPS.length; i++) { const q = BUMPS[i], du = u - q[0], dv = v - q[1], d2 = (du * du + dv * dv) / (q[3] * q[3]); if (d2 < 9) h += q[2] * Math.exp(-d2); }
+  for (let i = 0; i < RAMPS.length; i++) {
+    const q = RAMPS[i], H = q[3], up = q[4], down = q[5], hw = q[6];
+    const fx = Math.sin(q[2]), fz = Math.cos(q[2]), du = u - q[0], dv = v - q[1], s = du * fx + dv * fz, l = Math.abs(du * fz - dv * fx);
     if (s < -up || s > down || l > hw + 3) continue;
     const prof = s < 0 ? (s + up) / up : 1 - s / down;
     h += H * prof * (1 - sm((l - hw) / 3));
@@ -102,7 +111,7 @@ export function createRelief() {
     let t = SURF.grass;
     if (inner && sd < 6.5 && Math.abs(v) < 280) t = SURF.mud;
     else if (slope > 0.29) t = SURF.rock;
-    else if ((inner && patch) || Math.min(polyDist2(u, v, TRACK), polyDist2(u, v, CROSS)) < 49) t = SURF.dirt;
+    else if ((inner && patch) || nearPoly(u, v, TRACK, 49) || nearPoly(u, v, CROSS, 49)) t = SURF.dirt;
     surf[j * N + i] = t;
   }
   const inside = (x, z) => x > O.x0 && x < O.x1 && z > O.z0 && z < O.z1;

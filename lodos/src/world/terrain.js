@@ -24,7 +24,7 @@
 // Belgrad Ormanı (wave 3, terrainOffroad.js): the OFF-ROAD PARKURU relief (layout.relief) is triangulated into the same
 //   chunks (no flat ground / land slabs there), its colliders are cannon Heightfields per 64 m chunk (streamed), the
 //   forest trails are dirt strips, the muddy stream surface + "OFF-ROAD PARKURU" signs are small extra meshes
-//   (terrain.group, distance-culled in update()). stats.reliefTriangles.
+//   (own scene group 'offroadDecor', distance-culled in update()). stats.reliefTriangles.
 import * as THREE from 'three';
 import { createTerrainMaterial } from './terrainMaterial.js';
 import { createBuilder, createColliders } from './terrainBuild.js';
@@ -57,7 +57,7 @@ export function createTerrain(game, data) {
       buildForestTrails(layout, b);
       try {
         decor = createOffroadDecor(game, layout);
-        group.add(decor.group);
+        game.scene.add(decor.group);                    // (not in terrain.group: that holds the chunk meshes only)
         for (const d of decor.colliders) col.box(d);
       } catch (err) { decor = null; game._report('terrain', 'offroadDecor', err); }
       const tGeo = performance.now() - t0;

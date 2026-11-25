@@ -40,7 +40,7 @@ export const TEAMS = Object.freeze({ PLAYER: 'player', CIVILIAN: 'civilian', POL
  *   maxPixels     hard cap on the drawing-buffer pixel count (tablets / 3x phones), applied after renderScale
  *   maxSubsteps   fixed 60 Hz physics steps per frame before the backlog is dropped (slow motion, no spiral)
  *   cityLights    max fake street / sign / headlight lights around the camera (fx/cityLights.js), cityLightSlots = lights
- *                 evaluated per pixel (4 | 8, one 8 m grid cell's best), cityStreaks = wet-road reflection streaks
+ *                 evaluated per pixel (1..8: the strongest of one 8 m grid cell), cityStreaks = wet-road reflection streaks
  *                 (terrain, nearest N lights, 0 = off), cityLightRange = gather radius (m)
  *   audio         { tier: 'low'|'high' } audio cost tier (audio/audio.js): low = delay-based reverb instead of the
  *                 convolver, fewer one-shot / AI-engine voices, 32 kHz music renders. settings.audioQuality overrides.
@@ -55,7 +55,7 @@ export const QUALITY = Object.freeze({
     dynamicLights: 0, envMapSize: 32, envMapUpdate: false,
     cloudLayers: 1, oceanDetail: 0, rainDrops: 220, vegetation: 0.3, propDensity: 0.3, windowLights: true,
     godRays: false, ssao: false, lensFx: false,
-    cityLights: 16, cityLightSlots: 4, cityStreaks: 0, cityLightRange: 90,
+    cityLights: 16, cityLightSlots: 2, cityStreaks: 0, cityLightRange: 90,
     textureSize: 256, maxSubsteps: 2,
     audio: { tier: 'low' },
   },

@@ -223,7 +223,8 @@ export function createSky(game) {
         const hs = hemi.color, hg = hemi.groundColor;
         const ls = hs.r * 0.2126 + hs.g * 0.7152 + hs.b * 0.0722;
         const lg = hg.r * 0.2126 + hg.g * 0.7152 + hg.b * 0.0722;
-        const ks = (0.85 - 0.45 * night) * (1 - flash), kg = 0.35 * (1 - night) * (1 - flash);
+        // (wave 3 lighting pass: 0.85 → 0.6 by day — the photographed fill was a saturated blue that turned every shadow blue)
+        const ks = (0.6 - 0.2 * night) * (1 - flash), kg = 0.35 * (1 - night) * (1 - flash);
         hs.r += (_pc.r * ls / lp - hs.r) * ks; hs.g += (_pc.g * ls / lp - hs.g) * ks; hs.b += (_pc.b * ls / lp - hs.b) * ks;
         hg.r += (_pc.r * lg / lp - hg.r) * kg; hg.g += (_pc.g * lg / lp - hg.g) * kg; hg.b += (_pc.b * lg / lp - hg.b) * kg;
       }
@@ -390,6 +391,8 @@ export function createSky(game) {
     // back faces are rendered into the map, so only a hair of bias is needed (no peter-panning under cars)
     sh.bias = -(shadowTexel * 0.35) / (c.far - c.near);
     sh.normalBias = shadowTexel * 0.55;
+    // softer penumbra on the PCF path (phones; same tap count, wider offsets — PCFSoft ignores it)
+    sh.radius = 2;
     sh.needsUpdate = true;
   }
 

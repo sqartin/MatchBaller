@@ -84,7 +84,14 @@ try {
     await shot('forest_clearing_day');
   }
 
-  // ------------------------------------------------------------------ 2. trailhead: parked SUVs / pickups
+  // ------------------------------------------------------------------ 2. the sign at Bahçeköy Yolu, trailhead: parked SUVs / pickups
+  {
+    const sg = M.signs.find((x) => x.main) || M.signs[0];
+    await ready(sg.x, sg.z);
+    putFoot(sg.x + Math.sin(sg.yaw) * 9, sg.z + Math.cos(sg.yaw) * 9, sg.yaw + Math.PI); await run(1);
+    game.cameraRig.yaw = sg.yaw + Math.PI; await run(0.3);
+    await shot('offroad_sign');
+  }
   const th = M.trailhead;
   await ready(th.x, th.z);
   // (traffic fills parking spots between 75 and 120 m when in view: arrive along the Parkur Yolu like a player would)
