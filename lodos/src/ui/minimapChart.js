@@ -18,7 +18,7 @@ export const PAL = {
 };
 
 const AREA_COLOR = {
-  beach: PAL.beach, promenade: PAL.promenade, plaza: PAL.plaza, park: PAL.park, garden: PAL.park, stadium: PAL.stadium,
+  beach: PAL.beach, promenade: PAL.promenade, plaza: PAL.plaza, park: PAL.park, garden: PAL.park, woods: PAL.park, stadium: PAL.stadium,
   quay: PAL.yard, container_yard: PAL.yard, truck_park: PAL.yard, parking: PAL.yard, scrapyard: PAL.yard, tank_farm: PAL.yard,
 };
 // draw order + colour + minimum width in device pixels

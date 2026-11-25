@@ -39,12 +39,18 @@ try {
   if (game.player && game.player.spawn) { const sp = game.world.findSpawn({ x: -420, z: 420 }, { kind: 'foot', max: 120 }); if (sp) game.player.spawn({ x: sp.x, z: sp.z, yaw: sp.yaw }); }
   game.advance(6);
   await shot('peninsula_street');
-  // the enlarged map: Rumeli Hisarı terrace, Kandilli hills, the Caddebostan coast road
-  for (const [label, poi, x, z] of [['rumeli_street', 'viewpoint_2'], ['kandilli_street', null, 640, -1076], ['caddebostan_street', null, 900, 905]]) {
-    const p0 = poi ? game.world.poi(poi) : { x, z };
-    if (game.player && game.player.spawn) { const sp = game.world.findSpawn({ x: p0.x, z: p0.z }, { kind: 'foot', max: 120 }); if (sp) game.player.spawn({ x: sp.x, z: sp.z, yaw: sp.yaw }); }
-    game.advance(6);
-    await shot(label);
+  // the enlarged map with every system: cinematic camera over Rumeli Hisarı, the Kandilli hills, the Caddebostan coast
+  const L2 = game.world.layout, rh = L2.landmarks.find((l) => l.key === 'rumeli'), fsm = L2.bridges[1];
+  for (const [label, pos, look, at] of [
+    ['rumeli_city', [rh.x + 170, 50, rh.z + 120], [rh.x - 20, 8, rh.z - 40], [rh.x + 60, rh.z]],
+    ['fsm_city', [fsm.towers[1].x + 260, 60, fsm.z + 260], [fsm.xm, 20, fsm.z], [fsm.towers[1].x + 120, fsm.z + 80]],
+    ['caddebostan_city', [760, 40, 1010], [980, 4, 900], [880, 905]],
+  ]) {
+    if (game.player && game.player.spawn) { const sp = game.world.findSpawn({ x: at[0], z: at[1] }, { kind: 'foot', max: 150 }); if (sp) game.player.spawn({ x: sp.x, z: sp.z, yaw: sp.yaw }); }
+    game.cameraRig.cinematic({ position: pos, lookAt: look, fov: 60 });
+    game.advance(5);
+    game.render(1 / 60); game.render(1 / 60); await window.__shot(label);
+    game.cameraRig.endCinematic(0);
   }
   out.renderer = game.renderer.info.render ? { calls: game.renderer.info.render.calls, triangles: game.renderer.info.render.triangles } : null;
   out.worldStats = game.world.stats || null;
