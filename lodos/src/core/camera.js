@@ -23,6 +23,9 @@
 //   cinematic({ lookAt })        lookAt may be a Vector3-like / [x,y,z] (copied) or an entity with .position (tracked)
 //   orbit(center)                center may be a live Vector3 / entity (tracked) or [x,y,z]
 //   isCinematic, dispose()
+//   setZoom(fov|null)            override the target FOV (degrees, 5..120, before the aspect correction) while set;
+//                                eases in/out (~0.15 s) from whatever FOV the active source wants; null restores the
+//                                normal behaviour (sniper scope, binoculars). Survives source changes; zoomFov reads it.
 // Look sign: input.lookX > 0 means "turn right". Game yaw grows towards +X, which is the camera's LEFT
 // (yaw 0 faces +Z, right = (−cos yaw, 0, sin yaw)), so look input is SUBTRACTED from yaw / freeYaw.
 // input.lookY > 0 means "look up" and is added to pitch (pitch > 0 looks up).
@@ -98,6 +101,8 @@ export function createCameraRig(game) {
   let menuAngle = 0;
   let source = 'none', serial = 0, lastSerial = -1, lastSource = null;
   let nextBlend = -1, blendT = 0, blendDur = 0, hasPose = false, doSnap = false, fovApplied = -1;
+  // FOV override (setZoom)
+  let zoomFov = null, zoomTarget = 60, zoomK = 0;
   // shake
   let trauma = 0, traumaDecay = 1, shakeT = 0;
 
@@ -316,6 +321,14 @@ export function createCameraRig(game) {
     get distance() { return mode === 'vehicle' ? vDist : boom; },
     get speedFactor() { return speedSm; },
     get isCinematic() { return cine.on; },
+    get zoomFov() { return zoomFov; },
+
+    setZoom(fov) {
+      if (fov === null || fov === undefined || fov === false) { zoomFov = null; return; }
+      const f = num(fov, NaN);
+      if (f !== f) return;
+      zoomFov = clamp(f, 5, 120); zoomTarget = zoomFov;
+    },
 
     init() {
       setFar();
@@ -475,7 +488,9 @@ export function createCameraRig(game) {
           cam.position.x += shakeNoise(shakeT, 3) * s; cam.position.y += shakeNoise(shakeT, 4) * s; cam.position.z += shakeNoise(shakeT, 5) * s;
           trauma = Math.max(0, trauma - traumaDecay * dt);
         }
-        const fov = aspectFov(out.fov, game.viewport.aspect);
+        zoomK = damp(zoomK, zoomFov !== null ? 1 : 0, 16, dt);
+        if (zoomK < 0.002 && zoomFov === null) zoomK = 0;
+        const fov = aspectFov(zoomK > 0 ? lerp(out.fov, zoomTarget, zoomK) : out.fov, game.viewport.aspect);
         if (Math.abs(fov - fovApplied) > 0.01 || Math.abs(cam.fov - fov) > 0.01) { cam.fov = fov; fovApplied = fov; cam.updateProjectionMatrix(); }
         position.copy(cam.position);
         forward.set(0, 0, -1).applyQuaternion(cam.quaternion);
