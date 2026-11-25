@@ -122,12 +122,17 @@ float bRough = 0.85;
 // glass of offices / towers / hotels takes the building's glass tint too (homes keep neutral panes)
 float bGt = bGlass * (1.0 - bResi) * smoothstep(0.08, 0.22, min(bTile.r, min(bTile.g, bTile.b)));
 diffuseColor.rgb = bAlb * mix(vec3(1.0), bTint, bTm) * mix(vec3(1.0), vColor.rgb, bGt);
-// weathering: rain streaks running down from sills and copings (per facade column, repeating every ~9 m)
+// weathering: rain streaks running down from sills and copings (per facade column, repeating every ~9 m), stronger and
+// with a grey-brown dirt film on old buildings (age 0..1 rides in the fraction of the seed: fx.y = seed + age·0.45)
+float bAge = fract(vFx.y) * 2.2222;
 if (bMode >= 0.0) {
   float gx = vTuv.x * 6.0, gs = bHash(vec2(floor(gx), floor(vFx.y + 0.5) + 0.37));
   float gv = fract(vBy * 0.11 + gs * 3.7), ge = fract(gx);
   float st = smoothstep(0.55, 1.0, gs) * smoothstep(0.0, 0.85, gv) * (1.0 - smoothstep(0.85, 1.0, gv)) * smoothstep(0.0, 0.3, ge) * smoothstep(1.0, 0.7, ge);
-  diffuseColor.rgb *= 1.0 - 0.26 * st * bWall;
+  diffuseColor.rgb *= 1.0 - (0.1 + 0.34 * bAge) * st * bWall;
+  float bDirt = bAge * bWall * (0.5 + 0.5 * smoothstep(9.0, 0.0, vBy)) * (0.75 + 0.5 * bHash(floor(vTuv * vec2(0.5, 0.34)) + 3.1));
+  float bLum = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11));
+  diffuseColor.rgb = mix(diffuseColor.rgb, bLum * vec3(0.93, 0.88, 0.8), 0.24 * bDirt) * (1.0 - 0.13 * bDirt + 0.05 * (1.0 - bAge) * bWall);
 }
 // baked-looking ambient occlusion where the walls meet the pavement, and rain-darkened (wet) plaster
 float bAo = mix(0.58, 1.0, smoothstep(0.0, 2.8, vBy) * 0.75 + smoothstep(0.0, 0.45, vBy) * 0.25);
@@ -417,9 +422,9 @@ export function createBuildings(game, data) {
   let ctxs = new Map();
   const bodies = [];
   let material = null, farMaterial = null, tiles = null, surf = null, group = null, built = false, disposed = false;
-  let nightRef = { value: 0 }, nightOverride = null, tick = 0;
+  let nightRef = { value: 0 }, nightOverride = null, tick = 0, spill = null, spillGroup = null, spillCl = null;
   const own = { value: 0 };
-  const stats = { buildings: 0, chunks: 0, colliders: 0, triangles: 0, midTriangles: 0, midMs: 0, farTriangles: 0, initMs: 0, photo: false, layers: LAYER_COUNT, detailChunks: 0 };
+  const stats = { buildings: 0, chunks: 0, colliders: 0, triangles: 0, midTriangles: 0, midMs: 0, farTriangles: 0, initMs: 0, photo: false, layers: LAYER_COUNT, detailChunks: 0, varietyPlain: 0, spillLights: 0, variety: {} };
 
   function resolveNight() {
     const sky = game.sky, u = sky && !sky.isStub ? sky.uniforms : null;
@@ -490,6 +495,29 @@ export function createBuildings(game, data) {
     const mesh = new THREE.Mesh(g, mat);
     mesh.matrixAutoUpdate = false; mesh.castShadow = shadows; mesh.receiveShadow = true;
     return mesh;
+  }
+
+  /** Shop-window / café / lobby light spilling onto the pavement at night → fx/cityLights.js static group (sky.cityLights).
+   *  Facades themselves receive the street lamps through cityLights' lights_fragment_end patch (built-in materials). */
+  function buildSpill(list) {
+    const a = [];
+    for (const b of list) {
+      const cx = ctxs.get(b), v = cx && cx.v, eb = (cx && cx.eb) || b;
+      const shop = b.style === 'shop' || b.style === 'hotel' || (v && (v.gf === 'shops' || v.gf === 'cafe' || v.gf === 'glass' || v.gf === 'hall' || v.gf === 'mixed'));
+      if (!shop || (v && v.mass === 'site') || b.poi) continue;
+      const c = Math.cos(eb.yaw || 0), s = Math.sin(eb.yaw || 0), lz = eb.d / 2 + 1.6, warm = v && v.gf === 'glass' ? 0 : 1;
+      const n = eb.w > 20 ? 2 : 1;
+      for (let i = 0; i < n; i++) {
+        const lx = n === 1 ? 0 : (i ? 1 : -1) * eb.w * 0.25;
+        a.push(eb.x + lx * c + lz * s, 2.3, eb.z - lx * s + lz * c, warm ? 3.0 : 2.4, warm ? 2.2 : 2.5, warm ? 1.3 : 2.6, 7);
+      }
+    }
+    return a.length ? new Float32Array(a) : null;
+  }
+  function attachSpill() {
+    const sky = game.sky, cl = sky && !sky.isStub ? sky.cityLights : null;
+    if (!cl || typeof cl.addStaticGroup !== 'function' || cl === spillCl || !spill) return;
+    try { spillGroup = cl.addStaticGroup(spill); spillCl = cl; stats.spillLights = spill.length / 7; } catch (e) { spillCl = cl; }
   }
 
   const streamer = () => { const w = game.world; return w && !w.isStub && w.streaming && w.streaming.addLayer ? w.streaming : null; };
@@ -578,6 +606,8 @@ export function createBuildings(game, data) {
       const bud = { plain: 0 };
       ctxs = buildingContexts(list, data, true, (b) => Math.floor((b.x - b0.minX) / CHUNK) + 1000 * Math.floor((b.z - b0.minZ) / CHUNK), bud);
       stats.varietyPlain = bud.plain;
+      try { spill = buildSpill(list); } catch (e) { spill = null; }
+      for (const cx of ctxs.values()) if (cx.v) stats.variety[cx.v.mass] = (stats.variety[cx.v.mass] || 0) + 1;
       stats.ctxMs = Math.round(performance.now() - tc);
       for (let i = 0; i < list.length; i++) {
         const b = list[i];
@@ -624,6 +654,7 @@ export function createBuildings(game, data) {
       if (!built) return;
       const src = resolveNight();
       own.value = nightOverride !== null ? nightOverride : src.value;
+      if ((tick & 63) === 7) attachSpill();
       if ((tick++ & 3) !== 0 && tick > 1) return;                 // LOD selection every 4th frame
       const lod = game.lod;
       if (lod && !lod.isStub && typeof lod.manages === 'function' && lod.manages('buildings')) return;
@@ -634,6 +665,8 @@ export function createBuildings(game, data) {
 
     dispose() {
       disposed = true;
+      if (spillCl && spillGroup && spillCl.removeStaticGroup) { try { spillCl.removeStaticGroup(spillGroup); } catch (e) { /* sky gone */ } }
+      spillGroup = spillCl = null;
       if (group) { if (group.parent) group.parent.remove(group); for (const c of chunks) { if (c.near) c.near.geometry.dispose(); if (c.mid) c.mid.geometry.dispose(); c.far.geometry.dispose(); c.near = c.mid = null; } }
       chunks.length = 0;
       if (material) material.dispose();

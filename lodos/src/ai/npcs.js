@@ -333,10 +333,15 @@ export function createNpcs(game) {
     if (inv.isReloading) return;
     const spreadMul = 1 + 5 * (1 - n.accuracy) * (1 - n.accuracy);
     if (!lineClear(n, _o.x, _o.z, n.aim.x, n.aim.z, num(w.spread, 0.02) * spreadMul + (1 - n.accuracy) * 0.045)) {
-      if (t - n.lofT > 0.25) stats.lofHolds++;
-      n.lofT = t; n.stats.lofHolds++;
-      return;
-    }
+      // after ~1.5 s of holding, take the shot if the exact line (narrow cone) is clear — squads otherwise
+      // stall forever with a partner standing slightly to one side
+      if (!n.lofStart) n.lofStart = t;
+      if (!(t - n.lofStart > 1.5 && lineClear(n, _o.x, _o.z, n.aim.x, n.aim.z, 0.008))) {
+        if (t - n.lofT > 0.25) stats.lofHolds++;
+        n.lofT = t; n.stats.lofHolds++;
+        return;
+      }
+    } else n.lofStart = 0;
     // slow aim wander (accuracy) on top of the weapon cone
     const amp = (1 - n.accuracy) * 0.045 * flat;
     const sx = Math.sin(t * 1.7 + n.phase) * amp, sy = Math.sin(t * 2.3 + n.phase * 2) * amp * 0.5;
