@@ -17,6 +17,10 @@
 // input.air through plane.applyInput(); 'interact' leaves only when plane.canExit (on the wheels below 20 km/h, or
 // sinking) — otherwise a notice says to slow down. The 'air' context is re-asserted if a menu restored 'vehicle'.
 //
+// Two-wheelers / boats (vehicleDefs kind 'bike' / 'boat'): own prompts ("Motosiklete bin", "Tekneye bin"); boats are
+// boarded at once (no walk to a door over the water) — also while swimming next to them (only boats are offered then);
+// leaving a boat steps onto a pier / quay beside it when there is one (vehicles.js doorPosition), else into the water.
+//
 // Pedal logic: forward — throttle drives, brake brakes; holding the brake at a standstill for 0.22 s selects
 // reverse. Reverse — brake drives backwards, throttle brakes; once (nearly) stopped the throttle selects forward.
 import * as THREE from 'three';
@@ -32,6 +36,8 @@ const STOP_SPEED = 1.2;
 const REVERSE_HOLD = 0.22;
 const SCAN_EVERY = 0.12;
 const TXT_ENTER = 'Araca bin', TXT_EXIT = 'Araçtan in', TXT_LOCKED = 'Araç kilitli';
+const TXT_ENTER_BIKE = 'Motosiklete bin', TXT_ENTER_BOAT = 'Tekneye bin', TXT_ENTER_JET = 'Jet skiye bin', BOARD_RANGE = 2.6;
+const enterText = (v) => (v.isAircraft ? TXT_ENTER_AIR : v.isBoat ? (v.def && v.def.body === 'jetski' ? TXT_ENTER_JET : TXT_ENTER_BOAT) : v.isBike ? TXT_ENTER_BIKE : TXT_ENTER);
 const TXT_ENTER_AIR = 'Uçağa bin', TXT_EXIT_AIR = 'Uçaktan in', TXT_SLOW_AIR = 'İnmek için yere in ve 20 km/sa altına yavaşla';
 
 const num = (v, d = 0) => (typeof v === 'number' && v === v && v !== Infinity && v !== -Infinity ? v : d);
@@ -86,24 +92,37 @@ export function createVehicleControl(game, player, state) {
     if (Array.isArray(o)) { const i = o.indexOf(who); if (i >= 0) o.splice(i, 1); }
   }
 
-  function scan() {
+  function scan(boatsOnly) {
     candidate = null;
     const ch = state.character;
     if (!ch) return;
     best = Infinity;
-    scanList(game.vehicles.list, ch);
+    scanList(game.vehicles.list, ch, boatsOnly);
+    if (boatsOnly) return;
     const air = game.aircraft;
     if (air && !air.isStub && Array.isArray(air.list) && air.list.length) scanList(air.list, ch);
   }
 
   let best = Infinity;
-  function scanList(list, ch) {
+  function scanList(list, ch, boatsOnly) {
     if (!Array.isArray(list)) return;
     const p = ch.position, f = game.cameraRig.forwardXZ;
     const fx = f && typeof f.x === 'number' ? f.x : Math.sin(num(ch.yaw)), fz = f && typeof f.z === 'number' ? f.z : Math.cos(num(ch.yaw));
     for (let i = 0; i < list.length; i++) {
       const v = list[i];
       if (!v || v.alive === false || !v.position) continue;
+      if (boatsOnly && !v.isBoat) continue;
+      if (v.isBoat) {
+        // boats: board from anywhere within reach of the hull (pier, quay, or swimming alongside)
+        const bx = v.position.x - p.x, bz = v.position.z - p.z, f = v.forward;
+        const along = bx * f.x + bz * f.z, across = bx * f.z - bz * f.x;
+        const ea = Math.max(0, Math.abs(along) - num(v.def && v.def.length, 4) / 2), ec = Math.max(0, Math.abs(across) - num(v.def && v.def.width, 2) / 2);
+        const d = Math.hypot(ea, ec);
+        if (d > BOARD_RANGE || Math.abs(v.position.y - p.y) > 3 || Math.abs(num(v.speed)) > 4) continue;
+        const score = d - 1.4 * ((bx * fx + bz * fz) / (Math.hypot(bx, bz) || 1)) - 0.5;
+        if (score < best) { best = score; candidate = v; }
+        continue;
+      }
       const dx = v.position.x - p.x, dz = v.position.z - p.z, reach = ENTER_RANGE + num(v.def && v.def.length, 4.5) * 0.5 + 1.5;
       if (dx * dx + dz * dz > reach * reach || Math.abs(v.position.y - p.y) > 2.5) continue;
       if (Math.abs(num(v.speed)) > 6) continue;
@@ -171,6 +190,7 @@ export function createVehicleControl(game, player, state) {
   function begin(v) {
     const ch = state.character;
     if (!ch) return false;
+    if (v.isBoat) { seq.side = 'left'; return seat(v, v.driver && v.driver !== ch ? v.driver : null); }   // step / climb aboard
     seq.vehicle = v; seq.t = 0; seq.phase = 'walk';
     seq.jack = v.driver && v.driver !== ch ? v.driver : null;
     seq.side = 'left';
@@ -191,7 +211,7 @@ export function createVehicleControl(game, player, state) {
 
   function stepEnter(dt) {
     const ch = state.character, v = seq.vehicle;
-    if (!ch || !v || v.alive === false || v.locked || ch.alive === false || ch.swimming || ch.state === 'ragdoll') { abort(); return; }
+    if (!ch || !v || v.alive === false || v.locked || ch.alive === false || (ch.swimming && !v.isBoat) || ch.state === 'ragdoll') { abort(); return; }
     seq.t += dt;
     door(v, seq.side, _door);
     const p = ch.position, dx = _door.x - p.x, dz = _door.z - p.z, d = Math.hypot(dx, dz);
@@ -245,6 +265,12 @@ export function createVehicleControl(game, player, state) {
     if (ch) {
       ch.exitVehicle(side);
       removeOccupant(v, ch);
+      // boats: step / climb onto the pier or quay beside the hull (doorPosition marks a dry spot 1 m above the deck),
+      // even over a railing the seat-to-door check refuses
+      if (v.isBoat && !bail) {
+        door(v, side, _door);
+        if (_door.y > 0.2 && ch.alive !== false && typeof ch.teleport === 'function') ch.teleport(_door.x, _door.y - 0.95, _door.z, num(v.yaw));
+      }
     }
     // after the seat is cleared (that resets the pedals): parked cars hold, an abandoned one coasts on its last steering
     if (c) { c.throttle = 0; c.brake = bail ? 0 : 1; c.steer = bail ? steer : 0; c.handbrake = !bail; }
@@ -306,11 +332,12 @@ export function createVehicleControl(game, player, state) {
       if (!control) { if (api.busy) abort(); candidate = null; setPrompt(null); return false; }
       if (api.busy) { stepEnter(dt); return api.busy; }
       const ch = state.character;
-      if (ch && (ch.swimming || ch.state === 'ragdoll' || ch.state === 'dead')) { candidate = null; setPrompt(null); return false; }
+      if (ch && (ch.state === 'ragdoll' || ch.state === 'dead')) { candidate = null; setPrompt(null); return false; }
+      const swim = !!(ch && ch.swimming);
       scanT -= dt;
-      if (scanT <= 0) { scanT = SCAN_EVERY; scan(); }
-      else if (candidate && candidate.alive === false) candidate = null;
-      setPrompt(candidate && !candidate.locked ? (candidate.isAircraft ? TXT_ENTER_AIR : TXT_ENTER) : null);
+      if (scanT <= 0) { scanT = SCAN_EVERY; scan(swim); }
+      else if (candidate && (candidate.alive === false || (swim && !candidate.isBoat))) candidate = null;
+      setPrompt(candidate && !candidate.locked ? enterText(candidate) : null);
       if (candidate && game.input.pressed('interact')) {
         if (candidate.locked) { game.ui.notify(TXT_LOCKED); game.audio.play('ui_back'); }
         else return begin(candidate);

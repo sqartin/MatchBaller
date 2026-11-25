@@ -6,7 +6,10 @@
 //   LIGHT                       light-id table for the uLights uniform array. LIGHT.lift is not a lamp: vertices tagged
 //                               with it are raised by uLights[lift] metres in the vertex shader (active rear spoiler)
 //   wheelMaterial() / burntWheelMaterial()   shared detail-shader materials for every wheel (no lamps)
-//   acquirePaint(hex, wear) / releasePaint(mat)   ref-counted clearcoat paint cache (per colour × wear step)
+//   acquirePaint(hex, wear) / releasePaint(mat)   ref-counted clearcoat paint cache (per colour × wear step × shading)
+//   setPaintShading('pbr' | 'phong')   'phong' (potato preset, quality.lambert): cheap Blinn-Phong paint with a tight
+//                               sun highlight and a fresnel-ish sky sheen instead of the clearcoat PBR + env map
+//                               (vehicles.js switches it on 'quality:changed' and calls model.refreshMaterials())
 //   glassMaterial(state)        0 clean, 1 cracked / dusty, 2 burnt
 //   blobMaterial(), beamMaterial(), unitPlane()   contact shadow and fake headlight pool (the pool fades out near the camera
 //                               while fx/cityLights.js lights the road with real headlight cones)
@@ -67,9 +70,24 @@ export function burntWheelMaterial() {
 // ------------------------------------------------------------------------------------------------ paint
 const paints = new Map();
 const _c = new THREE.Color(), _char = new THREE.Color(0x0e0d0b), _dust = new THREE.Color(0x4a4238);
+let shading = 'pbr';
+export function setPaintShading(mode) { shading = mode === 'phong' ? 'phong' : 'pbr'; }
+export function paintShading() { return shading; }
+// potato paint: Phong + a view-angle sheen (sky colour at grazing angles) that reads as a lacquer reflection; its
+// strength follows the daylight (setPaintSheen, driven by vehicles.js from sky.nightFactor)
+const SHEEN = { value: 0.55 };
+export function setPaintSheen(v) { SHEEN.value = v; }
+function patchSheen(sh) {
+  sh.uniforms.uSheen = SHEEN;
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uSheen;').replace('#include <opaque_fragment>', `
+    float vmF = 1.0 - clamp(dot(normalize(vViewPosition), -normal), 0.0, 1.0);
+    vmF = vmF * vmF * vmF;
+    outgoingLight += vec3(0.42, 0.5, 0.6) * vmF * uSheen * (0.35 + 0.65 * clamp(normal.y * 0.5 + 0.5, 0.0, 1.0));
+    #include <opaque_fragment>`);
+}
 /** Clearcoat paint for a colour at a wear step (0..WEAR_STEPS). Shared: release it with releasePaint(). */
 export function acquirePaint(hex, wear = 0) {
-  const key = hex * 8 + wear;
+  const key = (hex * 8 + wear) * 2 + (shading === 'phong' ? 1 : 0);
   let e = paints.get(key);
   if (!e) {
     const w = wear / WEAR_STEPS, wreck = wear >= WEAR_STEPS;
@@ -78,11 +96,14 @@ export function acquirePaint(hex, wear = 0) {
     const lum = 0.2126 * _c.r + 0.7152 * _c.g + 0.0722 * _c.b;
     const metal = THREE.MathUtils.lerp(0.62, 0.22, Math.min(1, lum * 1.6));
     if (wreck) _c.copy(_char); else _c.lerp(_dust, w * 0.5).multiplyScalar(1 - w * 0.35);
-    const mat = new THREE.MeshPhysicalMaterial({
-      color: _c.clone(), vertexColors: true,
-      metalness: wreck ? 0.1 : metal * (1 - w * 0.6), roughness: wreck ? 0.95 : 0.36 + w * 0.6,
-      clearcoat: wreck ? 0 : Math.max(0, 1 - w * 1.5), clearcoatRoughness: 0.05 + w * 0.6, envMapIntensity: 1.0,
-    });
+    const mat = shading === 'phong'
+      ? new THREE.MeshPhongMaterial({ color: _c.clone(), vertexColors: true, specular: new THREE.Color(wreck ? 0x050505 : 0x8a8a8a).multiplyScalar(1 - w * 0.8), shininess: wreck ? 4 : 70 - w * 50 })
+      : new THREE.MeshPhysicalMaterial({
+        color: _c.clone(), vertexColors: true,
+        metalness: wreck ? 0.1 : metal * (1 - w * 0.6), roughness: wreck ? 0.95 : 0.36 + w * 0.6,
+        clearcoat: wreck ? 0 : Math.max(0, 1 - w * 1.5), clearcoatRoughness: 0.05 + w * 0.6, envMapIntensity: 1.0,
+      });
+    if (shading === 'phong' && !wreck) { mat.onBeforeCompile = patchSheen; mat.customProgramCacheKey = () => 'lodos-paint-sheen'; }
     mat.name = 'vehicle-paint';
     e = { mat, refs: 0, key };
     paints.set(key, e);

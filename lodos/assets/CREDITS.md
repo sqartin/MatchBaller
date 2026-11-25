@@ -18,6 +18,11 @@ All assets below are from [Poly Haven](https://polyhaven.com) and are released u
 - textures/roof_tiles: "Clay Roof Tiles 02" (polyhaven.com/a/clay_roof_tiles_02)
 - textures/metal_corrugated: "Corrugated Iron 02" (polyhaven.com/a/corrugated_iron_02)
 - textures/concrete_wall: "Concrete Block Wall" (polyhaven.com/a/concrete_block_wall)
+- textures/facade_plaster: "Painted Plaster Wall" (polyhaven.com/a/painted_plaster_wall)
+- textures/facade_old: "Concrete Wall 003" (polyhaven.com/a/concrete_wall_003)
+- textures/facade_brick: "Brick Wall 006" (polyhaven.com/a/brick_wall_006)
+- textures/facade_stone: "Large Sandstone Blocks" (polyhaven.com/a/large_sandstone_blocks)
+- textures/facade_wood: "Dark Planks" (polyhaven.com/a/dark_planks)
 - sky/night: "Qwantani Night (Pure Sky)" (polyhaven.com/a/qwantani_night_puresky)
 - sky/dawn: "Qwantani Dawn (Pure Sky)" (polyhaven.com/a/qwantani_dawn_puresky)
 - sky/sunrise: "Qwantani Sunrise (Pure Sky)" (polyhaven.com/a/qwantani_sunrise_puresky)
@@ -111,3 +116,25 @@ Rocketbox MIT License:
     WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
     COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
     ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+## Vehicle models (assets/models/vehicles — packed by tools/pack-vehicles.mjs)
+
+Downloaded sources are converted offline (geometry only, re-coloured with vertex colours, simplified with meshoptimizer,
+original logos / licence plates removed, renamed to the game's fictional makes). The game falls back to its procedural
+models when the pack is missing.
+
+- models/vehicles/yildirim.glb — "Yıldırım EV" in game. Source: "Car Concept" from the Khronos glTF-Sample-Assets
+  repository (github.com/KhronosGroup/glTF-Sample-Assets, Models/CarConcept), © 2024 Darmstadt Graphics Group GmbH,
+  model and textures by Eric Chadwick, licensed **CC-BY 4.0** (creativecommons.org/licenses/by/4.0/). It is based on the
+  public-domain (CC0) "Free Concept Car 004" by Unity Fan (Sketchfab). Changes: Khronos / 3D Commerce logos and the
+  licence plate removed, textures replaced by vertex colours, steering wheel moved to the left seat, windscreen wipers,
+  pedals, brake pads and hidden interior parts dropped, simplified from 213k to ~11k (near) / 1.5k (far) triangles.
+- models/vehicles/kartal.glb — "Kartal 600" motorcycle. Source: "Motorcycle" from weeeha/previs-props
+  (github.com/weeeha/previs-props, models/vehicles/motorcycle), **CC0 1.0**. Changes: wheels split out for spinning,
+  paint mask, simplified to ~6k triangles.
+- models/vehicles/lodos23.glb — "Lodos 23" speedboat. Source: "Speedboat" from weeeha/previs-props
+  (models/vehicles/speedboat), **CC0 1.0**. Changes: paint mask on the hull stripe, simplified.
+- models/vehicles/cektiri.glb — "Çektiri" fishing skiff. Source: "Rowboat" from weeeha/previs-props
+  (models/vehicles/rowboat), **CC0 1.0**. Changes: simplified; the outboard motor is added procedurally by the game.
+
+The jet ski (Yunus), the scooter (Serçe), the stand-in traffic riders and every other vehicle are procedural.

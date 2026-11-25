@@ -12,6 +12,8 @@
 //     setSuperSpeed(bool), setSuperJump(bool)
 //     clearWanted(), setWanted(n 0..5), setPoliceOff(bool)
 //     spawnVehicle(typeId) → Vehicle|null (in front of the camera), repairVehicle() → bool, setVehicleInvincible(bool)
+//                                 boats (def.kind 'boat'): on the nearest open water within ~70 m (the player is put
+//                                 aboard); with no water near, the player is taken to the nearest pier mooring first
 //     spawnAircraft(type 'marti'|'simsek', where 'ground'|'air') → Aircraft|null
 //                                 ground: parked at the start of the longest straight road near the player (facing along
 //                                 it), the player is put beside its door ("Uçağa bin"); air: 150 m up in front of the
@@ -206,6 +208,7 @@ export function createDevMenu(game) {
     spawnVehicle(type) {
       const def = VEHICLE_DEFS[type], p = player();
       if (!def || !real(game.vehicles) || !p) return null;
+      if (def.kind === 'boat') return cheats.spawnBoat(type);
       const f = game.cameraRig && game.cameraRig.forwardXZ;
       let fx = f ? num(f.x) : Math.sin(num(p.yaw)), fz = f ? num(f.z) : Math.cos(num(p.yaw));
       const l = Math.hypot(fx, fz) || 1; fx /= l; fz /= l;
@@ -219,6 +222,35 @@ export function createDevMenu(game) {
       const v = game.vehicles.spawn(type, { position: [x, groundY(x, z) + 0.6, z], yaw: Math.atan2(fx, fz) });
       if (v) notify(def.name + ' çağrıldı');
       return v || null;
+    },
+    /** Boat on open water near the player (or at the nearest pier mooring), player aboard. */
+    spawnBoat(type) {
+      const def = VEHICLE_DEFS[type], p = player(), w = game.world, vs = game.vehicles;
+      if (!def || !p || !real(vs) || !real(w) || typeof w.isSea !== 'function') return null;
+      const deep = (x, z) => w.isSea(x, z) && num(typeof w.groundAt === 'function' ? w.groundAt(x, z) : -9, -9) < -0.5 - (def.draft || 0.3) - 0.8;
+      const clear = (x, z) => !vs.list.some((o) => (o.position.x - x) ** 2 + (o.position.z - z) ** 2 < (def.length + o.def.length) ** 2 * 0.3);
+      const ok = (x, z, yaw) => clear(x, z) && deep(x, z) && deep(x + Math.sin(yaw) * def.length * 0.6, z + Math.cos(yaw) * def.length * 0.6) && deep(x - Math.sin(yaw) * def.length * 0.6, z - Math.cos(yaw) * def.length * 0.6);
+      const f = game.cameraRig && game.cameraRig.forwardXZ;
+      const a0 = f ? Math.atan2(num(f.x), num(f.z)) : num(p.yaw);
+      let spot = null;
+      for (let r = 6; r <= 72 && !spot; r += 6) for (let k = 0; k < 16 && !spot; k++) {
+        const a = a0 + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 8);
+        const x = p.position.x + Math.sin(a) * r, z = p.position.z + Math.cos(a) * r;
+        if (ok(x, z, a)) spot = { x, z, yaw: a };
+      }
+      if (!spot) {
+        const m = vs.marina && typeof vs.marina.nearest === 'function' ? vs.marina.nearest(p.position.x, p.position.z) : null;
+        if (!m) { notify('Yakında deniz yok'); return null; }
+        if (m.vehicle && vs.list.indexOf(m.vehicle) >= 0 && !m.vehicle.driver) { vs.despawn(m.vehicle); m.vehicle = null; }
+        spot = { x: m.x, z: m.z, yaw: m.yaw };
+      }
+      if (p.inVehicle) p.exitVehicle({ instant: true, silent: true });
+      const v = vs.spawn(type, { position: [spot.x, -0.5, spot.z], yaw: spot.yaw });
+      if (!v) return null;
+      p.enterVehicle(v, { instant: true });
+      notify(def.name + ' hazır — iyi seyirler');
+      cheats.close?.();
+      return v;
     },
     spawnAircraft(type = 'marti', where = 'ground') {
       const p = player(), air = game.aircraft;

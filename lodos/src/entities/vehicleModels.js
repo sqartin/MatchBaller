@@ -31,6 +31,13 @@
 //   Active rear spoiler (style spoiler.kind 'active', the 'reargt' body): setLights() estimates the speed from the group
 //   position between calls (s.time) and raises the spoiler through the LIGHT.lift uniform (no extra draw call).
 //   VehicleModel.type           def.id;  VehicleModel.lod  current level
+//   Extra types (vehicleModelExtra.js, same record as the lofted ones): packed GLB models (def.glb; built after
+//   vehicles.init loaded them — resetVehicleType(id) drops a fallback built earlier), procedural two-wheelers
+//   ('scooter', 'bike') and boats ('jetski', 'speedboat', 'skiff'). type.wheelMode 'bike' draws the front / rear wheel in
+//   line at x = 0 on pivots 0 / 2 (1 / 3 stay empty), 'none' (boats) no wheels; boats have no contact blob.
+//   VehicleModel.setRider(bool)        stand-in helmeted rider (types with riderGeo: bikes, jet ski) for traffic riders
+//   VehicleModel.refreshMaterials()    re-acquire the paint (vehicleModelMaterials setPaintShading changed: potato = Phong)
+//   resetVehicleType(id)               forget the cached type of a def
 //   Custom body styles (not lofted, own generator, same interface): 'tank' → ai/armorModel.js buildTankModel, whose model
 //   also exposes turret / gun (Object3D) and muzzle (Vector3, gun space) for the police armour rig.
 //
@@ -47,6 +54,7 @@ import { getStyle } from './vehicleModelStyles.js';
 import { buildDetails } from './vehicleModelDetail.js';
 import { buildWheel, buildWheelSimple } from './vehicleModelWheel.js';
 import { buildTankModel } from '../ai/armorModel.js';
+import { extraType } from './vehicleModelExtra.js';
 import { mergeGeometries } from '../core/lod.js';
 import { allocPlate, freePlate, plateOffset, randomPlate } from './vehicleModelAtlas.js';
 import {
@@ -74,6 +82,11 @@ export const PAINT_BY_BODY = {
   truck: [C.white, C.azure, C.red, C.teal, C.graphite],
   rearcoupe: [C.lime, C.orange, C.white, C.red, C.chalk, C.shark, C.black],
   reargt: [C.silver, C.graphite, C.chalk, C.black, C.navy, C.white, C.burgundy],
+  bike: [C.red, C.black, C.white, C.orange, C.shark, C.lime, C.graphite],
+  scooter: [C.azure, C.white, C.yellow, C.teal, C.red, C.pearl, C.olive, C.chalk],
+  jetski: [C.orange, C.shark, C.lime, C.yellow, C.white, C.red],
+  speedboat: [C.navy, C.azure, C.burgundy, C.teal, C.black],
+  skiff: [C.azure, C.white, C.red, C.forest, C.teal],
 };
 export const PAINT_NAMES = {
   [C.white]: 'Beyaz', [C.pearl]: 'Sedef', [C.silver]: 'Gümüş', [C.steel]: 'Çelik Grisi', [C.graphite]: 'Grafit', [C.black]: 'Siyah',
@@ -87,6 +100,13 @@ const types = new Map();
 const DET_LAYOUT = { uv: true, aux: { name: 'aux', size: 4 } };
 
 function buildType(def) {
+  // downloaded GLB models, two-wheelers and boats (vehicleModelExtra.js); null = lofted procedural car
+  const ext = extraType(def);
+  if (ext) {
+    if (!ext.boxGeo) ext.boxGeo = buildBoxGeo(def, ext.st && ext.st.box ? ext.st : null);
+    types.set(def.id, ext);
+    return ext;
+  }
   const st = getStyle(def);
   const sh = createShape(def, st);
   // LOD0
@@ -154,6 +174,9 @@ function seatAnchors(def, st, sh) {
 }
 /** Body styles with their own generator (not lofted): 'tank' (ai/armorModel.js, police armour at wanted level 5). */
 const CUSTOM_BODY = { tank: buildTankModel };
+
+/** Drop the cached type of a def (after its GLB arrived): new instances use the new geometry, old ones keep theirs. */
+export function resetVehicleType(id) { types.delete(id); }
 
 /** Build and cache the shared geometry for the given defs (default: every vehicle type). @returns {number} ms spent */
 export function prewarmVehicleModels(defs) {
@@ -235,17 +258,29 @@ export function buildVehicleModel(def, opts = {}) {
   glassMesh.renderOrder = 2;
   group.add(paintMesh, detMesh, glassMesh, farMesh, boxMesh);
 
+  // wheel layout: 'car' = four wheels on the track, 'bike' = front / rear wheel in line (x = 0), 'none' = boats
+  const wheelMode = type.wheelMode || 'car';
   const wheels = [], wheelMeshes = [];
-  for (const [sx, sz] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
-    const pivot = new THREE.Object3D(); pivot.position.set(sx * def.track / 2, def.wheelRadius, sz * def.wheelBase / 2);
+  [[1, 1], [-1, 1], [1, -1], [-1, -1]].forEach(([sx, sz], wi) => {
+    const pivot = new THREE.Object3D(); pivot.position.set(wheelMode === 'car' ? sx * def.track / 2 : 0, def.wheelRadius, sz * def.wheelBase / 2);
     const spin = new THREE.Object3D();
-    const m = new THREE.Mesh(type.wheelGeo, wheelMaterial());
-    if (sx < 0) m.rotation.y = Math.PI;
-    spin.add(m); pivot.add(spin); group.add(pivot);
-    wheels.push({ pivot, spin }); wheelMeshes.push(m);
-  }
+    const geo = wheelMode === 'car' ? type.wheelGeo : wheelMode === 'bike' ? (wi === 0 ? type.wheelGeoF : wi === 2 ? type.wheelGeoR : null) : null;
+    if (geo) {
+      const m = new THREE.Mesh(geo, wheelMaterial());
+      if (sx < 0 && wheelMode === 'car') m.rotation.y = Math.PI;
+      m.castShadow = wheelMode === 'bike';
+      spin.add(m); wheelMeshes.push(m);
+    }
+    pivot.add(spin); group.add(pivot);
+    wheels.push({ pivot, spin });
+  });
+  // stand-in rider (bikes / jet ski in traffic: the placeholder driver has no body) — shares the detail material
+  const riderMesh = type.riderGeo ? new THREE.Mesh(type.riderGeo, detMat) : null;
+  let riderOn = false;
+  if (riderMesh) { riderMesh.visible = false; riderMesh.castShadow = true; group.add(riderMesh); }
 
   const blob = new THREE.Mesh(unitPlane(), blobMaterial());
+  if (def.kind === 'boat') blob.visible = false;
   blob.scale.set(def.width * 1.22, 1, def.length * 1.12); blob.position.y = 0.02; blob.renderOrder = 1;
   const beam = new THREE.Mesh(unitPlane(), beamMaterial());
   const throwLen = 15;
@@ -280,7 +315,7 @@ export function buildVehicleModel(def, opts = {}) {
   const applyGeo = () => {
     for (const [mesh, src] of [[paintMesh, type.paintGeo], [glassMesh, type.glassGeo], [detMesh, type.detGeo]]) {
       if (mesh.geometry !== src) mesh.geometry.dispose();
-      mesh.geometry = dentLevel ? dentGeometry(src, dentLevel, seed, def) : src;
+      mesh.geometry = dentLevel && src.attributes.position && src.attributes.position.count ? dentGeometry(src, dentLevel, seed, def) : src;
     }
   };
   const applyPaint = () => {
@@ -316,6 +351,14 @@ export function buildVehicleModel(def, opts = {}) {
       const showBeam = headOn && lod === 0;
       if (beam.visible !== showBeam) beam.visible = showBeam;
     },
+    /** Show / hide the stand-in rider (types with riderGeo only). */
+    setRider(on) {
+      on = !!on;
+      if (!riderMesh || on === riderOn) return;
+      riderOn = on; riderMesh.visible = on && lod < 2;
+    },
+    /** Re-acquire the paint material (after a quality change switched the paint shading). */
+    refreshMaterials() { if (!disposed) applyPaint(); },
     setColor(hex) {
       if (disposed || typeof hex !== 'number' || hex === colorHex) return;
       colorHex = hex;
@@ -333,7 +376,7 @@ export function buildVehicleModel(def, opts = {}) {
       if (gs !== glassState) {
         glassState = gs; glassMesh.material = glassMaterial(gs);
         const wm = gs === 2 ? burntWheelMaterial() : wheelMaterial();
-        for (let i = 0; i < 4; i++) wheelMeshes[i].material = wm;
+        for (let i = 0; i < wheelMeshes.length; i++) wheelMeshes[i].material = wm;
       }
       u.uWear.value = d >= 0.999 ? 1 : d * d * 0.55;
       if (d >= 0.999) { lights.fill(0); if (beam.visible) beam.visible = false; }
@@ -344,10 +387,11 @@ export function buildVehicleModel(def, opts = {}) {
       lod = level; model.lod = level;
       const near = level === 0;
       paintMesh.visible = near; glassMesh.visible = near; detMesh.visible = near;
-      for (let i = 0; i < 4; i++) wheelMeshes[i].visible = near;
+      for (let i = 0; i < wheelMeshes.length; i++) wheelMeshes[i].visible = near;
       farMesh.visible = level === 1;
       boxMesh.visible = level === 2;
-      blob.visible = level !== 2;
+      blob.visible = level !== 2 && def.kind !== 'boat';
+      if (riderMesh) riderMesh.visible = riderOn && level < 2;
       beam.visible = near && headOn;
     },
     dispose() {

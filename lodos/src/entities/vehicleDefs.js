@@ -2,6 +2,14 @@
 // entities/vehicleModels.js (mesh), entities/vehiclePhysics.js (handling) and AI / missions.
 // All brand / model names are fictional. Units: meters, kg, km/h.
 // Local frame: +Z forward, +Y up, +X left. Origin = center of the wheelbase on the ground plane (y = 0 is the road).
+// Optional fields (added with the downloaded models / two-wheelers / boats):
+//   glb        id of a packed model in assets/models/vehicles (tools/pack-vehicles.mjs; vehicleModelExtra.js). The
+//              lofted `body` style stays the fallback when the pack is not available.
+//   kind       'bike' (two-wheeler: the raycast sim runs on a narrow virtual track kept upright, the model leans into
+//              turns, the rider falls off in a hard crash) | 'boat' (entities/boatPhysics.js: buoyancy, planing; origin =
+//              keel bottom instead of the road) | undefined (car)
+//   riderPose  characterAnim pose of the driver / passengers instead of 'drive' / 'passenger' (bikes, jet ski)
+//   helmet     traffic / ambient riders get a helmet (bikes)
 export const VEHICLE_DEFS = Object.freeze({
   hatch:  { id: 'hatch',  name: 'Sardalya',   body: 'hatch',  livery: null,     length: 3.90, width: 1.72, height: 1.48, wheelBase: 2.50, track: 1.48, wheelRadius: 0.30, wheelWidth: 0.20, mass: 1100, topSpeed: 165, accel: 0.55, drive: 'fwd', grip: 0.95, seats: 4, trafficWeight: 5 },
   sedan:  { id: 'sedan',  name: 'Meltem',     body: 'sedan',  livery: null,     length: 4.60, width: 1.82, height: 1.45, wheelBase: 2.75, track: 1.56, wheelRadius: 0.32, wheelWidth: 0.22, mass: 1400, topSpeed: 185, accel: 0.60, drive: 'fwd', grip: 1.00, seats: 4, trafficWeight: 6 },
@@ -20,6 +28,15 @@ export const VEHICLE_DEFS = Object.freeze({
   // police response vehicles (wanted levels 4–5; trafficWeight 0 = never in civilian traffic) — added by the police module
   police_suv: { id: 'police_suv', name: 'Emniyet Bozkır', body: 'suv', livery: 'police', length: 4.70, width: 1.95, height: 1.75, wheelBase: 2.80, track: 1.62, wheelRadius: 0.38, wheelWidth: 0.26, mass: 2150, topSpeed: 200, accel: 0.72, drive: 'awd', grip: 1.05, seats: 4, trafficWeight: 0 },
   swat:   { id: 'swat',   name: 'Özel Harekat Zırhlısı', body: 'van', livery: 'police', length: 5.30, width: 2.10, height: 2.30, wheelBase: 3.20, track: 1.80, wheelRadius: 0.42, wheelWidth: 0.30, mass: 3600, topSpeed: 165, accel: 0.55, drive: 'awd', grip: 0.95, seats: 4, trafficWeight: 0 },
+  // downloaded model (Khronos "CarConcept", CC-BY 4.0, rebadged): electric grand tourer, rare in traffic
+  yildirim: { id: 'yildirim', name: 'Yıldırım EV', body: 'super', glb: 'yildirim', livery: null, length: 4.36, width: 2.20, height: 1.15, wheelBase: 2.80, track: 1.96, wheelRadius: 0.385, wheelWidth: 0.28, mass: 1750, topSpeed: 280, accel: 1.05, drive: 'awd', grip: 1.24, seats: 2, trafficWeight: 0.35 },
+  // two-wheelers (kind 'bike'): `track` is the virtual outrigger track of the raycast sim, the wheels are drawn in line
+  kartal: { id: 'kartal', name: 'Kartal 600', kind: 'bike', body: 'bike', glb: 'kartal', riderPose: 'ride', helmet: true, livery: null, length: 2.08, width: 0.80, height: 1.13, wheelBase: 1.455, track: 0.56, wheelRadius: 0.31, wheelWidth: 0.16, mass: 260, topSpeed: 215, accel: 0.95, drive: 'rwd', grip: 1.08, seats: 2, trafficWeight: 0.9 },
+  serce:  { id: 'serce',  name: 'Serçe 125',  kind: 'bike', body: 'scooter', riderPose: 'drive', helmet: true, livery: null, length: 1.86, width: 0.72, height: 1.22, wheelBase: 1.30, track: 0.5, wheelRadius: 0.25, wheelWidth: 0.12, mass: 150, topSpeed: 105, accel: 0.42, drive: 'rwd', grip: 0.95, seats: 2, trafficWeight: 1.4 },
+  // boats (kind 'boat', never in road traffic; moored at the piers by vehicleMarina.js). Origin y = 0 is the keel.
+  yunus:   { id: 'yunus',   name: 'Yunus Jet Ski', kind: 'boat', body: 'jetski', riderPose: 'ride', livery: null, length: 3.10, width: 1.18, height: 1.12, wheelBase: 2.0, track: 0.9, wheelRadius: 0.3, wheelWidth: 0.1, mass: 420, topSpeed: 100, accel: 0.95, drive: 'rwd', grip: 1, seats: 2, trafficWeight: 0, draft: 0.2 },
+  lodos23: { id: 'lodos23', name: 'Lodos 23 Sürat Teknesi', kind: 'boat', body: 'speedboat', glb: 'lodos23', livery: null, length: 6.30, width: 2.28, height: 1.52, wheelBase: 4.0, track: 1.8, wheelRadius: 0.3, wheelWidth: 0.1, mass: 1400, topSpeed: 88, accel: 0.75, drive: 'rwd', grip: 1, seats: 4, trafficWeight: 0, draft: 0.32 },
+  cektiri: { id: 'cektiri', name: 'Çektiri Balıkçı Kayığı', kind: 'boat', body: 'skiff', glb: 'cektiri', livery: null, length: 3.60, width: 1.25, height: 0.60, wheelBase: 2.4, track: 1.0, wheelRadius: 0.3, wheelWidth: 0.1, mass: 320, topSpeed: 32, accel: 0.4, drive: 'rwd', grip: 1, seats: 2, trafficWeight: 0, draft: 0.18 },
   tank:   { id: 'tank',   name: 'Kale Zırhlısı', body: 'tank', livery: 'police', length: 6.60, width: 3.00, height: 2.35, wheelBase: 4.20, track: 2.30, wheelRadius: 0.42, wheelWidth: 0.50, mass: 9000, topSpeed: 75, accel: 0.32, drive: 'awd', grip: 1.30, seats: 2, trafficWeight: 0 },
 });
 export const VEHICLE_IDS = Object.freeze(Object.keys(VEHICLE_DEFS));

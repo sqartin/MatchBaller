@@ -1,0 +1,77 @@
+{
+ "yildirim": {
+  "file": "models/vehicles/yildirim.glb",
+  "bytes": 512512,
+  "tris": {
+   "paint": 4599,
+   "glass": 700,
+   "det": 3661,
+   "wheel": 617,
+   "far": 1584
+  },
+  "source": "carconcept",
+  "size": [
+   2.336,
+   1.033,
+   4.357
+  ]
+ },
+ "kartal": {
+  "file": "models/vehicles/kartal.glb",
+  "bytes": 423052,
+  "tris": {
+   "paint": 1500,
+   "det": 3500,
+   "wheelF": 700,
+   "wheelR": 700,
+   "far": 976
+  },
+  "source": "previs/Motorcycle",
+  "size": [
+   0.804,
+   0.987,
+   1.95
+  ]
+ },
+ "lodos23": {
+  "file": "models/vehicles/lodos23.glb",
+  "bytes": 225260,
+  "tris": {
+   "paint": 308,
+   "glass": 84,
+   "det": 3600,
+   "far": 847
+  },
+  "source": "previs/Speedboat",
+  "size": [
+   2.284,
+   1.52,
+   6.296
+  ],
+  "min": [
+   -1.142,
+   0,
+   -3.148
+  ]
+ },
+ "cektiri": {
+  "file": "models/vehicles/cektiri.glb",
+  "bytes": 211816,
+  "tris": {
+   "paint": 1200,
+   "det": 2999,
+   "far": 595
+  },
+  "source": "previs/Rowboat",
+  "size": [
+   1.248,
+   0.448,
+   3.557
+  ],
+  "min": [
+   -0.624,
+   0.047,
+   -1.8
+  ]
+ }
+}

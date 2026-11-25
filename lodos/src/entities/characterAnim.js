@@ -71,6 +71,15 @@ function strideFor(v) {
 const SEAT_LEGS = { [B.ULL]: [-1.2, 0, 0.13], [B.ULR]: [-1.2, 0, -0.13], [B.LLL]: [1.12, 0, 0], [B.LLR]: [1.12, 0, 0], [B.FTL]: [0.1, 0, 0], [B.FTR]: [0.1, 0, 0] };
 // in a car the shins reach forward to the pedals / footwell (feet stay above the floor pan instead of hanging through it)
 const CAR_LEGS = { [B.ULL]: [-1.3, 0, 0.1], [B.ULR]: [-1.3, 0, -0.1], [B.LLL]: [0.55, 0, 0], [B.LLR]: [0.6, 0, 0], [B.FTL]: [-0.35, 0, 0], [B.FTR]: [-0.3, 0, 0] };
+// ---- rider pose (vehicleDefs riderPose 'ride': motorbike, jet ski) — astride: thighs forward / out, shins back to the
+// pegs, torso tucked forward, hands wide on the bars; the steer input animates it like 'drive' (seated pose).
+const RIDER_POSES = {
+  ride: { legs: true, b: {
+    [B.ULL]: [-0.98, 0, 0.24], [B.ULR]: [-0.98, 0, -0.24], [B.LLL]: [1.6, 0, 0], [B.LLR]: [1.6, 0, 0], [B.FTL]: [-0.3, 0, 0], [B.FTR]: [-0.3, 0, 0],
+    [B.HIPS]: [0.08, 0, 0], [B.SPINE]: [0.36, 0, 0], [B.CHEST]: [0.12, 0, 0], [B.NECK]: [-0.32, 0, 0], [B.HEAD]: [-0.14, 0, 0],
+    [B.UAL]: [-0.88, 0, 0.16], [B.UAR]: [-0.88, 0, -0.16], [B.LAL]: [-0.42, 0, 0], [B.LAR]: [-0.42, 0, 0] } },
+};
+const isSeatedPose = (p) => p === 'drive' || p === 'passenger' || p === 'sit' || p === 'ride';
 const POSE_DEF = {
   talk: { b: { [B.UAR]: [-0.55, 0.2, -0.12], [B.LAR]: [-1.3, 0, 0], [B.UAL]: [-0.22, -0.1, 0.1], [B.LAL]: [-0.85, 0, 0] } },
   cower: { drop: 0.36, b: { [B.SPINE]: [0.5, 0, 0], [B.CHEST]: [0.4, 0, 0], [B.NECK]: [0.3, 0, 0], [B.HEAD]: [0.25, 0, 0], [B.UAL]: [-2.25, 0, -0.3], [B.UAR]: [-2.25, 0, 0.3], [B.LAL]: [-2.05, 0, 0], [B.LAR]: [-2.05, 0, 0] } },
@@ -82,6 +91,7 @@ const POSE_DEF = {
   cheer: { b: { [B.SPINE]: [-0.08, 0, 0], [B.UAL]: [-0.2, 0, 2.5], [B.UAR]: [-0.2, 0, -2.5], [B.LAL]: [-0.3, 0, 0.3], [B.LAR]: [-0.3, 0, -0.3], [B.HEAD]: [-0.15, 0, 0] } },
   drive: { legs: true, b: { ...CAR_LEGS, [B.HIPS]: [-0.2, 0, 0], [B.SPINE]: [0.06, 0, 0], [B.NECK]: [0.12, 0, 0], [B.UAL]: [-0.92, 0, -0.1], [B.UAR]: [-0.92, 0, 0.1], [B.LAL]: [-0.72, 0, 0], [B.LAR]: [-0.72, 0, 0] } },
   passenger: { legs: true, b: { ...CAR_LEGS, [B.HIPS]: [-0.22, 0, 0], [B.SPINE]: [0.06, 0, 0], [B.NECK]: [0.14, 0, 0], [B.UAL]: [-0.4, 0, 0.05], [B.UAR]: [-0.4, 0, -0.05], [B.LAL]: [-0.85, 0, 0], [B.LAR]: [-0.85, 0, 0] } },
+  ...RIDER_POSES,
 };
 export const POSES = Object.freeze(Object.keys(POSE_DEF));
 const N3 = BONE_COUNT * 3;
@@ -250,7 +260,7 @@ export class Animator {
     const t = this.time;
     this.step = 0; this.stroke = 0;
     const speed = I.speed === I.speed ? Math.abs(I.speed) : 0;
-    const seated = I.pose === 'drive' || I.pose === 'passenger' || (I.pose === 'sit');
+    const seated = isSeatedPose(I.pose);
     const limp = I.ragdoll || I.dead;
 
     // ---- layer weights
@@ -465,7 +475,7 @@ export class Animator {
       this._blend(B.NECK, 0, 0.1, 0, a); this._blend(B.HEAD, -pitch * 0.25, 0.12, 0, a);
       const ap = -1.5 - pitch * 0.68 + sw;
       this._blend(B.SHR, 0, 0, -0.08, a); this._blend(B.UAR, ap, 0.22, 0.2, a); this._blend(B.LAR, -0.12, 0, 0, a); this._blend(B.HAR, 0, 0, 0, a);
-      if (!I.oneHanded && this.poseName !== 'drive') {
+      if (!I.oneHanded && this.poseName !== 'drive' && this.poseName !== 'ride') {
         this._blend(B.UAL, ap + 0.22, -0.55, -0.62, a); this._blend(B.LAL, -0.62, 0, 0, a); this._blend(B.HAL, 0, 0, 0, a);
       }
     }
@@ -551,7 +561,7 @@ export class Animator {
     this._weaponHold(dt, limp);
     // finger curl for skinned hands (characterSkins reads model.handCurl): relaxed, gripping a gun / the wheel, fist
     const hc = this.model.handCurl || (this.model.handCurl = { L: 0.3, R: 0.3 });
-    const wheel = this.poseName === 'drive' ? W.pose : 0, fist = this.punching ? 1 : 0, lax = 0.3 + 0.25 * W.rag - 0.16 * W.swim;
+    const wheel = this.poseName === 'drive' || this.poseName === 'ride' ? W.pose : 0, fist = this.punching ? 1 : 0, lax = 0.3 + 0.25 * W.rag - 0.16 * W.swim;
     hc.R = lax + Math.max(1.2 * Math.min(1, this.holdW * this.holdIn), 0.9 * wheel, 1.25 * fist) * (1 - W.rag);
     hc.L = lax + Math.max(1.1 * Math.min(1, this.supportW || 0), 0.9 * wheel, 1.25 * fist) * (1 - W.rag);
   }
@@ -885,7 +895,7 @@ export class Animator {
       T[B.HEAD * 3] += 0.03 * Math.sin(q * 2.2) * w; T[B.LAL * 3] += 0.08 * Math.sin(q * 1.1) * w;
     } else if (name === 'lean') {
       T[B.HEAD * 3 + 1] += 0.18 * Math.sin(q * 0.5) * w;
-    } else if (name === 'drive') {
+    } else if (name === 'drive' || name === 'ride') {
       this.steer += (clamp(this.in.steer === this.in.steer ? this.in.steer : 0, -1, 1) - this.steer) * dampK(9, dt);
       const s = this.steer * w;                          // + = right: left hand rises, right hand drops
       T[B.UAL * 3] -= 0.26 * s; T[B.LAL * 3] -= 0.22 * s; T[B.UAL * 3 + 2] -= 0.16 * s;

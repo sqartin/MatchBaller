@@ -24,6 +24,16 @@
 //                                         it is wrecked with 'water' damage (no blast) — deep water loses the vehicle.
 //   Events   'vehicle:spawned' { vehicle }, 'vehicle:despawned' { vehicle }, 'vehicle:mode' { vehicle, mode, prev }
 //            'vehicle:sinking' { vehicle }
+//            isBike, isBoat               def.kind 'bike' / 'boat' (see below)
+//            lean                         bikes: current visual lean (rad, + = towards the right side)
+//   Two-wheelers (def.kind 'bike'): the raycast sim runs on a narrow virtual track and is held upright every step
+//            (roll angle + roll rate driven to zero); the drawn model (and the seated rider, parented to the group) leans
+//            into the turn from the lateral acceleration. A hard crash (> BIKE_THROW m/s) throws the rider off (ragdoll;
+//            the player is put out by game.player.exitVehicle first). Traffic bikes show a stand-in helmeted rider
+//            (model.setRider) while their driver is the traffic placeholder.
+//   Boats (def.kind 'boat'): entities/boatPhysics.js BoatSim instead of VehicleSim (buoyancy on the sea, no driving on
+//            land); never sink like cars; spray + wake (boat fx below, fx/boatWake.js); doorPosition prefers a dry spot
+//            (pier / quay) next to the hull so the player steps ashore. Moored boats: entities/vehicleMarina.js.
 //   Event payloads of 'vehicle:collision' / 'vehicle:damaged' are reused objects — copy what you keep.
 //   Damage rules: collisions alone never destroy a vehicle outright — they leave it burning (explodes ~8 s later);
 //   explosion damage detonates after a short fuse (chain reactions); 'water' wrecks without a blast.
@@ -34,6 +44,14 @@ import { VEHICLE_DEFS } from './vehicleDefs.js';
 import { buildVehicleModel, PAINT_COLORS } from './vehicleModels.js';
 import { getHandling, SURFACES } from './vehicleHandling.js';
 import { VehicleSim } from './vehiclePhysics.js';
+import { BoatSim } from './boatPhysics.js';
+import { loadVehicleAssets } from './vehicleModelExtra.js';
+import { resetVehicleType } from './vehicleModels.js';
+import { setPaintShading, setPaintSheen } from './vehicleModelMaterials.js';
+import { createMarina } from './vehicleMarina.js';
+import { createBoatWake } from '../fx/boatWake.js';
+import { createVehicleGlow } from '../fx/vehicleGlow.js';
+import { GRAVITY } from '../core/config.js';
 import { WheelRaycaster } from './vehicleSimRays.js';
 import { clamp, wrapAngle } from '../core/util.js';
 
@@ -58,6 +76,10 @@ const RAIL_SNAP = 3;            // rail error (m) beyond which the body is telep
 const CHARACTER_KINDS = { player: 1, ped: 1, npc: 1, cop: 1 };
 const SINK_DEPTH = 1.2, EJECT_AFTER = 0.5, WRECK_AFTER = 2.5;
 const WATER_INFO = { type: 'water', source: null };
+const BIKE_THROW = 8.5;         // m/s impact that throws a rider off a two-wheeler
+const BIKE_LEAN_MAX = 0.8;      // rad
+const _qLean = new THREE.Quaternion(), _zAxis = new THREE.Vector3(0, 0, 1);
+const _cv = new CANNON.Vec3(), _cw = new CANNON.Vec3();
 
 const _v = new THREE.Vector3();
 const _p = new THREE.Vector3();
@@ -83,12 +105,15 @@ class Vehicle {
     this.def = def;
     this.team = def.livery === 'police' ? 'police' : 'civilian';
     this.handling = getHandling(def);
+    this.isBike = def.kind === 'bike';
+    this.isBoat = def.kind === 'boat';
+    this.lean = 0;
     this.color = opts.color;
     this.plate = opts.plate;
     this.model = buildVehicleModel(def, { color: opts.color, plate: opts.plate });
     this.group = this.model.group;
     this.group.name = `vehicle:${def.id}:${id}`;
-    this.sim = new VehicleSim(game.physics, sys.rays, def, this.handling, this);
+    this.sim = this.isBoat ? new BoatSim(game, def, this.handling, this) : new VehicleSim(game.physics, sys.rays, def, this.handling, this);
     this.body = this.sim.body;
 
     this.position = this.group.position;
@@ -105,6 +130,8 @@ class Vehicle {
     this._headroom = A && Array.isArray(A.headroom) ? A.headroom : null;
     this.seatCount = this._seatPts ? this._seatPts.length : this.handling.seats.length;
     this.inWater = false; this.sinking = false; this._waterT = 0; this._waterChk = (id % 8) * 0.03;
+    this._wakeT = 0; this._sprayT = 0; this._riderShown = false; this._throwT = 0;
+    this._lamp = { head: 0, brake: 0, indL: 0, indR: 0 };       // lamp state of the last visible frame (fx/vehicleGlow.js)
     this._seats = new Array(this.seatCount).fill(null);
 
     this.health = MAX_HEALTH;
@@ -253,6 +280,31 @@ class Vehicle {
     env.power = share >= SMOKE_BELOW ? 1 : 0.62 + 0.38 * share / SMOKE_BELOW;
     this.sim.step(h, c, env);
     if (this.sim.shifted) this._shiftFx = true;
+    if (this.isBike) this._upright(h);
+  }
+
+  /** Two-wheelers: hold the chassis upright (roll angle and roll rate → 0); the lean is purely visual. */
+  _upright(h) {
+    const b = this.body, q = b.quaternion;
+    if (this.sim.righting) return;
+    q.vmult(_cv.set(1, 0, 0), _cv);          // local left axis in world
+    q.vmult(_cw.set(0, 0, 1), _cw);          // forward
+    const roll = Math.asin(clamp(_cv.y, -1, 1));
+    const w = b.angularVelocity, wr = w.x * _cw.x + w.y * _cw.y + w.z * _cw.z;
+    if (Math.abs(_cw.y) > 0.85) return;      // nose straight up / down (wall ride, fall): leave it to the sim
+    if (this.sim.wheelsOnGround === 0) {
+      // airborne: a light two-wheeler would cartwheel — level the pitch towards the flight path and damp it
+      const v = b.velocity, sp = Math.hypot(v.x, v.z);
+      const want = sp > 3 ? Math.atan2(v.y, sp) * 0.5 : 0, pitch = Math.asin(clamp(_cw.y, -1, 1));
+      const lx = _cv.x, ly = _cv.y, lz = _cv.z;           // pitch axis = local left
+      const wp = w.x * lx + w.y * ly + w.z * lz;
+      const corr = (-(want - pitch) * 5 - wp) * Math.min(1, h * 12);
+      w.x += lx * corr; w.y += ly * corr; w.z += lz * corr;
+    }
+    // remove the roll rate and steer the roll angle back (critically damped, ~0.15 s)
+    const want = -roll * 12 - wr;
+    const k = Math.min(1, h * 30);
+    w.x += _cw.x * want * k; w.y += _cw.y * want * k; w.z += _cw.z * want * k;
   }
 
   _syncPose() {
@@ -262,6 +314,8 @@ class Vehicle {
     g.quaternion.set(iq.x, iq.y, iq.z, iq.w);
     _v.set(0, -H.comY, -H.comZ).applyQuaternion(g.quaternion);
     g.position.set(ip.x + _v.x, ip.y + _v.y, ip.z + _v.z);
+    // bikes lean around the contact line (model origin is on the ground): rider + model, not the physics body
+    if (this.isBike && this.lean !== 0) g.quaternion.multiply(_qLean.setFromAxisAngle(_zAxis, this.lean));
     this.forward.set(0, 0, 1).applyQuaternion(g.quaternion);
     this.yaw = Math.atan2(this.forward.x, this.forward.z);
     const v = b.velocity;
@@ -271,8 +325,9 @@ class Vehicle {
   _update(dt, cam, quality, night, time) {
     const sim = this.sim, b = this.body, sys = this._sys, game = sys.game;
     const asleep = b.sleepState === SLEEPING;
+    if (this.isBike) this._updateLean(dt, asleep);
     this._syncPose();
-    this._water(dt, game);
+    if (!this.isBoat) this._water(dt, game);
     this.speed = asleep ? 0 : this.mode === 'kinematic' ? this._rail.speed : sim.speed;
     this.rpm = this.engineOn && this.alive ? sim.rpm : 0;
     this.gear = sim.gear;
@@ -314,12 +369,53 @@ class Vehicle {
       _lights.siren = this.alive && !!L.siren;
       _lights.time = time;
       this.model.setLights(_lights);
+      const lp = this._lamp;
+      lp.head = _lights.head; lp.brake = _lights.brake; lp.indL = _lights.indicatorL; lp.indR = _lights.indicatorR;
     }
 
+    // stand-in rider for traffic two-wheelers (their placeholder driver has no body)
+    const rider = !!(this.driver && this.driver.isTrafficDriver && this.alive);
+    if (rider !== this._riderShown) { this._riderShown = rider; this.model.setRider?.(rider); }
+    if (this.isBike && this._throwT > 0) this._throwT -= dt;
+
     this._updateAudio(asleep);
-    if (this._near && !asleep && this.mode !== 'kinematic') this._updateWheelFx(dt);
+    if (this.isBoat) { if (this._near && !asleep) this._boatFx(dt, sys); }
+    else if (this._near && !asleep && this.mode !== 'kinematic') this._updateWheelFx(dt);
     else this._endSkids();
     this._updateDamageFx(dt);
+  }
+
+  /** Visual lean of a two-wheeler from the lateral acceleration (v · yaw rate), smoothed; + = towards the right. */
+  _updateLean(dt, asleep) {
+    let want = 0;
+    if (!asleep && this.alive) {
+      const w = this.body.angularVelocity;
+      const yawRate = w.y, v = this.mode === 'kinematic' ? this._rail.speed : this.sim.speed;
+      want = clamp(-Math.atan2(v * yawRate, GRAVITY), -BIKE_LEAN_MAX, BIKE_LEAN_MAX) * clamp(Math.abs(v) / 4, 0, 1);
+    }
+    this.lean += (want - this.lean) * Math.min(1, dt * 7);
+    if (Math.abs(this.lean) < 1e-4) this.lean = 0;
+  }
+
+  /** Boats: bow spray when planing / turning hard, stern wash, and the foam wake ribbon. */
+  _boatFx(dt, sys) {
+    const sim = this.sim, fx = sys.game.fx, spd = Math.abs(this.speed);
+    if (!sim.afloat || !this.alive) return;
+    this._sprayT -= dt;
+    if (this._sprayT <= 0 && spd > 3) {
+      this._sprayT = 0.07 - sim.slip * 0.04;
+      const L = this.def.length, s = Math.sin(this.yaw), c = Math.cos(this.yaw);
+      const side = this._spraySide = -(this._spraySide || 1);
+      _p.set(this.position.x + s * L * 0.28 + c * side * this.def.width * 0.5, sim.waterY + 0.05, this.position.z + c * L * 0.28 - s * side * this.def.width * 0.5);
+      _vel.set(c * side * 2.5, 1.2 + sim.planing * 2.5, -s * side * 2.5).addScaledVector(this.velocity, 0.6);
+      this._emit('water_splash', 1, 0.35 + sim.slip * 0.6, _vel, _up);
+      if (sim.throttle > 0.3) {
+        _p.set(this.position.x - s * L * 0.5, sim.waterY + 0.1, this.position.z - c * L * 0.5);
+        _vel.set(-s * 3, 1.5 + sim.throttle * 2, -c * 3).addScaledVector(this.velocity, 0.3);
+        this._emit('water_splash', 1, 0.4 + sim.throttle * 0.5, _vel, _up);
+      }
+    }
+    sys.wake?.track(this, sim.waterY, spd);
   }
 
   // ------------------------------------------------------------------------------------------- feedback
@@ -381,6 +477,7 @@ class Vehicle {
     const puff = this._fxT <= 0;
     if (puff) this._fxT = 0.055;
     for (let i = 0; i < 4; i++) {
+      if (this.isBike && (i & 1)) continue;           // two-wheelers: one track per wheel (the virtual outriggers are skipped)
       const s = sim.wslip[i];
       const grounded = sim.grounded[i] === 1;
       const surf = SURFACES[sim.surface[i]];
@@ -490,6 +587,8 @@ class Vehicle {
       }
     }
 
+    if (this.isBike && speed > BIKE_THROW && this._throwT <= 0 && this.driver && !(otherEntity && CHARACTER_KINDS[otherEntity.kind])) this._throwRider(speed, ev.normal);
+
     if (speed > HIT_MIN_SPEED && this.alive) {
       let k = 1;
       if (otherEntity && CHARACTER_KINDS[otherEntity.kind]) k = 0.04;
@@ -502,6 +601,32 @@ class Vehicle {
       if (now - this._dmgT < HIT_WINDOW) { const more = dmg - this._dmgLast; if (more > 0) this._dmgLast = dmg; dmg = more; }
       else { this._dmgT = now; this._dmgLast = dmg; }
       if (dmg > 0) this.takeDamage(dmg, hit);
+    }
+  }
+
+  /** Hard crash on a two-wheeler: every occupant comes off and tumbles (the player through the player module). */
+  _throwRider(speed, normal) {
+    const game = this._sys.game;
+    this._throwT = 1.5;
+    const v = this.body.velocity, f = this.forward;
+    const player = game.player && !game.player.isStub ? game.player : null;
+    for (let i = this._seats.length - 1; i >= 0; i--) {
+      const c = this._seats[i];
+      if (!c) continue;
+      const vx = num(v.x) * 0.6 + f.x * speed * 0.5 - normal.x * 2, vz = num(v.z) * 0.6 + f.z * speed * 0.5 - normal.z * 2;
+      if (player && player.character === c) {
+        if (typeof player.exitVehicle === 'function') player.exitVehicle({ instant: true, silent: true });
+        if (player.character && typeof player.character.ragdoll === 'function') {
+          _vel.set(vx * 70, (3 + speed * 0.25) * 70, vz * 70);
+          player.character.ragdoll(_vel, 2.6);
+        }
+        if (typeof player.takeDamage === 'function') player.takeDamage(clamp(4 + (speed - BIKE_THROW) * 2.2, 4, 60), { type: 'fall' });
+      } else {
+        if (typeof c.exitVehicle === 'function') c.exitVehicle('left');
+        if (this._seats[i] === c) this.removeOccupant(c);
+        if (typeof c.ragdoll === 'function') { _vel.set(vx * 70, (3 + speed * 0.25) * 70, vz * 70); c.ragdoll(_vel, 2.8); }
+        if (typeof c.takeDamage === 'function') c.takeDamage(clamp(5 + (speed - BIKE_THROW) * 2.5, 5, 80), { type: 'fall', source: null });
+      }
     }
   }
 
@@ -646,9 +771,35 @@ class Vehicle {
   doorPosition(side, out) {
     const H = this.handling;
     out = out || new THREE.Vector3();
+    if (this.isBoat) return this._boatDoor(side, out);
     // next to the front seat row of the model (the handling layout is only a fallback)
     const z = this._seatPts ? this._seatPts[0].z - 0.05 : H.doorZ;
     return out.set(side === 'right' ? -H.doorX : H.doorX, 0, z).applyQuaternion(this.group.quaternion).add(this.position);
+  }
+
+  /** Boats: a dry spot (pier / quay / beach) beside the hull if there is one, else the water next to the side. */
+  _boatDoor(side, out) {
+    const w = this._sys.game.world, p = this.position, yaw = this.yaw;
+    const s = Math.sin(yaw), c = Math.cos(yaw), sd = side === 'right' ? -1 : 1;
+    const hw = this.def.width / 2, hl = this.def.length / 2;
+    if (w && !w.isStub && typeof w.isSea === 'function') {
+      // ring search around the hull (requested side first), from the hull edge out to 3.5 m: piers, quays, beaches
+      for (let gap = 0.6; gap <= 3.6; gap += 0.6) {
+        for (let k = 0; k < 12; k++) {
+          const a = (k % 2 ? -1 : 1) * Math.ceil(k / 2) * (Math.PI / 6);       // 0, ±30°, ±60° … from the side normal
+          const lx = Math.cos(a) * sd, lz = Math.sin(a);                         // local: x across (+ = left), z along
+          const t = Math.min(Math.abs(lx) > 1e-3 ? hw / Math.abs(lx) : 1e9, Math.abs(lz) > 1e-3 ? hl / Math.abs(lz) : 1e9) + gap;
+          const ox = lx * t, oz = lz * t;
+          const x = p.x + c * ox + s * oz, z = p.z - s * ox + c * oz;
+          let dry = !w.isSea(x, z);
+          if (!dry && typeof w.heightAt === 'function') dry = num(w.heightAt(x, z), -9) > -0.2;    // decks (piers) sit at y = 0
+          // (y one metre above the deck: the exit check ray from the seat must clear the quay edge; the character
+          // drops onto the floor below the point)
+          if (dry) return out.set(x, num(w.heightAt ? w.heightAt(x, z) : 0) + 1, z);
+        }
+      }
+    }
+    return out.set(p.x + c * (hw + 0.7) * sd, num(this.sim.waterY, -0.5), p.z - s * (hw + 0.7) * sd);
   }
 
   seatPosition(index, out) {
@@ -742,9 +893,24 @@ export function createVehicles(game) {
     list,
     rays: null,
 
-    init() {
+    async init() {
       sys.rays = new WheelRaycaster(game.physics);
-      offQuality = game.events.on('quality:changed', () => { for (let i = 0; i < list.length; i++) list[i]._lod = -1; });
+      const q0 = game.quality;
+      setPaintShading(q0 && q0.lambert ? 'phong' : 'pbr');
+      offQuality = game.events.on('quality:changed', () => {
+        const q = game.quality, mode = q && q.lambert ? 'phong' : 'pbr';
+        setPaintShading(mode);
+        for (let i = 0; i < list.length; i++) { list[i]._lod = -1; list[i].model.refreshMaterials?.(); }
+      });
+      sys.wake = createBoatWake(game);
+      sys.glow = createVehicleGlow(game);
+      sys.marina = createMarina(game, sys);
+      // packed GLB models (downloaded cars / bike / boats): types built before they arrive are rebuilt from them
+      try {
+        const ids = await Promise.race([loadVehicleAssets(game), new Promise((r) => setTimeout(() => r([]), 9000))]);
+        for (const def of Object.values(VEHICLE_DEFS)) if (def.glb && ids.includes(def.glb)) resetVehicleType(def.id);
+        sys.assetsLoaded = ids;
+      } catch (e) { sys.assetsLoaded = []; }
     },
 
     spawn(typeId, opts = {}) {
@@ -844,10 +1010,17 @@ export function createVehicles(game) {
       const lod = game.lod;
       _lod2Dist = lod && !lod.isStub && typeof lod.vehLod2Dist === 'function' ? Math.max(quality.detailDistance * 0.4, lod.vehLod2Dist()) : Infinity;
       for (let i = 0; i < list.length; i++) list[i]._update(dt, cam, quality, night, time);
+      setPaintSheen(0.04 + 0.5 * (1 - night));
+      sys.wake?.update(dt);
+      sys.glow?.update(list, night, time);
+      sys.marina?.update(dt);
     },
 
     dispose() {
+      sys.marina?.dispose(); sys.marina = null;
       while (list.length) sys.despawn(list[list.length - 1]);
+      sys.wake?.dispose(); sys.wake = null;
+      sys.glow?.dispose(); sys.glow = null;
       if (offQuality) { offQuality(); offQuality = null; }
     },
   };

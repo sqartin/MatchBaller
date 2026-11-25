@@ -436,3 +436,22 @@ system init. **Every use must keep a procedural fallback** for when `game.assets
 ## Downloaded model packs (v2.10)
 - `assets/models/characters/` — Microsoft Rocketbox avatars (MIT) packed by `tools/pack-characters.mjs`; `src/entities/characterSkins.js` skins the hidden procedural rig (which still drives animation, IK, seating, hitboxes). Procedural bodies remain the fallback and far LOD.
 - `assets/trees/` — photo-textured trees (CC0 leaf/bark photos) baked by `tools/bake-tree-textures.py` + `tools/bake-trees.mjs`; runtime in `src/world/treeModels.js` and `src/world/groundCover.js`. Procedural trees remain the fallback.
+
+## Vehicles v2.12 — downloaded models, two-wheelers, boats
+- `assets/models/vehicles/` — packed GLBs (`tools/pack-vehicles.mjs <download dir>`; sources / licences in `assets/CREDITS.md`):
+  `yildirim` (Khronos "CarConcept", CC-BY 4.0, rebadged "Yıldırım EV"), `kartal` (motorbike), `lodos23` (speedboat),
+  `cektiri` (fishing skiff) — previs-props CC0. Loaded by `entities/vehicleModelExtra.js` during `vehicles.init`; each has
+  a procedural fallback (lofted body / procedural bike / hull). Vertex-coloured (no textures), detail-shader layout, so lamps,
+  plates, paint tint, wear, dents and LODs work as on the procedural cars. `tools/inspect-glb.mjs` prints a GLB's tree.
+- `vehicleDefs`: optional `glb`, `kind: 'bike' | 'boat'`, `riderPose` ('ride' = astride pose in characterAnim), `helmet`,
+  `draft` (boats). New ids: `yildirim`, `kartal`, `serce` (scooter), `yunus` (jet ski), `lodos23`, `cektiri`.
+- Bikes run the normal raycast sim on a narrow virtual track, held upright by vehicles.js; the drawn model + seated rider lean
+  into turns (`vehicle.lean`); a crash above 8.5 m/s throws the rider off; traffic bikes show a stand-in rider.
+- Boats: `entities/boatPhysics.js` BoatSim (buoyancy on sea level −0.5 + swell, planing, stern thrust only in the water →
+  no driving on land, aground friction, self-righting). Spray + foam wake (`fx/boatWake.js`, one draw call). Moored at the
+  piers by `entities/vehicleMarina.js` (vehicles.marina). Board from a pier or while swimming alongside; leaving puts the
+  player on a pier / quay next to the hull when there is one, else into the water.
+- Lighting: `fx/vehicleGlow.js` instanced lamp halos (one draw call), potato paint = Phong + fresnel sheen
+  (`vehicleModelMaterials.setPaintShading`), medium+ keep the clearcoat PBR paint with the sky env map.
+- Dev menu "Araç" tab: Motosiklet / Deniz araçları groups; boats spawn on the nearest open water (or the nearest mooring)
+  with the player aboard (`devmenu.cheats.spawnBoat`).

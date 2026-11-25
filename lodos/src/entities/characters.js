@@ -1053,7 +1053,8 @@ class Character {
     I.aimYaw = this._face !== null ? angleDelta(this.yaw, this._face) : 0;
     I.oneHanded = !!v;
     if (v) {
-      I.pose = this.seat === 0 ? 'drive' : 'passenger';
+      const vd = v.def;   // vehicleDefs riderPose: astride two-wheelers / jet ski ('ride'), else the car poses
+      I.pose = vd && vd.riderPose ? vd.riderPose : this.seat === 0 ? 'drive' : 'passenger';
       I.steer = v.controls ? num(v.controls.steer) : 0;
     } else I.pose = this._pose;
     const lk = this._look;

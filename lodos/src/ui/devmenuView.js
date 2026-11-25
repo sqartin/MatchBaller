@@ -79,7 +79,8 @@ export function createDevMenuView(game, dev, { VEHICLE_DEFS, VEHICLE_IDS }) {
   const seg = (key, opts) => opts.map(([v, l]) => `<button type="button" class="dv-b" data-seg="${key}" data-v="${esc(v)}">${esc(l)}</button>`).join('');
   const slider = (key, label, min, max, step) => `<label class="dv-sl"><span>${esc(label)}</span><input type="range" data-r="${key}" min="${min}" max="${max}" step="${step}"><b data-o="${key}"></b></label>`;
 
-  const vehicles = VEHICLE_IDS.map((id) => btn('veh', `${esc(VEHICLE_DEFS[id].name)}<small>${esc(id)}</small>`, `data-v="${id}"`)).join('');
+  const vehBtns = (pick) => VEHICLE_IDS.filter((id) => pick(VEHICLE_DEFS[id])).map((id) => btn('veh', `${esc(VEHICLE_DEFS[id].name)}<small>${esc(id)}</small>`, `data-v="${id}"`)).join('');
+  const vehicles = vehBtns((d) => !d.kind), bikes = vehBtns((d) => d.kind === 'bike'), boats = vehBtns((d) => d.kind === 'boat');
 
   const html = `
 <div class="dv-back" data-a="close"></div>
@@ -103,6 +104,10 @@ export function createDevMenuView(game, dev, { VEHICLE_DEFS, VEHICLE_IDS }) {
     <section data-sec="arac"><h3>Araç</h3>
       <div class="dv-lbl">Araç çağır (önüne gelir)</div>
       <div class="dv-grid">${vehicles}</div>
+      <div class="dv-lbl">Motosiklet</div>
+      <div class="dv-grid">${bikes}</div>
+      <div class="dv-lbl">Deniz araçları (en yakın suya / iskeleye, binmiş olarak)</div>
+      <div class="dv-grid">${boats}</div>
       <div class="dv-lbl">Uçak</div>
       <div class="dv-row">${btn('plane', 'Uçak (yerde)<small>Martı</small>', 'data-v="marti:ground"', 'sun')}${btn('plane', 'Uçak (havada)<small>Martı</small>', 'data-v="marti:air"', 'sun')}</div>
       <div class="dv-row">${btn('plane', 'Havalimanında<small>Martı · pist başı</small>', 'data-v="marti:airport"', 'sun')}${btn('plane', 'Havalimanında<small>Şimşek jet</small>', 'data-v="simsek:airport"', 'sun')}</div>
