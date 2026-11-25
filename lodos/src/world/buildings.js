@@ -16,7 +16,7 @@
 //     metal_corrugated, concrete_wall and concrete are packed into two more arrays (albedo+roughness, normal) and mapped
 //     at real scale under the window tiles, tinted per building. Without assets the procedural tiles carry the look.
 //   · One static box collider per building (physics.addStaticBox with yaw).
-// Beyond the contract: stats { buildings, chunks, colliders, triangles, midTriangles, farTriangles, initMs, photo, layers },
+// Beyond the contract: stats { buildings, chunks, colliders, triangles, midTriangles, midMs (mid LOD generation), farTriangles, initMs, photo, layers },
 //   chunks (array, read-only: { near, mid, far, minX, maxX, minZ, maxZ, state }), material, farMaterial,
 //   setNight(v | null) (override the night uniform for tools; null = follow the sky), legacyLod() (re-run the built-in
 //   near / far selection now).
@@ -124,7 +124,7 @@ export function createBuildings(game, data) {
   let material = null, farMaterial = null, tiles = null, surf = null, group = null, built = false, disposed = false;
   let nightRef = { value: 0 }, nightOverride = null, tick = 0;
   const own = { value: 0 };
-  const stats = { buildings: 0, chunks: 0, colliders: 0, triangles: 0, midTriangles: 0, farTriangles: 0, initMs: 0, photo: false, layers: LAYER_COUNT };
+  const stats = { buildings: 0, chunks: 0, colliders: 0, triangles: 0, midTriangles: 0, midMs: 0, farTriangles: 0, initMs: 0, photo: false, layers: LAYER_COUNT };
 
   function resolveNight() {
     const sky = game.sky, u = sky && !sky.isStub ? sky.uniforms : null;
@@ -238,7 +238,9 @@ export function createBuildings(game, data) {
         let c = map.get(key);
         if (!c) { c = { near: new MeshWriter(photo), mid: new MeshWriter(photo), far: new MeshWriter(photo, 256) }; map.set(key, c); }
         genBuilding(c.near, b, true);
+        const tm = performance.now();
         genBuilding(c.mid, b, 'mid');
+        stats.midMs += performance.now() - tm;
         genBuilding(c.far, b, false);
         stats.buildings++;
         if (physics) {

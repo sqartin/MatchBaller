@@ -11,14 +11,17 @@ const Q = await bootQA();
 const { game, R } = Q;
 const cam = game.camera, renderer = game.renderer, gl = renderer.getContext();
 const L = game.world.layout;
-const REPS = globalThis.__lodReps || 4;
+const REPS = globalThis.__lodReps || 7;
+globalThis.__lodCatDetail = true;   // unnamed meshes listed as Mesh:<material>:<vertices>
 
 const C = { on: false, calls: 0, shadow: 0, tris: 0, shadowTris: 0, cats: new Map() };
 const origRBD = renderer.renderBufferDirect;
 function catOf(o) {
   let n = o;
   while (n && n.parent && n.parent !== game.scene) n = n.parent;
-  return (n && n.name) || o.name || (o.isInstancedMesh ? 'inst' : o.isSkinnedMesh ? 'skinned' : o.type);
+  const m = Array.isArray(o.material) ? o.material[0] : o.material;
+  if (n && n.name === 'hlod') return o.name;
+  return (n && n.name) || o.name || (o.isInstancedMesh ? 'inst' : o.isSkinnedMesh ? 'skinned' : o.type) + (globalThis.__lodCatDetail ? ':' + (m && m.type) + ':' + (o.geometry && o.geometry.attributes.position ? o.geometry.attributes.position.count : 0) : '');
 }
 function trisOf(geo, obj, group) {
   if (!obj.isMesh) return 0;

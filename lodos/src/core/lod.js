@@ -13,7 +13,7 @@
 //     fewer than profile.lmPx pixels (and at the latest at the HLOD distance).
 //   · HLOD (hierarchy of 400 m → 800 m → 1600 m nodes, built lazily at load time, time-boxed to a few ms per frame):
 //     every node owns merged proxies of what lies in it — bld = the far shells of its building chunks (same facade
-//     material), ter = its terrain without markings (terrain material; 400 / 800 m levels only), lm = its simplified
+//     material), ter = its terrain without markings (terrain material; 400 m level only), lm = its simplified
 //     landmarks (landmark material, world space). Because a proxy is exactly the far version of its members, a node
 //     takes over as soon as ALL its members would be drawn in their far version anyway: bld beyond the mid → far
 //     distance, ter beyond the marking distance, lm beyond the largest landmark far distance inside. The largest
@@ -22,6 +22,9 @@
 //     Building proxies stay visible up to profile.skyline metres (beyond the fog far plane they are fog-coloured
 //     silhouettes), so the skyline across the strait is always there — also on potato, where the per-chunk path hid
 //     every building beyond 260 m. Landmark proxies have no distance limit (as before), terrain stops at drawDistance.
+//     L1 terrain proxies keep the markings (sorted last, dropped by draw range beyond the marking distance), so terrain
+//     merges into 400 m cells early (0.15 × drawDistance); there are no bigger terrain nodes. The mountain
+//     backdrop strips (always drawn) are merged once per side.
 //   · vehicles (entities/vehicles.js): LOD0 / LOD1 as before; LOD2 (one box-ish paint mesh, no contact blob) beyond
 //     profile.veh2 m.  characters: hidden beyond profile.charHide × drawDistance, animation at ~4 Hz beyond
 //     profile.charFreeze m.  props (world/props.js): trees beyond profile.treeImp m become crossed-quad impostors
@@ -169,7 +172,7 @@ export function createLod(game) {
     bldNear: 0, bldMid: 0, bldFar: 0, lmNear: 0, lmFar: 0, terNear: 0, terFar: 0, proxyTris: 0, lmFarTris: 0, lmNearTris: 0, ready: false,
   };
   const levels = [[], [], []], maps = [new Map(), new Map(), new Map()];
-  const bChunks = [], tChunks = [], lmItems = [];
+  const bChunks = [], tChunks = [], lmItems = [], hills = [];   // hills: { mesh (merged), parts: [original meshes] }
   let jobs = null, ready = false, failed = false, group = null, pxPerRad = 400, frame = 0;
   const mats = { bld: null, ter: null, lm: null };
   const ATTRS = { bld: ['position', 'normal', 'uv', 'aSuv', 'color', 'aFx'], ter: ['position', 'normal', 'aTint', 'aMat'], lm: ['position', 'normal', 'color', 'aux'] };
@@ -218,6 +221,24 @@ export function createLod(game) {
         }
       }
       if (ter && ter.chunks) {
+        // mountain backdrop strips (always drawn): merged once per side, N / S / E / W
+        const sides = new Map();
+        for (const c of ter.chunks) {
+          const mm = /^terrain:hill([NSEW])/.exec(c.mesh.name);
+          if (!c.backdrop || !mm) continue;
+          const k = mm[1] + ':' + c.mesh.material.uuid;
+          if (!sides.has(k)) sides.set(k, []);
+          sides.get(k).push(c.mesh);
+        }
+        for (const list of sides.values()) {
+          if (list.length < 2) continue;
+          const g = mergeGeometries(list.map((m) => ({ geometry: m.geometry })), ATTRS.ter);
+          if (!g) continue;
+          const m = new THREE.Mesh(g, list[0].material);
+          m.name = 'hlod-hills'; m.matrixAutoUpdate = false; m.receiveShadow = list[0].receiveShadow; m.castShadow = false; m.visible = false;
+          group.add(m); proxyMeshes.push(m);
+          hills.push({ mesh: m, parts: list });
+        }
         for (const c of ter.chunks) {
           if (c.backdrop || !/^terrain:-?\d+,-?\d+$/.test(c.mesh.name) || !(c.farCount >= 0)) continue;
           mats.ter = mats.ter || c.mesh.material;
@@ -270,13 +291,28 @@ export function createLod(game) {
   function collect(k, type) { return k.mesh[type] ? [k.mesh[type].geometry] : k.kids.flatMap((c) => collect(c, type)); }
   function buildNode(n) {
     for (const type of TYPES) {
-      if (type === 'ter' && n.lv > 1) continue;
+      if (type === 'ter' && n.lv > 0) continue;       // terrain: 400 m nodes only (bigger ones drew too much off-screen / beyond-fog ground)
       let parts;
       if (n.lv === 0) {
         if (type === 'bld') parts = n.bld.map((it) => ({ geometry: it.chunk.far.geometry }));
-        else if (type === 'ter') parts = n.ter.map((it) => ({ geometry: it.chunk.mesh.geometry, count: it.chunk.farCount }));
+        else if (type === 'ter') {
+          // full terrain incl. markings: all marking-free parts first, then every chunk's markings → farCount
+          if (!n.ter.length) continue;
+          const g = mergeGeometries(n.ter.map((it) => ({ geometry: it.chunk.mesh.geometry })), ATTRS.ter);
+          const ia = g.index.array, keep = [], marks = [];
+          let off = 0, vo = 0;
+          for (const it of n.ter) {
+            const gc = it.chunk.mesh.geometry, cnt = gc.index.count;
+            for (let k = 0; k < cnt; k++) (k < it.chunk.farCount ? keep : marks).push(ia[off + k]);
+            off += cnt; vo += gc.attributes.position.count;
+          }
+          n.terFarCount = keep.length; n.terFar = false; g.userData.farCount = keep.length;
+          ia.set(keep, 0); ia.set(marks, keep.length);
+          n.mesh.ter = proxy(g, 'ter', 0);
+          continue;
+        }
         else parts = n.lm.filter((it) => it.far).map((it) => ({ geometry: it.far.geometry, matrix: it.mesh.matrixWorld }));
-      } else parts = n.kids.flatMap((k) => collect(k, type)).map((g) => ({ geometry: g }));
+      } else parts = n.kids.flatMap((k) => collect(k, type)).map((g) => ({ geometry: g, count: type === 'ter' && g.userData.farCount >= 0 ? g.userData.farCount : undefined }));
       if (n.lv > 0 && parts.length < 2) continue;          // a parent with one child would just duplicate it
       if (parts.length) n.mesh[type] = proxy(mergeGeometries(parts, ATTRS[type]), type, n.lv);
     }
@@ -338,7 +374,7 @@ export function createLod(game) {
     const Q = q(), pr = P(), h = pr.hyst;
     const dd = Q.drawDistance || 480, detail = Q.detailDistance || 130;
     const hl = Math.max(dd * pr.hlod, detail * pr.mid * 1.15), sky = Math.max(pr.skyline, dd);
-    const Tb = detail * pr.mid, Tt = Math.max(60, dd * pr.mark), terMax = dd + 10;
+    const Tb = detail * pr.mid, Tt = Math.max(60, dd * pr.mark), Tt1 = Math.max(40, dd * 0.15), terMax = dd + 10;
     // landmark far distances (screen size, at the latest hl) → node thresholds = the largest inside
     for (let i = 0; i < lmItems.length; i++) { const it = lmItems[i]; it.farD = it.far ? Math.min(hl, Math.max(60, distForPx(it.r * 2, pr.lmPx))) : Infinity; }
     for (let lv = 0; lv < LEVELS.length; lv++) {
@@ -348,7 +384,9 @@ export function createLod(game) {
         if (lv === 0) { for (let k = 0; k < n.lm.length; k++) if (n.lm[k].farD > t) t = n.lm[k].farD; } else for (let k = 0; k < n.kids.length; k++) if (n.kids[k].lmT > t) t = n.kids[k].lmT;
         n.lmT = t;
         n.d = boxDist(n);
-        n.act.bld = hy(n.act.bld, n.d, Tb, h); n.act.ter = hy(n.act.ter, n.d, Tt, h); n.act.lm = hy(n.act.lm, n.d, t, h);
+        n.act.bld = hy(n.act.bld, n.d, Tb, h); n.act.ter = hy(n.act.ter, n.d, lv === 0 ? Tt1 : Math.max(Tt, hl), h); n.act.lm = hy(n.act.lm, n.d, t, h);
+        // L1 terrain proxies keep their markings (sorted last) and drop them by draw range beyond the marking distance
+        if (lv === 0 && n.mesh.ter) { const f = n.d > Tt; if (f !== n.terFar) { n.terFar = f; n.mesh.ter.geometry.setDrawRange(0, f ? n.terFarCount : Infinity); } }
       }
     }
     // top-down: a node is covered when an ancestor (with a proxy) is active; shown = active, has a proxy, not covered
@@ -367,6 +405,10 @@ export function createLod(game) {
           if (show && n.mesh[type]) stats.shown[type][lv]++;
         }
       }
+    }
+    for (let i = 0; i < hills.length; i++) {
+      const hb = hills[i];
+      if (!hb.mesh.visible) { hb.mesh.visible = true; for (const m of hb.parts) m.visible = false; }
     }
     // ---- building chunks: near / mid / far (/ merged into an HLOD node / beyond the draw distance)
     E3[0] = detail * pr.near; E3[1] = Tb; E3[2] = dd + 15;
@@ -413,6 +455,7 @@ export function createLod(game) {
     for (const it of bChunks) { it.level = -1; it.chunk.state = -1; setVis(it.chunk.mid, false); }
     for (const it of tChunks) { if (it.far) { it.far = false; it.chunk.mesh.geometry.setDrawRange(0, Infinity); } }
     for (const it of lmItems) { it.level = -1; setVis(it.mesh, true); setVis(it.far, false); }
+    for (const hb of hills) { hb.mesh.visible = false; for (const m of hb.parts) m.visible = true; }
     const w = W();
     if (w && w.buildings && typeof w.buildings.legacyLod === 'function') w.buildings.legacyLod();
     if (w && w.terrain && typeof w.terrain.update === 'function') w.terrain.update();
