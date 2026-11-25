@@ -19,9 +19,16 @@
 //   anim.punching                           true while a punch plays
 //   anim.heldWeapon                         weapon id found on model.rightHand (child mesh with userData.weapon) or null
 //   anim.drawK                              0 (hand at the holster) .. 1 (weapon up and ready)
+//   model.handCurl {L, R}                   finger curl (rad) written every update for skinned hands (characterSkins)
 //   anim.holster()                          play the holster motion (drawK → 0); the owner removes the model afterwards
 //   anim.holstering                         true while that motion plays
 //
+// Motion-capture clips (wave 4): anim.setClips(clipSet) (characterSkins ClipSet: baked walk / run / idle / talk in this
+//   skeleton's local Euler angles) replaces the synthesised base pose by mocap where it fits: grounded, upright, moving
+//   roughly forwards (strafe / backpedal keep the procedural feet). The clip phase advances with the distance travelled
+//   (walk: exact stride, no foot slide; run: stride stretched with speed). Every later layer (air, swim, pose, aim,
+//   weapon IK, look-at, punch, ragdoll, death) still blends on top, so behaviours the clips lack stay procedural.
+//   The 'talk' pose plays the talk clip on the upper body when present. anim.clipW = current clip weight.
 // Weapon hold (any character with a weapon mesh in the right hand, NPCs included): a world-space two-bone arm IK
 // places the gun — pistol: low ready one-handed, aimed two-handed (support hand wraps the grip); smg / shotgun /
 // rifle: carried across the body with the support hand on the foregrip, aimed with the stock in the shoulder pocket.
@@ -51,6 +58,8 @@ function strideFor(v) {
 
 // ---- static pose table: bone → [x, y, z]; `drop` lowers the hips (m); `legs` = seated FK legs replace the leg IK.
 const SEAT_LEGS = { [B.ULL]: [-1.2, 0, 0.13], [B.ULR]: [-1.2, 0, -0.13], [B.LLL]: [1.12, 0, 0], [B.LLR]: [1.12, 0, 0], [B.FTL]: [0.1, 0, 0], [B.FTR]: [0.1, 0, 0] };
+// in a car the shins reach forward to the pedals / footwell (feet stay above the floor pan instead of hanging through it)
+const CAR_LEGS = { [B.ULL]: [-1.3, 0, 0.1], [B.ULR]: [-1.3, 0, -0.1], [B.LLL]: [0.55, 0, 0], [B.LLR]: [0.6, 0, 0], [B.FTL]: [-0.35, 0, 0], [B.FTR]: [-0.3, 0, 0] };
 const POSE_DEF = {
   talk: { b: { [B.UAR]: [-0.55, 0.2, -0.12], [B.LAR]: [-1.3, 0, 0], [B.UAL]: [-0.22, -0.1, 0.1], [B.LAL]: [-0.85, 0, 0] } },
   cower: { drop: 0.36, b: { [B.SPINE]: [0.5, 0, 0], [B.CHEST]: [0.4, 0, 0], [B.NECK]: [0.3, 0, 0], [B.HEAD]: [0.25, 0, 0], [B.UAL]: [-2.25, 0, -0.3], [B.UAR]: [-2.25, 0, 0.3], [B.LAL]: [-2.05, 0, 0], [B.LAR]: [-2.05, 0, 0] } },
@@ -60,8 +69,8 @@ const POSE_DEF = {
   phone: { b: { [B.UAR]: [-0.7, 0.55, -0.42], [B.LAR]: [-2.35, 0, 0], [B.HEAD]: [0.04, -0.12, 0.13], [B.UAL]: [0, 0, 0.07], [B.LAL]: [-0.15, 0, 0] } },
   point: { b: { [B.CHEST]: [0, 0.18, 0], [B.UAR]: [-1.47, 0, 0.1], [B.LAR]: [-0.06, 0, 0], [B.UAL]: [0, 0, 0.08], [B.LAL]: [-0.2, 0, 0] } },
   cheer: { b: { [B.SPINE]: [-0.08, 0, 0], [B.UAL]: [-0.2, 0, 2.5], [B.UAR]: [-0.2, 0, -2.5], [B.LAL]: [-0.3, 0, 0.3], [B.LAR]: [-0.3, 0, -0.3], [B.HEAD]: [-0.15, 0, 0] } },
-  drive: { legs: true, b: { ...SEAT_LEGS, [B.HIPS]: [-0.2, 0, 0], [B.SPINE]: [0.06, 0, 0], [B.NECK]: [0.12, 0, 0], [B.UAL]: [-0.92, 0, -0.1], [B.UAR]: [-0.92, 0, 0.1], [B.LAL]: [-0.72, 0, 0], [B.LAR]: [-0.72, 0, 0] } },
-  passenger: { legs: true, b: { ...SEAT_LEGS, [B.HIPS]: [-0.22, 0, 0], [B.SPINE]: [0.06, 0, 0], [B.NECK]: [0.14, 0, 0], [B.UAL]: [-0.4, 0, 0.05], [B.UAR]: [-0.4, 0, -0.05], [B.LAL]: [-0.85, 0, 0], [B.LAR]: [-0.85, 0, 0] } },
+  drive: { legs: true, b: { ...CAR_LEGS, [B.HIPS]: [-0.2, 0, 0], [B.SPINE]: [0.06, 0, 0], [B.NECK]: [0.12, 0, 0], [B.UAL]: [-0.92, 0, -0.1], [B.UAR]: [-0.92, 0, 0.1], [B.LAL]: [-0.72, 0, 0], [B.LAR]: [-0.72, 0, 0] } },
+  passenger: { legs: true, b: { ...CAR_LEGS, [B.HIPS]: [-0.22, 0, 0], [B.SPINE]: [0.06, 0, 0], [B.NECK]: [0.14, 0, 0], [B.UAL]: [-0.4, 0, 0.05], [B.UAR]: [-0.4, 0, -0.05], [B.LAL]: [-0.85, 0, 0], [B.LAR]: [-0.85, 0, 0] } },
 };
 export const POSES = Object.freeze(Object.keys(POSE_DEF));
 const N3 = BONE_COUNT * 3;
@@ -126,6 +135,8 @@ export class Animator {
       stoop: model.look.stoop || 0,
     };
     this.phase = ((seed * 0.6180339) % 1 + 1) % 1;
+    this.clips = null; this.clipW = 0; this.cph = this.phase;
+    this._ca = new Float32Array(N3 + 3); this._cb = new Float32Array(N3 + 3); this._cc = new Float32Array(N3 + 3);
     this.time = (seed % 97) * 0.37;
     this.seed = (seed >>> 0) || 1;
     this.step = 0;
@@ -143,6 +154,9 @@ export class Animator {
     this.steer = 0; this.lean = 0; this.accLean = 0;
     this.heldWeapon = null; this.drawK = 0; this.holstering = false; this.holdW = 0; this.holdIn = 0; this._gunMesh = null;
   }
+
+  /** Use baked mocap clips (characterSkins ClipSet) for idle / walk / run / talk; null = procedural only. */
+  setClips(clips) { this.clips = clips && typeof clips.sample === 'function' ? clips : null; }
 
   /** Put the held weapon away (drawK runs down to 0); the owner detaches the model once drawK is ~0. */
   holster() { if (this.heldWeapon) this.holstering = true; }
@@ -316,7 +330,36 @@ export class Animator {
     const outK = Math.abs(sr) * travel * 0.4;          // side-steps: each foot works on its own side, legs never cross
     this._leg(B.ULL, B.LLL, B.FTL, fzL * cr, fzL * sr + outK - sway, liftL, hipH, pitL, 1);
     this._leg(B.ULR, B.LLR, B.FTR, fzR * cr, fzR * sr - outK - sway, liftR, hipH, pitR, 1);
-    let hipsY = hipH - LEG, hipsX = sway;
+    let hipsY = hipH - LEG, hipsX = sway, hipsZ = 0;
+
+    // ---- mocap clips (see header)
+    const C = this.clips;
+    if (C) {
+      const fwdK = speed < 0.4 ? 1 : sstep(0.55, 0.9, mrc);
+      const want = grounded && !(pose && pose.legs) ? fwdK * (1 - sstep(0.02, 0.12, crouch + this.poseDrop)) * (I.getup >= 0 ? 0 : 1) : 0;
+      this.clipW += (want - this.clipW) * dampK(want > this.clipW ? 7 : 10, dt);
+      const cw = this.clipW;
+      if (cw > 0.002) {
+        const female = this.model.look && this.model.look.sex === 'f';
+        const idleName = C.has(female ? 'idle_f' : 'idle_m') ? (female ? 'idle_f' : 'idle_m') : 'mx_idle';
+        const wk = C.meta('walk'), rn = C.meta('run');
+        const out = this._cc, A = this._ca, Bf = this._cb;
+        const idleT = t + (this.seed % 89) * 0.7;
+        if (!C.sample(idleName, idleT, out)) out.fill(0);
+        if (wk && rn && w > 0.002) {
+          const sw = wk.stride, sr = rn.stride * Math.pow(Math.max(1, speed / rn.speed), 0.6);
+          const stride = mix(sw, sr, run);
+          if (grounded) this.cph = (this.cph + d / Math.max(0.5, stride)) % 1;
+          C.sample('walk', ((this.cph + wk.phase0) % 1) * wk.dur, A);
+          C.sample('run', ((this.cph + rn.phase0) % 1) * rn.dur, Bf);
+          for (let i = 0; i < N3 + 3; i++) out[i] += (A[i] + (Bf[i] - A[i]) * run - out[i]) * w;
+        } else this.cph = this.phase;
+        for (let i = 0; i < N3; i++) T[i] += (out[i] - T[i]) * cw;
+        // keep the procedural lean into turns / acceleration and the stoop on top of the mocap
+        T[B.SPINE * 3 + 2] += this.lean * 0.8 * cw; T[B.SPINE * 3] += (this.accLean * 0.6 + stoop * 0.1) * cw; T[B.CHEST * 3] += stoop * 0.14 * cw;
+        hipsX += (out[N3] - hipsX) * cw; hipsY += (out[N3 + 1] - Math.max(0, this.dropPos) - hipsY) * cw; hipsZ = out[N3 + 2] * cw;
+      }
+    } else this.clipW = 0;
 
     // ---- airborne
     if (W.air > 0.002) {
@@ -369,7 +412,13 @@ export class Animator {
         T[j] += (P[j] - T[j]) * m; T[j + 1] += (P[j + 1] - T[j + 1]) * m; T[j + 2] += (P[j + 2] - T[j + 2]) * m;
       }
       if (pd.legs) { const m = this.poseLegs, j = B.HIPS * 3; T[j] += (P[j] - T[j]) * m; T[j + 1] *= 1 - m; T[j + 2] *= 1 - m; hipsY = hipsY * (1 - m) - this.poseDrop * m; hipsX *= 1 - m; }
-      this._poseMotion(this.poseName, t, pw, dt);
+      if (this.poseName === 'talk' && this.clips) {
+        const female = this.model.look && this.model.look.sex === 'f', nm = female ? 'talk_f' : 'talk_m';
+        if (this.clips.sample(nm, t + (this.seed % 53) * 1.3, this._ca)) {
+          const A = this._ca;
+          for (let i = B.SPINE; i < B.ULL; i++) { const j = i * 3; T[j] += (A[j] - T[j]) * pw; T[j + 1] += (A[j + 1] - T[j + 1]) * pw; T[j + 2] += (A[j + 2] - T[j + 2]) * pw; }
+        } else this._poseMotion(this.poseName, t, pw, dt);
+      } else this._poseMotion(this.poseName, t, pw, dt);
       if (pd.legs && I.seated && I.recline > 0) {
         // low cabin: lean back further, keep the eyes on the road
         const r = I.recline * pw;
@@ -460,7 +509,13 @@ export class Animator {
     for (let i = 0; i < BONE_COUNT; i++) { const j = i * 3; bones[i].rotation.set(T[j], T[j + 1], T[j + 2]); }
     bones[B.HIPS].position.y = this.hipsRestY + hipsY;
     bones[B.HIPS].position.x = hipsX;
+    bones[B.HIPS].position.z = hipsZ * (1 - W.rag);
     this._weaponHold(dt, limp);
+    // finger curl for skinned hands (characterSkins reads model.handCurl): relaxed, gripping a gun / the wheel, fist
+    const hc = this.model.handCurl || (this.model.handCurl = { L: 0.3, R: 0.3 });
+    const wheel = this.poseName === 'drive' ? W.pose : 0, fist = this.punching ? 1 : 0, lax = 0.3 + 0.25 * W.rag;
+    hc.R = lax + Math.max(1.2 * Math.min(1, this.holdW * this.holdIn), 0.9 * wheel, 1.25 * fist) * (1 - W.rag);
+    hc.L = lax + Math.max(1.1 * Math.min(1, this.supportW || 0), 0.9 * wheel, 1.25 * fist) * (1 - W.rag);
   }
 
   // ------------------------------------------------------------------ weapon hold (arm IK, see header)
@@ -474,7 +529,7 @@ export class Animator {
     if (id !== this.heldWeapon || mesh !== this._gunMesh) {
       this.heldWeapon = id; this._gunMesh = mesh; this.drawK = 0; this.holstering = false; this.holdIn = 0;
     }
-    if (!id) { this.holdW = 0; return; }
+    if (!id) { this.holdW = 0; this.supportW = 0; return; }
     const g = GUN[id] || GUN.pistol;
     // reload / bolt timers (see header)
     const ud = mesh.userData;
@@ -586,6 +641,7 @@ export class Animator {
 
     // support hand
     const lw = w * (g.long ? 1 : Math.max(aw, rl)) * sstep(0.45, 1, k);
+    this.supportW = lw;
     const lh = m.leftHand;
     if (lw > 0.01 && lh) {
       if (g.long) _H.copy(_G).addScaledVector(_d, g.fore[1] * sc).addScaledVector(_ug, g.fore[0] * sc);

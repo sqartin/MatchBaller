@@ -33,6 +33,11 @@
 //              Bail-out (exit above 8 m/s) ragdolls every character; the damage for kind 'player' is left to the
 //              player module, which applies its own bail-out penalty.
 //
+// Realistic skins (wave 4, characterSkins.js): every character is dressed asynchronously in a scanned avatar matching
+//   its preset / look / outfit (character.skin; the procedural body stays the logical skeleton and the far LOD beyond
+//   skins.nearDist(); the player is always near). Baked mocap clips drive idle / walk / run / talk (characterAnim).
+//   Without the pack (single-file build, fetch error) everything stays procedural. system.skins = the library,
+//   character.redress() re-picks the avatar (setOutfit calls it), stats.skinned = near skins drawn last frame.
 // Swimming: a character whose feet go under the sea surface where the water column (world.isSea / groundAt, decks
 //   ignored) is deeper than SWIM_DEPTH floats with the head above water (feet SWIM_FEET below the surface), moves at
 //   SWIM_SPEED (SWIM_FAST when asked for sprint speed), never takes fall damage on entry (splash fx + 'splash' audio).
@@ -52,6 +57,7 @@ import { GRAVITY } from '../core/config.js';
 import { clamp, angleDelta, wrapAngle } from '../core/util.js';
 import { resolveLook, buildCharacterModel, BONE as B } from './characterModel.js';
 import { Animator, POSES } from './characterAnim.js';
+import { createSkinLibrary } from './characterSkins.js';
 
 export const WALK = 1.6, RUN = 5.2, SPRINT = 7.2;
 
@@ -89,6 +95,7 @@ const _yAxis = new THREE.Vector3(0, 1, 0);
 const _cv = new CANNON.Vec3(), _cp = new CANNON.Vec3();
 const _frustum = new THREE.Frustum(), _pm = new THREE.Matrix4(), _sphere = new THREE.Sphere();
 let _cull = null;   // game.culling (core/culling.js): characters hidden behind buildings last frame skip their animation
+let _skinNear2 = 1600, _skinned = 0, _skinOn = true; // squared realistic-skin distance (skins.nearDist()), near skins this frame
 let _freeze2 = Infinity; // squared distance beyond which far characters animate at ~4 Hz (game.lod.charFreezeDist())
 const _fallInfo = { type: 'fall' }, _killInfo = { type: 'fall' };
 const _au = { position: null, volume: 1, pitch: 1 };
@@ -101,10 +108,12 @@ class Character {
     this.team = o.team || 'civilian';
     this.preset = o.preset || 'civilian';
     const seed = Number.isFinite(o.seed) ? o.seed | 0 : (id * 7919 + 13) | 0;
+    this._seed = seed;
     this.look = resolveLook(this.preset, seed);
     this.name = o.name || NAMES[this.look.preset] || NAMES.civilian;
     this.model = buildCharacterModel(this.look);
     this.anim = new Animator(this.model, seed);
+    this.skin = null; this._skinNear = true; this._disposed = false;
     this.group = new THREE.Group();
     this.group.name = 'character:' + this.preset;
     this.group.add(this.model.group);
@@ -163,6 +172,32 @@ class Character {
     sys.root.add(this.group);
     if (this._physics) this._addBody();
     this._syncGroup();
+    this.redress();
+  }
+
+  /** (Re)pick the realistic avatar for the current look / outfit (async; procedural until it is loaded). */
+  redress() {
+    const lib = this.sys.skins;
+    if (!lib) return;
+    if (lib.clips) this.anim.setClips(lib.clips);
+    lib.dress(this).then((ok) => { if (ok && lib.clips && !this._disposed) this.anim.setClips(lib.clips); }).catch(() => {});
+  }
+
+  _onSkin(skin) {
+    // far LOD (procedural body) in the avatar's colours
+    const c = this.sys.skins.avatarColors(skin.spec.body), h = this.sys.skins.avatarColors(skin.spec.head);
+    if (c && h) {
+      const l = this.look;
+      this.model.setColors({ ...l, skin: h.skin, hairColor: h.hair, topColor: c.top, bottomColor: c.bottom, shoeColor: c.shoe, accent: c.top });
+    }
+    skin.setNear(this._skinNear);
+    // dressed while seated: refit the seat to the skin's own crown height
+    const v = this.vehicle;
+    if (v && this._seatParented && Math.abs(this._crown() - 0.205) > 0.005 && typeof v.seatPosition === 'function') {
+      this._fitSeat(v, this.seat);
+      v.seatPosition(this.seat, _v1); if (v.group) v.group.worldToLocal(_v1);
+      this.group.position.set(_v1.x, _v1.y - this._seatDrop(), _v1.z);
+    }
   }
 
   // --------------------------------------------------------------------------------------------- state
@@ -213,8 +248,19 @@ class Character {
     const e = bone.matrixWorld.elements;
     return out.set(e[12] + e[4] * up + e[8] * fwd, e[13] + e[5] * up + e[9] * fwd, e[14] + e[6] * up + e[10] * fwd);
   }
-  head(out = new THREE.Vector3()) { return this._bone(this.model.bones[B.HEAD], out, 0.1, 0); }
-  chest(out = new THREE.Vector3()) { return this._bone(this.model.bones[B.CHEST], out, 0.08, 0); }
+  /** Point (x, y, z) in a procedural bone's frame → world. */
+  _bonePt(bone, x, y, z, out) {
+    bone.updateWorldMatrix(true, false);
+    return out.set(x, y, z).applyMatrix4(bone.matrixWorld);
+  }
+  head(out = new THREE.Vector3()) {
+    const s = this.skin, o = s && s.near ? s.headO : null;
+    return o ? this._bonePt(this.model.bones[B.HEAD], o.x, o.y + 0.1, o.z, out) : this._bone(this.model.bones[B.HEAD], out, 0.1, 0);
+  }
+  chest(out = new THREE.Vector3()) {
+    const s = this.skin, o = s && s.near ? s.chestO : null;
+    return o ? this._bonePt(this.model.bones[B.CHEST], o.x, o.y + 0.08, o.z, out) : this._bone(this.model.bones[B.CHEST], out, 0.08, 0);
+  }
   muzzle(out = new THREE.Vector3()) { return this._bone(this.rightHand, out, 0.03, 0.24); }
 
   // --------------------------------------------------------------------------------------------- damage
@@ -426,7 +472,8 @@ class Character {
     const room = typeof v.seatHeadroom === 'function' ? num(v.seatHeadroom(seat), NaN) : NaN;
     if (!(room > 0)) return;
     const s = this.look.scale || 1, cosR = Math.cos(0.2);
-    let over = HEAD_SEATED * s + HEAD_CLEAR - room;
+    const headUp = HEAD_SEATED + this._crown() - 0.205;     // realistic skins: their own crown height (hair / caps)
+    let over = headUp * s + HEAD_CLEAR - room;
     if (over <= 0) return;
     f.drop = Math.min(0.12, over); over -= f.drop;
     if (over > 0) {
@@ -435,7 +482,7 @@ class Character {
       f.recline = clamp(Math.acos(want) - 0.2, 0, 0.4);
       over -= 0.82 * s * (cosR - Math.cos(0.2 + f.recline));
     }
-    if (over > 0.002) f.scale = clamp(1 - over / (HEAD_SEATED * s), 0.8, 1);
+    if (over > 0.002) f.scale = clamp(1 - over / (headUp * s), 0.8, 1);
     I.recline = f.recline;
     mg.scale.setScalar(f.scale);
     this._fitT = 0; this._fitRoom = room;
@@ -445,13 +492,16 @@ class Character {
    * Refines the fit from the real posed skeleton once the seated pose has blended in: the crown (head bone + 0.205 m,
    * in vehicle space) must stay 3 cm under the roof lining. Runs for ~1 s after sitting down (animated frames only).
    */
+  /** Head joint → crown (m, model scale 1): the realistic skin's own, else the procedural head's. */
+  _crown() { return this.skin && this.skin.crown > 0 ? this.skin.crown : 0.205; }
+
   _seatFeedback(v) {
     const vg = v.group, f = this.seatFit, mg = this.model.group;
     if (!this._seatParented || !vg || typeof v.seatPosition !== 'function') return;
     const hb = this.model.bones[B.HEAD];
     hb.updateWorldMatrix(true, false);
-    const e = hb.matrixWorld.elements;
-    _v1.set(e[12] + e[4] * 0.205, e[13] + e[5] * 0.205, e[14] + e[6] * 0.205);
+    const e = hb.matrixWorld.elements, cu = this._crown();
+    _v1.set(e[12] + e[4] * cu, e[13] + e[5] * cu, e[14] + e[6] * cu);
     vg.worldToLocal(_v1);
     v.seatPosition(this.seat, _v2); vg.worldToLocal(_v2);
     const err = _v1.y - (_v2.y + this._fitRoom - 0.03);
@@ -967,6 +1017,12 @@ class Character {
     const hide = d2 > lodFar * lodFar;
     if (hide !== this._lodHidden) { this._lodHidden = hide; this.group.visible = this._visible && !hide; }
     if (!this.group.visible) { this._adt = 0; this._adist = 0; this._prevYaw = this.yaw; this._prevFwd = fwd; return false; }
+    if (this.skin) {
+      // realistic skin near, procedural body far (hysteresis ±10 %)
+      const near = _skinOn && (this.kind === 'player' || d2 < _skinNear2 * (this._skinNear ? 1.21 : 1));
+      if (near !== this._skinNear) { this._skinNear = near; this.skin.setNear(near); }
+      if (near) _skinned++;
+    }
     if (this._phase === DEAD && this._deadT > 1.6) return false;           // settled corpse: pose is final
     _sphere.center.set(this.position.x, this.position.y + 0.9, this.position.z); _sphere.radius = 1.5;
     if (!_frustum.intersectsSphere(_sphere) || (_cull && d2 > 400 && _cull.isOccluded(this.group))) { if (this._adt > 0.25) { this._adt = 0.25; this._adist = 0; } return false; }
@@ -1049,6 +1105,8 @@ class Character {
     if (this._off) this._off();
     this._off = null; this._body = null;
     if (this.group.parent) this.group.parent.remove(this.group);
+    this._disposed = true; this._skinToken = (this._skinToken | 0) + 1;
+    if (this.skin) { this.skin.dispose(); this.skin = null; }
     this.model.dispose();
     this._look = null; this._pendBody = null; this._pendEntity = null;
   }
@@ -1071,13 +1129,18 @@ export function createCharacters(game) {
     hitInfo: { type: 'vehicle', source: null, direction: new THREE.Vector3(), point: new THREE.Vector3(), runOver: false },
     runInfo: { type: 'vehicle', source: null, direction: new THREE.Vector3(), point: new THREE.Vector3(), runOver: true },
     seaLevel: -0.5,
-    stats: { updateMs: 0, fixedMs: 0, animated: 0, visible: 0 },
+    stats: { updateMs: 0, fixedMs: 0, animated: 0, visible: 0, skinned: 0 },
+    skins: null,
 
     init() {
       bindPhysics();
+      for (const c of sys.list) c.redress();
       const w = game.world, sl = w && w.layout && w.layout.coast ? w.layout.coast.seaLevel : undefined;
       sys.seaLevel = num(sl, -0.5);
       offs.push(game.events.on('vehicle:despawned', (e) => { if (e && e.vehicle) evict(e.vehicle); }));
+      // wait (briefly) for the avatar index + clips so the first characters spawn dressed
+      const lib = sys.skins;
+      return Promise.race([lib.ready, new Promise((r) => setTimeout(r, 4000))]).catch(() => {});
     },
 
     create(o = {}) {
@@ -1117,13 +1180,14 @@ export function createCharacters(game) {
       const lodFar = lod ? lod.charHideDist() : num(game.quality && game.quality.drawDistance, 480) * 0.6;
       const fz = lod ? lod.charFreezeDist() : Infinity; _freeze2 = fz * fz;
       const frame = game.time.frame | 0;
+      const nd = sys.skins ? sys.skins.nearDist() : 40; _skinNear2 = nd * nd; _skinned = 0; _skinOn = !sys.skins || sys.skins.enabled !== false;
       let animated = 0, visible = 0;
       for (let i = 0; i < list.length; i++) {
         const c = list[i];
         if (c._update(dt, frame, _camPos, lodFar)) animated++;
         if (c.group.visible) visible++;
       }
-      sys.stats.animated = animated; sys.stats.visible = visible;
+      sys.stats.animated = animated; sys.stats.visible = visible; sys.stats.skinned = _skinned;
       runOver(dt);
       sys.stats.updateMs += (now() - t0 - sys.stats.updateMs) * 0.05;
     },
@@ -1249,6 +1313,7 @@ export function createCharacters(game) {
       sys.physics = null;
     },
   };
+  sys.skins = createSkinLibrary(game);
   const _camPos = new THREE.Vector3();
   const _sp = new THREE.Vector3(), _wp = new THREE.Vector3(), _ax = new THREE.Vector3(), _cimp = new CANNON.Vec3(), _crel = new CANNON.Vec3();
   const _fxo = { position: _sp, count: 4, scale: 1 };

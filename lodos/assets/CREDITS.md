@@ -75,3 +75,39 @@ Bark from [Poly Haven](https://polyhaven.com) — CC0:
 - olive: "Bark Willow" (polyhaven.com/a/bark_willow)
 - pine / cypress: "Pine Bark" (polyhaven.com/a/pine_bark)
 - palm: "Palm Bark" (polyhaven.com/a/palm_bark)
+
+## Characters (assets/models/characters — packed by tools/pack-characters.mjs from tools/fetch-characters.sh downloads)
+
+- **Microsoft Rocketbox Avatar Library** — https://github.com/microsoft/Microsoft-Rocketbox — Copyright (c) 2020 Microsoft,
+  **MIT License** (full text below). Avatars used (meshes + `*_color` textures, simplified to ≤ 5.5k triangles, re-rigged to
+  26 bones, texture atlases ≤ 1536×1024; insignia / national flags painted out on the two army uniforms):
+  Adults/Male_Adult_01, 02, 03, 04, 05, 06, 07, 08, 09, 10, 12, 14, 16, 17, 18, 20; Adults/Female_Adult_01, 02, 04, 05, 07, 08,
+  09, 12, 13, 17; Adults/Female_Party_01; Professions/Business_Male_02, Business_Female_01, Sports_Male_04, Construction_Male_05,
+  Construction_Male_08, Police_Male_02, Police_Male_03, Police_Female_01, Security_Female_01, Military_Male_01, Military_Male_03,
+  Medical_Female_01.
+  Animations (Biped FBX, retargeted and baked into clips.bin): m_idle_neutral_01, f_idle_neutral_01, m_gestic_talk_neutral_01,
+  f_gestic_talk_neutral_01 (first 12 s).
+- **three.js example model "Xbot.glb"** (r172, https://github.com/mrdoob/three.js/tree/r172/examples/models/gltf) — walk, run and
+  idle clips, retargeted and baked into clips.bin (no mesh is shipped). The three.js repository is MIT licensed; the model and
+  its clips originate from **Adobe Mixamo**. Caveat: Mixamo content is royalty-free for use in games under Adobe's Mixamo
+  terms, but Adobe does not license redistribution of the raw files; only baked, retargeted joint rotations are shipped here.
+  Replace the walk / run clips if that is a concern (the game falls back to its procedural gait without them).
+
+Rocketbox MIT License:
+
+    MIT License
+
+    Copyright (c) 2020 Microsoft
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation
+    files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy,
+    modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+    Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+    WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+    COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+    ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

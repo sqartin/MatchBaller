@@ -432,3 +432,7 @@ system init. **Every use must keep a procedural fallback** for when `game.assets
   `await game.assets.model(id)` → a Group clone.
 - Adding more: edit the lists in `tools/fetch-assets.py`, run it, then `node tools/pack-models.mjs`. Only the hosts
   api.polyhaven.com / dl.polyhaven.org (and ambientcg.com) are reachable from this environment. Keep everything CC0.
+
+## Downloaded model packs (v2.10)
+- `assets/models/characters/` — Microsoft Rocketbox avatars (MIT) packed by `tools/pack-characters.mjs`; `src/entities/characterSkins.js` skins the hidden procedural rig (which still drives animation, IK, seating, hitboxes). Procedural bodies remain the fallback and far LOD.
+- `assets/trees/` — photo-textured trees (CC0 leaf/bark photos) baked by `tools/bake-tree-textures.py` + `tools/bake-trees.mjs`; runtime in `src/world/treeModels.js` and `src/world/groundCover.js`. Procedural trees remain the fallback.

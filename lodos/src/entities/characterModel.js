@@ -45,6 +45,8 @@ const SKELETON = [
   [0, HIP_X, HIP_Y, 0], [13, HIP_X, KNEE_Y, 0], [14, HIP_X, ANKLE_Y, 0],
   [0, -HIP_X, HIP_Y, 0], [16, -HIP_X, KNEE_Y, 0], [17, -HIP_X, ANKLE_Y, 0],
 ];
+/** Rest skeleton: [parent, x, y, z] absolute joint positions (model space, metres) per BONE index. */
+export const REST_SKELETON = SKELETON;
 
 // part ids → per-character colour slots
 const P_SKIN = 0, P_HAIR = 1, P_TOP = 2, P_BOTTOM = 3, P_SHOE = 4, P_ACCENT = 5, P_EXTRA = 6, P_DARK = 7;
@@ -653,6 +655,7 @@ export function setOutfit(character, outfit) {
   Object.assign(cur, next);
   character.model.setLook(cur);
   character.outfit = outfit || null;
+  if (typeof character.redress === 'function') character.redress();   // realistic skin (characterSkins.js)
   return true;
 }
 
