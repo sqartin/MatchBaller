@@ -297,6 +297,19 @@ pickups:
 ```
 Also calls `audio.setListener` and `sky.setShadowFocus` every frame. Camera boom ray-casts against STATIC to avoid clipping.
 
+### culling — `core/culling.js` (+ `core/cullRaster.js`)
+CPU frustum + occlusion culling. `game.render()` calls `culling.beforeRender()` / `afterRender()` around every render:
+objects it culls get `visible = false` for that render only (owners never see the change; shadow casters are shown again
+for the shadow pass). Occluders = building footprint boxes rasterised into a small software depth buffer (Hi-Z).
+```
+  enabled (occlusion, setting 'occlusion' default true), frustum, setEnabled(on, { all? }),
+  stats { tested, occluded, frustumCulled, occluders, shadowSkipped, ms, rasterMs, instCells, instHidden }, debug,
+  testBox(x0, y0, z0, x1, y1, z1, occlude?) → 0 visible | 1 occluded | 2 off-screen, testBoxShadow(...),
+  registerInstanced(staticInstancedMesh, { cell }), isOccluded(object3D)
+```
+Big static InstancedMesh batches must not span the city with one bounding sphere: use `registerInstanced` or a cell
+window (world/props.js `cull()` compacts its instance buffers to the visible 32 m cells every frame).
+
 ### aiDrivers — `ai/aiDrivers.js`, traffic — `ai/traffic.js`
 ```
 aiDrivers:

@@ -2,5 +2,5 @@
 export const SYSTEM_NAMES = Object.freeze([
   'input', 'audio', 'physics', 'world', 'sky', 'fx', 'markers', 'vehicles', 'characters', 'combat', 'pickups',
   'player', 'aiDrivers', 'traffic', 'peds', 'npcs', 'wanted', 'police', 'missions', 'activities',
-  'cameraRig', 'ui', 'postfx', 'flow', 'debug',
+  'cameraRig', 'culling', 'ui', 'postfx', 'flow', 'debug',
 ]);

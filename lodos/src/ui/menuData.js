@@ -6,6 +6,7 @@ export const SETTINGS = [
   { group: 'Görüntü' },
   { key: 'quality', label: 'Grafik kalitesi', type: 'seg', options: [['auto', 'Otomatik'], ['low', 'Düşük'], ['medium', 'Orta'], ['high', 'Yüksek'], ['ultra', 'Ultra']] },
   { key: 'adaptiveResolution', label: 'Uyarlanabilir çözünürlük', hint: 'Kare hızı düşünce çözünürlüğü kendiliğinden azaltır.', type: 'toggle' },
+  { key: 'occlusion', label: 'Gizli nesneleri çizme', hint: 'Binaların arkasında kalanları çizmeyerek kare hızını artırır.', type: 'toggle' },
   { key: 'showFps', label: 'FPS göstergesi', type: 'toggle' },
   { key: '@fullscreen', label: 'Tam ekran', type: 'toggle' },
   { group: 'Ses' },

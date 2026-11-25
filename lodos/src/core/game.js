@@ -272,10 +272,14 @@ export class Game {
     if (this.contextLost) return;
     const r = this.renderer;
     r.info.reset();
+    // CPU frustum / occlusion culling (core/culling.js) hides objects for this render only
+    const cull = this.culling && !this.culling.isStub && typeof this.culling.beforeRender === 'function' ? this.culling : null;
+    if (cull) cull.beforeRender();
     try {
       if (this.postfx && typeof this.postfx.render === 'function') this.postfx.render(realDt);
       else r.render(this.scene, this.camera);
     } catch (err) { this._report('postfx', 'render', err); }
+    finally { if (cull) cull.afterRender(); }
     this.stats.drawCalls = r.info.render.calls;
     this.stats.triangles = r.info.render.triangles;
   }

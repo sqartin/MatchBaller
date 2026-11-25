@@ -48,11 +48,14 @@ export async function bootQA({ start = false } = {}) {
   const tap = (a) => taps.add(a);
   const hold = (a, on = true) => { if (on) held.add(a); else held.delete(a); };
   /** Advance in 0.1 s slices (fixed 60 Hz inside), yielding so promise-driven scripts run. Measures real ms per slice. */
+  let renderTick = 0;
   async function run(sec, until) {
     for (let t = 0; t < sec; t += 0.1) {
       const a = performance.now();
       game.advance(0.1);
-      const ms = (performance.now() - a) / 6;        // 6 fixed frames per slice: average logic cost per frame
+      const ms = (performance.now() - a) / 6;
+      // optional: render every N slices (globalThis.__qaRenderEvery) so render-time systems (culling, postfx) run too
+      if (globalThis.__qaRenderEvery && (++renderTick % globalThis.__qaRenderEvery) === 0) game.render(0.1);        // 6 fixed frames per slice: average logic cost per frame
       if (W.on) { if (ms > W.maxFrame) W.maxFrame = ms; if (ms > 50 && W.slow.length < 20) W.slow.push([Math.round(game.time.elapsed), Math.round(ms), W.label || '']); }
       await yieldNow(); await yieldNow();
       if (until && until()) return true;

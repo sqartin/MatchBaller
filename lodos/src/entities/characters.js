@@ -8,6 +8,7 @@
 //
 // API beyond the contract
 //   system     WALK / RUN / SPRINT, stats { updateMs, fixedMs, animated, visible }, get(id), dispose()
+//   Animation LOD also skips characters (> 20 m) that game.culling hid as occluded on the previous frame.
 //   Character  id, preset, look, model, anim (Animator), seat (index | -1), invulnerable (bool), punching (bool),
 //              speed (horizontal m/s, relative to a moving platform), mass
 //              kill(info?)                 immediate death (same events as lethal damage)
@@ -56,6 +57,7 @@ const _s1 = new THREE.Vector3(), _s2 = new THREE.Vector3();
 const _yAxis = new THREE.Vector3(0, 1, 0);
 const _cv = new CANNON.Vec3(), _cp = new CANNON.Vec3();
 const _frustum = new THREE.Frustum(), _pm = new THREE.Matrix4(), _sphere = new THREE.Sphere();
+let _cull = null;   // game.culling (core/culling.js): characters hidden behind buildings last frame skip their animation
 const _fallInfo = { type: 'fall' }, _killInfo = { type: 'fall' };
 const _au = { position: null, volume: 1, pitch: 1 };
 
@@ -656,7 +658,7 @@ class Character {
     if (!this.group.visible) { this._adt = 0; this._adist = 0; this._prevYaw = this.yaw; this._prevFwd = fwd; return false; }
     if (this._phase === DEAD && this._deadT > 1.6) return false;           // settled corpse: pose is final
     _sphere.center.set(this.position.x, this.position.y + 0.9, this.position.z); _sphere.radius = 1.5;
-    if (!_frustum.intersectsSphere(_sphere)) { if (this._adt > 0.25) { this._adt = 0.25; this._adist = 0; } return false; }
+    if (!_frustum.intersectsSphere(_sphere) || (_cull && d2 > 400 && _cull.isOccluded(this.group))) { if (this._adt > 0.25) { this._adt = 0.25; this._adist = 0; } return false; }
     const every = d2 < 625 ? 1 : d2 < 3600 ? 2 : 4;
     if (every > 1 && (frame + this.id) % every !== 0) return false;
 
@@ -780,6 +782,7 @@ export function createCharacters(game) {
     update(dt) {
       if (!(dt > 0)) return;
       const t0 = now(), list = sys.list, cam = game.camera;
+      _cull = game.culling && !game.culling.isStub && game.culling.isOccluded ? game.culling : null;
       cam.updateMatrixWorld();
       _pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
       _frustum.setFromProjectionMatrix(_pm);

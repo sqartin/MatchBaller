@@ -20,6 +20,7 @@ import { createPolice } from './ai/police.js';
 import { createMissions } from './story/missions.js';
 import { createActivities } from './gameplay/activities.js';
 import { createCameraRig } from './core/camera.js';
+import { createCulling } from './core/culling.js';
 import { createUI } from './ui/ui.js';
 import { createPostfx } from './fx/postfx.js';
 import { createFlow } from './gameplay/flow.js';
@@ -49,6 +50,7 @@ const FACTORIES = [
   ['missions', createMissions],
   ['activities', createActivities],
   ['cameraRig', createCameraRig],
+  ['culling', createCulling],
   ['ui', createUI],
   ['postfx', createPostfx],
   ['flow', createFlow],

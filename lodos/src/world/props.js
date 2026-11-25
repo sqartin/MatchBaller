@@ -20,6 +20,10 @@
 //   refresh()                  re-fill the instance window now        usesModels: bool, modelsReady: Promise<bool>
 //   initMs, timing { place, build, models }   (models arrive in the background after init)
 //   signalHeads                [{ x, z, node, edge }] of every traffic-light pole
+//   cull(culling | null, occlude) called by core/culling.js before every render: the instance window is kept in CPU
+//                              staging buffers and only instances whose 32 m cell is on screen (frustum; occlusion for
+//                              meshes that cast no shadow; casters use the sun-swept box) are uploaded, count =
+//                              visible. null = show the whole window (culling off / absent).
 //   → event 'prop:knocked' { kind, position, by (entity|null), speed }   (payload reused)
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
@@ -146,7 +150,12 @@ export function createProps(game, data) {
     if (o.order) im.renderOrder = o.order;
     if (o.tint) { im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, cap) * 3).fill(1), 3); }
     game.scene.add(im);
-    const rec = { key, im, cap: Math.max(1, cap), n: 0, tris: (geometry.index ? geometry.index.count : geometry.attributes.position.count) / 3, parts: [im], uv: null, lit: null, x0: 0, x1: 0, z0: 0, z1: 0, pad: 26 };
+    const c1 = Math.max(1, cap);
+    const rec = {
+      key, im, cap: c1, n: 0, tris: (geometry.index ? geometry.index.count : geometry.attributes.position.count) / 3, parts: [im], uv: null, lit: null, x0: 0, x1: 0, z0: 0, z1: 0, pad: 26,
+      // CPU staging of the instance window (see cull()): matrices, tint, atlas uv / lit, 32 m cell (-1 = live prop), staging → GPU slot
+      stM: new Float32Array(c1 * 16), stC: o.tint ? new Float32Array(c1 * 3) : null, stUv: null, stLit: null, cell: new Int32Array(c1), gpuOf: new Int32Array(c1), hash: 0, shown: 0,
+    };
     meshes[key] = rec; meshList.push(rec);
     return rec;
   }
@@ -214,6 +223,7 @@ export function createProps(game, data) {
         rec = addMesh(key, g, mat, cap, { tint: def.tint, cast: isVeg ? vegShadows && kd.name !== 'shrub' : realShadows && (kd.name === 'busStop' || kd.name === 'covcar' || (vegShadows && !def.mat && !!def.far)), receive: !def.mat || isVeg || def.mat === 'atlas', order: def.mat === 'pool' ? 3 : def.mat === 'shadow' ? 2 : 0 });
         if (def.mat === 'atlas') {
           rec.uv = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4); rec.lit = new THREE.InstancedBufferAttribute(new Float32Array(cap), 1);
+          rec.stUv = new Float32Array(cap * 4); rec.stLit = new Float32Array(cap);
           g.setAttribute('aUv', rec.uv); g.setAttribute('aLit', rec.lit);
         }
       }
@@ -266,6 +276,7 @@ export function createProps(game, data) {
     if (tl) for (let i = 0; i < tl.n; i++) props.signalHeads.push({ x: tl.px[i], z: tl.pz[i], node: tlNodeArr[i], edge: tlEdgeArr[i] });
     stats.meshes = meshList.length + (lens ? 1 : 0);
     offs.push(game.events.on('quality:changed', () => { dirty = true; }));
+    allocCull();
     ready = true;
     props.initMs = Math.round(performance.now() - t0);
     update(0);
@@ -296,22 +307,96 @@ export function createProps(game, data) {
   }
 
   // ------------------------------------------------------------------------------------------- instance window
-  function copyTo(rec, kd, i) {
+  function copyTo(rec, kd, i, isLive) {
     const s = rec.n;
     if (s >= rec.cap) return -1;
-    const src = kd.mats, o = i * 16;
-    for (let p = 0; p < rec.parts.length; p++) { const dst = rec.parts[p].instanceMatrix.array, d = s * 16; for (let k = 0; k < 16; k++) dst[d + k] = src[o + k]; }
-    if (kd.tint && rec.im.instanceColor) { const c = rec.im.instanceColor.array; c[s * 3] = kd.tint[i * 3]; c[s * 3 + 1] = kd.tint[i * 3 + 1]; c[s * 3 + 2] = kd.tint[i * 3 + 2]; }
-    if (rec.uv && kd.uv) { const u = rec.uv.array; u[s * 4] = kd.uv[i * 4]; u[s * 4 + 1] = kd.uv[i * 4 + 1]; u[s * 4 + 2] = kd.uv[i * 4 + 2]; u[s * 4 + 3] = kd.uv[i * 4 + 3]; rec.lit.array[s] = kd.lit[i]; }
+    const src = kd.mats, o = i * 16, dst = rec.stM, d = s * 16;
+    for (let k = 0; k < 16; k++) dst[d + k] = src[o + k];
+    if (kd.tint && rec.stC) { const c = rec.stC; c[s * 3] = kd.tint[i * 3]; c[s * 3 + 1] = kd.tint[i * 3 + 1]; c[s * 3 + 2] = kd.tint[i * 3 + 2]; }
+    if (rec.stUv && kd.uv) { const u = rec.stUv; u[s * 4] = kd.uv[i * 4]; u[s * 4 + 1] = kd.uv[i * 4 + 1]; u[s * 4 + 2] = kd.uv[i * 4 + 2]; u[s * 4 + 3] = kd.uv[i * 4 + 3]; rec.stLit[s] = kd.lit[i]; }
     const x = src[o + 12], z = src[o + 14];
     if (x < rec.x0) rec.x0 = x; if (x > rec.x1) rec.x1 = x; if (z < rec.z0) rec.z0 = z; if (z > rec.z1) rec.z1 = z;
+    const c = isLive ? -1 : cellOf(x, z);
+    rec.cell[s] = c;
+    if (c >= 0 && !touched[c]) { touched[c] = 1; winCells[nWin++] = c; }
     rec.n = s + 1;
     return s;
+  }
+
+  // ------------------------------------------------------------------------------------------- culling (core/culling.js)
+  let cullOn = false, visMain = null, visCast = null, occN = null, cellY0 = null, cellY1 = null, touched = null, winCells = null, nWin = 0;
+  function allocCull() {
+    visMain = new Uint8Array(nCells).fill(1); visCast = new Uint8Array(nCells).fill(1); occN = new Uint8Array(nCells);
+    touched = new Uint8Array(nCells); winCells = new Int32Array(nCells);
+    cellY0 = new Float32Array(nCells).fill(1e9); cellY1 = new Float32Array(nCells).fill(-1e9);
+    for (const kd of kindList) for (let i = 0; i < kd.n; i++) {
+      const c = cellOf(kd.px[i], kd.pz[i]), y = kd.py[i];
+      if (y < cellY0[c]) cellY0[c] = y; if (y > cellY1[c]) cellY1[c] = y;
+    }
+  }
+  const castsNow = (rec) => rec.im.castShadow && game.renderer.shadowMap.enabled;
+  function visHash(rec) {
+    const vis = castsNow(rec) ? visCast : visMain, cell = rec.cell;
+    let h = 0;
+    for (let s = 0; s < rec.n; s++) { const c = cell[s]; if (c < 0 || vis[c]) h = (Math.imul(h, 31) + s + 1) | 0; }
+    return h;
+  }
+  /** Upload the visible part of the staging window to the GPU instance buffers (count = visible). */
+  function compact(rec) {
+    const vis = !cullOn ? null : castsNow(rec) ? visCast : visMain, cell = rec.cell, st = rec.stM, parts = rec.parts, np = parts.length;
+    const col = rec.stC && rec.im.instanceColor ? rec.im.instanceColor.array : null, uv = rec.stUv ? rec.uv.array : null, lit = rec.stLit ? rec.lit.array : null;
+    let k = 0, x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9, h = 0;
+    for (let s = 0; s < rec.n; s++) {
+      const c = cell[s];
+      if (vis && c >= 0 && !vis[c]) { rec.gpuOf[s] = -1; continue; }
+      if (vis) h = (Math.imul(h, 31) + s + 1) | 0;
+      const o = s * 16, d = k * 16;
+      for (let p = 0; p < np; p++) { const dst = parts[p].instanceMatrix.array; for (let e = 0; e < 16; e++) dst[d + e] = st[o + e]; }
+      if (col) { col[k * 3] = rec.stC[s * 3]; col[k * 3 + 1] = rec.stC[s * 3 + 1]; col[k * 3 + 2] = rec.stC[s * 3 + 2]; }
+      if (uv) { uv[k * 4] = rec.stUv[s * 4]; uv[k * 4 + 1] = rec.stUv[s * 4 + 1]; uv[k * 4 + 2] = rec.stUv[s * 4 + 2]; uv[k * 4 + 3] = rec.stUv[s * 4 + 3]; lit[k] = rec.stLit[s]; }
+      const x = st[o + 12], z = st[o + 14];
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z;
+      rec.gpuOf[s] = k++;
+    }
+    rec.hash = vis ? h : 0; rec.shown = k;
+    // one bounding sphere around the uploaded instances (+ margin for tumbling props) lets three cull whole kinds
+    const bx = (x0 + x1) / 2, bz = (z0 + z1) / 2, br = Math.hypot(x1 - x0, z1 - z0) / 2 + rec.pad;
+    const n16 = Math.max(1, k) * 16;
+    for (let p = 0; p < np; p++) {
+      const im = parts[p]; im.count = k; im.visible = k > 0 && (rec.key !== 'pool' || poolMat.opacity > 0.005);
+      im.instanceMatrix.clearUpdateRanges(); im.instanceMatrix.addUpdateRange(0, n16); im.instanceMatrix.needsUpdate = true;
+      if (k > 0) { im.boundingSphere.center.set(bx, 6, bz); im.boundingSphere.radius = br; }
+    }
+    if (col) { const a = rec.im.instanceColor; a.clearUpdateRanges(); a.addUpdateRange(0, Math.max(1, k) * 3); a.needsUpdate = true; }
+    if (uv) { rec.uv.clearUpdateRanges(); rec.uv.addUpdateRange(0, Math.max(1, k) * 4); rec.uv.needsUpdate = true; rec.lit.clearUpdateRanges(); rec.lit.addUpdateRange(0, Math.max(1, k)); rec.lit.needsUpdate = true; }
+  }
+  function cull(api, occlude) {
+    if (!ready || !visMain) return;
+    if (!api) {
+      if (cullOn) { cullOn = false; for (let i = 0; i < meshList.length; i++) compact(meshList[i]); }
+      return;
+    }
+    const wasOn = cullOn;
+    cullOn = true;
+    const shadows = game.renderer.shadowMap.enabled;
+    for (let w = 0; w < nWin; w++) {
+      const c = winCells[w], cx = c % nx, cz = (c - cx) / nx;
+      const x0 = b.minX + cx * CELL - 5, z0 = b.minZ + cz * CELL - 5, y0 = cellY0[c] - 0.5, y1 = cellY1[c] + 16;
+      const r = api.testBox(x0, y0, z0, x0 + CELL + 10, y1, z0 + CELL + 10, occlude);
+      if (r === 1) { if (occN[c] < 2) occN[c]++; visMain[c] = occN[c] >= 2 ? 0 : 1; } else { occN[c] = 0; visMain[c] = r === 2 ? 0 : 1; }
+      visCast[c] = !shadows ? visMain[c] : api.testBoxShadow(x0, y0, z0, x0 + CELL + 10, y1, z0 + CELL + 10) ? 1 : 0;
+    }
+    for (let i = 0; i < meshList.length; i++) {
+      const rec = meshList[i];
+      if (!wasOn || rec.n !== rec.shownN || visHash(rec) !== rec.hash) { compact(rec); rec.shownN = rec.n; }
+    }
   }
 
   function rebuild(fx, fz) {
     const now = game.time.elapsed;
     for (let i = 0; i < meshList.length; i++) { const r = meshList[i]; r.n = 0; r.x0 = r.z0 = 1e9; r.x1 = r.z1 = -1e9; }
+    for (let w = 0; w < nWin; w++) touched[winCells[w]] = 0;
+    nWin = 0;
     nVisPoles = 0;
     let nearTris = 0, nearCount = 0, visible = 0;
     for (let ki = 0; ki < kindList.length; ki++) {
@@ -339,19 +424,9 @@ export function createProps(game, data) {
     for (let i = 0; i < live.length; i++) {
       const lp = live[i], kd = lp.kd;
       lp.rec = kd.near && kd.near.n < kd.near.cap ? kd.near : kd.far;
-      lp.slot = copyTo(lp.rec, kd, lp.index);
+      lp.slot = copyTo(lp.rec, kd, lp.index, true);
     }
-    for (let i = 0; i < meshList.length; i++) {
-      const rec = meshList[i];
-      // one bounding sphere around the window's instances (+ margin for tumbling props) lets three cull whole kinds
-      const bx = (rec.x0 + rec.x1) / 2, bz = (rec.z0 + rec.z1) / 2, br = Math.hypot(rec.x1 - rec.x0, rec.z1 - rec.z0) / 2 + rec.pad;
-      for (let p = 0; p < rec.parts.length; p++) {
-        const im = rec.parts[p]; im.count = rec.n; im.visible = rec.n > 0; im.instanceMatrix.needsUpdate = true;
-        if (rec.n > 0) { im.boundingSphere.center.set(bx, 6, bz); im.boundingSphere.radius = br; }
-      }
-      if (rec.im.instanceColor) rec.im.instanceColor.needsUpdate = true;
-      if (rec.uv) { rec.uv.needsUpdate = true; rec.lit.needsUpdate = true; }
-    }
+    for (let i = 0; i < meshList.length; i++) { const rec = meshList[i]; compact(rec); rec.shownN = rec.n; }
     if (lens) {
       const dst = lens.instanceMatrix.array;
       for (let v = 0; v < nVisPoles; v++) { const o = visPoles[v] * 96, d = v * 96; for (let k = 0; k < 96; k++) dst[d + k] = lensMats[o + k]; lensState[visPoles[v]] = -1; }
@@ -541,7 +616,9 @@ export function createProps(game, data) {
       _q.set(iq.x, iq.y, iq.z, iq.w);
       _v.set(0, -c[1], 0).applyQuaternion(_q);
       _m.compose(_p.set(ip.x + _v.x, ip.y + _v.y, ip.z + _v.z), _q, _s.set(sx, sy, sz));
-      for (let p = 0; p < lp.rec.parts.length; p++) { const im = lp.rec.parts[p]; _m.toArray(im.instanceMatrix.array, lp.slot * 16); im.instanceMatrix.needsUpdate = true; }
+      _m.toArray(lp.rec.stM, lp.slot * 16);
+      const g = lp.rec.gpuOf[lp.slot];
+      if (g >= 0) for (let p = 0; p < lp.rec.parts.length; p++) { const im = lp.rec.parts[p]; _m.toArray(im.instanceMatrix.array, g * 16); im.instanceMatrix.addUpdateRange(g * 16, 16); im.instanceMatrix.needsUpdate = true; }
       lp.dyn.entity.position.set(ip.x, ip.y, ip.z); lp.dyn.entity.velocity.set(body.velocity.x, body.velocity.y, body.velocity.z);
     }
     stats.live = live.length;
@@ -562,12 +639,12 @@ export function createProps(game, data) {
     const on = smoothstep(0.3, 0.62, uniforms.night.value);
     glowMat.color.setRGB(0.82 + on * 3.6, 0.8 + on * 2.5, 0.72 + on * 1.0);
     poolMat.opacity = on * 0.5;
-    const pool = meshes.pool; if (pool) pool.im.visible = on > 0.01 && pool.n > 0;
+    const pool = meshes.pool; if (pool) pool.im.visible = on > 0.01 && pool.shown > 0;
   }
 
   const props = {
     name: 'props', counts: {}, stats, signalHeads: [], usesModels: false, modelsReady: Promise.resolve(false), initMs: 0, timing: { place: 0, build: 0, models: 0 }, kinds: KINDS,
-    init, update,
+    init, update, cull,
     refresh() { dirty = true; colDirty = true; update(0); },
     find(kind, x, z, maxDist = 60) {
       const kd = kinds[kind]; if (!kd) return null;

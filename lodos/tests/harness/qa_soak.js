@@ -30,7 +30,7 @@ try {
   player.inventory.give('pistol', 300); player.inventory.give('smg', 400);
   series.push(census());
   Q.watch('soak');
-  const SOAK = 600; let t = 0, nextShot = 120, nextCensus = 60;
+  const SOAK = globalThis.__qaSoakSeconds || 600; let t = 0, nextShot = 120, nextCensus = 60;
   const pois = world.pois.filter((p) => !/package/.test(p.name));
   while (t < SOAK) {
     const r = rnd();

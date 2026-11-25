@@ -90,6 +90,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   showFps: false,
   subtitles: true,
   cameraShake: true,
+  occlusion: true,          // CPU occlusion culling (core/culling.js): skip what buildings hide
 });
 
 /** Pick a preset for this device. Conservative on phones. */
