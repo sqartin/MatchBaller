@@ -10,7 +10,8 @@
 //   Right-hand traffic: for travel direction d the right side is (−d.z, d.x).
 //   Ids are array indices: layout.nodes[id].id === id (same for edges, buildings, walk.nodes, walk.edges, parkingSpots, blocks).
 //
-// GEOGRAPHY (2850 × 2500 m, bounds x −1450…1400, z −1400…1100; ≈ 2× the first 2250 × 1600 m map, whose core is unchanged)
+// GEOGRAPHY (7150 × 2500 m = 17.9 km², bounds x −3800…3350, z −1400…1100; 2.5× the 2850 × 2500 m second map, whose core —
+//   x −1450…1400 — and every POI are unchanged; the 3rd enlargement adds the western and eastern outskirts, see below)
 //   The Boğaz (strait, 340–600 m wide) runs north → south through the middle and opens into the Marmara in the south.
 //   WEST = Avrupa Yakası: Sarıyer (north: wooded hills — Belgrad Ormanı, Emirgan / Maslak korusu —, villas, Rumeli
 //   Hisarı fortress at the narrows) · Levent (business towers, NW) · Bebek · Şişli · Beşiktaş / Ortaköy (Ortaköy
@@ -30,13 +31,27 @@
 //   and the Marmara), Anadolu Hisarı / Beylerbeyi Caddesi, Üsküdar Sahil Yolu, Caddebostan Sahil Yolu (Marmara);
 //   winding hill roads: Hisarüstü Yolu, Emirgan Korusu Yolu, Kandilli Yolu, Çamlıca Tepesi Yolu. The ground is flat
 //   (y = 0) everywhere except decks and the elevated bridges.
+//   3rd ENLARGEMENT. WEST (Avrupa): Kemerburgaz woods (north of the Kuzey Otoyolu), Kağıthane (dense apartment blocks)
+//   and Bayrampaşa (industry) between the two ring expressways, Eyüp (old town + Eyüp Sultan Camii) and Esenler (dense)
+//   down to the D-100 Karayolu (z = 80), Zeytinburnu / Bakırköy on the Marmara, and Yeşilköy with LODOS HAVALİMANI in the
+//   south-west corner (fenced airfield, 1250 m runway 09/27, taxiways, apron, terminal, control tower, hangars, cargo gate).
+//   EAST (Anadolu): Çekmeköy hills + Alemdağ / Riva woods, Ümraniye (dense), Dudullu (industry), Ataşehir (business
+//   towers), Maltepe / Kartal on the Marmara coast, and POYRAZ ASKERİ BÖLGESİ in the north-east (fenced military zone).
+//   New expressways: D-100 Karayolu (west z = 80, east z = 300, tunnels at the map edges), Basın Ekspres Yolu (x = −2450),
+//   Kuzey Marmara Yolu (x = 2450); the Çevre Yolu / Kuzey Otoyolu / Kennedy Caddesi (→ Florya Sahil Yolu) / Bağdat
+//   Caddesi / Caddebostan Sahil Yolu (→ Maltepe / Kartal Sahil Yolu) run on to tunnels at the new edges.
+//   NO EMPTY CITY: generic buildings are spread evenly along the frontages of budget-limited districts, then grow back
+//   into their blocks (deeper footprints); every vacant lot that is left in the paved districts becomes an area
+//   (layoutFill.js: park / cep parkı / halı saha / meydan / pazar yeri / otopark / mezarlık / tır parkı / depolama /
+//   hurda sahası) flagged `fill: true`.
 //
 // LAYOUT FIELDS
 //   seed, name
 //   bounds { minX, maxX, minZ, maxZ }      playable extent incl. the water; invisible walls go on this rectangle
 //   districts [{ id, name, type, side }]  id = unique district KEY (levent, bebek, sisli, besiktas, ortakoy, beyoglu,
 //       kasimpasa, fatih, sultanahmet, beylerbeyi, uskudar, altunizade, haydarpasa, hasanpasa, kadikoy, moda, sariyer,
-//       yenikapi, adalar, kandilli, camlica, fenerbahce, bostanci);
+//       yenikapi, adalar, kandilli, camlica, fenerbahce, bostanci, + kagithane, bayrampasa, eyup, esenler, zeytinburnu, bakirkoy,
+//       yesilkoy (the airport), kemerburgaz, umraniye, dudullu, atasehir, maltepe, kartal, cekmekoy, askeri (the military zone));
 //       type = one of the six legacy district TYPES merkez | eski_carsi | kordon | liman | sanayi | yamaclar that drive
 //       look, traffic mix and pedestrians; side 'avrupa' | 'anadolu'.
 //       NOTE: the `district` field of edges / buildings / blocks / pois and districtAt(x, z).id are the TYPE;
@@ -66,7 +81,7 @@
 //       The elevated corridor from the west ramp foot (a) to the east one (b): s = metres from a along (dirX, dirZ);
 //       profile = piecewise-linear deck height (same stations as the road nodes). half = corridor half width where
 //       heightAt returns the deck. Terrain builds deck / ramps / railings / piers, landmarks the towers and cables.
-//   buildings [{ id, x, z, w, d, yaw, height, floors, style, roof, district, seed, poi }]   (500–900)
+//   buildings [{ id, x, z, w, d, yaw, height, floors, style, roof, district, seed, poi }]   (1200–1800; towers in Levent + Ataşehir)
 //       style: 'tower'|'office'|'apartment'|'oldtown'|'hotel'|'villa'|'warehouse'|'workshop'|'shop'|'civic';
 //       roof: 'flat'|'gable'|'hip' (ridge along local X); height = eaves height (m); seed = per-building int for variation;
 //       poi = POI name this building houses, or null.
@@ -76,13 +91,41 @@
 //       no paths, no buildings unless reserved = false; terrain draws no underlay, the district ground is grass). shape 'rect' { x, z, w, d, yaw } | 'circle'
 //       { x, z, radius } | 'poly' { points: [[x, z]], x, z }. surface = what surfaceAt returns there. Roads override areas.
 //       Mosque courtyards are plazas named "… Avlusu".
+//       Added with the 3rd enlargement (pads are listed BEFORE their enclosing area, surfaceAt takes the first match):
+//       'runway' | 'taxiway' | 'apron' (asphalt) and 'airfield' (grass, the fenced airside rect) of the airport;
+//       'helipad' (sidewalk, circle) | 'motor_pool' (asphalt) | 'firing_range' (dirt) | 'parade_ground' (sidewalk) and
+//       'military' (grass, shape 'poly' = the fence polygon; areas of type 'military' are the only polys surfaceAt tests).
+//       The landmarks system draws these pads (terrain should leave them to the district ground). Vacant-lot fill areas
+//       carry fill: true (ids 'fill_<n>', shape 'rect', yaw 0, reserved) — light props, no walk nodes, ≤ 12 lot bays.
+//   airports [{ id, name, area, runway, taxiways, apron, terminal, tower, hangars, gates, parkingSpots, fence, fenceRuns,
+//            gate, carPark }]   [0] = Lodos Havalimanı (fictional), all flat at y = 0:
+//       runway { ax, az, bx, bz (centre line, threshold a → b), width 45, length, heading (yaw a → b), headingDeg (compass),
+//                dirX, dirZ, surfaceY 0, name, thresholds: [{ end 'a'|'b', x, z, yaw (landing / take-off direction from that
+//                end), number '09'|'27' }], markings { centreline, edgeLines, thresholdStripes, numbers, aimingPoints,
+//                touchdown } (metres), edgeLights, approachLights: [{ end, x, z, bar }] }
+//       FOR AIRCRAFT: take off from thresholds[0] (x, z, yaw) — the whole length is clear (no road, no building within
+//       60 m of the edges); POI 'airport_runway_start' sits 60 m in from threshold a with yaw along the runway.
+//       taxiways [{ ax, az, bx, bz, width }] · apron { x, z, w, d, yaw } · gates [{ id 'A1'…, x, z, yaw }] (terminal side) ·
+//       parkingSpots [{ id, kind 'gate'|'apron'|'hangar', gate, x, z, yaw (nose), size (m) }] aircraft stands ·
+//       terminal / hangars { building (id), x, z, w, d, door } · tower { x, z, height } · fence (closed polygon) ·
+//       fenceRuns [{ ax, az, bx, bz }] (the fence minus the gate opening) · gate { x, z, yaw, width, name, road (edge id) }
+//       (Kargo Kapısı: Kargo Yolu ends at a 'barrier' node just outside) · carPark (area 'lot_airport').
+//   militaryBases [{ id, name, area, polygon, gate, spawnPoints, helipad, motorPool, range, parade, towers, crate,
+//                    buildings, fenceRuns, signs, signText }]   [0] = Poyraz Askeri Bölgesi (fictional):
+//       polygon [[x, z]] = the fence (entering it = trespassing; layout area type 'military' with the same points) ·
+//       gate { x, z, yaw (heading INTO the base), width (opening), road (edge id of Askeri Bölge Yolu, ends in a
+//       'barrier' node outside), barrier { x, z, yaw }, booth { x, z } } · spawnPoints [{ x, z, yaw, kind 'guard'|'patrol'|
+//       'tower'|'vehicle'|'heli' }] (all inside) · helipad { x, z, radius } · motorPool { x, z, w, d, yaw, slots: [3 × { x, z,
+//       yaw }] } · range { x, z, w, d, targets } · parade · towers [{ x, z, height }] (watchtower landmarks) · crate { x, z }
+//       (weapons crate spot) · buildings [ids inside] · fenceRuns · signs [{ x, z, yaw (facing out) }] "ASKERİ BÖLGE — GİRİLMEZ".
 //   decks [{ id, type: 'bridge'|'pier'|'jetty', name, x, z, w, d, yaw }]   flat platforms at y = 0 above the water
 //       (galata_bridge, causeway, ferry_pier / ferry_head (Üsküdar), kadikoy_*, besiktas_*, eminonu_*, jetty_*)
 //   landmarks [{ id, type, name, x, z, yaw, size, radius, w?, d?, y?, minarets?, dome? }]   type: 'mosque' (dome radius,
 //       minaret count, court [w, d] local; w / d = world-aligned courtyard extent) | 'galata_tower' | 'maiden_tower' |
 //       'bridge_tower' | 'bridge_anchor' (cable anchorages, clearance only; both carry bridge: 'bogaz' | 'fsm') | 'tv_tower'
 //       (outside the bounds, on the hills) | 'fortress' (key 'rumeli' | 'anadolu'; w / d world-aligned extent)
-//       | 'lighthouse' | 'clock_tower' | 'crane' | 'oil_tank' | 'stadium' | 'fountain' | 'gate' | 'billboard' | 'bazaar';
+//       | 'lighthouse' | 'clock_tower' | 'crane' | 'oil_tank' | 'stadium' | 'fountain' | 'gate' (sign: 'airport' | 'military' |
+//       undefined = port) | 'billboard' | 'bazaar' | 'control_tower' | 'watchtower'; the tv_tower now stands on the Çamlıca hill;
 //       size = height (m), radius = footprint clearance (m), y = base height when not 0.
 //   coast { seaLevel, seaBed, coastline: [[x, z]] (ANATOLIAN waterline, north → south to the Fenerbahçe point, then east
 //           along the Marmara; land on the left of travel), euroCoastline: [[x, z]] (European waterline incl. the Haliç and
@@ -96,7 +139,10 @@
 //       (type 'clothes'), respray, marina_workshop, baron_villa, port_gate, warehouse_13, container_yard, lighthouse
 //       (Kız Kulesi), clock_square, scrapyard, stadium_or_terminal, beach_club, viewpoint, expressway_start,
 //       expressway_end, package_1..12 (type 'package'), race_1..6 (type 'race'); added with the enlarged map: hospital_3
-//       (Sarıyer), police_station_2 (Kandilli), viewpoint_2 (Rumeli Hisarı terrace), viewpoint_3 (Fenerbahçe point).
+//       (Sarıyer), police_station_2 (Kandilli), viewpoint_2 (Rumeli Hisarı terrace), viewpoint_3 (Fenerbahçe point);
+//       3rd enlargement: airport_terminal (kerb of Terminal Caddesi, owns the terminal), airport_runway_start ('point', yaw
+//       along the runway), airport_hangar ('point' at the hangar door, owns it), military_gate ('lane' on Askeri Bölge Yolu
+//       heading into the base, ~50 m before the gate).
 //       Both sides have POIs; many missions cross the bridge.
 //   parkingSpots [{ id, x, z, yaw, kind: 'kerb'|'lot', edge (id | −1), area (id | null) }]   5.6 × 2.2 m kerb slots, 2.7 × 5.2 m bays
 //   signals [{ node, cycle, offset, green: [g0, g1], yellow, allRed, groups: { edgeId: 0|1 } }]   two-phase plans, seconds;
@@ -106,7 +152,7 @@
 //          edges: [{ id, a, b, ax, az, bx, bz, length, kind: 'sidewalk'|'crossing'|'promenade'|'path', road (road edge id | −1), width }] }
 //       One connected pedestrian graph: sidewalk centre lines, zebra crossings over junction arms, promenades, piers, squares.
 //       Nothing walkable passes under the elevated bridge / ramps.
-//   stats { nodes, edges, buildings, parkingSpots, signals, walkNodes, walkEdges, roadLength, generationMs }, warnings [string]
+//   stats { nodes, edges, buildings, parkingSpots, signals, walkNodes, walkEdges, roadLength, areas, fillAreas, landmarks, generationMs }, warnings [string]
 //       (self-validation; empty when the layout is sound)
 //   FUNCTIONS (pure, allocation-free unless noted)
 //   heightAt(x, z)       ground / deck height: 0 inland, quay walls down to the sea bed −4, Moda beach slopes, decks 0,
@@ -126,7 +172,9 @@ import {
   createCoastQueries, coastX, euroX, marmaraZ, anMarmaraZ, ADALAR, offshore, quayFactor, onIsland, halicSdf, HALIC, SEA_LEVEL, SEA_BED, BEACH_WIDTH, BEACH_Z0, BEACH_Z1, ISLAND,
 } from './layoutCoast.js';
 import { buildRoadGraph, ROAD_KINDS, ROUNDABOUT } from './layoutRoads.js';
-import { DISTRICTS, DISTRICT_LIST, BOUNDS, PROMENADES, districtAt, authorDecks, authorAreas, authorLandmarks, generateBuildings, resolvePois, areaSurfaceAt } from './layoutCity.js';
+import { DISTRICTS, DISTRICT_LIST, BOUNDS, PROMENADES, districtAt, authorDecks, authorAreas, authorLandmarks, generateBuildings, resolvePois, shoreClear } from './layoutCity.js';
+import { createOccupancy, markCity, fillVacant } from './layoutFill.js';
+import { buildAirports, buildMilitaryBases, createAreaIndex } from './layoutAirbase.js';
 import { BRIDGES } from './layoutSites.js';
 import { buildWalkGraph, buildParking, buildSignals, traceBlocks } from './layoutWalk.js';
 
@@ -138,7 +186,7 @@ export const corridorHalf = (edge) => edge.width * 0.5 + edge.sidewalk;
 const REQUIRED_POIS = ['ferry_pier', 'garage', 'safehouse', 'hospital', 'police_station', 'gun_shop', 'respray', 'marina_workshop', 'baron_villa',
   'port_gate', 'warehouse_13', 'container_yard', 'lighthouse', 'clock_square', 'scrapyard', 'stadium_or_terminal', 'beach_club', 'viewpoint',
   'expressway_start', 'expressway_end', 'hospital_2', 'gun_shop_2', 'burger_shop_1', 'burger_shop_2', 'burger_shop_3', 'clothing_store_1', 'clothing_store_2',
-  'hospital_3', 'police_station_2', 'viewpoint_2', 'viewpoint_3'];
+  'hospital_3', 'police_station_2', 'viewpoint_2', 'viewpoint_3', 'airport_terminal', 'airport_runway_start', 'airport_hangar', 'military_gate'];
 
 /** Replaces the single centre node of Lodos Meydanı by a one-way ring (traffic keeps the island on its left). */
 function expandRoundabout(graph) {
@@ -360,7 +408,12 @@ export function generateLayout(seed = WORLD_SEED) {
   const areas = authorAreas();
   const landmarks = authorLandmarks(decks);
   const buildings = generateBuildings({ rng: rng.fork(2), nodes, edges, edgeGrid, areas, landmarks, decks, warnings });
+  const occ = createOccupancy(BOUNDS);
+  markCity(occ, { edges, nodes, areas, landmarks, decks, buildings, shoreClear });
+  const filled = fillVacant({ occ, areas, districtAt, rng: rng.fork(4) });
   const pois = resolvePois({ edges, buildings, decks, queries: coastQ, warnings });
+  const airports = buildAirports({ buildings, edges, landmarks });
+  const militaryBases = buildMilitaryBases({ buildings, edges, landmarks });
   const parkingSpots = buildParking({ edges, nodes, areas, rng: rng.fork(3) });
   const signals = buildSignals({ nodes, edges });
   const walkGraph = buildWalkGraph({ nodes, edges, areas, decks, buildings });
@@ -368,6 +421,7 @@ export function generateLayout(seed = WORLD_SEED) {
 
   // ---- surfaces
   const DEFAULT_SURFACE = { merkez: 'sidewalk', eski_carsi: 'sidewalk', liman: 'asphalt', sanayi: 'dirt', yamaclar: 'grass', kordon: 'grass' };
+  const areaIndex = createAreaIndex(areas);
   const promRuns = PROMENADES.map(([side, z0, z1, w]) => ({ an: side === 'an', z0, z1, w }));
   const surfaceAt = (x, z) => {
     if (coastQ.isWater(x, z)) return 'water';
@@ -381,7 +435,7 @@ export function generateLayout(seed = WORLD_SEED) {
       for (const r of promRuns) if (z >= r.z0 && z <= r.z1 && u > -r.w && (x > 0) === r.an) return 'sidewalk';
       if (u > -14) return 'sidewalk';
     }
-    return areaSurfaceAt(areas, x, z) || DEFAULT_SURFACE[districtAt(x, z).id];
+    return areaIndex.surfaceAt(x, z) || DEFAULT_SURFACE[districtAt(x, z).id];
   };
 
   // ---- coast + boundary
@@ -411,7 +465,7 @@ export function generateLayout(seed = WORLD_SEED) {
   for (let i = 1; i <= 12; i++) if (!poiByName.has(`package_${i}`)) warnings.push(`missing POI "package_${i}"`);
   for (let i = 1; i <= 6; i++) if (!poiByName.has(`race_${i}`)) warnings.push(`missing POI "race_${i}"`);
   for (const p of pois) if (p.edge >= 0 && !isRoad(p.x, p.z)) warnings.push(`POI "${p.name}" is not on a road`);
-  if (buildings.length < 500 || buildings.length > 900) warnings.push(`building count ${buildings.length} outside 500–900`);
+  if (buildings.length < 1200 || buildings.length > 1800) warnings.push(`building count ${buildings.length} outside 1200–1800`);
   if (parkingSpots.length < 150) warnings.push(`only ${parkingSpots.length} parking spots`);
   if (walkGraph.dropped > 0) warnings.push(`${walkGraph.dropped} sidewalk nodes were not connected`);
   for (const e of edges) {
@@ -435,7 +489,7 @@ export function generateLayout(seed = WORLD_SEED) {
     seed, name: 'İstanbul',
     bounds: { ...BOUNDS },
     districts: DISTRICT_LIST.map((d) => ({ ...d })),
-    nodes, edges, bridges, buildings, blocks, areas, decks, landmarks, coast, boundary, pois, parkingSpots, signals,
+    nodes, edges, bridges, buildings, blocks, areas, decks, landmarks, coast, boundary, pois, parkingSpots, signals, airports, militaryBases,
     walk: { nodes: walkGraph.nodes, edges: walkGraph.edges },
     stats: null, warnings,
     heightAt: coastQ.heightAt, isWater: coastQ.isWater, waterDepthAt: coastQ.waterDepthAt, groundAt: coastQ.groundAt, isSea: coastQ.isSea,
@@ -459,6 +513,7 @@ export function generateLayout(seed = WORLD_SEED) {
   layout.stats = {
     nodes: nodes.length, edges: edges.length, buildings: buildings.length, blocks: blocks.length, parkingSpots: parkingSpots.length,
     signals: signals.length, walkNodes: walkGraph.nodes.length, walkEdges: walkGraph.edges.length, roadLength: Math.round(roadLength),
+    areas: areas.length, fillAreas: filled, landmarks: landmarks.length,
     generationMs: 0,
   };
   layout.stats.generationMs = typeof performance !== 'undefined' ? Math.round((performance.now() - t0) * 10) / 10 : 0;

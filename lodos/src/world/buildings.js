@@ -7,8 +7,15 @@
 //     update() swaps them at game.quality.detailDistance and hides chunks beyond game.quality.drawDistance (= fog far).
 //   · ONE material for the whole city (one draw call per visible chunk + its shadow pass). Facade tiles live in a
 //     texture array (buildingAtlas.js) and repeat per bay × floor in the shader, so windows always match floor counts.
-//     Tile alpha = glass mask: reflective by day, lit per window (hashed on/off, staggered switch-on at dusk) by
-//     game.sky.uniforms.night; signs and neon use the same channel. HDR emissive (> 1.3) so the bloom picks it up.
+//     Wave 3 (Istanbul redesign): a tile may be a FAMILY of variants (fx.x = layer + 1000·(n − 1)); the shader picks one
+//     per facade cell from a hash of (cell, building seed) — every flat gets its own frames, curtains, AC unit, pots.
+//     Tile alpha = material class: 0.9–1 glass (reflective by day), 0.6 fabric / interior (curtains, tulle, blinds,
+//     goods: per-window colour by day, glowing through at night), 0.3 shutter, 0 wall (takes the building tint and the
+//     photographic surface). Residential tiles (fx.z ≥ 2) also get rolling shutters at a per-flat level (open, a third,
+//     half, closed). Night: per-window on/off with a staggered switch-on at dusk (game.sky.uniforms.night), warm / LED /
+//     fluorescent / deep-orange light, brighter towards the ceiling, a few TV-flicker windows (sky.uniforms.time);
+//     signs and neon use the same channel. HDR emissive (> 1.3) so the bloom picks it up. Rain-streak weathering
+//     (hashed per facade column) darkens the walls below sills and copings.
 //   · Shading extras in the same shader: ambient-occlusion-like darkening at the foot of every wall (world y < ~3 m) and
 //     wet, darker, glossier walls from game.sky.uniforms.wetness. (Fog, aerial perspective and cloud shadows come from
 //     the shared chunks patched by world/skyAtmo.js.)
@@ -22,7 +29,11 @@
 //   near + mid meshes of a chunk are generated only when the camera / player comes within the mid LOD distance
 //   (+ margin), one building per time slice, and disposed again beyond it (+120 m). chunk.near / chunk.mid are null
 //   while a chunk is streamed out (the far shell is drawn instead); chunk.ver increments on every change.
-// Beyond the contract: stats { buildings, chunks, colliders, triangles, midTriangles, midMs (mid LOD generation), farTriangles, initMs, photo, layers },
+// Generation context (wave 3): buildingContexts(layout.buildings, data) derives per building — from layout data only —
+//   the district key (data.districtAt), party-wall faces (a neighbour abuts → blank firewall), the face onto the sea
+//   (data.isWater → yalı) and neighbour-aware palette / facade-layout indices (no two neighbours of a style group share
+//   a colour or layout). Passed to genBuilding(W, b, detail, ctx) for the far, near and mid writers alike.
+// Beyond the contract: stats { buildings, chunks, colliders, triangles, midTriangles, midMs (mid LOD generation), farTriangles, initMs, ctxMs, photo, layers },
 //   chunks (array, read-only: { near, mid, far, minX, maxX, minZ, maxZ, state }), material, farMaterial,
 //   setNight(v | null) (override the night uniform for tools; null = follow the sky), legacyLod() (re-run the built-in
 //   near / far selection now).
@@ -53,6 +64,7 @@ const FRAG_PARS = `
 uniform mediump sampler2DArray uTiles;
 uniform float uNight;
 uniform float uWet;
+uniform float uTime;
 varying float vBy;
 varying vec4 vFx;
 varying vec2 vTuv;
@@ -64,10 +76,32 @@ uniform mediump sampler2DArray uSurfN;
 float bHash(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 `;
 const FRAG_MAP = `
-vec4 bTile = texture(uTiles, vec3(vTuv, floor(vFx.x + 0.5)));
+// tile family: layer + 1000·(n − 1) → one of n variants per facade cell (bay × floor), hashed with the building seed
+float bFamN = floor(vFx.x * 0.001 + 0.0005);
+float bBase = floor(vFx.x - bFamN * 1000.0 + 0.5);
+vec2 bCell = floor(vTuv) + floor(vFx.y + 0.5) * vec2(7.0, 13.0);
+float bH0 = bHash(bCell), bH1 = bHash(bCell + 17.3), bH2 = bHash(bCell + 31.7), bH3 = bHash(bCell + 5.1);
+vec4 bTile = texture(uTiles, vec3(vTuv, bBase + min(floor(bH0 * (bFamN + 1.0)), bFamN)));
 float bMode = vFx.z;
-float bGlass = bMode >= 0.0 ? bTile.a : 0.0;
-float bTm = smoothstep(0.08, 0.22, min(bTile.r, min(bTile.g, bTile.b)));
+float bResi = step(1.5, bMode);
+float bA = bMode >= 0.0 ? bTile.a : 0.0;
+// alpha classes: 0.9–1 glass · 0.6 fabric / interior (curtains, tulle, blinds, goods) · 0.3 shutter · 0 wall
+float bGlass = smoothstep(0.74, 0.86, bA);
+float bFab = smoothstep(0.44, 0.56, bA) * (1.0 - bGlass);
+float bShut = smoothstep(0.17, 0.27, bA) * (1.0 - smoothstep(0.44, 0.56, bA));
+float bFv = fract(vTuv.y);
+// residential windows: rolling shutters at a per-flat level (open, a third, half, closed)
+float bSL = bResi * (bH2 < 0.07 ? 1.0 : bH2 < 0.19 ? 0.55 : bH2 < 0.36 ? 0.28 : 0.0);
+float bCov = min(1.0, bGlass + bFab) * step(0.01, bSL) * step(0.765 - bSL * 0.5, bFv);
+vec3 bAlb = bTile.rgb;
+bAlb = mix(bAlb, bAlb * (0.78 + 0.44 * bH3), bGlass);                                  // glass panes reflect unevenly
+bAlb = mix(bAlb, bAlb * mix(vec3(1.0), 0.58 + 0.42 * cos(6.2832 * (bH1 + vec3(0.0, 0.33, 0.67))), 0.4 * bResi), bFab);   // curtain colours (homes)
+bAlb = mix(bAlb, bAlb * (0.85 + 0.3 * bH1), bFab * (1.0 - bResi));                    // office blinds: brightness only
+vec3 bShC = bH3 < 0.5 ? vec3(0.62, 0.57, 0.48) : bH3 < 0.8 ? vec3(0.72, 0.72, 0.7) : vec3(0.36, 0.27, 0.2);
+bAlb = mix(bAlb, bShC * (0.82 + 0.18 * step(0.42, fract(bFv * 80.0))), bCov);
+bGlass *= 1.0 - bCov; bFab *= 1.0 - bCov; bShut = max(bShut, bCov);
+float bWall = 1.0 - max(max(bGlass, bFab), bShut);
+float bTm = smoothstep(0.08, 0.22, min(bTile.r, min(bTile.g, bTile.b))) * bWall;
 vec3 bTint = vColor.rgb;
 float bPhoto = 0.0;
 float bRough = 0.85;
@@ -81,23 +115,38 @@ float bRough = 0.85;
 #else
     float bGrime = dot(texture(uSurfA, vec3(vSuv * 0.173 + 0.31, 1.0)).rgb, vec3(0.34));
 #endif
-    bPhoto = bTm * (1.0 - bGlass); bTint *= mix(vec3(1.0), bPh.rgb * (0.62 + 0.42 * bGrime), 1.0 - bGlass); bRough = bPh.a;
+    bPhoto = bTm; bTint *= mix(vec3(1.0), bPh.rgb * (0.62 + 0.42 * bGrime), bWall); bRough = bPh.a;
   }
 #endif
-diffuseColor.rgb = bTile.rgb * mix(vec3(1.0), bTint, bTm);
+// glass of offices / towers / hotels takes the building's glass tint too (homes keep neutral panes)
+float bGt = bGlass * (1.0 - bResi) * smoothstep(0.08, 0.22, min(bTile.r, min(bTile.g, bTile.b)));
+diffuseColor.rgb = bAlb * mix(vec3(1.0), bTint, bTm) * mix(vec3(1.0), vColor.rgb, bGt);
+// weathering: rain streaks running down from sills and copings (per facade column, repeating every ~9 m)
+if (bMode >= 0.0) {
+  float gx = vTuv.x * 6.0, gs = bHash(vec2(floor(gx), floor(vFx.y + 0.5) + 0.37));
+  float gv = fract(vBy * 0.11 + gs * 3.7), ge = fract(gx);
+  float st = smoothstep(0.55, 1.0, gs) * smoothstep(0.0, 0.85, gv) * (1.0 - smoothstep(0.85, 1.0, gv)) * smoothstep(0.0, 0.3, ge) * smoothstep(1.0, 0.7, ge);
+  diffuseColor.rgb *= 1.0 - 0.26 * st * bWall;
+}
 // baked-looking ambient occlusion where the walls meet the pavement, and rain-darkened (wet) plaster
 float bAo = mix(0.58, 1.0, smoothstep(0.0, 2.8, vBy) * 0.75 + smoothstep(0.0, 0.45, vBy) * 0.25);
 float bWet = uWet * (1.0 - bGlass) * (0.75 + 0.25 * smoothstep(6.0, 0.0, vBy));
 diffuseColor.rgb *= bAo * (1.0 - 0.30 * bWet);
 vec3 bEmis;
 if (bMode >= 0.0) {
-  vec2 bCell = floor(vTuv) + floor(vFx.y + 0.5) * vec2(7.0, 13.0);
-  float h1 = bHash(bCell), h2 = bHash(bCell + 31.7);
+  float bLitF = bMode - 2.0 * bResi;
+  float h1 = bHash(bCell + 71.1), h2 = bHash(bCell + 43.9), ht = bHash(bCell + 3.3);
   float hr = bHash(vec2(bCell.y, floor(bCell.x / 40.0) + 3.0));
-  float on = step(h1, mix(bMode * (0.35 + 1.3 * hr), 1.0, smoothstep(0.75, 0.9, bMode))) * smoothstep(h2 * 0.5, h2 * 0.5 + 0.3, uNight);
-  vec3 lc = mix(vec3(1.0, 0.70, 0.40), vec3(0.72, 0.86, 1.0), step(0.8, h2));
-  bEmis = lc * (bTile.rgb * 0.75 + 0.2) * (bGlass * on * (0.6 + 0.7 * fract(h1 * 13.7)) * 3.0);
-  diffuseColor.rgb *= 1.0 - 0.5 * bGlass * on;
+  float on = step(h1, mix(bLitF * (0.35 + 1.3 * hr), 1.0, smoothstep(0.75, 0.9, bLitF))) * smoothstep(h2 * 0.5, h2 * 0.5 + 0.3, uNight);
+  // warm incandescent, neutral LED, cool fluorescent, deep orange; a few residential windows flicker with a TV
+  vec3 lc = ht < 0.5 ? vec3(1.0, 0.66, 0.36) : ht < 0.78 ? vec3(1.0, 0.86, 0.66) : ht < 0.92 ? vec3(0.74, 0.88, 1.0) : vec3(1.0, 0.52, 0.26);
+  float tv = bResi * step(0.93, bHash(bCell + 9.9));
+  lc = mix(lc, vec3(0.42, 0.58, 1.0) * (0.6 + 0.4 * sin(uTime * 11.0 + ht * 40.0) * sin(uTime * 3.7 + h1 * 23.0)), tv);
+  float br = (0.5 + 0.8 * fract(h1 * 13.7)) * on;
+  // interiors: brighter towards the ceiling, a row of ceiling fittings in offices
+  float ceil = (0.55 + 0.45 * smoothstep(0.15, 0.85, bFv)) * (1.0 + 0.35 * (1.0 - bResi) * step(0.82, bFv) * step(0.5, fract(vTuv.x * 3.0)));
+  bEmis = lc * br * (bGlass * (bTile.rgb * 0.7 + 0.22) * 2.8 * ceil + bFab * bAlb * 2.3 + bShut * bResi * 0.05 * step(0.6, fract(bFv * 80.0)));
+  diffuseColor.rgb *= 1.0 - 0.5 * (bGlass + bFab) * on;
 } else {
   bEmis = diffuseColor.rgb * bTile.a * ((-bMode - 1.0) * 0.9 + smoothstep(0.05, 0.45, uNight) * 1.7);
 }
@@ -127,7 +176,7 @@ const FRAG_NORMAL = `
 /**
  * Collider boxes that follow a building's far shell (vertices [v0, v1) of writer W, world space): the shell is cut at its
  * distinct heights; each band gets the footprint of everything at / above its top (towers: one box per setback tier;
- * short sloped bands — pitched roofs, domes — use the mean of the band's bottom and top footprints). ≤ 4 boxes.
+ * a short top band — pitched roof, dome — is a full-footprint box up to half its height). ≤ 4 boxes.
  * → [{ box: [hx, hy, hz], x, y, z, yaw }]
  */
 export function colliderBoxes(W, v0, v1, b) {
@@ -153,7 +202,9 @@ export function colliderBoxes(W, v0, v1, b) {
   let bands = [];
   for (let li = 0; li + 1 < levels.length; li++) {
     const ya = levels[li], yb = levels[li + 1], top = fp.get(yb), bot = fp.get(ya);
-    const f = yb - ya < 3.5 && li + 2 === levels.length || yb - ya < 1.2 ? [(top[0] + bot[0]) / 2, (top[1] + bot[1]) / 2, (top[2] + bot[2]) / 2, (top[3] + bot[3]) / 2] : top.slice();
+    // a short top band is a pitched roof / dome: full footprint up to half its height (neither phantom eaves nor holes)
+    if (yb - ya < 3.5 && li + 2 === levels.length) { bands.push({ ya, yb: ya + (yb - ya) * 0.5, f: bot.slice() }); continue; }
+    const f = yb - ya < 1.2 ? [(top[0] + bot[0]) / 2, (top[1] + bot[1]) / 2, (top[2] + bot[2]) / 2, (top[3] + bot[3]) / 2] : top.slice();
     bands.push({ ya, yb, f });
   }
   // merge bands with nearly the same footprint (keep the larger), then the thinnest until ≤ 4
@@ -178,8 +229,64 @@ export function colliderBoxes(W, v0, v1, b) {
   return out.length ? out : single();
 }
 
+const FACE_N = [[0, 1], [1, 0], [0, -1], [-1, 0]];
+const GROUP = { apartment: 'a', oldtown: 'o', shop: 'o', villa: 'v' };
+/**
+ * Per-building generation context from the layout data alone (buildingGeom.js genBuilding ctx): district key, faces that
+ * touch a neighbour (party walls), the face looking onto the sea, and palette / facade-layout indices picked greedily so
+ * that no two neighbours of one style group share a colour or a layout. Deterministic (layout order + seeds).
+ * → Map(building → { zone, adj, water, pal, lay })
+ */
+export function buildingContexts(list, data) {
+  const G = 48, grid = new Map(), out = new Map(), EMPTY = [];
+  const cell = (x, z) => Math.floor(x / G) * 65536 + Math.floor(z / G);
+  const ok = list.filter((b) => b && b.w > 0 && b.d > 0 && b.height > 0);
+  for (const b of ok) {
+    const r = Math.hypot(b.w, b.d) / 2 + 1;
+    for (let i = Math.floor((b.x - r) / G); i <= Math.floor((b.x + r) / G); i++) for (let j = Math.floor((b.z - r) / G); j <= Math.floor((b.z + r) / G); j++) {
+      const k = i * 65536 + j; let a = grid.get(k); if (!a) grid.set(k, (a = [])); a.push(b);
+    }
+  }
+  const inside = (o, x, z, m) => { const c = Math.cos(o.yaw || 0), s = Math.sin(o.yaw || 0), dx = x - o.x, dz = z - o.z; return Math.abs(dx * c - dz * s) < o.w / 2 + m && Math.abs(dx * s + dz * c) < o.d / 2 + m; };
+  const isWater = data && typeof data.isWater === 'function' ? data.isWater : null;
+  const zoneAt = data && typeof data.districtAt === 'function' ? data.districtAt : null;
+  for (const b of ok) {
+    const c = Math.cos(b.yaw || 0), s = Math.sin(b.yaw || 0);
+    const W = (lx, lz, o) => [b.x + lx * c + lz * s, b.z - lx * s + lz * c, o];
+    let adj = 0, water = -1;
+    for (let f = 0; f < 4; f++) {
+      const [nx, nz] = FACE_N[f], hl = f & 1 ? b.d / 2 : b.w / 2, off = (f & 1 ? b.w / 2 : b.d / 2);
+      let hits = 0;
+      for (const k of [-0.6, 0, 0.6]) {
+        const [x, z] = W(nx * (off + 0.7) + nz * k * hl, nz * (off + 0.7) + nx * k * hl);
+        for (const o of grid.get(cell(x, z)) || EMPTY) if (o !== b && inside(o, x, z, 0.2)) { hits++; break; }
+      }
+      if (hits >= 2) adj |= 1 << f;
+      if (water < 0 && isWater) { try { const [x, z] = W(nx * (off + 18), nz * (off + 18)); const [x2, z2] = W(nx * (off + 34), nz * (off + 34)); if (isWater(x, z) && isWater(x2, z2)) water = f; } catch (e) { /* no water info */ } }
+    }
+    let zone = null;
+    try { const d = zoneAt ? zoneAt(b.x, b.z) : null; zone = d && d.key ? d.key : null; } catch (e) { zone = null; }
+    out.set(b, { zone, adj, water, pal: -1, lay: -1 });
+  }
+  // greedy colouring: palette (12 / 16 entries) and facade layout (4) differ from every assigned neighbour within 36 m
+  for (const b of ok) {
+    const g = GROUP[b.style] || b.style, me = out.get(b), usedP = new Set(), usedL = new Set();
+    for (let i = Math.floor((b.x - 36) / G); i <= Math.floor((b.x + 36) / G); i++) for (let j = Math.floor((b.z - 36) / G); j <= Math.floor((b.z + 36) / G); j++) {
+      for (const o of grid.get(i * 65536 + j) || EMPTY) {
+        if (o === b || (GROUP[o.style] || o.style) !== g || Math.hypot(o.x - b.x, o.z - b.z) > 36 + o.w / 2) continue;
+        const oc = out.get(o); if (oc.pal >= 0) usedP.add(oc.pal); if (oc.lay >= 0) usedL.add(oc.lay);
+      }
+    }
+    const N = g === 'a' ? 16 : 12, s0 = (b.seed >>> 0) % N, l0 = ((b.seed >>> 5) >>> 0) % 4;
+    me.pal = s0; for (let k = 0; k < N; k++) { const p = (s0 + k * 5) % N; if (!usedP.has(p)) { me.pal = p; break; } }
+    me.lay = l0; for (let k = 0; k < 4; k++) { const p = (l0 + k) % 4; if (!usedL.has(p)) { me.lay = p; break; } }
+  }
+  return out;
+}
+
 export function createBuildings(game, data) {
   const chunks = [];
+  let ctxs = new Map();
   const bodies = [];
   let material = null, farMaterial = null, tiles = null, surf = null, group = null, built = false, disposed = false;
   let nightRef = { value: 0 }, nightOverride = null, tick = 0;
@@ -195,6 +302,11 @@ export function createBuildings(game, data) {
   function resolveWet() {
     const sky = game.sky, u = sky && !sky.isStub ? sky.uniforms : null;
     return u && u.wetness && typeof u.wetness.value === 'number' ? u.wetness : { value: 0 };
+  }
+
+  function resolveTime() {
+    const sky = game.sky, u = sky && !sky.isStub ? sky.uniforms : null;
+    return u && u.time && typeof u.time.value === 'number' ? u.time : { value: 0 };
   }
 
   async function loadSurfaces() {
@@ -221,13 +333,14 @@ export function createBuildings(game, data) {
       sh.uniforms.uTiles = { value: tiles };
       sh.uniforms.uNight = nightRef;
       sh.uniforms.uWet = resolveWet();
+      sh.uniforms.uTime = resolveTime();
       if (photo) { sh.uniforms.uSurfA = { value: surf.albedo }; sh.uniforms.uSurfN = { value: surf.normal }; }
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + VERT_PARS)
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFx = aFx; vTuv = uv; vSuv = aSuv; vBy = transformed.y;');
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + FRAG_PARS)
         .replace('#include <map_fragment>', FRAG_MAP)
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(mix(roughnessFactor, bRough, bPhoto), 0.1, bGlass * 0.92) * (1.0 - 0.42 * bWet);')
-        .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = bGlass * 0.6;')
+        .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = bGlass * 0.5;')
         .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + FRAG_NORMAL)
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += bEmis;');
     };
@@ -258,9 +371,9 @@ export function createBuildings(game, data) {
     if (c.near || !built && !group) return;
     const photo = stats.photo, nearW = new MeshWriter(photo), midW = new MeshWriter(photo);
     for (const b of c.list) {
-      genBuilding(nearW, b, true);
+      genBuilding(nearW, b, true, ctxs.get(b));
       const tm = performance.now();
-      genBuilding(midW, b, 'mid');
+      genBuilding(midW, b, 'mid', ctxs.get(b));
       stats.midMs += performance.now() - tm;
       yield;
     }
@@ -333,6 +446,9 @@ export function createBuildings(game, data) {
       const layout = data.layout, list = layout.buildings, b0 = layout.bounds, map = new Map();
       const physics = game.physics && !game.physics.isStub ? game.physics : null;
       const st = streamer(), reg = st ? st.colliders : null;
+      const tc = performance.now();
+      ctxs = buildingContexts(list, data);
+      stats.ctxMs = Math.round(performance.now() - tc);
       for (let i = 0; i < list.length; i++) {
         const b = list[i];
         if (!(b.w > 0 && b.d > 0 && b.height > 0)) continue;
@@ -341,7 +457,7 @@ export function createBuildings(game, data) {
         if (!c) { c = { list: [], far: new MeshWriter(photo, 256) }; map.set(key, c); }
         c.list.push(b);
         const v0 = c.far.nv;
-        genBuilding(c.far, b, false);
+        genBuilding(c.far, b, false, ctxs.get(b));
         stats.buildings++;
         if (physics) {
           for (const d of colliderBoxes(c.far, v0, c.far.nv, b)) {

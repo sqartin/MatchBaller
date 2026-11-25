@@ -97,7 +97,7 @@ export function shoreClear(x, z) {
     if (z > PORT_Z0_ && z < 444) return 6;                     // Haydarpaşa quays
     return KORDON_OFFSET - 10;                                 // Üsküdar / Kadıköy / Moda promenade
   }
-  if (halicDist(x, z) < 140 && z > -80) return 10;             // Haliç shipyards / Eminönü
+  if (x > -900 && x < 60 && z > -80 && z < 360 && halicDist(x, z) < 140) return 10;             // Haliç shipyards / Eminönü
   return EURO_OFFSET - 10;
 }
 const PORT_Z0_ = 172;
@@ -348,6 +348,11 @@ const CAP = {
 const THIN = { beyoglu: 0.3, fatih: 0.3, sultanahmet: 0.3, uskudar: 0.3, kadikoy: 0.2, sisli: 0.3, besiktas: 0.3, altunizade: 0.3, bebek: 0.3 };
 const YARD_CHANCE = { sariyer: 0.5, kandilli: 0.5, camlica: 0.6, yenikapi: 0.3, fenerbahce: 0.35, bostanci: 0.3, hasanpasa: 0.45, kasimpasa: 0.35, beylerbeyi: 0.4, haydarpasa: 0.2, sisli: 0.2, altunizade: 0.3, besiktas: 0.2 };
 
+/** Districts whose frontage is spread evenly over the street length (outskirts with a small budget per km of street). */
+const STRETCH = new Set(['kagithane', 'bayrampasa', 'eyup', 'esenler', 'zeytinburnu', 'bakirkoy', 'yesilkoy', 'umraniye', 'dudullu', 'atasehir', 'maltepe', 'kartal', 'yenikapi', 'altunizade', 'hasanpasa', 'sisli']);
+/** Maximum depth (m) a generic building may grow back into its block. */
+const DEEP = { apartment: 26, oldtown: 18, shop: 20, office: 32, hotel: 26, workshop: 30, warehouse: 44 };
+
 function zoneOf(x, z) { return districtAt(x, z).key; }
 
 /** Oriented rect (grown by `grow`) overlaps a polygon: a corner / the centre inside it, or a polygon vertex inside the rect. */
@@ -442,16 +447,22 @@ export function generateBuildings(ctx) {
   // every junction keeps a disc as wide as its widest corridor free (street corners, sight lines)
   const nodeClear = nodes.map((n) => n.edges.reduce((m, id) => Math.max(m, corridor(edges[id])), 0));
 
-  const free = (b, clear, authored) => {
+  // bounding radii of the reserved areas / decks (cheap prefilter)
+  const reach = (a) => (a.shape === 'rect' ? Math.hypot(a.w, a.d) * 0.5 : a.shape === 'circle' ? a.radius : a.points.reduce((m, p) => Math.max(m, Math.hypot(p[0] - a.x, p[1] - a.z)), 0)) + 2;
+  const resR = reserved.map(reach), deckR = decks.map((d) => Math.hypot(d.w, d.d) * 0.5 + 2);
+
+  const free = (b, clear, authored, self = null) => {
     const ux = Math.cos(b.yaw), uz = -Math.sin(b.yaw), hx = b.w * 0.5, hz = b.d * 0.5, r = Math.hypot(hx, hz);
-    const sc = shoreClear(b.x, b.z), uc = offshore(b.x, b.z);
-    if (uc > -sc) return false;
-    const deep = uc < -(r + sc + 2);                   // offshore is a distance: the corners cannot reach the shore strip
-    for (let i = 0; i < 4; i++) {
-      const sx = i === 1 || i === 2 ? 1 : -1, sz = i >= 2 ? 1 : -1;
-      const px = b.x + ux * hx * sx - uz * hz * sz, pz = b.z + uz * hx * sx + ux * hz * sz;
-      if (px > BUILD_MAX_X || px < BUILD_MIN_X || pz > BUILD_MAX_Z || pz < BUILD_MIN_Z) return false;
-      if (!deep && offshore(px, pz) > -shoreClear(px, pz)) return false;      // promenades stay open, quays / yalı shores may be built up
+    // other buildings (the most common rejection)
+    const g0x = Math.floor((b.x - r - 6) / CELL), g1x = Math.floor((b.x + r + 6) / CELL), g0z = Math.floor((b.z - r - 6) / CELL), g1z = Math.floor((b.z + r + 6) / CELL);
+    for (let gz = g0z; gz <= g1z; gz++) for (let gx = g0x; gx <= g1x; gx++) {
+      const list = hash.get(gx * 8192 + gz); if (!list) continue;
+      for (let i = 0; i < list.length; i++) {
+        const o = list[i];
+        if (o === self) continue;
+        const gap = Math.min(clear, o.clear);
+        if (obbOverlap(b.x, b.z, ux, uz, hx, hz, o.x, o.z, Math.cos(o.yaw), -Math.sin(o.yaw), o.w * 0.5, o.d * 0.5, gap)) return false;
+      }
     }
     // road corridors and junction discs
     tick++;
@@ -467,20 +478,28 @@ export function generateBuildings(ctx) {
         if (circleObbOverlap(e.bx, e.bz, nodeClear[e.b], b.x, b.z, ux, uz, hx, hz)) return false;
       }
     }
-    if (!authored) for (const a of reserved) {
+    for (let i = 0; i < 4; i++) {
+      const sx = i === 1 || i === 2 ? 1 : -1, sz = i >= 2 ? 1 : -1;
+      const px = b.x + ux * hx * sx - uz * hz * sz, pz = b.z + uz * hx * sx + ux * hz * sz;
+      if (px > BUILD_MAX_X || px < BUILD_MIN_X || pz > BUILD_MAX_Z || pz < BUILD_MIN_Z) return false;
+    }
+    if (!authored) for (let i = 0; i < reserved.length; i++) {
+      const a = reserved[i], rr = resR[i] + r;
+      if (Math.abs(a.x - b.x) > rr || Math.abs(a.z - b.z) > rr) continue;
       if (a.shape === 'rect') { if (obbOverlap(b.x, b.z, ux, uz, hx, hz, a.x, a.z, Math.cos(a.yaw), -Math.sin(a.yaw), a.w * 0.5, a.d * 0.5, 2)) return false; }
       else if (a.shape === 'poly') { if (polyHitsRect(a.points, b, 2)) return false; }
       else if (circleObbOverlap(a.x, a.z, a.radius + 2, b.x, b.z, ux, uz, hx, hz)) return false;
     }
-    for (const l of landmarks) if (circleObbOverlap(l.x, l.z, l.radius + 2, b.x, b.z, ux, uz, hx, hz)) return false;
-    for (const d of decks) if (obbOverlap(b.x, b.z, ux, uz, hx, hz, d.x, d.z, Math.cos(d.yaw), -Math.sin(d.yaw), d.w * 0.5, d.d * 0.5, 2)) return false;
-    // other buildings
-    const g0x = Math.floor((b.x - r - 6) / CELL), g1x = Math.floor((b.x + r + 6) / CELL), g0z = Math.floor((b.z - r - 6) / CELL), g1z = Math.floor((b.z + r + 6) / CELL);
-    for (let gz = g0z; gz <= g1z; gz++) for (let gx = g0x; gx <= g1x; gx++) {
-      const list = hash.get(gx * 8192 + gz); if (!list) continue;
-      for (const o of list) {
-        const gap = Math.min(clear, o.clear);
-        if (obbOverlap(b.x, b.z, ux, uz, hx, hz, o.x, o.z, Math.cos(o.yaw), -Math.sin(o.yaw), o.w * 0.5, o.d * 0.5, gap)) return false;
+    for (let i = 0; i < landmarks.length; i++) { const l = landmarks[i]; if (Math.abs(l.x - b.x) < l.radius + r + 2 && Math.abs(l.z - b.z) < l.radius + r + 2 && circleObbOverlap(l.x, l.z, l.radius + 2, b.x, b.z, ux, uz, hx, hz)) return false; }
+    for (let i = 0; i < decks.length; i++) { const d = decks[i]; if (Math.abs(d.x - b.x) < deckR[i] + r && Math.abs(d.z - b.z) < deckR[i] + r && obbOverlap(b.x, b.z, ux, uz, hx, hz, d.x, d.z, Math.cos(d.yaw), -Math.sin(d.yaw), d.w * 0.5, d.d * 0.5, 2)) return false; }
+    // the shore strip (offshore is a distance: deep inland the corners cannot reach it)
+    const sc = shoreClear(b.x, b.z), uc = offshore(b.x, b.z);
+    if (uc > -sc) return false;
+    if (uc > -(r + 50 + 2)) {
+      for (let i = 0; i < 4; i++) {
+        const sx = i === 1 || i === 2 ? 1 : -1, sz = i >= 2 ? 1 : -1;
+        const px = b.x + ux * hx * sx - uz * hz * sz, pz = b.z + uz * hx * sx + ux * hz * sz;
+        if (offshore(px, pz) > -shoreClear(px, pz)) return false;      // promenades stay open, quays / yalı shores may be built up
       }
     }
     return true;
@@ -515,6 +534,23 @@ export function generateBuildings(ctx) {
   const zoneCount = new Map();
   const order = edges.filter((e) => e.kind !== 'expressway' && e.kind !== 'bridge' && !e.ring && e.name !== 'İskele Yolu')
     .sort((p, q) => q.rank - p.rank || p.id - q.id);
+  // even spacing: where a district has far more frontage than its building budget, stretch the gaps uniformly
+  // (instead of growing the first roads full and thinning at random); the vacant lots are filled later (layoutFill.js)
+  const frontage = new Map(), pitch = new Map(), stretch = new Map();
+  for (const e of order) {
+    const half = e.width * 0.5 + e.sidewalk;
+    for (let s = 10; s < e.length - 10; s += 20) for (const side of [1, -1]) {
+      const z = zoneOf(e.ax + e.dirX * s - e.dirZ * side * (half + 16), e.az + e.dirZ * s + e.dirX * side * (half + 16));
+      frontage.set(z, (frontage.get(z) || 0) + 20);
+    }
+  }
+  { const prng = rng.fork(77);
+    for (const [zone, len] of frontage) {
+      let p = 0; for (let i = 0; i < 24; i++) { const q = recipe(zone, prng, 0, 0, order[0]); p += q.w + q.gap + (YARD_CHANCE[zone] || 0) * 36 + (THIN[zone] || 0) * 22; }
+      p /= 24; pitch.set(zone, p);
+      const cap = CAP[zone] ?? 60, expected = (len * 0.42) / p;
+      stretch.set(zone, cap > 0 && STRETCH.has(zone) ? Math.min(6, Math.max(1, expected / (cap * 1.1))) : 1);
+    } }
   for (const e of order) {
     const half = e.width * 0.5 + e.sidewalk;
     for (const side of [1, -1]) {
@@ -531,7 +567,7 @@ export function generateBuildings(ctx) {
         const b = make(cx, cz, q.w, q.d, Math.atan2(-rx, -rz), q.height, q.floors, q.style, q.roof, null);
         if (!free(b, q.clear)) { s += 7; continue; }
         commit(b, q.clear); zoneCount.set(zone, (zoneCount.get(zone) || 0) + 1);
-        s += q.w + q.gap;
+        s += q.w + q.gap + ((stretch.get(zone) || 1) - 1) * (pitch.get(zone) || 0);
         if (rng.chance(YARD_CHANCE[zone] || 0)) s += rng.range(24, 48);       // open yards / gardens between plots
         else if (rng.chance(THIN[zone] || 0)) s += rng.range(14, 30);        // courtyards / small gardens (mobile budget)
       }
@@ -548,7 +584,23 @@ export function generateBuildings(ctx) {
     for (let i = 0; i < list.length - cap && i < free.length; i++) drop.add(free[i]);
   }
   const kept = buildings.filter((b) => !drop.has(b));
-  kept.forEach((b, i) => { b.id = i; delete b.clear; delete b.authored; });
+  // deepen: generic buildings grow backwards (away from their street) into the empty block interiors
+  hash.clear(); buildings.length = 0;
+  for (const b of kept) commit(b, b.clear);
+  for (const b of kept) {
+    const max = DEEP[b.style];
+    if (b.authored || b.poi || !max || b.d >= max) continue;
+    const fx = Math.sin(b.yaw), fz = Math.cos(b.yaw), x0 = b.x, z0 = b.z, d0 = b.d;
+    let best = d0;
+    for (let d = d0 + 3; d <= max + 0.01; d += 3) {
+      b.d = d; b.x = x0 - fx * (d - d0) * 0.5; b.z = z0 - fz * (d - d0) * 0.5;
+      if (!free(b, b.clear, false, b)) break;
+      best = d;
+    }
+    b.d = round2(best); b.x = round2(x0 - fx * (best - d0) * 0.5); b.z = round2(z0 - fz * (best - d0) * 0.5);
+    if (best > d0) { const r = Math.hypot(b.w, b.d) * 0.5; for (let gz = Math.floor((b.z - r) / CELL); gz <= Math.floor((b.z + r) / CELL); gz++) for (let gx = Math.floor((b.x - r) / CELL); gx <= Math.floor((b.x + r) / CELL); gx++) { const key = gx * 8192 + gz; let l = hash.get(key); if (!l) hash.set(key, (l = [])); if (!l.includes(b)) l.push(b); } }
+  }
+  kept.forEach((b, i) => { b.id = i; b.district = districtAt(b.x, b.z).id; delete b.clear; delete b.authored; });
   return kept;
 }
 

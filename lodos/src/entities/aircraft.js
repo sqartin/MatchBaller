@@ -508,6 +508,18 @@ export function createAircraft(game) {
       return pl;
     },
 
+    /** Park at the airport runway threshold (layout.airports[0]) — null when the map has no airport. */
+    spawnAtAirport(type = 'marti') {
+      const ap = game.world && game.world.layout && game.world.layout.airports && game.world.layout.airports[0];
+      const r = ap && ap.runway;
+      if (!r || !r.thresholds || !r.thresholds[0]) return null;
+      const t = r.thresholds[0], dx = Math.sin(t.yaw), dz = Math.cos(t.yaw);
+      const x = t.x + dx * 60, z = t.z + dz * 60;
+      const pl = sys.spawn(type, { position: [x, NaN, z], yaw: t.yaw });
+      pl.runway = { x, z, yaw: t.yaw, length: r.length || 1250, width: r.width || 45, name: 'Lodos Havalimanı' };
+      return pl;
+    },
+
     spawnOnRoad(type = 'marti', near) {
       const p = near || (real(game.player) ? game.player.position : null) || _v.set(0, 0, 0);
       const rw = findRunway(p, 1600) || findRunway(p, 6000);

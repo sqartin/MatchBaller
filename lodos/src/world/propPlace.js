@@ -47,7 +47,14 @@ export function placeProps(data, opts = {}) {
   const nearPath = (x, z, d) => { for (const p of paths) if (distSqToSeg(x, z, p.ax, p.az, p.bx, p.bz) < d * d) return true; return false; };
   const inArea = (a, x, z, grow = 0) => (a.shape === 'rect' ? pointInRect(x, z, a, grow) : a.shape === 'circle' ? (x - a.x) * (x - a.x) + (z - a.z) * (z - a.z) < (a.radius + grow) * (a.radius + grow) : false);
   const reserved = areas.filter((a) => a.reserved);
-  const inReserved = (x, z) => { for (const a of reserved) if (inArea(a, x, z, 1)) return true; return false; };
+  const RC = 64, rgrid = new Map();                   // reserved areas by 64 m cell (the vacant-lot fill adds ~1000)
+  for (const a of reserved) {
+    const r = (a.shape === 'rect' ? Math.hypot(a.w, a.d) / 2 : a.radius || 0) + 2;
+    for (let cx = Math.floor((a.x - r) / RC); cx <= Math.floor((a.x + r) / RC); cx++) for (let cz = Math.floor((a.z - r) / RC); cz <= Math.floor((a.z + r) / RC); cz++) {
+      const k = cx * 4096 + cz; let l = rgrid.get(k); if (!l) rgrid.set(k, l = []); l.push(a);
+    }
+  }
+  const inReserved = (x, z) => { const l = rgrid.get(Math.floor(x / RC) * 4096 + Math.floor(z / RC)); if (l) for (const a of l) if (inArea(a, x, z, 1)) return true; return false; };
   const roadClear = (x, z, pad) => { const r = nav.nearestRoad(x, z, 40); return !r || r.dist > r.edge.width * 0.5 + r.edge.sidewalk + pad; };
   const dry = (x, z) => !layout.isWater(x, z) && layout.heightAt(x, z) > -0.08;
   // visible surface height (raised sidewalks +0.15) when terrain provides it
@@ -307,8 +314,9 @@ export function placeProps(data, opts = {}) {
   }
 
   // =============================================================================================== areas
-  for (const a of areas) {
-    const rng = root.fork(700 + areas.indexOf(a));
+  areas.forEach((a, ai) => {
+    const rng = root.fork(700 + ai);
+    if (a.fill) { fillProps(a, rng); return; }
     const lm = landmarks.find((l) => !l.w && inArea(a, l.x, l.z));
     if (a.type === 'woods') {
       // scenery forest (Belgrad Ormanı, Emirgan / Kandilli / Çamlıca korusu, the Adalar): sparse jittered grid of
@@ -321,7 +329,7 @@ export function placeProps(data, opts = {}) {
         if (!offRoad(x, z) || !roadClear(x, z, 3) || inBuilding(x, z, 3) || nearLandmark(x, z, 3) || layout.surfaceAt(x, z) !== 'grass') continue;
         tree(rng.pick(sp), x, z, rng, rng.range(0.9, 1.25));
       }
-      continue;
+      return;
     }
     if (a.type === 'park' && a.shape === 'rect') {
       const sp = a.id === 'park_palmiye' ? ['palm', 'palm', 'plane'] : a.id === 'park_zeytinlik' ? ['olive', 'olive', 'cypress'] : ['pine', 'plane', 'plane', 'cypress'];
@@ -407,6 +415,27 @@ export function placeProps(data, opts = {}) {
         const [x, z] = a.w > a.d ? local(a.x, a.z, a.yaw, along * a.w, sgn * (a.d / 2 - 1.2)) : local(a.x, a.z, a.yaw, sgn * (a.w / 2 - 1.6), along * a.d);
         if (offRoad(x, z) && roadClear(x, z, 0.5) && !inBuilding(x, z, 1) && !nearLandmark(x, z, 2) && keep(rng)) clutter(x, z, rng, ['barrelA', 'barrelB', 'crate', 'crate', 'pcrate', 'tyre']);
       }
+    }
+  });
+  /** Vacant-lot fill areas (layoutFill.js): a light, budget-friendly dressing scaled by size. */
+  function fillProps(a, rng) {
+    const n = Math.max(1, Math.round((a.w * a.d) / 900));
+    const spot = (pad = 2) => { const [x, z] = local(a.x, a.z, a.yaw, rng.range(-a.w / 2 + pad, a.w / 2 - pad), rng.range(-a.d / 2 + pad, a.d / 2 - pad)); return offRoad(x, z) && roadClear(x, z, 1) && !inBuilding(x, z, 1.5) && !nearLandmark(x, z, 2) ? [x, z] : null; };
+    if (a.type === 'park') {
+      for (let i = 0; i < Math.min(14, n * 2); i++) { const p = spot(3); if (p) tree(rng.pick(['plane', 'pine', 'cypress', 'plane']), p[0], p[1], rng, rng.range(0.85, 1.1)); }
+      for (let i = 0; i < Math.min(3, n); i++) { const p = spot(2); if (p && keep(rng)) put('bench', p[0], p[1], rng.range(0, TAU), 1.45); }
+      if (a.w > 30 && a.d > 30) { const p = spot(4); if (p) lamp(p[0], p[1], rng.range(0, TAU), true); }
+    } else if (a.type === 'garden') {                // mezarlık / bahçe: rows of cypresses
+      for (let i = 0; i < Math.min(12, n * 3); i++) { const p = spot(2.5); if (p) tree(rng.chance(0.75) ? 'cypress' : 'olive', p[0], p[1], rng, 1); }
+    } else if (a.type === 'plaza') {
+      for (let i = 0; i < Math.min(4, n + 1); i++) { const p = spot(2); if (p && keep(rng)) put(rng.chance(0.5) ? 'bench' : 'planter', p[0], p[1], rng.range(0, TAU), rng.chance(0.5) ? 1.45 : 1); }
+      if (a.w > 26) { const p = spot(3); if (p) lamp(p[0], p[1], rng.range(0, TAU), true); }
+      if (a.name.startsWith('Pazar') && a.w > 30) for (let i = 0; i < Math.min(4, n); i++) { const p = spot(4); if (p && keep(rng, 0.9)) cafeSet(p[0], p[1], rng.range(0, TAU), rng); }
+    } else if (a.type === 'parking' || a.type === 'truck_park') {
+      for (const [sx, sz] of [[-1, -1], [1, 1]]) { const [x, z] = local(a.x, a.z, a.yaw, sx * (a.w / 2 - 1), sz * (a.d / 2 - 1)); if (offRoad(x, z) && !inBuilding(x, z, 1)) lampTall(x, z, a.yaw + Math.PI / 4 * sx * sz); }
+    } else if (a.type === 'scrapyard' || a.type === 'container_yard') {
+      for (let i = 0; i < Math.min(6, n * 2); i++) { const p = spot(3); if (p && keep(rng)) clutter(p[0], p[1], rng, a.type === 'scrapyard' ? ['tyre', 'tyre', 'barrelA', 'bag', 'crate'] : ['crate', 'crate', 'barrelB', 'pcrate']); }
+      if (a.type === 'scrapyard') { const p = spot(4); if (p) put('covcar', p[0], p[1], rng.range(0, TAU)); }
     }
   }
   // benches + lanterns along park paths

@@ -1,37 +1,69 @@
-// Building geometry: a growable merged-mesh writer and the per-style generators (towers, offices, apartments, old town,
-// hotels, villas, warehouses, workshops, civic). Everything is written in building-local space (front = +Z, see layout.js)
-// and transformed by the writer. No three.js objects here; buildings.js turns writers into BufferGeometry.
+// Building geometry: a growable merged-mesh writer and the per-style generators of an Istanbul cityscape. Everything is
+// written in building-local space (front = +Z, see layout.js) and transformed by the writer. No three.js objects here;
+// buildings.js turns writers into BufferGeometry.
 //
 // API: new MeshWriter(photo)   photo = photographic surface arrays are available (see buildingAtlas.js)
 //        .place(x, z, yaw, seed) · counts nv / ni · typed arrays pos, nrm (int8), uv, suv, col (uint8 linear), fx, idx
-//      genBuilding(W, b, detail)   detail = true: full near mesh; 'mid': the near mesh without balconies, signs, neon,
-//                                  roof plant / solar heaters / roof signs and parapets (mid LOD, core/lod.js);
-//                                  false: far LOD shell (same silhouette, a few quads)
+//      genBuilding(W, b, detail, ctx?)
+//                                  detail = true: full near mesh; 'mid': the near mesh without balconies, signs, awnings,
+//                                  AC units, dishes, water tanks, chimneys, roof plant and parapet insides (mid LOD,
+//                                  core/lod.js); false: far LOD shell (same silhouette, a few quads)
+//                                  ctx (optional, from buildings.js — everything derived from layout data):
+//                                    { zone: district key ('beyoglu', 'fatih', …) | null, adj: bitmask of faces that
+//                                      touch a neighbour (bit s = face s, 0 front, 1 +X, 2 back, 3 −X), water: face that
+//                                      looks onto the sea or −1, pal / lay: small ints picked so that neighbours differ
+//                                      (palette index / facade layout variant) }
 //      colliderHeight(b)           height of the static box that represents the building
+//
+// Architecture (wave 3 redesign — "Istanbul, built by an art team"):
+//   apartment   1960s–90s apartman: concrete frame + muted plaster, recessed ground floor under a full-width overhang
+//               (çıkma) or a projecting centre / corner bay (cumba), balcony bands (railings with laundry / plants /
+//               dishes, glazed-in aluminium, solid parapets — varied per flat in the shader), stair core with
+//               half-landing windows above the entrance, ground-floor shops (bakkal, eczane, kuaför, emlak, büfe … with
+//               sign boards, awnings, rolled kepenk shutters), side walls blank where a neighbour abuts (party walls),
+//               flat roofs with stair house, water tanks, chimney stacks, satellite dishes, penthouse terraces, or tile hips.
+//   gecekondu   (apartment in industrial districts, ≤ 4 floors): unfinished brick infill in a concrete frame, rebar
+//               stubs, a corrugated lean-to, tanks.
+//   oldtown     Ottoman timber house (clapboard painted in aşı-boyası red / ochre / grey …, stone ground floor, every
+//               upper floor oversailing the one below, cumba with kafes lattice, wide eaves) or a 19th-century Pera
+//               masonry block (rusticated ground floor with arched shops, pilasters, arched windows with pediments,
+//               iron balconies, a deep moulded cornice, stone or red-brick), chosen by district + seed.
+//   shop        Pera block with arched shopfronts and signs (POI shops keep their ground floor for buildingShopfronts).
+//   villa       wooden köşk / yalı (on the Bosphorus shore: waterfront mansion with a central cumba, wide eaves) or a
+//               modern stucco villa.
+//   tower       Levent / Maslak: podium with retail + tower (setback tiers), curtain walls, varied crowns (spire,
+//               slanted top, lit fin crown, helipad, stepped).
+//   office, hotel, warehouse (gable or brick sawtooth factory), workshop, civic.
 // Vertex attributes: uv = facade cell coordinates (bay, floor) or tile uv; suv = surface uv in tile repeats (real scale);
-//   fx = (tile layer, per-building hash seed, lit: ≥ 0 lit-window fraction | −1 sign glowing at night | −2 always glowing,
-//         photographic surface slot or −1).
+//   fx = (tile layer + 1000 × (family size − 1), per-building hash seed, lit: ≥ 0 lit-window fraction (+2 on residential
+//         tiles: rolling shutters / TV flicker) | −1 sign glowing at night | −2 always glowing, photographic surface slot or −1).
 import { TILES as T, SIGNS, SLOT_SIZE } from './buildingAtlas.js';
 
 const C = (hex) => { const n = parseInt(hex.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255].map((v) => { const c = v / 255; return Math.round(255 * (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4))); }); };
 const PAL = {
-  old: ['#f2ead8', '#efe0c0', '#e9c98c', '#e2b574', '#dea27c', '#e8d6c4', '#f4f0e6', '#d9b99a', '#cfdde2', '#e6c2a8', '#f0d9a8', '#c9d6c0', '#f6f2ea', '#e3a88a'].map(C),
-  roof: ['#b5543a', '#a94b34', '#c0623f', '#9c4630', '#b86a48'].map(C),
-  glass: ['#8fb4d6', '#7fc3c8', '#aebfd0', '#d8b48c', '#6d8faf', '#9fe0e8', '#c7d3df', '#5f8f9f', '#b0c8b8'].map(C),
-  office: ['#e6e0d4', '#d9d4c8', '#cfd6da', '#e9dcc4', '#c9c2b4', '#f0ece4'].map(C),
-  apt: ['#f0e6cc', '#f4dca0', '#e9b79a', '#cfe0c0', '#dcdcd8', '#f6f2ea', '#e8c8a8', '#c9d8e2', '#f0cfa0'].map(C),
+  apt: ['#d9c7b0', '#e3cfa8', '#d8b8b0', '#bfc8b4', '#d8d2c4', '#e6d3c0', '#b8b2a6', '#cdb49a', '#c9d3d8', '#c7ccd0', '#e0c9b6', '#cfae96', '#ebe6dc', '#b9a690', '#d2c0c8', '#d6c2a4'].map(C),
+  mas: ['#e8dcc4', '#dcc9a8', '#d9b89a', '#cbbfae', '#e2d6c0', '#c9b8a0', '#d8c4b4', '#bcb3a5', '#e6d8b8', '#cfc0a8', '#d6cfc2', '#e0c6a8'].map(C),
+  wood: ['#a44c3a', '#c8964f', '#d6b765', '#b5b0a5', '#a7b894', '#a5b8c2', '#e8dcbc', '#b06a48', '#dcaaa0', '#9a7a5e', '#efe9dc', '#98a580'].map(C),
+  roof: ['#a8503a', '#9c4a34', '#b45e40', '#8e4632', '#a8654a', '#7f4a3a'].map(C),
+  glass: ['#b4c4cf', '#a9c2c0', '#c3ccd3', '#c8b8a2', '#9fb3c4', '#b8d0d0', '#d2d8dc', '#8fa6ad', '#bccab8', '#a3abb3'].map(C),
+  office: ['#e6e0d4', '#d9d4c8', '#cfd6da', '#e9dcc4', '#c9c2b4', '#f0ece4', '#bdb9b2'].map(C),
   hotel: ['#fbf8f2', '#f6ecd8', '#f4dcc8', '#eef2f4', '#f9e9c9'].map(C),
   villa: ['#fbf9f4', '#f4ecdc', '#f2dfd0', '#f8f0d8', '#eef0ea'].map(C),
-  metal: ['#9aa7b0', '#7f97a8', '#a8b0a0', '#b46a4a', '#c9c2b0', '#5f7f8f', '#8a9a7a', '#b9b9b4'].map(C),
+  metal: ['#9aa7b0', '#7f97a8', '#a8b0a0', '#a46a4a', '#c9c2b0', '#5f7f8f', '#8a9a7a', '#b9b9b4'].map(C),
   work: ['#d8d0c0', '#c9bfae', '#b8c0c0', '#d9c8a8', '#c0a890', '#e0dcd0'].map(C),
   neon: ['#ff3b6b', '#35e0ff', '#ffd23f', '#7dff6a', '#ff8a2a', '#c77dff', '#ffffff'].map(C),
+  led: ['#fff4e0', '#e8f4ff', '#ffe2b0', '#d8fff8', '#ffffff'].map(C),
+  flat: ['#a9a59c', '#8f8b84', '#b7b2a6', '#77736e', '#a39a8e', '#9a8f86'].map(C),
 };
-const WHITE = [255, 255, 255], ROOFGREY = C('#b9b4a8'), METALROOF = C('#c2c6c8'), STONE = C('#f0e8d6'), DARKC = C('#3a3d42'), LIGHTM = C('#d9dcde'), RED = C('#ff2a1a');
+const WHITE = [255, 255, 255], ROOFGREY = C('#a9a59c'), METALROOF = C('#b4b8ba'), STONE = C('#f0e8d6'), DARKC = C('#3a3d42'), LIGHTM = C('#d9dcde'), RED = C('#ff2a1a');
 const SURF = {
   plaster: [T.PLASTER, 0, 0], old: [T.PLASTER, 1, 0], brick: [T.PLASTER, 2, 1], roof: [T.ROOFTILE, 3, 1], metal: [T.CORR, 4, 0],
   block: [T.CONCRETE, 5, 0], conc: [T.CONCRETE, 6, 0], stone: [T.STONE, 5, 0],
 };
-const LIT = new Map([[T.OT_SHOP_A, 0.92], [T.OT_SHOP_B, 0.92], [T.SHOP_M, 0.95], [T.HOTEL_G, 1], [T.CW_G, 1], [T.OFF_G, 0.8], [T.CIV_D, 1], [T.APT_G, 0.9], [T.OT_DOOR, 0.35], [T.ROLL, 0.3], [T.WH, 0.3], [T.WS, 0.4]]);
+const LIT = new Map([[T.SHOP, 0.9], [T.MAS_G, 0.8], [T.HOTEL_G, 1], [T.CW_G, 1], [T.OFF_G, 0.85], [T.CIV_D, 1], [T.APT_E, 0.8], [T.WOOD_G, 0.45], [T.ROLL, 0.3],
+  [T.WH, 0.3], [T.WS, 0.4], [T.FACT, 0.35], [T.STAIR, 0.75], [T.BAL, 0.5], [T.SAW, 0.3]]);
+
+const RESI = new Set([T.APT_W, T.APT_D, T.APT_L, T.APT_S, T.APT_R, T.GEC_W]);
 
 // ---------------------------------------------------------------- writer
 export class MeshWriter {
@@ -49,14 +81,17 @@ export class MeshWriter {
     this.suv = g(this.suv, cap * 2, Float32Array); this.col = g(this.col, cap * 3, Uint8Array); this.fx = g(this.fx, cap * 4, Float32Array);
     this.cap = cap;
   }
-  /** Facade / decal tile. kind = SURF key whose photographic slot backs the wall areas of the tile (or null). */
+  /** Facade / decal tile (a family of n variants is picked per cell in the shader). kind = SURF key whose photographic
+   *  slot backs the wall areas of the tile (or null). */
   fac(tile, rgb, lit, kind) {
-    this.layer = tile.layer; this.lit = lit === undefined ? (LIT.get(tile) ?? 0.5) : lit; this.rgb = rgb; this.slot = -1; this._sz = tile.bw || 3;
+    this.layer = tile.layer + 1000 * ((tile.n || 1) - 1); this.lit = lit === undefined ? (LIT.get(tile) ?? 0.55) : lit; this.rgb = rgb; this.slot = -1; this._sz = tile.bw || 3;
+    if (this.lit >= 0 && RESI.has(tile)) this.lit += 2;                 // residential: rolling shutters + TV flicker in the shader
     if (kind && this.photo) { const s = SURF[kind]; this.slot = s[1]; if (s[2]) this.rgb = lighten(rgb); }
     return this;
   }
   /** Plain surface (wall, roof, slab). */
   surf(kind, rgb) {
+    if (typeof kind === 'object' && kind) return this.fac(kind, rgb, 0, null);       // a tile used as a plain surface
     const s = SURF[kind]; this.lit = 0;
     if (this.photo) { this.layer = T.BLANK.layer; this.slot = s[1]; this.rgb = s[2] ? lighten(rgb) : rgb; }
     else { this.layer = s[0].layer; this.slot = -1; this.rgb = rgb; this._sz = s[0].bw; }
@@ -83,7 +118,9 @@ export class MeshWriter {
     const ou = this.su * 0.37, ov = wall ? y0 : 0;
     if (this.nv + 4 > this.cap) this._grow();
     if (this.ni + 6 > this.icap) { this.icap *= 2; const b = new Uint32Array(this.icap); b.set(this.idx); this.idx = b; }
-    const P = [x0, y0, z0, x1, y1, z1, x2, y2, z2, x3, y3, z3], U = [u0, v0, u1, v1, u2, v2, u3, v3], n = tri ? 3 : 4, a = this.nv;
+    const P = _P, U = _U, n = tri ? 3 : 4, a = this.nv;
+    P[0] = x0; P[1] = y0; P[2] = z0; P[3] = x1; P[4] = y1; P[5] = z1; P[6] = x2; P[7] = y2; P[8] = z2; P[9] = x3; P[10] = y3; P[11] = z3;
+    U[0] = u0; U[1] = v0; U[2] = u1; U[3] = v1; U[4] = u2; U[5] = v2; U[6] = u3; U[7] = v3;
     const plain = u0 === undefined;
     for (let i = 0; i < n; i++) {
       const dx = P[i * 3] - x0, dy = P[i * 3 + 1] - y0, dz = P[i * 3 + 2] - z0;
@@ -107,10 +144,13 @@ export class MeshWriter {
     if (!(skip & 1)) this.bottom(x0, x1, z0, z1, y0);
   }
 }
+const _P = new Float32Array(12), _U = new Array(8);
 const _l = [0, 0, 0];
 let MID = false;                   // genBuilding(…, 'mid'): skip the small details below
 function lighten(c) { _l[0] = 255 - (255 - c[0]) * 0.25; _l[1] = 255 - (255 - c[1]) * 0.25; _l[2] = 255 - (255 - c[2]) * 0.25; return [_l[0] | 0, _l[1] | 0, _l[2] | 0]; }
 function shade(c, k) { return [Math.min(255, c[0] * k) | 0, Math.min(255, c[1] * k) | 0, Math.min(255, c[2] * k) | 0]; }
+/** Small per-building colour jitter (linear rgb) so two buildings of one palette entry never match exactly. */
+function jitter(c) { const k = 0.93 + R() * 0.12, w = (R() - 0.5) * 0.06; return [Math.min(255, c[0] * k * (1 + w)) | 0, Math.min(255, c[1] * k) | 0, Math.min(255, c[2] * k * (1 - w)) | 0]; }
 
 // ---------------------------------------------------------------- helpers
 let _s = 1;
@@ -118,6 +158,11 @@ const seedR = (s) => { _s = s >>> 0; };
 const R = () => { _s = (_s + 0x6d2b79f5) >>> 0; let t = _s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const pick = (a) => a[(R() * a.length) | 0];
 const bays = (len, bw) => Math.max(1, Math.round(len / bw));
+const WOOD_GW = { layer: T.WOOD_G.layer, bw: 2.8, n: 1 }, WOOD_GD = { layer: T.WOOD_G.layer + 1, bw: 2.8, n: 1 };   // window / door of the family
+const NOCTX = { zone: null, adj: 0, water: -1, pal: -1, lay: -1 };
+let CTX = NOCTX;
+/** Palette entry: the neighbour-aware index from ctx when given, else seeded. */
+const palPick = (a) => (CTX.pal >= 0 ? a[CTX.pal % a.length] : pick(a));
 
 /** Face s of a rect (0 front +Z, 1 +X, 2 back, 3 −X): centre p, tangent t (viewer's left → right), outward n, half length hl. */
 const F = { tx: 1, tz: 0, nx: 0, nz: 1, px: 0, pz: 0, hl: 1, s: 0 };
@@ -139,10 +184,12 @@ function fbox(W, u0, u1, y0, y1, n0, n1, skip = 1) {
   W.box(Math.min(ax, bx), Math.max(ax, bx), y0, y1, Math.min(az, bz), Math.max(az, bz), skip);
 }
 /** Arbitrary quad in face space (u, y, n) ×4, counter-clockwise seen from outside. */
+const _fp = new Array(12);
 function fquad(W, a, U) {
-  const p = [];
-  for (let i = 0; i < 4; i++) p.push(F.px + F.tx * a[i * 3] + F.nx * a[i * 3 + 2], a[i * 3 + 1], F.pz + F.tz * a[i * 3] + F.nz * a[i * 3 + 2]);
-  if (U) W.quad(...p, ...U); else W.quad(...p);
+  for (let i = 0; i < 4; i++) { _fp[i * 3] = F.px + F.tx * a[i * 3] + F.nx * a[i * 3 + 2]; _fp[i * 3 + 1] = a[i * 3 + 1]; _fp[i * 3 + 2] = F.pz + F.tz * a[i * 3] + F.nz * a[i * 3 + 2]; }
+  const p = _fp;
+  if (U) W.quad(p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11], U[0], U[1], U[2], U[3], U[4], U[5], U[6], U[7]);
+  else W.quad(p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11]);
 }
 /** Four facade walls of a rect prism; tiles = one tile or [front, right, back, left]; nv floors starting at cell row v0. */
 function ring(W, cx, cz, hw, hd, y0, y1, tiles, nv, v0, rgb, lit, kind) {
@@ -152,44 +199,51 @@ function ring(W, cx, cz, hw, hd, y0, y1, tiles, nv, v0, rgb, lit, kind) {
     W.fac(t, rgb, lit, kind); fq(W, -F.hl, F.hl, y0, y1, 0, s * 40, s * 40 + nb, v0, v0 + nv);
   }
 }
-/** One storey of the current face with a tile per bay (runs of equal tiles are merged). */
-function row(W, y0, y1, nb, pickTile, rgb, kind, v0 = 0) {
-  const bw = (F.hl * 2) / nb; let i0 = 0, cur = pickTile(0, nb);
+/** Current face as columns: cols = [tile, …] (equal widths over [u0, u1]); runs of one tile are one quad. */
+function columns(W, cols, u0, u1, y0, y1, v0, nv, n, rgb, kind, uo = 0, lit) {
+  const nb = cols.length, bw = (u1 - u0) / nb; let i0 = 0;
   for (let i = 1; i <= nb; i++) {
-    const t = i < nb ? pickTile(i, nb) : null;
-    if (t !== cur) { W.fac(cur, rgb, undefined, kind); fq(W, -F.hl + i0 * bw, -F.hl + i * bw, y0, y1, 0, F.s * 40 + i0, F.s * 40 + i, v0, v0 + 1); i0 = i; cur = t; }
+    if (i < nb && cols[i] === cols[i0]) continue;
+    W.fac(cols[i0], rgb, lit, kind); fq(W, u0 + i0 * bw, u0 + i * bw, y0, y1, n, F.s * 40 + uo + i0, F.s * 40 + uo + i, v0, v0 + nv);
+    i0 = i;
   }
 }
+/** Flat roof slab + (det) a parapet with coping (outer face carries the wall surface, inner faces + top for aerial views). */
 function flatTop(W, cx, cz, hw, hd, y, ph, roofRgb, kind, rgb, det) {
   W.surf('conc', roofRgb); W.top(cx - hw, cx + hw, cz - hd, cz + hd, y);
-  if (!det || ph <= 0 || MID) return;
-  W.surf(kind, rgb); const t = 0.3;
-  W.box(cx - hw, cx + hw, y, y + ph, cz + hd - t, cz + hd); W.box(cx - hw, cx + hw, y, y + ph, cz - hd, cz - hd + t);
-  W.box(cx - hw, cx - hw + t, y, y + ph, cz - hd + t, cz + hd - t); W.box(cx + hw - t, cx + hw, y, y + ph, cz - hd + t, cz + hd - t);
+  if (!det || ph <= 0) return;
+  W.surf(kind, rgb); const t = 0.25, y1 = y + ph;
+  for (let s = 0; s < 4; s++) { face(s, hw, hd, cx, cz); fq(W, -F.hl, F.hl, y, y1, 0); }
+  if (MID) return;
+  W.surf(kind, shade(rgb, 0.88));
+  for (let s = 0; s < 4; s++) { face(s, hw - t, hd - t, cx, cz); fq(W, F.hl, -F.hl, y, y1, 0); }
+  W.surf(kind, shade(rgb, 1.05));
+  W.top(cx - hw, cx + hw, cz + hd - t, cz + hd, y1); W.top(cx - hw, cx + hw, cz - hd, cz - hd + t, y1);
+  W.top(cx - hw, cx - hw + t, cz - hd + t, cz + hd - t, y1); W.top(cx + hw - t, cx + hw, cz - hd + t, cz + hd - t, y1);
 }
 /** Pitched roof (ridge along the longer axis for hips, along X for gables) with eaves overhang ov. */
-function pitched(W, type, hw, hd, y, rh, ov, roofKind, roofRgb, wallKind, wallRgb, det) {
+function pitched(W, type, hw, hd, y, rh, ov, roofKind, roofRgb, wallKind, wallRgb, det, cx = 0, cz = 0) {
   const a = hw + (type === 'hip' ? ov : 0), b = hd + ov, yr = y + rh;
   W.surf(roofKind, roofRgb);
   if (type === 'gable') {
     const ye = y - (ov * rh) / hd;
-    W.quad(-a, ye, b, a, ye, b, a, yr, 0, -a, yr, 0); W.quad(a, ye, -b, -a, ye, -b, -a, yr, 0, a, yr, 0);
+    W.quad(cx - a, ye, cz + b, cx + a, ye, cz + b, cx + a, yr, cz, cx - a, yr, cz); W.quad(cx + a, ye, cz - b, cx - a, ye, cz - b, cx - a, yr, cz, cx + a, yr, cz);
     W.surf(wallKind, wallRgb);
-    W.tri(hw, y, hd, hw, y, -hd, hw, yr, 0); W.tri(-hw, y, -hd, -hw, y, hd, -hw, yr, 0);
-    if (det && ov > 0) { W.bottom(-hw, hw, hd, b, ye); W.bottom(-hw, hw, -b, -hd, ye); }
+    W.tri(cx + hw, y, cz + hd, cx + hw, y, cz - hd, cx + hw, yr, cz); W.tri(cx - hw, y, cz - hd, cx - hw, y, cz + hd, cx - hw, yr, cz);
+    if (det && ov > 0) { W.bottom(cx - hw, cx + hw, cz + hd, cz + b, ye); W.bottom(cx - hw, cx + hw, cz - b, cz - hd, ye); }
     return;
   }
   const m = Math.min(hw, hd), ye = y - (ov * rh) / m;
   if (hw >= hd) {
     const r = hw - hd;
-    W.quad(-a, ye, b, a, ye, b, r, yr, 0, -r, yr, 0); W.quad(a, ye, -b, -a, ye, -b, -r, yr, 0, r, yr, 0);
-    W.tri(a, ye, b, a, ye, -b, r, yr, 0); W.tri(-a, ye, -b, -a, ye, b, -r, yr, 0);
+    W.quad(cx - a, ye, cz + b, cx + a, ye, cz + b, cx + r, yr, cz, cx - r, yr, cz); W.quad(cx + a, ye, cz - b, cx - a, ye, cz - b, cx - r, yr, cz, cx + r, yr, cz);
+    W.tri(cx + a, ye, cz + b, cx + a, ye, cz - b, cx + r, yr, cz); W.tri(cx - a, ye, cz - b, cx - a, ye, cz + b, cx - r, yr, cz);
   } else {
     const r = hd - hw;
-    W.quad(a, ye, b, a, ye, -b, 0, yr, -r, 0, yr, r); W.quad(-a, ye, -b, -a, ye, b, 0, yr, r, 0, yr, -r);
-    W.tri(-a, ye, b, a, ye, b, 0, yr, r); W.tri(a, ye, -b, -a, ye, -b, 0, yr, -r);
+    W.quad(cx + a, ye, cz + b, cx + a, ye, cz - b, cx, yr, cz - r, cx, yr, cz + r); W.quad(cx - a, ye, cz - b, cx - a, ye, cz + b, cx, yr, cz + r, cx, yr, cz - r);
+    W.tri(cx - a, ye, cz + b, cx + a, ye, cz + b, cx, yr, cz + r); W.tri(cx + a, ye, cz - b, cx - a, ye, cz - b, cx, yr, cz - r);
   }
-  if (det && ov > 0) { W.surf(wallKind, wallRgb); W.bottom(-a, a, hd, b, ye); W.bottom(-a, a, -b, -hd, ye); W.bottom(-a, -hw, -hd, hd, ye); W.bottom(hw, a, -hd, hd, ye); }
+  if (det && ov > 0) { W.surf(wallKind, wallRgb); W.bottom(cx - a, cx + a, cz + hd, cz + b, ye); W.bottom(cx - a, cx + a, cz - b, cz - hd, ye); W.bottom(cx - a, cx - hw, cz - hd, cz + hd, ye); W.bottom(cx + hw, cx + a, cz - hd, cz + hd, ye); }
 }
 function dome(W, hw, hd, y, rgb) {
   const r = Math.min(hw, hd) * 0.8, seg = 10, rings = 4;
@@ -209,6 +263,12 @@ function sign(W, e, uc, yc, width, n, always) {
   W.fac(T.DARK, WHITE, 0); fbox(W, uc - width / 2 - 0.08, uc + width / 2 + 0.08, yc - h / 2 - 0.08, yc + h / 2 + 0.08, n - 0.22, n - 0.02, 0);
   W.fac({ layer: e.layer }, WHITE, always ? -2 : -1); fq(W, uc - width / 2, uc + width / 2, yc - h / 2, yc + h / 2, n, 0, 1, e.v0 + 0.004, e.v1 - 0.004);
 }
+/** Flat sign panel (2 triangles) on a painted fascia: shop boards. */
+function panel(W, e, uc, yc, width, n) {
+  if (MID) return;
+  const h = width / e.aspect;
+  W.fac({ layer: e.layer }, WHITE, -1); fq(W, uc - width / 2, uc + width / 2, yc - h / 2, yc + h / 2, n, 0, 1, e.v0 + 0.004, e.v1 - 0.004);
+}
 function neon(W, u0, u1, y0, y1, n, rgb) { if (MID) return; W.fac(T.WHITE, rgb, -1); fq(W, u0, u1, y0, y1, n, 0, 1, 0, 1); }
 /** Roof-top sign readable from the front and the back. */
 function roofSign(W, e, hw, hd, y, width) {
@@ -225,168 +285,458 @@ function plant(W, hw, hd, y, n) {
     W.fac(T.MECH, LIGHTM, 0); W.box(x - w / 2, x + w / 2, y, y + h, z - d / 2, z + d / 2);
   }
 }
-/** Solar water heaters: the unmistakable Aegean roofscape. */
+/** Rooftop clutter of an Istanbul flat roof: water tanks on a frame, chimney stacks, satellite dishes, a solar heater. */
+function roofClutter(W, hw, hd, y, rgb, kind, nTank, nChim, nDish, nSolar) {
+  if (MID) return;
+  const sx = Math.max(0.5, hw - 1.6), sz = Math.max(0.5, hd - 1.6);
+  for (let i = 0; i < nTank; i++) {
+    const x = (R() * 2 - 1) * sx, z = (R() * 2 - 1) * sz, l = 1.4 + R() * 0.8, r = 0.5 + R() * 0.2, along = R() < 0.5;
+    W.fac(T.TANK, WHITE, 0);
+    if (along) W.box(x - l / 2, x + l / 2, y + 0.35, y + 0.35 + r * 2, z - r, z + r); else W.box(x - r, x + r, y + 0.35, y + 0.35 + r * 2, z - l / 2, z + l / 2);
+  }
+  for (let i = 0; i < nChim; i++) {
+    const x = (R() * 2 - 1) * (hw - 0.6), z = (R() < 0.5 ? -1 : 1) * (hd - 0.6) * (0.5 + R() * 0.5), w = 0.45 + R() * 0.5, h = 1.0 + R() * 0.9;
+    W.surf(kind, shade(rgb, 0.85)); W.box(x - w / 2, x + w / 2, y, y + h, z - 0.25, z + 0.25);
+  }
+  for (let i = 0; i < nDish; i++) dishAt(W, (R() * 2 - 1) * sx, y + 0.9 + R() * 0.4, (R() * 2 - 1) * sz, 0.35 + R() * 0.2, R() * 0.8 - 0.4);
+  if (nSolar) solar(W, hw, hd, y, nSolar);
+}
+/** Satellite dish: a hexagon facing roughly south (+Z) and tilted up, front + back (8 triangles). */
+function dishAt(W, x, y, z, r, yaw) {
+  W.fac(T.DISH, WHITE, 0);
+  const c = Math.cos(yaw), s = Math.sin(yaw), tilt = 0.35;
+  const pts = [];
+  for (let i = 0; i < 6; i++) { const a = (i / 6) * 6.2832, lx = Math.cos(a) * r, ly = Math.sin(a) * r; const lz = -ly * tilt; pts.push([x + lx * c + lz * s, y + ly, z - lx * s + lz * c, 0.5 + Math.cos(a) * 0.5, 0.5 + Math.sin(a) * 0.5]); }
+  const q = (a, b2, d, e, back) => {
+    const A = pts[a], B = pts[b2], D = pts[d], E = pts[e];
+    if (back) W.quad(E[0], E[1], E[2], D[0], D[1], D[2], B[0], B[1], B[2], A[0], A[1], A[2], 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5);
+    else W.quad(A[0], A[1], A[2], B[0], B[1], B[2], D[0], D[1], D[2], E[0], E[1], E[2], A[3], A[4], B[3], B[4], D[3], D[4], E[3], E[4]);
+  };
+  q(0, 1, 2, 3, false); q(3, 4, 5, 0, false); q(0, 1, 2, 3, true); q(3, 4, 5, 0, true);
+}
+/** Outdoor AC unit on the current face at (u, y) with brackets implied (one box, 10 triangles). */
+function acOn(W, u, y) {
+  if (MID) return;
+  W.fac(T.ACU, WHITE, 0); fbox(W, u - 0.4, u + 0.4, y, y + 0.55, 0, 0.3, 0);
+}
+/** Solar water heaters (common on Anatolian-side and outskirts roofs). */
 function solar(W, hw, hd, y, n) {
   if (MID) return;
   for (let i = 0; i < n; i++) {
     const x = (R() - 0.5) * (hw * 2 - 4), z = (R() - 0.5) * (hd * 2 - 4);
     W.fac(T.SOLAR, WHITE, 0); W.quad(x - 1, y + 0.25, z + 0.9, x + 1, y + 0.25, z + 0.9, x + 1, y + 1.3, z - 0.5, x - 1, y + 1.3, z - 0.5, 0, 0, 1, 0, 1, 1, 0, 1);
-    W.fac(T.MECH, LIGHTM, 0); W.box(x - 0.9, x + 0.9, y + 1.15, y + 1.7, z - 1.0, z - 0.5, 0);
-    W.fac(T.DARK, WHITE, 0); W.box(x - 0.95, x - 0.85, y, y + 1.3, z - 0.6, z - 0.5); W.box(x + 0.85, x + 0.95, y, y + 1.3, z - 0.6, z - 0.5);
+    W.fac(T.TANK, WHITE, 0); W.box(x - 0.9, x + 0.9, y + 1.15, y + 1.7, z - 1.0, z - 0.5, 0);
   }
 }
+/** Balcony band on the current face: slab + parapet front (BAL family → railing / glazed / solid, per flat), sides,
+ *  soffit and floor (10 triangles). y = floor level of the storey it serves. */
+function balcony(W, u0, u1, y, dep, rgb, kind, vrow, uo) {
+  if (MID) return;
+  const y0 = y - 0.2, y1 = y + 1.05, nb = Math.max(1, Math.round((u1 - u0) / 3.2));
+  W.fac(T.BAL, rgb, undefined, kind);
+  fq(W, u0, u1, y0, y1, dep, F.s * 40 + uo, F.s * 40 + uo + nb, vrow, vrow + 1);
+  const ax = F.px + F.tx * u0, az = F.pz + F.tz * u0, bx = F.px + F.tx * u1, bz = F.pz + F.tz * u1;
+  W.wall(ax, az, ax + F.nx * dep, az + F.nz * dep, y0, y1, F.s * 40 + uo, F.s * 40 + uo + 0.35, vrow, vrow + 1);
+  W.wall(bx + F.nx * dep, bz + F.nz * dep, bx, bz, y0, y1, F.s * 40 + uo + nb - 0.35, F.s * 40 + uo + nb, vrow, vrow + 1);
+  W.surf(kind, shade(rgb, 0.9));
+  fquad(W, [u0, y0, 0, u1, y0, 0, u1, y0, dep, u0, y0, dep]);
+  W.surf('conc', ROOFGREY); fquad(W, [u0, y, dep, u1, y, dep, u1, y, 0, u0, y, 0]);
+}
+/** Striped awning over [u0, u1] at height ya on the current face (6 triangles). */
+function awning(W, u0, u1, ya, k) {
+  if (MID) return;
+  const v0 = k / 4 + 0.01, v1 = v0 + 0.23, d = 1.2, n = Math.max(1, Math.round((u1 - u0) / 1.2));
+  W.fac(T.AWNING, WHITE, 0);
+  fquad(W, [u0, ya - 0.55, d, u1, ya - 0.55, d, u1, ya, 0.05, u0, ya, 0.05], [0, v0, n, v0, n, v1, 0, v1]);
+  fquad(W, [u1, ya - 0.55, d, u0, ya - 0.55, d, u0, ya, 0.05, u1, ya, 0.05], [0, v0, n, v0, n, v1, 0, v1]);
+  fq(W, u0, u1, ya - 0.8, ya - 0.55, d, 0, n, v0, v0 + 0.08);
+}
+/** Side walls blind where a neighbour abuts (party wall) — bit s of ctx.adj. */
+const adj = (s) => (CTX.adj >> s) & 1;
+/** Shop names for the ground floor: a sign different from the previous one. */
+let lastSign = -1;
+function shopSign() { let i = (R() * SIGNS.shop.length) | 0; if (i === lastSign) i = (i + 1 + ((R() * 5) | 0)) % SIGNS.shop.length; lastSign = i; return SIGNS.shop[i]; }
 
-// ---------------------------------------------------------------- towers
+// ---------------------------------------------------------------- towers (Levent / Maslak / Ataşehir)
 function genTower(W, b, det) {
   seedR(b.seed);
-  const hw = b.w / 2, hd = b.d / 2, H = b.height, variant = (R() * 4) | 0, glass = pick(PAL.glass), cw = [T.CW_A, T.CW_B, T.CW_C][(R() * 3) | 0];
-  const crown = R(), sg = R(), neonC = pick(PAL.neon), signI = (R() * 4) | 0, lob = 7.4;
-  const tiers = variant === 1 ? [[1, 0.66], [0.82, 1]] : variant === 2 ? [[1, 0.5], [0.86, 0.8], [0.7, 1]] : variant === 3 ? [[1, 0.9], [0.9, 1]] : [[1, 1]];
-  let y0 = 0, v0 = 0, thw = hw, thd = hd;
+  const hw = b.w / 2, hd = b.d / 2, H = b.height, variant = (R() * 4) | 0, glass = palPick(PAL.glass), cw = [T.CW_A, T.CW_B, T.CW_C][(R() * 3) | 0];
+  const crown = (R() * 5) | 0, sg = R(), neonC = pick(PAL.led), signI = (R() * 4) | 0;
+  const pod = R() < 0.7, podH = pod ? 9 + ((R() * 2) | 0) * 4 : 0, k0 = pod ? 0.72 + R() * 0.1 : 1;
+  const tiers = variant === 1 ? [[1, 0.66], [0.82, 1]] : variant === 2 ? [[1, 0.5], [0.86, 0.8], [0.7, 1]] : variant === 3 ? [[1, 0.88], [0.92, 1]] : [[1, 1]];
+  // podium: retail glass + lobby under a canopy, sign band
+  if (pod) {
+    for (let s = 0; s < 4; s++) {
+      face(s, hw, hd);
+      W.fac(s === 0 ? T.CW_G : T.OFF_G, s === 0 ? WHITE : C('#c9c4b8'), undefined, 'conc'); fq(W, -F.hl, F.hl, 0, podH, 0, s * 40, s * 40 + bays(F.hl * 2, 6), 0, 1);
+    }
+    flatTop(W, 0, 0, hw, hd, podH, 1.1, ROOFGREY, 'conc', LIGHTM, det);
+    if (det) { face(0, hw, hd); W.surf('conc', LIGHTM); fbox(W, -hw * 0.45, hw * 0.45, 4.6, 5.0, 0, 2.6, 0); neon(W, -hw * 0.45, hw * 0.45, 4.62, 4.9, 2.62, neonC); }
+  }
+  let y0 = podH, v0 = 0, thw = hw * k0, thd = hd * k0;
   for (let i = 0; i < tiers.length; i++) {
-    const y1 = H * tiers[i][1]; thw = hw * tiers[i][0]; thd = hd * tiers[i][0];
-    const ys = i === 0 && det ? lob : y0, crownTier = variant === 3 && i === 1;
+    const y1 = H * tiers[i][1]; thw = hw * k0 * tiers[i][0]; thd = hd * k0 * tiers[i][0];
+    const lob = i === 0 && !pod && det ? 7.4 : 0, ys = Math.max(y0, lob), crownTier = variant === 3 && i === 1;
     const nv = Math.max(1, Math.round((y1 - ys) / 3.7));
     if (crownTier) ring(W, 0, 0, thw, thd, ys, y1, T.MECH, Math.max(1, Math.round((y1 - ys) / 3)), 0, LIGHTM, 0);
     else ring(W, 0, 0, thw, thd, ys, y1, cw, nv, v0, glass, 0.42, 'conc');
     v0 += nv;
-    W.surf('conc', ROOFGREY); W.top(-thw, thw, -thd, thd, y1);
+    if (i < tiers.length - 1 || crown !== 1) { W.surf('conc', ROOFGREY); W.top(-thw, thw, -thd, thd, y1); }
     if (det) {
-      W.fac(T.MECH, cw === T.CW_B ? LIGHTM : DARKC, 0);
+      W.fac(T.MECH, cw === T.CW_B ? LIGHTM : C('#9aa0a4'), 0);
       for (const sx of [-1, 1]) for (const sz of [-1, 1]) W.box(sx * thw - 0.45, sx * thw + 0.45, ys, y1 + 0.9, sz * thd - 0.45, sz * thd + 0.45);
-      for (let s = 0; s < 4; s++) { face(s, thw, thd); W.fac(T.DARK, LIGHTM, 0); fbox(W, -F.hl, F.hl, y1 - 0.1, y1 + 0.9, -0.3, 0.12); }
     }
     y0 = y1;
   }
-  if (!det) return;
-  for (let s = 0; s < 4; s++) {
+  if (!pod && det) for (let s = 0; s < 4; s++) {
     face(s, hw, hd); const nb = bays(F.hl * 2, 6);
-    W.fac(T.CW_G, WHITE, 1); fq(W, -F.hl, F.hl, 0, lob, 0, s * 40, s * 40 + nb, 0, 1);
-    W.surf('conc', LIGHTM); fbox(W, -F.hl - 1.2, F.hl + 1.2, lob - 0.45, lob, -0.2, 1.3, 0);
-    if (s === 0) neon(W, -F.hl * 0.5, F.hl * 0.5, lob - 0.38, lob - 0.12, 1.34, neonC);
+    W.fac(T.CW_G, WHITE, 1); fq(W, -F.hl, F.hl, 0, 7.4, 0, s * 40, s * 40 + nb, 0, 1);
+    W.surf('conc', LIGHTM); fbox(W, -F.hl - 1.2, F.hl + 1.2, 7.4 - 0.45, 7.4, -0.2, 1.3, 0);
+    if (s === 0) neon(W, -F.hl * 0.5, F.hl * 0.5, 7.4 - 0.38, 7.4 - 0.12, 1.34, neonC);
   }
   seedR(b.seed ^ 0x51ed27);
   const top = H;
-  W.fac(T.MECH, LIGHTM, 0); W.box(-thw * 0.45, thw * 0.45, top, top + 4.2, -thd * 0.45, thd * 0.45);
-  if (crown < 0.6) for (let s = 0; s < 4; s++) { face(s, thw, thd); neon(W, -F.hl, F.hl, top + 0.15, top + 0.75, 0.16, neonC); }
-  if (crown > 0.35) {
+  if (crown === 0) { // spire: four-sided pyramid cap + mast
+    const ph = Math.min(thw, thd) * 1.2;
+    W.fac(cw, glass, 0.3, 'conc');
+    for (let s = 0; s < 4; s++) { face(s, thw, thd); fquad(W, [-F.hl, top, 0, F.hl, top, 0, 0.3, top + ph, -F.hl + 0.3, -0.3, top + ph, -F.hl + 0.3], [s * 40, v0, s * 40 + 4, v0, s * 40 + 2.2, v0 + 3, s * 40 + 1.8, v0 + 3]); }
+    W.fac(T.DARK, WHITE, 0); W.box(-0.25, 0.25, top + ph - 0.5, top + ph + 14, -0.25, 0.25, 2);
+    W.fac(T.WHITE, RED, -2); W.box(-0.45, 0.45, top + ph + 14, top + ph + 14.8, -0.45, 0.45, 0);
+  } else if (crown === 1) { // slanted top: the roof plane rises to the back, glass gables
+    const rise = Math.min(14, thd * 0.9);
+    W.fac(cw, glass, 0.3, 'conc');
+    face(1, thw, thd); fquad(W, [-thd, top, 0, thd, top, 0, thd, top + rise, 0, thd, top + rise, 0], [40, v0, 44, v0, 44, v0 + 3, 44, v0 + 3]);
+    face(3, thw, thd); fquad(W, [-thd, top, 0, thd, top, 0, -thd, top + rise, 0, -thd, top + rise, 0], [120, v0, 124, v0, 120, v0 + 3, 120, v0 + 3]);
+    face(2, thw, thd); fq(W, -thw, thw, top, top + rise, 0, 80, 80 + bays(thw * 2, 3), v0, v0 + Math.max(1, Math.round(rise / 3.7)));
+    W.surf('conc', ROOFGREY); W.quad(-thw, top, thd, thw, top, thd, thw, top + rise, -thd, -thw, top + rise, -thd);
+    if (det) for (const sx of [-1, 1]) { face(sx > 0 ? 1 : 3, thw, thd); neon(W, -thd, thd, top - 0.1, top + 0.15, 0.05, neonC); }
+  } else if (crown === 2) { // open fin crown, lit edges at night
+    const fh = 8 + R() * 6;
+    W.fac(T.MECH, LIGHTM, 0); W.box(-thw * 0.45, thw * 0.45, top, top + 4.2, -thd * 0.45, thd * 0.45);
+    W.fac(cw, glass, 0.15, 'conc');
+    for (let s = 0; s < 4; s++) { face(s, thw, thd); fq(W, -F.hl, F.hl, top, top + fh, 0.05, s * 40, s * 40 + bays(F.hl * 2, 3), v0, v0 + 2); if (det) fq(W, F.hl, -F.hl, top, top + fh, -0.2, s * 40, s * 40 + bays(F.hl * 2, 3), v0, v0 + 2); }
+    if (det) for (let s = 0; s < 4; s++) { face(s, thw, thd); neon(W, -F.hl, F.hl, top + fh - 0.4, top + fh, 0.08, neonC); }
+  } else if (crown === 3) { // helipad
+    W.fac(T.MECH, LIGHTM, 0); W.box(-thw * 0.4, thw * 0.4, top, top + 3, -thd * 0.4, thd * 0.4);
+    const r = Math.min(thw, thd) * 0.85, y = top + 3.2;
+    W.surf('conc', C('#5a5f63'));
+    for (let i = 0; i < 8; i++) { const a0 = (i / 8) * 6.2832, a1 = ((i + 1) / 8) * 6.2832; W.tri(0, y, 0, Math.sin(a0) * r, y, Math.cos(a0) * r, Math.sin(a1) * r, y, Math.cos(a1) * r); }
+    if (det && !MID) { W.fac(T.WHITE, C('#f2f2f2'), 0); W.top(-2.2, -1.6, -2.5, 2.5, y + 0.04); W.top(1.6, 2.2, -2.5, 2.5, y + 0.04); W.top(-1.6, 1.6, -0.3, 0.3, y + 0.04); }
+    if (det) for (let s = 0; s < 4; s++) { face(s, thw, thd); neon(W, -F.hl, F.hl, top + 0.15, top + 0.6, 0.12, neonC); }
+  } else { // plant box + mast + optional roof sign
+    W.fac(T.MECH, LIGHTM, 0); W.box(-thw * 0.45, thw * 0.45, top, top + 4.2, -thd * 0.45, thd * 0.45);
+    for (let s = 0; s < 4 && det; s++) { face(s, thw, thd); W.fac(T.MECH, LIGHTM, 0); fbox(W, -F.hl, F.hl, top - 0.1, top + 0.9, -0.3, 0.12); }
     const ah = 9 + R() * 16;
-    W.fac(T.DARK, WHITE, 0); W.box(-0.28, 0.28, top + 4.2, top + 4.2 + ah, -0.28, 0.28);
+    W.fac(T.DARK, WHITE, 0); W.box(-0.28, 0.28, top + 4.2, top + 4.2 + ah, -0.28, 0.28, 2);
     W.fac(T.WHITE, RED, -2); W.box(-0.5, 0.5, top + 4.2 + ah, top + 5 + ah, -0.5, 0.5, 0);
+    if (det && sg < 0.5) roofSign(W, SIGNS.roof[signI], thw, thd, top + 4.2, Math.min(thw * 1.5, 16));
   }
-  if (sg < 0.34) roofSign(W, SIGNS.roof[signI], thw, thd, top + 4.2, Math.min(thw * 1.5, 16));
 }
 
 // ---------------------------------------------------------------- offices
 function genOffice(W, b, det) {
   seedR(b.seed);
-  const hw = b.w / 2, hd = b.d / 2, H = b.height, fl = Math.max(1, b.floors), fh = H / fl, rgb = pick(PAL.office);
-  const up = [T.OFF_BAND, T.OFF_GRID, T.CW_C, T.OFF_BAND][(R() * 4) | 0], kind = ['plaster', 'conc', 'block'][(R() * 3) | 0], core = R() < 0.45, sg = R(), signI = (R() * 4) | 0, neonC = pick(PAL.neon);
-  const tint = up === T.CW_C ? pick(PAL.glass) : rgb;
+  const hw = b.w / 2, hd = b.d / 2, H = b.height, fl = Math.max(1, b.floors), fh = H / fl, rgb = jitter(palPick(PAL.office));
+  const up = [T.OFF_BAND, T.OFF_GRID, T.CW_C, T.OFF_BAND][(R() * 4) | 0], kind = ['plaster', 'conc', 'block'][(R() * 3) | 0], core = R() < 0.45, sg = R(), signI = (R() * 4) | 0, neonC = pick(PAL.led);
+  const tint = up === T.CW_C ? palPick(PAL.glass) : rgb;
   if (!det) { ring(W, 0, 0, hw, hd, 0, H, up, fl, 0, tint, 0.4, kind); flatTop(W, 0, 0, hw, hd, H, 0, ROOFGREY); return; }
-  for (let s = 0; s < 4; s++) { face(s, hw, hd); row(W, 0, fh, bays(F.hl * 2, 3.6), () => T.OFF_G, rgb, kind); }
-  ring(W, 0, 0, hw, hd, fh, H, up, fl - 1, 1, tint, 0.4, kind);
+  for (let s = 0; s < 4; s++) { face(s, hw, hd); W.fac(adj(s) ? T.FIRE : T.OFF_G, rgb, undefined, kind); fq(W, -F.hl, F.hl, 0, fh, 0, s * 40, s * 40 + bays(F.hl * 2, 3.6), 0, 1); }
+  for (let s = 0; s < 4; s++) { face(s, hw, hd); const t = adj(s) ? T.FIRE : up; W.fac(t, adj(s) ? rgb : tint, 0.4, kind); fq(W, -F.hl, F.hl, fh, H, 0, s * 40, s * 40 + bays(F.hl * 2, t.bw), 1, fl); }
   flatTop(W, 0, 0, hw, hd, H, 1, ROOFGREY, kind, rgb, true);
   seedR(b.seed ^ 0x51ed27);
   face(0, hw, hd);
   W.fac(T.DARK, LIGHTM, 0); fbox(W, -3.2, 3.2, fh - 0.5, fh - 0.2, 0, 2.4, 0); neon(W, -3.2, 3.2, fh - 0.45, fh - 0.25, 2.42, neonC);
   if (core) { const u = (R() < 0.5 ? -1 : 1) * hw * 0.55; W.surf(kind, shade(rgb, 0.82)); fbox(W, u - 2.6, u + 2.6, 0, H + 2.8, -1, 0.9); }
-  plant(W, hw, hd, H, 1 + ((R() * 3) | 0));
+  plant(W, hw, hd, H, 1 + ((R() * 2) | 0));
+  roofClutter(W, hw, hd, H, rgb, kind, 1, 0, 2, 0);
   if (sg < 0.16 && fl >= 6) roofSign(W, SIGNS.roof[signI], hw, hd, H, Math.min(hw * 1.3, 12));
 }
 
-// ---------------------------------------------------------------- apartments
-function balconies(W, hw, hd, fh, fl, rgb, kind, glassRail, groups) {
-  if (MID) return;
-  for (const s of [0, 2]) {
-    face(s, hw, hd);
-    const gw = (hw * 2) / groups;
-    for (let f = 1; f < fl; f++) for (let g = 0; g < groups; g++) {
-      const u0 = -hw + g * gw + gw * 0.12, u1 = -hw + (g + 1) * gw - gw * 0.12, y = f * fh;
-      W.surf(kind, rgb); fbox(W, u0, u1, y - 0.14, y, 0, 1.25, 0);
-      if (glassRail) { W.fac(T.GLASSRAIL, WHITE, 0); fq(W, u0, u1, y, y + 1, 1.22, 0, Math.round((u1 - u0) / 2), 0, 1); }
-      else fbox(W, u0, u1, y, y + 0.95, 1.13, 1.25);
-    }
-  }
+// ---------------------------------------------------------------- Istanbul apartments
+/** Symmetric column pattern for nb bays: W window, L living, D balcony door, S stair (odd centre only). */
+function aptPattern(nb, stairFront) {
+  const half = [], kinds = [T.APT_W, T.APT_L, T.APT_D];
+  const a = (R() * 3) | 0, c = (R() * 3) | 0;
+  for (let i = 0; i < (nb >> 1); i++) half.push(i === 0 ? kinds[a] : i === 1 ? kinds[c] : kinds[(a + i) % 3]);
+  const mid = nb & 1 ? [stairFront ? T.STAIR : T.APT_W] : [];
+  return half.concat(mid, half.slice().reverse());
 }
 function genApartment(W, b, det) {
   seedR(b.seed);
-  const hw = b.w / 2, hd = b.d / 2, H = b.height, fl = Math.max(2, b.floors), fh = H / fl, rgb = pick(PAL.apt), shops = R() < 0.4, groups = R() < 0.5 ? 2 : 3;
-  const glassRail = R() < 0.35, roofRgb = pick(PAL.roof), rh = Math.min(hw, hd) * 0.38, kind = R() < 0.8 ? 'plaster' : 'conc';
-  const lit = b.poi === 'safehouse' ? 0.7 : 0.55;
+  if ((b.district === 'sanayi' && b.floors <= 4 && R() < 0.75) || (b.floors <= 2 && R() < 0.5)) { genGecekondu(W, b, det); return; }
+  seedR(b.seed ^ 0x2c1b3c6d);
+  const hw = b.w / 2, hd = b.d / 2, H = b.height, fl = Math.max(2, b.floors);
+  const gh = Math.min(4.4, (H / fl) * 1.25), fh = (H - gh) / (fl - 1), rgb = jitter(palPick(PAL.apt)), kind = R() < 0.85 ? 'plaster' : 'conc';
+  const shopP = b.district === 'merkez' || b.district === 'eski_carsi' ? 0.7 : 0.3, shops = !b.poi && R() < shopP;
+  const lay = CTX.lay >= 0 ? CTX.lay % 4 : (R() * 4) | 0;               // 0 full overhang · 1 centre çıkma · 2 corner cumba · 3 flat + balconies
+  const rec = lay === 0 ? 0.9 + R() * 0.4 : 0, nbF = bays(b.w, 3.3 + R() * 0.3), stairFront = (nbF & 1) === 1 && R() < 0.7;
+  const pent = b.roof !== 'hip' && fl >= 5 && R() < 0.35, roofRgb = palPick(PAL.roof), lit = b.poi === 'safehouse' ? 0.7 : 0.5, flat = pick(PAL.flat);
+  const base = R() < 0.5 ? shade(rgb, 0.86) : jitter(PAL.apt[(CTX.pal + 5 + 16) % PAL.apt.length]);   // two-tone plinth on some
+  const flU = pent ? fl - 1 : fl, Hu = gh + (flU - 1) * fh;                                  // top of the main block
+  const sideFree = !adj(1) ? 1 : !adj(3) ? 3 : 0, cornerSide = lay === 2 && sideFree ? sideFree : 0;
   if (!det) {
-    ring(W, 0, 0, hw, hd, 0, H, [T.APT_A, T.APT_B, T.APT_A, T.APT_B], fl, 0, rgb, lit, kind);
-    if (b.roof === 'hip') pitched(W, 'hip', hw, hd, H, rh, 0, 'roof', roofRgb, kind, rgb, false); else flatTop(W, 0, 0, hw, hd, H, 0, ROOFGREY);
+    ring(W, 0, 0, hw, hd, 0, H, [T.APT_W, adj(1) ? T.FIRE : T.APT_S, T.APT_D, adj(3) ? T.FIRE : T.APT_S], fl, 0, rgb, lit, kind);
+    if (b.roof === 'hip') pitched(W, 'hip', hw, hd, H, Math.min(hw, hd) * 0.38, 0, 'roof', roofRgb, kind, rgb, false); else flatTop(W, 0, 0, hw, hd, H, 0, ROOFGREY);
     return;
   }
-  for (let s = 0; s < 4; s++) {
-    face(s, hw, hd); const nb = bays(F.hl * 2, 3.4), mid = nb >> 1;
-    row(W, 0, fh, nb, (i) => (s === 0 ? (i === mid ? T.APT_G : shops ? T.SHOP_M : T.APT_B) : T.APT_B), s === 0 ? shade(rgb, 0.9) : rgb, kind);
+  // ---- ground floor (shops / entrance / raised flats), recessed under a full-width overhang on lay 0
+  face(0, hw, hd);
+  {
+    const cols = [], mid = nbF >> 1;
+    for (let i = 0; i < nbF; i++) cols.push(i === mid ? T.APT_E : shops ? T.SHOP : T.APT_R);
+    columns(W, cols, -hw, hw, 0, gh, 0, 1, -rec, base, kind);
+    if (rec > 0) {
+      W.surf(kind, shade(rgb, 0.8)); W.bottom(-hw, hw, hd - rec, hd, gh);
+      W.surf(kind, base); face(1, hw, hd); fq(W, -hd, -hd + rec, 0, gh, 0); face(3, hw, hd); fq(W, hd - rec, hd, 0, gh, 0);
+      face(0, hw, hd);
+      W.surf('conc', shade(base, 0.9)); for (const u of [-hw + 0.35, hw - 0.35]) fbox(W, u - 0.25, u + 0.25, 0, gh, -rec + 0.1, -0.15);
+    }
+    // shop boards on the fascia zone, awnings on some, entrance canopy
+    if (shops && !MID) {
+      const bw = (2 * hw) / nbF;
+      for (let i = 0; i < nbF; i++) {
+        if (i === mid) continue;
+        const uc = -hw + (i + 0.5) * bw;
+        panel(W, shopSign(), uc, gh * 0.865, Math.min(bw * 0.86, 3.0), -rec + 0.05);
+        if (R() < 0.4) awning(W, uc - bw * 0.42, uc + bw * 0.42, gh * 0.74, (R() * 4) | 0);
+      }
+    }
+    const uc = -hw + (mid + 0.5) * ((2 * hw) / nbF);
+    W.surf('conc', LIGHTM); fbox(W, uc - 1.2, uc + 1.2, gh * 0.8, gh * 0.8 + 0.18, -rec, -rec + 1.0, 0);
   }
-  ring(W, 0, 0, hw, hd, fh, H, [T.APT_A, T.APT_B, T.APT_A, T.APT_B], fl - 1, 1, rgb, lit, kind);
-  balconies(W, hw, hd, fh, fl, shade(rgb, 0.93), kind, glassRail, groups);
+  for (const s of [1, 2, 3]) {
+    face(s, hw, hd);
+    const u0 = s === 1 ? -hd + rec : -F.hl, u1 = s === 3 ? hd - rec : F.hl;
+    W.fac(adj(s) ? T.FIRE : T.APT_R, base, undefined, kind); fq(W, u0, u1, 0, gh, 0, s * 40, s * 40 + bays(u1 - u0, 3.4), 0, 1);
+  }
+  // string course between the plinth and the upper floors
+  if (!MID) { W.surf(kind, shade(rgb, 1.08)); face(0, hw, hd); fbox(W, -hw, hw, gh - 0.05, gh + 0.18, 0, 0.12, 0); }
+  // ---- upper floors
+  const nU = flU - 1, yU = gh;
+  const front = aptPattern(nbF, stairFront);
+  let pu0 = 0, pu1 = 0, pd = 0;                                                     // projection on the front (u range, depth)
+  if (lay === 1) { const w = Math.max(1, Math.round(nbF * 0.4)); const m0 = (nbF - w) >> 1; pu0 = -hw + (m0 * 2 * hw) / nbF; pu1 = pu0 + (w * 2 * hw) / nbF; pd = 0.8; }
+  if (cornerSide) { const w = Math.min(2, nbF - 1); if (cornerSide === 1) { pu1 = hw; pu0 = hw - (w * 2 * hw) / nbF; } else { pu0 = -hw; pu1 = -hw + (w * 2 * hw) / nbF; } pd = 0.75; }
+  face(0, hw, hd);
+  columns(W, front, -hw, hw, yU, Hu, 1, nU, 0, rgb, kind, 0, lit);
+  if (pd > 0) { // projecting bay (çıkma / corner cumba): front + sides + soffit + cap
+    const bw = (2 * hw) / nbF, i0 = Math.round((pu0 + hw) / bw), i1 = Math.round((pu1 + hw) / bw);
+    const cols = []; for (let i = i0; i < i1; i++) cols.push(front[i] === T.STAIR ? T.STAIR : T.APT_W);
+    columns(W, cols, pu0, pu1, yU + 0.3, Hu, 1, nU, pd, rgb, kind, 20 + i0, lit);
+    W.fac(T.APT_S, rgb, lit, kind);
+    const ax = F.px + F.tx * pu0, az = F.pz + F.tz * pu0, bx = F.px + F.tx * pu1, bz = F.pz + F.tz * pu1;
+    W.wall(ax, az, ax + F.nx * pd, az + F.nz * pd, yU + 0.3, Hu, 60, 60.3, 1, 1 + nU);
+    W.wall(bx + F.nx * pd, bz + F.nz * pd, bx, bz, yU + 0.3, Hu, 61, 61.3, 1, 1 + nU);
+    W.surf(kind, shade(rgb, 0.82)); fquad(W, [pu0, yU + 0.3, 0, pu1, yU + 0.3, 0, pu1, yU + 0.3, pd, pu0, yU + 0.3, pd]);
+    W.surf(kind, shade(rgb, 1.04)); fquad(W, [pu0, Hu + 0.15, pd + 0.1, pu1, Hu + 0.15, pd + 0.1, pu1, Hu + 0.15, 0, pu0, Hu + 0.15, 0]);
+    fq(W, pu0, pu1, Hu, Hu + 0.15, pd + 0.1);
+  }
+  for (const s of [1, 2, 3]) {
+    face(s, hw, hd);
+    if (adj(s)) { W.fac(T.FIRE, rgb, 0, kind); fq(W, -F.hl, F.hl, yU, Hu, 0, s * 40, s * 40 + bays(F.hl * 2, 4), 1, 1 + nU); continue; }
+    const nb = bays(F.hl * 2, 3.4);
+    const cols = [];
+    for (let i = 0; i < nb; i++) cols.push(s === 2 ? (nb > 2 && i === (nb >> 1) && !stairFront ? T.STAIR : (i & 1) ? T.APT_S : T.APT_D) : (i === (nb >> 1) && nb > 2) ? T.APT_S : T.APT_W);
+    columns(W, cols, -F.hl, F.hl, yU, Hu, 1, nU, 0, rgb, kind, 0, lit);
+  }
+  // ---- balconies (front spans outside the projection, back spans), AC units
+  if (!MID) {
+    const bw = (2 * hw) / nbF, spans = [];
+    if (lay === 1) { spans.push([-hw + 0.3, pu0 - 0.2], [pu1 + 0.2, hw - 0.3]); }
+    else if (cornerSide) { if (cornerSide === 1) spans.push([-hw + bw * 0.5, pu0 - 0.3]); else spans.push([pu1 + 0.3, hw - bw * 0.5]); }
+    else if (lay === 3) { const g = nbF >= 5 ? 2 : 1; if (g === 2) spans.push([-hw + 0.3, -bw * 0.6], [bw * 0.6, hw - 0.3]); else spans.push([-hw + bw * 0.5, hw - bw * 0.5]); }
+    else if (R() < 0.6) spans.push([-hw + 0.4, -hw + bw * 2 - 0.2], [hw - bw * 2 + 0.2, hw - 0.4]);
+    face(0, hw, hd);
+    for (const [u0, u1] of spans) if (u1 - u0 > 1.8) for (let f = 1; f <= nU; f++) balcony(W, u0, u1, yU + (f - 1) * fh, 1.15, shade(rgb, 0.96), kind, f, 0);
+    if (!adj(2)) { face(2, hw, hd); const w = Math.min(hw * 0.9, 6); for (let f = 1; f <= nU; f++) balcony(W, -w, w, yU + (f - 1) * fh, 1.1, shade(rgb, 0.96), kind, f + 20, 0); }
+    const nAc = 2 + ((R() * 3) | 0);
+    for (let i = 0; i < nAc; i++) {
+      const s = [1, 3, 1, 3][(R() * 4) | 0];
+      if (adj(s)) continue;
+      face(s, hw, hd); const u = (R() * 2 - 1) * (F.hl - 1.5), f = 1 + ((R() * nU) | 0);
+      acOn(W, u, yU + (f - 1) * fh + 0.25);
+    }
+  }
+  // ---- roof
   seedR(b.seed ^ 0x51ed27);
-  if (b.roof === 'hip') pitched(W, 'hip', hw, hd, H, rh, 0.6, 'roof', roofRgb, kind, rgb, true);
-  else {
-    flatTop(W, 0, 0, hw, hd, H, 0.8, ROOFGREY, kind, rgb, true);
-    W.surf(kind, rgb); W.box(-1.8, 1.8, H, H + 2.6, -hd + 0.6, -hd + 4.2);
-    solar(W, hw, hd, H, 2 + ((R() * 4) | 0));
+  if (b.roof === 'hip') {
+    pitched(W, 'hip', hw, hd, Hu, Math.min(hw, hd) * 0.36, 0.45, 'roof', roofRgb, kind, rgb, true);
+    if (!MID) {
+      for (let i = 0; i < 2 + ((R() * 2) | 0); i++) { const x = (R() * 2 - 1) * hw * 0.6, z = (R() * 2 - 1) * hd * 0.3, w = 0.5 + R() * 0.4; W.surf(kind, shade(rgb, 0.85)); W.box(x - w / 2, x + w / 2, Hu, Hu + Math.min(hw, hd) * 0.36 + 1.1, z - 0.25, z + 0.25); }
+      for (let i = 0; i < 1 + ((R() * 3) | 0); i++) dishAt(W, (R() * 2 - 1) * hw * 0.7, Hu + 1.2 + R(), hd * (0.2 + R() * 0.3), 0.4, R() - 0.5);
+    }
+  } else {
+    if (pent) { // penthouse (çatı katı) set back from the front, roof terrace with a railing and pergola
+      const back = 2.8, phd = hd - back / 2, pcz = -back / 2;
+      for (let s = 0; s < 4; s++) { face(s, hw, phd, 0, pcz); const t = s === 0 ? T.APT_D : adj(s) ? T.FIRE : T.APT_S; W.fac(t, rgb, lit, kind); fq(W, -F.hl, F.hl, Hu, H, 0, s * 40 + 7, s * 40 + 7 + bays(F.hl * 2, 3.4), fl, fl + 1); }
+      W.surf('conc', flat); W.top(-hw, hw, hd - back, hd, Hu);
+      flatTop(W, 0, pcz, hw, phd, H, 0.8, flat, kind, rgb, true);
+      if (!MID) { face(0, hw, hd); W.fac(T.BAL, rgb, 0.4, kind); fq(W, -hw, hw, Hu, Hu + 1.05, 0, 9, 9 + bays(b.w, 3.2), fl + 3, fl + 4); W.fac(T.DARK, WHITE, 0); fbox(W, -hw + 0.6, -hw + 4.2, Hu + 2.5, Hu + 2.62, -back + 0.1, -0.2, 0); }
+      roofClutter(W, hw, phd, H, rgb, kind, 1 + ((R() * 2) | 0), 2, 1 + ((R() * 2) | 0), 0);
+    } else {
+      flatTop(W, 0, 0, hw, hd, Hu, 0.9, flat, kind, rgb, true);
+      // stair house over the core
+      const sx = stairFront ? 0 : (R() - 0.5) * hw * 0.5, sz = stairFront ? hd - 3.2 : -hd + 2.4;
+      W.surf(kind, shade(rgb, 0.95)); W.box(sx - 1.6, sx + 1.6, Hu, Hu + 2.6, sz - 1.8, sz + 1.8);
+      roofClutter(W, hw, hd, Hu, rgb, kind, 1 + ((R() * 3) | 0), 2 + ((R() * 3) | 0), 1 + ((R() * 3) | 0), b.district === 'sanayi' || R() < 0.15 ? 1 : 0);
+    }
   }
-  face(0, hw, hd); W.fac(T.DARK, LIGHTM, 0); fbox(W, -2, 2, fh - 0.45, fh - 0.25, 0, 1.5, 0);
-  if (shops) { const e = SIGNS.shop[(R() * SIGNS.shop.length) | 0]; sign(W, e, (R() < 0.5 ? -1 : 1) * hw * 0.55, fh - 0.5, 3.2, 0.2); }
 }
 
-// ---------------------------------------------------------------- old town houses and shops
+// ---------------------------------------------------------------- gecekondu / unfinished blocks on the outskirts
+function genGecekondu(W, b, det) {
+  seedR(b.seed ^ 0x6e6b);
+  const hw = b.w / 2, hd = b.d / 2, fl = Math.max(1, Math.min(4, b.floors)), fh = 2.9, H = fl * fh, metal = pick(PAL.metal);
+  const lean = R() < 0.55, plastered = R() < 0.35, rgb = plastered ? jitter(palPick(PAL.apt)) : WHITE;
+  if (!det) { ring(W, 0, 0, hw, hd, 0, H, T.GEC_W, fl, 0, rgb, 0.5, null); flatTop(W, 0, 0, hw, hd, H, 0, ROOFGREY); return; }
+  for (let s = 0; s < 4; s++) {
+    face(s, hw, hd); const nb = bays(F.hl * 2, 3.2);
+    if (s === 0) { const cols = []; for (let i = 0; i < nb; i++) cols.push(i === (nb >> 1) ? WOOD_GD : T.GEC_W); columns(W, cols, -hw, hw, 0, fh, 0, 1, 0, rgb, null); }
+    else { W.fac(T.GEC_W, rgb, 0.5, null); fq(W, -F.hl, F.hl, 0, fh, 0, s * 40, s * 40 + nb, 0, 1); }
+    if (fl > 1) { W.fac(adj(s) ? T.FIRE : T.GEC_W, rgb, 0.5, null); fq(W, -F.hl, F.hl, fh, H, 0, s * 40, s * 40 + nb, 1, fl); }
+  }
+  flatTop(W, 0, 0, hw, hd, H, 0.35, ROOFGREY, 'conc', C('#a8a49b'), true);
+  if (!MID) {
+    W.surf('conc', C('#9d9a92')); // rebar-crowned column stubs waiting for the next floor
+    for (const [x, z] of [[-hw + 0.3, -hd + 0.3], [hw - 0.3, -hd + 0.3], [hw - 0.3, hd - 0.3], [-hw + 0.3, hd - 0.3]]) if (R() < 0.7) W.box(x - 0.18, x + 0.18, H, H + 0.6 + R() * 0.5, z - 0.18, z + 0.18);
+    if (lean) { const z0 = -hd * (0.1 + R() * 0.4); W.surf('metal', metal); W.quad(-hw, H + 1.6, z0, hw, H + 1.6, z0, hw, H + 2.4, -hd, -hw, H + 2.4, -hd); W.fac(T.DARK, WHITE, 0); for (const x of [-hw + 0.3, hw - 0.3]) W.box(x - 0.06, x + 0.06, H, H + 1.6, z0 - 0.06, z0 + 0.06); }
+    face(0, hw, hd); W.fac(T.DARK, WHITE, 0); fbox(W, -1.1, 1.1, fh * 0.82, fh * 0.82 + 0.08, 0, 0.9, 0);
+    roofClutter(W, hw, hd, H, C('#a8a49b'), 'conc', 1 + ((R() * 2) | 0), 1, (R() * 2) | 0, R() < 0.3 ? 1 : 0);
+  }
+}
+
+// ---------------------------------------------------------------- old town: Ottoman timber houses + Pera masonry blocks
+const WOOD_ZONES = { fatih: 0.7, sultanahmet: 0.65, uskudar: 0.6, beylerbeyi: 0.8, kandilli: 0.8, sariyer: 0.7, bebek: 0.4, ortakoy: 0.4, adalar: 0.9, camlica: 0.4 };
+const MAS_ZONES = { beyoglu: 0.9, kadikoy: 0.7, besiktas: 0.6, sisli: 0.8, moda: 0.7, kasimpasa: 0.6 };
 function genOld(W, b, det) {
   seedR(b.seed);
-  const hw = b.w / 2, hd = b.d / 2, H = b.height, fl = Math.max(1, b.floors), fh = H / fl, rgb = pick(PAL.old), k = R(), kind = k < 0.6 ? 'plaster' : k < 0.95 ? 'old' : 'brick';
-  const up = [T.OT_A, T.OT_B, T.OT_C][(R() * 3) | 0], roofRgb = pick(PAL.roof), shop = b.style === 'shop' || !!b.poi, rh = Math.min(hw, hd) * 0.45;
-  const type = b.roof === 'gable' ? 'gable' : 'hip', cumba = !shop && fl >= 2 && R() < 0.45, awn = R(), awnK = (R() * 4) | 0, blade = R(), neonC = pick(PAL.neon);
-  if (!det) { ring(W, 0, 0, hw, hd, 0, H, up, fl, 0, rgb, 0.55, kind); pitched(W, type, hw, hd, H, rh, 0, 'roof', roofRgb, kind, rgb, false); return; }
-  const nbF = bays(b.w, 3.2), doorBay = shop ? nbF - 1 : nbF >> 1;
+  const z = CTX.zone, shop = b.style === 'shop' || !!b.poi;
+  let pWood = z in WOOD_ZONES ? WOOD_ZONES[z] : z in MAS_ZONES ? 1 - MAS_ZONES[z] : 0.5;
+  if (shop) pWood *= 0.35;
+  if (b.floors > 3) pWood *= 0.3;
+  if (R() < pWood && !(b.poi === 'gun_shop')) genWood(W, b, det, false); else genMasonry(W, b, det, shop);
+}
+/** Ottoman timber house / köşk / yalı. yali = waterfront mansion (central cumba to the sea side, very wide eaves). */
+function genWood(W, b, det, yali) {
+  seedR(b.seed ^ 0x1f2e3d);
+  const hw = b.w / 2, hd = b.d / 2, H = b.height, fl = Math.max(1, b.floors), fh = H / fl, rgb = jitter(palPick(PAL.wood)), roofRgb = palPick(PAL.roof);
+  const type = b.roof === 'gable' ? 'gable' : 'hip', ov = yali ? 1.3 : 0.85 + R() * 0.35, step = fl > 1 ? Math.min(0.55, 1.1 / (fl - 1)) : 0, rh = Math.min(hw, hd) * (yali ? 0.42 : 0.5);
+  const stone = C('#e8e1d2'), cumba = fl >= 2 && (yali || R() < 0.7), cf = yali && CTX.water >= 0 ? CTX.water : 0;
+  if (!det) {
+    ring(W, 0, 0, hw, hd, 0, H, fl > 1 ? T.WOOD_W : WOOD_GW, fl, 0, fl > 1 ? rgb : stone, 0.5, null);
+    pitched(W, type, hw, hd, H, rh, ov * 0.7, 'roof', roofRgb, T.CLAP, rgb, false);
+    return;
+  }
+  // floors oversail the one below on the front and the back: top floor on the footprint, each lower floor `step` in
+  for (let f = 0; f < fl; f++) {
+    const ins = (fl - 1 - f) * step, fhd = hd - ins, fcz = 0, y0 = f * fh, y1 = (f + 1) * fh;
+    for (let s = 0; s < 4; s++) {
+      face(s, hw, fhd, 0, fcz);
+      const blind = adj(s) && (s & 1);
+      if (f === 0) {
+        const nb = bays(F.hl * 2, 2.8);
+        W.fac(blind ? T.FIRE : WOOD_GW, stone, 0.4, 'stone'); fq(W, -F.hl, F.hl, y0, y1, 0, s * 40, s * 40 + nb, 0, 1);
+      } else { W.fac(blind ? T.CLAP : T.WOOD_W, rgb, 0.5, null); fq(W, -F.hl, F.hl, y0, y1, 0, s * 40, s * 40 + bays(F.hl * 2, 2.8), f, f + 1); }
+    }
+    if (f > 0 && step > 0) { W.fac(T.CLAP, shade(rgb, 0.7), 0, null); W.bottom(-hw, hw, hd - ins - step, hd - ins, y0); W.bottom(-hw, hw, -hd + ins, -hd + ins + step, y0); }
+  }
+  // the door: a double wooden door in the middle of the front ground floor
+  face(0, hw, hd - (fl - 1) * step);
+  W.fac(WOOD_GD, stone, 0.4, 'stone'); fq(W, -1.4, 1.4, 0, fh, 0.02, 7, 8, 0, 1);
+  if (cumba) { // projecting bay on the upper floors (to the sea for a yalı)
+    face(cf, hw, hd); const cw = Math.min(F.hl * 1.1, 4.8 + R() * 1.5), cu = yali ? 0 : (R() - 0.5) * (F.hl - cw / 2) * 0.8, cd = 0.7, y0 = fh + 0.15, y1 = H - 0.1;
+    const nb = Math.max(1, Math.round(cw / 2.4));
+    W.fac(T.CUMBA, rgb, 0.55, null); fq(W, cu - cw / 2, cu + cw / 2, y0, y1, cd, 30, 30 + nb, 1, fl);
+    const ax = F.px + F.tx * (cu - cw / 2), az = F.pz + F.tz * (cu - cw / 2), bx = F.px + F.tx * (cu + cw / 2), bz = F.pz + F.tz * (cu + cw / 2);
+    W.wall(ax, az, ax + F.nx * cd, az + F.nz * cd, y0, y1, 36, 36.3, 1, fl); W.wall(bx + F.nx * cd, bz + F.nz * cd, bx, bz, y0, y1, 37, 37.3, 1, fl);
+    W.fac(T.CLAP, shade(rgb, 0.75), 0, null); fquad(W, [cu - cw / 2, y0, 0, cu + cw / 2, y0, 0, cu + cw / 2, y0 - 0.5, cd * 0.3, cu - cw / 2, y0 - 0.5, cd * 0.3]);
+    W.fac(T.CLAP, shade(rgb, 0.85), 0, null); fquad(W, [cu - cw / 2, y0 - 0.5, cd * 0.3, cu + cw / 2, y0 - 0.5, cd * 0.3, cu + cw / 2, y0, cd, cu - cw / 2, y0, cd]);
+  }
+  // corner boards + eaves
+  if (!MID) { // white corner boards on every oversailing floor
+    W.fac(T.CLAP, lighten(rgb), 0, null);
+    for (let f = 1; f < fl; f++) { const e = hd - (fl - 1 - f) * step; for (const sx of [-1, 1]) for (const sz of [-1, 1]) W.box(sx * hw - 0.08, sx * hw + 0.08, f * fh, (f + 1) * fh, sz * e - 0.08, sz * e + 0.08, 3); }
+  }
+  pitched(W, type, hw, hd, H, rh, ov, 'roof', roofRgb, T.CLAP, shade(rgb, 0.8), true);
+  seedR(b.seed ^ 0x51ed27);
+  if (!MID) { const x = (R() - 0.5) * hw, zc = (R() < 0.5 ? -1 : 1) * hd * 0.3; W.surf('old', C('#d8cfc0')); W.box(x - 0.35, x + 0.35, H, H + rh * 0.7 + 1.2, zc - 0.35, zc + 0.35); if (R() < 0.6) dishAt(W, -x * 0.6, H + rh * 0.5, hd * 0.4, 0.38, 0.2); }
+  if (b.poi === 'baron_villa') belvedere(W, hw, hd, H, rgb, roofRgb);
+}
+function belvedere(W, hw, hd, H, rgb, roofRgb) {
+  const x = -hw + 2.5, z = -hd + 2.5;
+  ring(W, x, z, 2.5, 2.5, H, H + 4, T.CUMBA, 1, 9, rgb, 0.8, null);
+  W.surf('roof', roofRgb); const yt = H + 4;
+  W.tri(x - 3, yt, z + 3, x + 3, yt, z + 3, x, yt + 2.4, z); W.tri(x + 3, yt, z + 3, x + 3, yt, z - 3, x, yt + 2.4, z);
+  W.tri(x + 3, yt, z - 3, x - 3, yt, z - 3, x, yt + 2.4, z); W.tri(x - 3, yt, z - 3, x - 3, yt, z + 3, x, yt + 2.4, z);
+}
+/** 19th-century Pera block: rusticated ground floor with arched shops, pilasters, arched / brick windows, cornice. */
+function genMasonry(W, b, det, shop) {
+  seedR(b.seed ^ 0x3a7c11);
+  const hw = b.w / 2, hd = b.d / 2, H = b.height, fl = Math.max(1, b.floors), fh = H / fl, brick = R() < 0.22, rgb = jitter(palPick(PAL.mas));
+  const up = brick ? T.BRK_W : T.MAS_W, kind = R() < 0.6 ? 'old' : 'plaster', roofRgb = palPick(PAL.roof), lowHip = b.roof !== 'flat' ? R() < 0.85 : R() < 0.3;
+  const cumba = !brick && fl >= 3 && R() < 0.45, bal = fl >= 2 && R() < 0.6, corn = 0.55, flat = palPick(PAL.flat);
+  const upRgb = brick ? WHITE : rgb, upKind = brick ? null : kind;
+  if (!det) {
+    ring(W, 0, 0, hw, hd, 0, H, fl > 1 ? up : T.MAS_G, fl, 0, fl > 1 ? upRgb : rgb, 0.55, fl > 1 ? upKind : 'stone');
+    if (lowHip) pitched(W, 'hip', hw, hd, H, Math.min(hw, hd) * 0.3, 0, 'roof', roofRgb, kind, rgb, false); else flatTop(W, 0, 0, hw, hd, H, 0, ROOFGREY);
+    return;
+  }
+  const nbF = bays(b.w, 3.6);
   for (let s = 0; s < 4; s++) {
     face(s, hw, hd);
-    row(W, 0, fh, bays(F.hl * 2, 3.2), (i) => (s === 0 ? (i === doorBay ? T.OT_DOOR : shop ? (i & 1 ? T.OT_SHOP_B : T.OT_SHOP_A) : T.OT_GWIN) : T.OT_GWIN), rgb, kind);
+    const blind = adj(s), nb = s === 0 ? nbF : bays(F.hl * 2, 3.6);
+    W.fac(blind ? T.FIRE : T.MAS_G, rgb, undefined, 'stone'); fq(W, -F.hl, F.hl, 0, fh, 0, s * 40, s * 40 + nb, 0, 1);
+    if (fl > 1) { W.fac(blind ? T.FIRE : up, blind ? rgb : upRgb, 0.55, blind ? kind : upKind); fq(W, -F.hl, F.hl, fh, H, 0, s * 40, s * 40 + nb, 1, fl); }
   }
-  if (fl > 1) ring(W, 0, 0, hw, hd, fh, H, up, fl - 1, 1, rgb, 0.55, kind);
-  pitched(W, type, hw, hd, H, rh, 0.55, 'roof', roofRgb, kind, shade(rgb, 0.92), true);
-  seedR(b.seed ^ 0x51ed27);
-  // chimney
-  { const x = (R() - 0.5) * hw, z = (R() < 0.5 ? -1 : 1) * hd * 0.35; W.surf(kind, shade(rgb, 0.9)); W.box(x - 0.4, x + 0.4, H, H + rh * 0.65 + 1.3, z - 0.4, z + 0.4); }
+  // string course + cornice (front and free sides)
+  for (let s = 0; s < 4; s++) {
+    if (adj(s)) continue;
+    face(s, hw, hd);
+    W.surf(kind, shade(rgb, 1.06)); if (!MID) fbox(W, -F.hl, F.hl, fh - 0.12, fh + 0.12, 0, 0.18, 0);
+    W.fac(T.CORNICE, rgb, 0, kind); fq(W, -F.hl - corn, F.hl + corn, H - 0.2, H + 0.75, corn, 0, bays(F.hl * 2, 2), 0, 1);
+    W.surf(kind, shade(rgb, 0.7)); fquad(W, [-F.hl, H - 0.2, 0, F.hl, H - 0.2, 0, F.hl + corn, H - 0.2, corn, -F.hl - corn, H - 0.2, corn]);
+    if (!MID) { W.surf(kind, shade(rgb, 1.02)); fquad(W, [-F.hl - corn, H + 0.75, corn, F.hl + corn, H + 0.75, corn, F.hl, H + 0.75, 0, -F.hl, H + 0.75, 0]); }
+  }
+  // a stone cumba (bay window) over the street, iron balconies
   face(0, hw, hd);
   const bw = b.w / nbF;
-  if (cumba) { // projecting timber-framed bay window
-    const u0 = -hw + (nbF >> 1) * bw, y0 = fh + 0.1, y1 = H - 0.25;
-    W.surf(kind, shade(rgb, 0.96)); fbox(W, u0 + 0.15, u0 + bw - 0.15, y0, y1, 0, 0.85, 0);
-    W.fac(up, shade(rgb, 0.96), 0.6, kind); fq(W, u0 + 0.15, u0 + bw - 0.15, y0, y1, 0.86, 90, 91, 1, fl);
-    W.surf('roof', roofRgb); fquad(W, [u0, y1, 1.1, u0 + bw, y1, 1.1, u0 + bw, y1 + 0.45, 0, u0, y1 + 0.45, 0]);
-    W.surf(kind, shade(rgb, 0.8)); fbox(W, u0 + 0.15, u0 + bw - 0.15, y0 - 0.18, y0, 0, 0.95, 0);
+  if (cumba) {
+    const n = Math.min(2, nbF - 2) || 1, i0 = (nbF - n) >> 1, u0 = -hw + i0 * bw, u1 = u0 + n * bw, d = 0.7, y0 = fh + 0.2, y1 = H - 0.4;
+    W.fac(up, upRgb, 0.55, upKind); fq(W, u0, u1, y0, y1, d, 30, 30 + n, 1, fl);
+    const ax = F.px + F.tx * u0, az = F.pz + F.tz * u0, bx = F.px + F.tx * u1, bz = F.pz + F.tz * u1;
+    W.wall(ax, az, ax + F.nx * d, az + F.nz * d, y0, y1, 36, 36.25, 1, fl); W.wall(bx + F.nx * d, bz + F.nz * d, bx, bz, y0, y1, 37, 37.25, 1, fl);
+    W.surf(kind, shade(rgb, 0.85)); fquad(W, [u0, y0, 0, u1, y0, 0, u1, y0, d, u0, y0, d]);
+    W.surf(kind, rgb); fquad(W, [u0, y1, d, u1, y1, d, u1, y1, 0, u0, y1, 0]);
   }
-  if (shop) {
-    const shopBays = nbF - 1, span = shopBays * bw;
-    if (b.poi === 'gun_shop') { sign(W, SIGNS.poi.gun_shop, -hw + span / 2, fh + 0.9, Math.min(span * 0.7, 4.6), 0.24); neon(W, -hw + 0.3, -hw + span - 0.3, fh - 0.3, fh - 0.18, 0.1, C('#ffb347')); }
-    else { const e = SIGNS.shop[(R() * SIGNS.shop.length) | 0]; sign(W, e, -hw + span / 2, fh * 0.865, Math.min(span * 0.85, 3.6), 0.22); }
-    if (awn < 0.6) for (let i = 0; i < shopBays; i++) { // striped awnings
-      const u0 = -hw + i * bw + 0.2, u1 = u0 + bw - 0.4, ya = fh * 0.74, v0 = awnK / 4 + 0.01, v1 = v0 + 0.23;
-      W.fac(T.AWNING, WHITE, 0);
-      fquad(W, [u0, ya - 0.5, 1.3, u1, ya - 0.5, 1.3, u1, ya, 0.05, u0, ya, 0.05], [0, v0, 3, v0, 3, v1, 0, v1]);
-      fquad(W, [u1, ya - 0.5, 1.3, u0, ya - 0.5, 1.3, u0, ya, 0.05, u1, ya, 0.05], [0, v0, 3, v0, 3, v1, 0, v1]);
-      fq(W, u0, u1, ya - 0.78, ya - 0.5, 1.3, 0, 3, v0, v0 + 0.08);
-    }
-    if (blade < 0.3 && fl >= 2) { W.fac(T.WHITE, neonC, -1); fbox(W, hw - 1.2, hw - 1.08, fh + 0.5, fh + 2.0, 0.1, 0.6, 0); }
+  if (bal && !MID) { // stone balcony with an iron railing on the piano nobile
+    const n = cumba ? 1 : Math.min(3, nbF), i0 = cumba ? 0 : (nbF - n) >> 1, u0 = -hw + i0 * bw + 0.25, u1 = -hw + (i0 + n) * bw - 0.25;
+    balcony(W, u0, u1, fh, 0.9, shade(rgb, 1.05), kind, 1, 0);
+    if (cumba) { balcony(W, hw - bw + 0.25, hw - 0.25, fh, 0.9, shade(rgb, 1.05), kind, 1, 30); }
+  }
+  // shop signs above the arches (POI shops keep a clean frontage for buildingShopfronts)
+  if (shop && !b.poi && !MID) for (let i = 0; i < nbF; i++) if (R() < 0.75) panel(W, shopSign(), -hw + (i + 0.5) * bw, fh * 0.92, Math.min(bw * 0.7, 2.6), 0.04);
+  if (b.poi === 'gun_shop') { sign(W, SIGNS.poi.gun_shop, -hw + (b.w - bw) / 2, fh + 0.9, Math.min((b.w - bw) * 0.7, 4.6), 0.24); neon(W, -hw + 0.3, hw - bw - 0.3, fh - 0.3, fh - 0.18, 0.1, C('#ffb347')); }
+  if (shop && !b.poi && !MID) for (let i = 0; i < nbF; i++) if (R() < 0.3) awning(W, -hw + i * bw + 0.3, -hw + (i + 1) * bw - 0.3, fh * 0.8, (R() * 4) | 0);
+  // roof
+  seedR(b.seed ^ 0x51ed27);
+  if (lowHip) pitched(W, 'hip', hw - 0.1, hd - 0.1, H + 0.35, Math.min(hw, hd) * 0.3, 0, 'roof', roofRgb, kind, rgb, true);
+  else { W.surf('conc', flat); W.top(-hw, hw, -hd, hd, H + 0.35); }
+  if (!MID) { // chimney rows on the party walls (Pera's signature), dishes, a tank
+    for (const sx of [-1, 1]) { const n = 1 + ((R() * 3) | 0); for (let i = 0; i < n; i++) { const zc = -hd + 1 + ((i + 0.5) * (hd * 2 - 2)) / n; W.surf(kind, shade(rgb, 0.82)); W.box(sx * (hw - 0.5) - 0.35, sx * (hw - 0.5) + 0.35, H, H + 2.2 + R() * 0.6, zc - 0.45, zc + 0.45); } }
+    roofClutter(W, hw, hd, H + 0.35, rgb, kind, lowHip ? 0 : 1, 0, 1 + ((R() * 2) | 0), 0);
   }
 }
 
 // ---------------------------------------------------------------- hotels
 function genHotel(W, b, det) {
   seedR(b.seed);
-  const hw = b.w / 2, hd = b.d / 2, H = b.height, fl = Math.max(2, b.floors), fh = H / fl, rgb = pick(PAL.hotel), sg = R(), signI = 4 + ((R() * 3) | 0), neonC = pick(PAL.neon);
+  const hw = b.w / 2, hd = b.d / 2, H = b.height, fl = Math.max(2, b.floors), fh = H / fl, rgb = jitter(palPick(PAL.hotel)), sg = R(), signI = 4 + ((R() * 3) | 0), neonC = pick(PAL.led);
   const club = b.poi === 'beach_club';
   if (!det) { ring(W, 0, 0, hw, hd, 0, H, T.HOTEL, fl, 0, rgb, 0.6, 'plaster'); flatTop(W, 0, 0, hw, hd, H, 0, ROOFGREY); return; }
-  for (let s = 0; s < 4; s++) { face(s, hw, hd); row(W, 0, fh, bays(F.hl * 2, 3.6), () => T.HOTEL_G, rgb, 'plaster'); }
+  for (let s = 0; s < 4; s++) { face(s, hw, hd); W.fac(T.HOTEL_G, rgb, undefined, 'plaster'); fq(W, -F.hl, F.hl, 0, fh, 0, s * 40, s * 40 + bays(F.hl * 2, 3.6), 0, 1); }
   ring(W, 0, 0, hw, hd, fh, H, T.HOTEL, fl - 1, 1, rgb, 0.6, 'plaster');
   flatTop(W, 0, 0, hw, hd, H, 1.1, ROOFGREY, 'plaster', rgb, true);
-  for (const s of [0, 2]) { // continuous balconies with glass balustrades and privacy fins
+  if (!MID) for (const s of [0, 2]) { // continuous balconies with glass balustrades and privacy fins
     face(s, hw, hd); const nb = bays(b.w, 3.6), bw = b.w / nb;
     for (let f = 1; f < fl; f++) {
       const y = f * fh;
@@ -406,35 +756,33 @@ function genHotel(W, b, det) {
   else if (sg < 0.7) roofSign(W, SIGNS.roof[signI], hw, hd, H + 1.1, Math.min(hw * 1.2, 13));
 }
 
-// ---------------------------------------------------------------- villas
+// ---------------------------------------------------------------- villas: wooden köşk / yalı or a modern stucco villa
 function genVilla(W, b, det) {
   seedR(b.seed);
-  const hw = b.w / 2, hd = b.d / 2, H = b.height, fl = Math.max(1, b.floors), fh = H / fl, rgb = pick(PAL.villa), roofRgb = pick(PAL.roof), rh = Math.min(hw, hd) * 0.4;
-  const type = b.roof === 'gable' ? 'gable' : 'hip', baron = b.poi === 'baron_villa';
+  const water = CTX.water >= 0, z = CTX.zone;
+  if (b.poi === 'baron_villa' || water || R() < (z in WOOD_ZONES ? 0.7 : 0.45)) { genWood(W, b, det, water); return; }
+  seedR(b.seed ^ 0x77);
+  const hw = b.w / 2, hd = b.d / 2, H = b.height, fl = Math.max(1, b.floors), fh = H / fl, rgb = jitter(palPick(PAL.villa)), roofRgb = palPick(PAL.roof), rh = Math.min(hw, hd) * 0.4;
+  const type = b.roof === 'gable' ? 'gable' : 'hip';
   if (!det) { ring(W, 0, 0, hw, hd, 0, H, T.VILLA_W, fl, 0, rgb, 0.5, 'plaster'); pitched(W, type, hw, hd, H, rh, 0, 'roof', roofRgb, 'plaster', rgb, false); return; }
-  for (let s = 0; s < 4; s++) { face(s, hw, hd); const nb = bays(F.hl * 2, 3.6); row(W, 0, fh, nb, (i) => (s === 0 || s === 2 ? T.VILLA_G : T.VILLA_W), rgb, 'plaster'); }
+  for (let s = 0; s < 4; s++) { face(s, hw, hd); const nb = bays(F.hl * 2, 3.6); W.fac(s === 0 || s === 2 ? T.VILLA_G : T.VILLA_W, rgb, undefined, 'plaster'); fq(W, -F.hl, F.hl, 0, fh, 0, s * 40, s * 40 + nb, 0, 1); }
   if (fl > 1) ring(W, 0, 0, hw, hd, fh, H, T.VILLA_W, fl - 1, 1, rgb, 0.5, 'plaster');
   pitched(W, type, hw, hd, H, rh, 0.7, 'roof', roofRgb, 'plaster', rgb, true);
   seedR(b.seed ^ 0x51ed27);
   face(0, hw, hd);
-  const pw = baron ? hw : hw * 0.62, ph = baron ? fh * 2 : fh, nc = baron ? 6 : 3;
+  const pw = hw * 0.62, ph = fh;
   W.surf('plaster', rgb); fbox(W, -pw, pw, ph - 0.22, ph, 0, 2.6, 0);
-  for (let i = 0; i < nc; i++) { const u = -pw + 0.25 + (i * (pw * 2 - 0.5)) / (nc - 1); fbox(W, u - 0.2, u + 0.2, 0, ph - 0.22, 2.1, 2.5); }
+  for (let i = 0; i < 3; i++) { const u = -pw + 0.25 + (i * (pw * 2 - 0.5)) / 2; fbox(W, u - 0.2, u + 0.2, 0, ph - 0.22, 2.1, 2.5); }
   if (fl > 1) { W.fac(T.GLASSRAIL, WHITE, 0); fq(W, -pw, pw, ph, ph + 1, 2.55, 0, Math.round(pw), 0, 1); }
-  W.surf('plaster', shade(rgb, 0.92)); { const x = hw * 0.5, z = -hd * 0.3; W.box(x - 0.45, x + 0.45, H, H + rh * 0.7 + 1.2, z - 0.45, z + 0.45); }
-  if (baron) { // corner belvedere
-    const x = -hw + 2.5, z = -hd + 2.5;
-    ring(W, x, z, 2.5, 2.5, H, H + 4, T.VILLA_W, 1, 9, rgb, 0.8, 'plaster');
-    W.surf('roof', roofRgb); const yt = H + 4;
-    W.tri(x - 3, yt, z + 3, x + 3, yt, z + 3, x, yt + 2.4, z); W.tri(x + 3, yt, z + 3, x + 3, yt, z - 3, x, yt + 2.4, z);
-    W.tri(x + 3, yt, z - 3, x - 3, yt, z - 3, x, yt + 2.4, z); W.tri(x - 3, yt, z - 3, x - 3, yt, z + 3, x, yt + 2.4, z);
-  }
+  W.surf('plaster', shade(rgb, 0.92)); { const x = hw * 0.5, zc = -hd * 0.3; W.box(x - 0.45, x + 0.45, H, H + rh * 0.7 + 1.2, zc - 0.45, zc + 0.45); }
 }
 
-// ---------------------------------------------------------------- warehouses
+// ---------------------------------------------------------------- warehouses / factories
 function genWarehouse(W, b, det) {
   seedR(b.seed);
   const hw = b.w / 2, hd = b.d / 2, H = b.height, rgb = pick(PAL.metal), rh = hd * 0.24, doors = 1 + ((R() * 3) | 0), stripe = pick(PAL.neon);
+  const saw = !b.poi && b.w > 28 && R() < 0.45;
+  if (saw) { genSawtooth(W, b, det); return; }
   ring(W, 0, 0, hw, hd, 0, H, T.WH, 1, 0, rgb, 0.3, 'metal');
   pitched(W, 'gable', hw, hd, H, rh, det ? 0.35 : 0, 'metal', METALROOF, 'metal', rgb, det);
   if (!det) return;
@@ -456,11 +804,30 @@ function genWarehouse(W, b, det) {
   if (b.poi === 'warehouse_13') { sign(W, SIGNS.poi.warehouse_13, 0, H + rh * 0.3, Math.min(b.w * 0.24, 22), 0.2); neon(W, -hw, hw, H - 0.5, H - 0.25, 0.08, C('#ffb347')); }
   else { W.fac(T.WHITE, stripe, 0); fq(W, -hw, hw, H - 0.9, H - 0.45, 0.05, 0, 1, 0, 1); }
 }
+/** Brick factory shed with a sawtooth roof (north lights), a chimney on some. */
+function genSawtooth(W, b, det) {
+  seedR(b.seed ^ 0x5a5a);
+  const hw = b.w / 2, hd = b.d / 2, H = b.height * 0.85, n = Math.max(3, Math.round(b.w / 8)), tw = b.w / n, th = Math.min(4, tw * 0.45), metal = pick(PAL.metal);
+  ring(W, 0, 0, hw, hd, 0, H, T.FACT, 1, 0, WHITE, 0.35, null);
+  for (let i = 0; i < n; i++) {
+    const x0 = -hw + i * tw, x1 = x0 + tw;
+    W.surf('metal', metal); W.quad(x0, H, hd, x1, H + th, hd, x1, H + th, -hd, x0, H, -hd);
+    W.fac(T.SAW, WHITE, 0.3); W.quad(x1, H + th, hd, x1, H, hd, x1, H, -hd, x1, H + th, -hd, 0, 1, 0, 0, b.d / 3, 0, b.d / 3, 1);
+    W.surf('brick', C('#b0705a'));
+    W.tri(x0, H, hd, x1, H, hd, x1, H + th, hd); W.tri(x1, H, -hd, x0, H, -hd, x1, H + th, -hd);
+  }
+  if (!det) return;
+  seedR(b.seed ^ 0x51ed27);
+  face(0, hw, hd); const bw = b.w / bays(b.w, 6);
+  W.fac(T.WH_DOOR, metal, 0.2, 'metal'); fq(W, -bw / 2, bw / 2, 0, Math.min(H * 0.8, 6.5) / 0.78, 0.06, 0, 1, 0, 1);
+  if (!MID && R() < 0.55) { const x = hw * (R() - 0.5), z = -hd - 2.2; W.surf('brick', C('#b0705a')); W.box(x - 1, x + 1, 0, H + 14 + R() * 8, z - 1, z + 1); }
+  if (!MID) { W.fac(T.WHITE, pick(PAL.neon), 0); fq(W, -hw, hw, H - 0.6, H - 0.3, 0.05, 0, 1, 0, 1); }
+}
 
 // ---------------------------------------------------------------- workshops
 function genWorkshop(W, b, det) {
   seedR(b.seed);
-  const hw = b.w / 2, hd = b.d / 2, H = b.height, rgb = pick(PAL.work), k = R(), kind = k < 0.4 ? 'old' : k < 0.7 ? 'brick' : 'block', rh = hd * 0.28;
+  const hw = b.w / 2, hd = b.d / 2, H = b.height, rgb = jitter(pick(PAL.work)), k = R(), kind = k < 0.4 ? 'old' : k < 0.7 ? 'brick' : 'block', rh = hd * 0.28;
   const sg = R(), signI = (R() * SIGNS.work.length) | 0, metal = pick(PAL.metal), gable = b.roof === 'gable';
   if (!det) {
     ring(W, 0, 0, hw, hd, 0, H, T.WS, 1, 0, rgb, 0.4, kind);
@@ -468,12 +835,16 @@ function genWorkshop(W, b, det) {
     return;
   }
   const nbF = bays(b.w, 4.5), nd = Math.min(nbF - 1, b.poi ? 3 : 1 + ((R() * 2.4) | 0)) || 1, d0 = (nbF - nd) >> 1;
-  for (let s = 0; s < 4; s++) { face(s, hw, hd); row(W, 0, H, bays(F.hl * 2, 4.5), (i) => (s === 0 && i >= d0 && i < d0 + nd ? T.ROLL : T.WS), rgb, kind); }
+  for (let s = 0; s < 4; s++) {
+    face(s, hw, hd); const nb = bays(F.hl * 2, 4.5), cols = [];
+    for (let i = 0; i < nb; i++) cols.push(s === 0 && i >= d0 && i < d0 + nd ? T.ROLL : adj(s) ? T.FIRE : T.WS);
+    columns(W, cols, -F.hl, F.hl, 0, H, 0, 1, 0, rgb, kind);
+  }
   if (gable) pitched(W, 'gable', hw, hd, H, rh, 0.4, 'metal', metal, kind, rgb, true);
-  else { flatTop(W, 0, 0, hw, hd, H, 0.6, ROOFGREY, kind, rgb, true); seedR(b.seed ^ 0x51ed27); plant(W, hw, hd, H, 1 + ((R() * 2) | 0)); }
+  else { flatTop(W, 0, 0, hw, hd, H, 0.6, ROOFGREY, kind, rgb, true); seedR(b.seed ^ 0x51ed27); plant(W, hw, hd, H, 1 + ((R() * 2) | 0)); roofClutter(W, hw, hd, H, rgb, kind, 1, 0, 1, 0); }
   face(0, hw, hd);
   const poiSign = b.poi && SIGNS.poi[b.poi];
-  if (poiSign || sg < 0.55) { // fascia above the doors carrying the sign
+  if (poiSign || sg < 0.7) { // fascia above the doors carrying the sign
     const fw = poiSign ? Math.min(b.w * 0.8, 15) : 7.5, fhh = poiSign ? fw / 2 + 0.5 : fw / 4 + 0.5;
     W.surf('metal', poiSign ? DARKC : shade(metal, 0.7)); fbox(W, -fw / 2 - 0.3, fw / 2 + 0.3, H - 0.3, H - 0.3 + fhh, -0.3, 0.12, 0);
     sign(W, poiSign || SIGNS.work[signI], 0, H - 0.3 + fhh / 2, fw, 0.36);
@@ -485,20 +856,20 @@ function genWorkshop(W, b, det) {
 // ---------------------------------------------------------------- civic
 function genCivic(W, b, det) {
   seedR(b.seed);
-  const hw = b.w / 2, hd = b.d / 2, H = b.height, fl = Math.max(2, b.floors), fh = H / fl, hosp = b.poi === 'hospital', rgb = hosp ? C('#f4f2ee') : STONE;
+  const hw = b.w / 2, hd = b.d / 2, H = b.height, fl = Math.max(2, b.floors), fh = H / fl, hosp = /^hospital/.test(b.poi || ''), rgb = hosp ? C('#f4f2ee') : STONE;
   const accent = hosp ? C('#ff2a2a') : C('#3a7bff');
   if (!det) { ring(W, 0, 0, hw, hd, 0, H, T.CIV_W, fl, 0, rgb, 0.6, 'stone'); flatTop(W, 0, 0, hw, hd, H, 0, ROOFGREY); return; }
-  for (let s = 0; s < 4; s++) { face(s, hw, hd); const nb = bays(F.hl * 2, 4), mid = nb >> 1; row(W, 0, fh, nb, (i) => (s === 0 && Math.abs(i - mid) <= 1 ? T.CIV_D : T.CIV_G), rgb, 'stone'); }
+  for (let s = 0; s < 4; s++) { face(s, hw, hd); const nb = bays(F.hl * 2, 4), mid = nb >> 1, cols = []; for (let i = 0; i < nb; i++) cols.push(s === 0 && Math.abs(i - mid) <= 1 ? T.CIV_D : T.CIV_G); columns(W, cols, -F.hl, F.hl, 0, fh, 0, 1, 0, rgb, 'stone'); }
   ring(W, 0, 0, hw, hd, fh, H, T.CIV_W, fl - 1, 1, rgb, 0.6, 'stone');
   flatTop(W, 0, 0, hw, hd, H, 1.2, ROOFGREY, 'stone', rgb, true);
-  for (let s = 0; s < 4; s++) { face(s, hw, hd); W.surf('stone', shade(rgb, 0.95)); fbox(W, -F.hl - 0.35, F.hl + 0.35, H - 0.5, H + 0.1, 0, 0.35, 0); }
+  for (let s = 0; s < 4; s++) { face(s, hw, hd); W.fac(T.CORNICE, rgb, 0, 'stone'); fq(W, -F.hl - 0.35, F.hl + 0.35, H - 0.5, H + 0.1, 0.35, 0, bays(F.hl * 2, 2), 0, 1); }
   seedR(b.seed ^ 0x51ed27);
   face(0, hw, hd);
   const pw = hosp ? 12 : 11, ph = hosp ? fh : fh * 2;
   W.surf('stone', rgb); fbox(W, -pw, pw, ph, ph + 1.1, 0, 5, 0);
   for (let i = 0; i < 6; i++) { const u = -pw + 0.6 + (i * (pw * 2 - 1.2)) / 5; fbox(W, u - 0.45, u + 0.45, 0, ph, 4, 4.9); }
   if (!hosp) { W.surf('stone', rgb); fquad(W, [-pw, ph + 1.1, 5, pw, ph + 1.1, 5, 0, ph + 4, 5, 0, ph + 4, 5]); W.surf('roof', PAL.roof[0]); fquad(W, [-pw, ph + 1.1, 5, 0, ph + 4, 5, 0, ph + 4, 0, -pw, ph + 1.1, 0]); fquad(W, [0, ph + 4, 5, pw, ph + 1.1, 5, pw, ph + 1.1, 0, 0, ph + 4, 0]); }
-  sign(W, SIGNS.poi[b.poi] || SIGNS.roof[0], 0, hosp ? H + 5.3 : H + 3.9, hosp ? 16 : 10, -1, true);
+  sign(W, SIGNS.poi[(b.poi || '').replace(/_\d+$/, '')] || SIGNS.roof[0], 0, hosp ? H + 5.3 : H + 3.9, hosp ? 16 : 10, -1, true);
   if (hosp) { sign(W, SIGNS.emergency, 0, ph + 0.55, 4, 5.06, true); W.fac(T.DARK, WHITE, 0); }
   { const sx = hosp ? 7.5 : 4.5; W.fac(T.DARK, WHITE, 0); W.box(-sx, -sx + 0.5, H, H + 1.4, hd - 1.3, hd - 0.9); W.box(sx - 0.5, sx, H, H + 1.4, hd - 1.3, hd - 0.9); }
   for (let s = 0; s < 4; s++) { face(s, hw, hd); neon(W, -F.hl, F.hl, H + 0.75, H + 1.0, 0.04, accent); }
@@ -508,15 +879,15 @@ function genCivic(W, b, det) {
 
 const GEN = { tower: genTower, office: genOffice, apartment: genApartment, oldtown: genOld, shop: genOld, hotel: genHotel, villa: genVilla, warehouse: genWarehouse, workshop: genWorkshop, civic: genCivic };
 
-export function genBuilding(W, b, det) {
+export function genBuilding(W, b, det, ctx) {
   W.place(b.x, b.z, b.yaw, b.seed);
   if (b.roof === 'dome') {
     const hw = b.w / 2, hd = b.d / 2, fl = Math.max(1, b.floors);
     ring(W, 0, 0, hw, hd, 0, b.height, T.CIV_W, fl, 0, STONE, 0.5, 'stone'); dome(W, hw, hd, b.height, C('#9fb0b4'));
     return;
   }
-  MID = det === 'mid';
-  try { (GEN[b.style] || genOffice)(W, b, !!det); } finally { MID = false; }
+  MID = det === 'mid'; CTX = ctx || NOCTX;
+  try { (GEN[b.style] || genOffice)(W, b, !!det); } finally { MID = false; CTX = NOCTX; }
 }
 
 export function colliderHeight(b) {

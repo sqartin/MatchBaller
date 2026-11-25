@@ -534,3 +534,137 @@ export function buildFortress(kind, lw, ld) {
   return { geometry: g.build(), walls, towers };
 }
 export { WARM };
+
+// ------------------------------------------------------------------------------------------------ airport + military zone
+/** Airport control tower (local frame; h = top of the cab roof): ops building, tapering shaft, glazed cab, mast. */
+export function buildControlTower(h = 48) {
+  const g = new Geo(), cabY = h - 8, CON = 0xd9d6cf;
+  g.box(18, 9, 12, 0, 4.5, 0, 0xcfcbc2, { aux: 0.15 }).box(18.4, 0.4, 12.4, 0, 9.2, 0, 0x8b9197);
+  for (const s of [-1, 1]) g.box(14, 1.4, 0.15, 0, 5.5, s * 6.05, 0x1c2630, { aux: 0.7 });
+  g.cyl(2.9, 3.6, cabY - 2, 10, 0, 0, 0, CON, { aux: 0.12 });
+  g.cyl(6.4, 3.2, 2, 12, 0, cabY - 2, 0, 0xbab6ad);
+  g.cyl(6.6, 6.0, 4.6, 12, 0, cabY, 0, 0x3d6a86, { aux: 0.85 });
+  for (let i = 0; i < 12; i++) { const a = (i / 12) * TAU; g.box(0.18, 4.6, 0.18, Math.cos(a) * 6.35, cabY + 2.3, Math.sin(a) * 6.35, DARK); }
+  g.cyl(7.4, 6.8, 0.8, 12, 0, cabY + 4.6, 0, 0xe6e3dc).cyl(1.2, 1.6, 1.6, 8, 0, cabY + 5.4, 0, 0xbab6ad);
+  g.cyl(0.12, 0.2, 6, 4, 0, cabY + 7, 0, STEEL).cyl(0.5, 0.5, 0.5, 6, 0, cabY + 13, 0, RED, { aux: 1 });
+  g.box(2.4, 0.3, 0.3, 1.6, cabY + 9, 0, STEEL).box(0.6, 0.9, 0.6, 2.8, cabY + 9.4, 0, 0xf1eee6);   // radar
+  return g.build();
+}
+
+/** Military watchtower (≈ 12 m): four steel legs, braced, cabin with windows and a searchlight, ladder. */
+export function buildWatchtower(h = 12) {
+  const g = new Geo(), P = h - 3.6, OLIVE = 0x5d6346, L = 1.7;
+  for (const [x, z] of [[-L, -L], [L, -L], [L, L], [-L, L]]) g.beam([x * 1.25, 0, z * 1.25], [x, P, z], 0.22, STEEL);
+  for (const y of [P * 0.33, P * 0.66]) for (const [a, b] of [[[-L, -L], [L, -L]], [[L, -L], [L, L]], [[L, L], [-L, L]], [[-L, L], [-L, -L]]]) g.beam([a[0] * 1.15, y, a[1] * 1.15], [b[0] * 1.15, y, b[1] * 1.15], 0.1, STEEL);
+  g.box(4.6, 0.25, 4.6, 0, P, 0, 0x6d6a5c).box(3.8, 1.1, 3.8, 0, P + 0.68, 0, OLIVE);
+  for (const [x, z] of [[-1.85, -1.85], [1.85, -1.85], [1.85, 1.85], [-1.85, 1.85]]) g.box(0.16, 2.2, 0.16, x, P + 2.2, z, OLIVE);
+  for (const s of [-1, 1]) { g.box(3.5, 0.9, 0.06, 0, P + 1.9, s * 1.86, 0x1c2630, { aux: 0.5 }); g.box(0.06, 0.9, 3.5, s * 1.86, P + 1.9, 0, 0x1c2630, { aux: 0.5 }); }
+  const roof = new THREE.ConeGeometry(3.4, 1.2, 4, 1); roof.rotateY(Math.PI / 4); roof.translate(0, 0.6, 0); g.add(roof, 0, P + 3.3, 0, OLIVE);
+  g.cyl(0.3, 0.25, 0.5, 6, 1.6, P + 2.6, 1.6, 0xfff2cf, { aux: 1, rz: 0.6 });
+  g.beam([0, 0, 2.6], [0, P, 1.9], 0.5, STEEL, { t2: 0.08 });
+  return g.build();
+}
+
+/**
+ * Fence along runs [{ ax, az, bx, bz }] (WORLD coordinates, built at the origin): posts every `post` m, `wires`
+ * horizontal wires, optional razor-wire coil on top (military). Returns a geometry.
+ */
+export function buildFence(runs, { height = 2.6, post = 8, wires = 4, razor = false, color = 0x8f969b, mesh = 0xa9b0ad } = {}) {
+  const g = new Geo();
+  for (const f of runs) {
+    const len = Math.hypot(f.bx - f.ax, f.bz - f.az); if (len < 0.5) continue;
+    const dx = (f.bx - f.ax) / len, dz = (f.bz - f.az) / len, n = Math.max(1, Math.round(len / post));
+    for (let i = 0; i <= n; i++) { const s = (len * i) / n; g.box(0.14, height, 0.14, f.ax + dx * s, height / 2, f.az + dz * s, color); }
+    for (let s0 = 0; s0 < len - 0.01; s0 += 64) {
+      const s1 = Math.min(len, s0 + 64), a = [f.ax + dx * s0, 0, f.az + dz * s0], b = [f.ax + dx * s1, 0, f.az + dz * s1];
+      for (let k = 1; k <= wires; k++) { const y = (height * k) / (wires + 0.4); g.beam([a[0], y, a[2]], [b[0], y, b[2]], 0.05, 0x6f767b); }
+      // mesh panel suggestion: a thin dark band low on the fence
+      g.beam([a[0], height * 0.42, a[2]], [b[0], height * 0.42, b[2]], 0.03, mesh, { t2: height * 0.8 });
+      if (razor) {
+        const c = new THREE.CylinderGeometry(0.26, 0.26, s1 - s0, 6, 1, true); c.rotateX(Math.PI / 2);
+        g.add(c, (a[0] + b[0]) / 2, height + 0.3, (a[2] + b[2]) / 2, 0x9aa0a4, { ry: Math.atan2(dx, dz) });
+      }
+    }
+  }
+  return g.build();
+}
+
+const PAINT = 0xf2f0e8, YELLOW = 0xe8c23a, TARMAC = 0x34373b, APRON = 0x9a9890;
+/** 7-segment digit painted flat: centre (x, z), forward unit (fx, fz) = "up" of the glyph, size = glyph height. */
+function paintDigit(g, ch, x, y, z, fx, fz, size) {
+  const SEG = { 0: 'abcdef', 1: 'bc', 2: 'abged', 3: 'abgcd', 4: 'fgbc', 5: 'afgcd', 6: 'afgedc', 7: 'abc', 8: 'abcdefg', 9: 'abcdfg' }[ch] || '';
+  const rx = -fz, rz = fx, w = size * 0.55, t = size * 0.11, ry = Math.atan2(fx, fz);
+  const put = (u, v, along) => { const px = x + rx * u + fx * v, pz = z + rz * u + fz * v; g.box(along ? t : w, 0.02, along ? size * 0.5 : t, px, y, pz, PAINT, { ry }); };
+  for (const s of SEG) {
+    if (s === 'a') put(0, size / 2, false); if (s === 'g') put(0, 0, false); if (s === 'd') put(0, -size / 2, false);
+    if (s === 'b') put(w / 2, size / 4, true); if (s === 'c') put(w / 2, -size / 4, true);
+    if (s === 'f') put(-w / 2, size / 4, true); if (s === 'e') put(-w / 2, -size / 4, true);
+  }
+}
+
+/** Runway, taxiways, apron with paint, edge / threshold / approach lights — WORLD coordinates (build at the origin). */
+export function buildAirfield(ap) {
+  const g = new Geo(), R = ap.runway, Y = 0.05, fx = R.dirX, fz = R.dirZ, rx = -fz, rz = fx, ry = Math.atan2(fx, fz), M = R.markings;
+  const at = (s, o) => [R.ax + fx * s + rx * o, R.az + fz * s + rz * o];
+  const mark = (s, o, along, across, color = PAINT) => { const [x, z] = at(s, o); g.box(across, 0.02, along, x, Y + 0.012, z, color, { ry }); };
+  // pavements
+  { const [x, z] = at(R.length / 2, 0); g.box(R.width + 6, 0.1, R.length + 60, x, Y - 0.05, z, 0x2a2c30, { ry }); }
+  for (const t of ap.taxiways) {
+    const L = Math.hypot(t.bx - t.ax, t.bz - t.az), tr = Math.atan2(t.bx - t.ax, t.bz - t.az);
+    g.box(t.width, 0.1, L + t.width, (t.ax + t.bx) / 2, Y - 0.06, (t.az + t.bz) / 2, TARMAC, { ry: tr });
+    g.box(0.5, 0.02, L, (t.ax + t.bx) / 2, Y + 0.006, (t.az + t.bz) / 2, YELLOW, { ry: tr });
+    for (const s of [-1, 1]) { const ox = Math.cos(tr) * s * (t.width / 2 - 1), oz = -Math.sin(tr) * s * (t.width / 2 - 1); g.box(0.3, 0.02, L, (t.ax + t.bx) / 2 + ox, Y + 0.006, (t.az + t.bz) / 2 + oz, YELLOW, { ry: tr }); }
+  }
+  g.box(ap.apron.w, 0.1, ap.apron.d, ap.apron.x, Y - 0.07, ap.apron.z, APRON);
+  for (const p of ap.parkingSpots) {                  // lead-in lines + stop bar
+    const px = Math.sin(p.yaw), pz = Math.cos(p.yaw);
+    g.box(0.4, 0.02, p.size, p.x - px * p.size * 0.1, Y + 0.004, p.z - pz * p.size * 0.1, YELLOW, { ry: p.yaw });
+    g.box(4, 0.02, 0.5, p.x + px * p.size * 0.4, Y + 0.004, p.z + pz * p.size * 0.4, YELLOW, { ry: p.yaw });
+  }
+  // runway paint: edge lines, centreline dashes, threshold piano keys, numbers, aiming points, touchdown zone bars
+  for (const s of [-1, 1]) mark(R.length / 2, s * M.edgeLines.offset, R.length, M.edgeLines.width);
+  for (let s = M.centreline.from; s < R.length - M.centreline.from; s += M.centreline.dash + M.centreline.gap) mark(s + M.centreline.dash / 2, 0, M.centreline.dash, M.centreline.width);
+  for (const th of R.thresholds) {
+    const a = th.end === 'a', base = (d) => (a ? d : R.length - d), dir = a ? 1 : -1;
+    const k = M.thresholdStripes, pitch = (R.width - 6) / k.count;
+    for (let i = 0; i < k.count; i++) { const o = -R.width / 2 + 3 + pitch * (i + 0.5); if (Math.abs(o) < pitch * 0.6) continue; mark(base(k.inset + k.length / 2), o, k.length, k.width); }
+    mark(base(2), 0, 1.2, R.width - 2);                                   // threshold bar
+    const [nx, nz] = at(base(M.numbers.inset + M.numbers.height / 2), 0), gx = fx * dir, gz = fz * dir, h = M.numbers.height;
+    for (let i = 0; i < th.number.length; i++) { const u = (i - (th.number.length - 1) / 2) * h * 0.8; paintDigit(g, th.number[i], nx + -gz * u, Y + 0.014, nz + gx * u, gx, gz, h); }
+    for (const s of [-1, 1]) mark(base(M.aimingPoints.at), s * (M.aimingPoints.offset + M.aimingPoints.width / 2), M.aimingPoints.length, M.aimingPoints.width);
+    for (const d of M.touchdown.at) for (const s of [-1, 1]) for (const k2 of [0, 1]) mark(base(d), s * (M.touchdown.offset + k2 * 5), M.touchdown.length, M.touchdown.width);
+    // threshold lights (green) across the runway end
+    for (let o = -R.width / 2; o <= R.width / 2 + 0.01; o += 3) { const [x, z] = at(base(-1.5), o); g.box(0.4, 0.3, 0.4, x, 0.15, z, 0x2fe06b, { aux: 1 }); }
+  }
+  for (let s = 0; s <= R.length + 0.01; s += R.edgeLights.spacing) for (const o of [-1, 1]) { const [x, z] = at(s, o * R.edgeLights.offset); g.box(0.3, 0.45, 0.3, x, 0.22, z, 0xfff2cf, { aux: 1 }); }
+  // approach lights: poles with a crossbar of lamps
+  for (const l of R.approachLights) {
+    g.cyl(0.12, 0.16, 2.8, 5, l.x, 0, l.z, STEEL);
+    const L = l.bar; g.box(Math.abs(rx) * L + 0.25, 0.18, Math.abs(rz) * L + 0.25, l.x, 2.9, l.z, STEEL);
+    for (let u = -L / 2; u <= L / 2 + 0.01; u += L / 4) g.box(0.4, 0.35, 0.4, l.x + rx * u, 3.15, l.z + rz * u, 0xfff2cf, { aux: 1 });
+  }
+  // windsock by the runway midpoint
+  { const [x, z] = at(R.length * 0.5, R.width / 2 + 70); g.cyl(0.1, 0.14, 7, 5, x, 0, z, PAINT); g.cyl(0.25, 0.55, 3, 6, x + 1.6, 6.6, z, 0xe8602a, { rz: Math.PI / 2 + 0.2 }); }
+  return g.build();
+}
+
+/** Military ground: helipad, motor pool, firing range (berm + targets), parade ground + flagpole — WORLD coordinates. */
+export function buildMilitaryGround(mb) {
+  const g = new Geo(), Y = 0.05;
+  const h = mb.helipad;
+  g.cyl(h.radius, h.radius, 0.1, 24, h.x, Y - 0.06, h.z, 0x9c9a92);
+  g.cyl(h.radius - 0.6, h.radius - 0.6, 0.02, 24, h.x, Y + 0.04, h.z, YELLOW).cyl(h.radius - 1.4, h.radius - 1.4, 0.03, 24, h.x, Y + 0.045, h.z, 0x9c9a92);
+  g.box(1.6, 0.03, 8, h.x - 2.4, Y + 0.06, h.z, PAINT).box(1.6, 0.03, 8, h.x + 2.4, Y + 0.06, h.z, PAINT).box(3.2, 0.03, 1.4, h.x, Y + 0.06, h.z, PAINT);
+  const m = mb.motorPool;
+  g.box(m.w, 0.1, m.d, m.x, Y - 0.06, m.z, 0x3b3e42);
+  for (let x = m.x - m.w / 2 + 6; x < m.x + m.w / 2; x += 8) g.box(0.25, 0.02, 9, x, Y, m.z + m.d / 2 - 6, PAINT);
+  const r = mb.range, OL = 0x7b6a4c;
+  g.box(r.w, 0.1, r.d, r.x, Y - 0.07, r.z, 0x8a7553);
+  g.box(10, 6, r.d + 8, r.x + r.w / 2 + 3, 3, r.z, OL);                                         // earth berm
+  for (const t of r.targets) { g.box(0.12, 1.8, 0.12, t.x - 0.5, 0.9, t.z, 0x6d5a3a).box(0.12, 1.8, 0.12, t.x + 0.5, 0.9, t.z, 0x6d5a3a).box(0.1, 1.2, 1.0, t.x, 1.6, t.z, 0xe7e1cf, { ry: 0 }); }
+  for (let z = r.z - r.d / 2 + 4; z < r.z + r.d / 2; z += 6) g.box(2.4, 1.1, 1.2, r.x - r.w / 2 + 6, 0.55, z, 0x7d7a6e);   // firing points
+  const p = mb.parade;
+  g.box(p.w, 0.1, p.d, p.x, Y - 0.06, p.z, 0xa7a297);
+  g.cyl(0.12, 0.18, 14, 6, p.x, 0, p.z - p.d / 2 + 4, PAINT).box(0.05, 2.2, 3.4, p.x, 12.6, p.z - p.d / 2 + 5.8, RED);
+  return g.build();
+}

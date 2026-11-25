@@ -65,7 +65,7 @@ const KINDS = {
   pot: K({ geo: 'pot', col: [0.33, 0.28, 0.33], knock: { mass: 9, speed: 3, fx: 'debris' }, model: { id: 'planter_pot_clay', parts: [0], cap: 8 } }),
   table: K({ geo: 'table', col: [0.36, 0.37, 0.36], knock: { mass: 12, speed: 3, fx: 'debris' }, model: { id: 'outdoor_table_chair_set_01', parts: [1], cap: 5, r: 30 } }),
   chair: K({ geo: 'chair', col: [0.28, 0.44, 0.28], knock: { mass: 4, speed: 1.5 }, model: { id: 'plastic_monobloc_chair_01', parts: [0], cap: 10, r: 30 } }),
-  parasol: K({ geo: 'parasol', tint: true }),
+  parasol: K({ geo: 'parasol', tint: true, col: [0.08, 1.15, 0.08], knock: { mass: 6, speed: 2, fx: 'debris' } }),
   beachSet: K({ geo: 'beachSet', tint: true, far: true }),
   fence: K({ geo: 'fence', col: [1.5, 1.0, 0.07] }),
   barrier: K({ geo: 'barrier', col: [0.98, 0.52, 0.27], model: { id: 'concrete_road_barrier_02', parts: [0], s: 1.25, cap: 14, r: 50 } }),
@@ -546,6 +546,7 @@ export function createProps(game, data) {
     if (rec.index >= 0) rec.kd.bodyOf[rec.index] = -1;
     rec.index = -1;
     rec.body.position.set(0, -300, 0); rec.body.aabbNeedsUpdate = true;
+    if (game.physics.updateStatic) game.physics.updateStatic(rec.body);
     rec.kd.free.push(rec);
   }
   function refreshColliders(fx, fz) {
@@ -578,6 +579,9 @@ export function createProps(game, data) {
           body.position.set(kd.px[i], kd.py[i] + c[1], kd.pz[i]);
           body.quaternion.setFromAxisAngle(_yAxis, kd.yaw[i]);
           body.aabbNeedsUpdate = true;
+          // pooled static box moved: re-register it in the physics static grid (before: the grid kept it at its old
+          // place, so a reused collider was invisible to the broadphase / ray casts — "props without a hitbox")
+          if (physics.updateStatic) physics.updateStatic(body);
         }
       }
     }

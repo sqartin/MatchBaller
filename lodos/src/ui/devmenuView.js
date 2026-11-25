@@ -105,6 +105,7 @@ export function createDevMenuView(game, dev, { VEHICLE_DEFS, VEHICLE_IDS }) {
       <div class="dv-grid">${vehicles}</div>
       <div class="dv-lbl">Uçak</div>
       <div class="dv-row">${btn('plane', 'Uçak (yerde)<small>Martı</small>', 'data-v="marti:ground"', 'sun')}${btn('plane', 'Uçak (havada)<small>Martı</small>', 'data-v="marti:air"', 'sun')}</div>
+      <div class="dv-row">${btn('plane', 'Havalimanında<small>Martı · pist başı</small>', 'data-v="marti:airport"', 'sun')}${btn('plane', 'Havalimanında<small>Şimşek jet</small>', 'data-v="simsek:airport"', 'sun')}</div>
       <div class="dv-row">${btn('plane', 'Jet (yerde)<small>Şimşek</small>', 'data-v="simsek:ground"')}${btn('plane', 'Jet (havada)<small>Şimşek</small>', 'data-v="simsek:air"')}</div>
       <div class="dv-row">${btn('repair', 'Aracı onar')}</div>
       ${tog('vehicleInvincible', 'Yenilmez araç')}

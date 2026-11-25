@@ -7,7 +7,7 @@ import { createSky } from '../../src/world/sky.js';
 import { createWorldData } from '../../src/world/worldData.js';
 import { createBuildings } from '../../src/world/buildings.js';
 
-export const options = { noAssets: false };
+export const options = { noAssets: false, create: null };   // create: alternative createBuildings (before/after comparisons)
 function createTestWorld(game) {
   const data = createWorldData(), layout = data.layout;
   const world = {
@@ -34,7 +34,7 @@ function createTestWorld(game) {
       game.physics.addGroundPlane(0);
       world.bodiesBefore = game.physics.world.bodies.length;
       if (options.noAssets) game.assets.hasTexture = () => false;
-      world.buildings = createBuildings(game, data);
+      world.buildings = (options.create || createBuildings)(game, data);
       await world.buildings.init();
     },
     update(dt) { world.buildings.update(dt); },

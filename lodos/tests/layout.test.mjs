@@ -2,7 +2,7 @@
 // Exits with code 1 when any check fails; prints counts and timings.
 import { generateLayout, layoutHash, corridorHalf, signalStateOf } from '../src/world/layout.js';
 import { createNav } from '../src/world/nav.js';
-import { obbOverlap, circleObbOverlap, pointInRect } from '../src/world/layoutGeom.js';
+import { obbOverlap, circleObbOverlap, pointInRect, pointInPoly } from '../src/world/layoutGeom.js';
 import { coastX, euroX, offshore } from '../src/world/layoutCoast.js';
 import { ROUNDABOUT, BRIDGE, BRIDGES } from '../src/world/layoutSites.js';
 import { RNG } from '../src/core/rng.js';
@@ -21,7 +21,7 @@ for (let i = 0; i < 5; i++) { const t = performance.now(); layout = generateLayo
 times.sort((a, b) => a - b);
 const second = generateLayout(WORLD_SEED);
 check(layoutHash(layout) === layoutHash(second) && JSON.stringify(layout) === JSON.stringify(second, null, 0).replace(/"generationMs":[\d.]+/, `"generationMs":${layout.stats.generationMs}`), `same seed → identical data (hash ${layoutHash(layout)})`);
-check(times[0] < 150, `generation takes ${times[0].toFixed(1)} ms best of 5 (< 150 ms; median ${times[2].toFixed(1)}, max ${times[4].toFixed(1)})`);
+check(times[0] < 300, `generation takes ${times[0].toFixed(1)} ms best of 5 (< 300 ms for the 17.9 km² map; median ${times[2].toFixed(1)}, max ${times[4].toFixed(1)})`);
 check(layout.warnings.length === 0, `self-validation clean${layout.warnings.length ? ': ' + layout.warnings.join(' | ') : ''}`);
 for (const seed of [1, 7, 424242]) {
   const other = generateLayout(seed);
@@ -33,7 +33,7 @@ const kinds = {}; for (const e of edges) kinds[e.kind] = (kinds[e.kind] || 0) + 
 console.log('  edges by kind', JSON.stringify(kinds));
 const styles = {}; for (const b of buildings) styles[b.style] = (styles[b.style] || 0) + 1;
 console.log('  buildings by style', JSON.stringify(styles));
-check(buildings.length >= 500 && buildings.length <= 900, `${buildings.length} buildings (500–900)`);
+check(buildings.length >= 1200 && buildings.length <= 1800, `${buildings.length} buildings (1200–1800, ≈ 2 × the 842 of the 7.1 km² map)`);
 check(parkingSpots.length >= 150, `${parkingSpots.length} parking spots (≥ 150)`);
 
 // ---------------------------------------------------------------- road graph
@@ -101,7 +101,7 @@ check(pairHits === 0, `no two buildings overlap (${pairHits})`);
 check(wetB === 0 && outside === 0, `no building on the beach, in the sea or outside the bounds (${wetB}, ${outside})`);
 check(buildings.every((b) => layout.districtAt(b.x, b.z).id === b.district && b.height > 2 && b.floors >= 1 && b.w >= 8 && b.d >= 8), 'building records sane');
 const towers = buildings.filter((b) => b.style === 'tower');
-check(towers.length >= 20 && towers.every((b) => b.height >= 40 && b.height <= 140 && b.district === 'merkez' && layout.districtAt(b.x, b.z).key === 'levent'), `${towers.length} towers, 40–140 m, all in Levent (tallest ${Math.max(...towers.map((b) => b.height))} m)`);
+check(towers.length >= 20 && towers.every((b) => b.height >= 40 && b.height <= 140 && b.district === 'merkez' && ['levent', 'atasehir'].includes(layout.districtAt(b.x, b.z).key)) && towers.some((b) => layout.districtAt(b.x, b.z).key === 'atasehir'), `${towers.length} towers, 40–140 m, all in Levent / Ataşehir (tallest ${Math.max(...towers.map((b) => b.height))} m)`);
 check(buildings.filter((b) => b.district === 'eski_carsi').every((b) => b.floors >= 2 && b.floors <= 4), 'old town is 2–4 storeys');
 let lmHits = 0; for (const l of layout.landmarks) for (const b of buildings) { const [ux, uz] = axis(b); if (circleObbOverlap(l.x, l.z, l.radius, b.x, b.z, ux, uz, b.w / 2, b.d / 2)) lmHits++; }
 check(lmHits === 0, `no building inside a landmark footprint (${lmHits})`);
@@ -329,7 +329,7 @@ section('Boğaz Köprüsü + Fatih Sultan Mehmet Köprüsü');
 section('enlarged map');
 {
   const B = layout.bounds, area = (B.maxX - B.minX) * (B.maxZ - B.minZ) / 1e6;
-  check(area >= 2250 * 1600 / 1e6 * 1.6 && area <= 2250 * 1600 / 1e6 * 2.1, `playable area ${area.toFixed(2)} km² (1.6–2.1 × the 3.60 km² of the first İstanbul map)`);
+  check(area >= 2850 * 2500 / 1e6 * 2.4 && area <= 2850 * 2500 / 1e6 * 3, `playable area ${area.toFixed(2)} km² (2.4–3 × the 7.13 km² of the second İstanbul map; ${(B.maxX - B.minX)} × ${(B.maxZ - B.minZ)} m)`);
   const forts = layout.landmarks.filter((l) => l.type === 'fortress');
   check(forts.length === 2 && forts.some((f) => f.name === 'Rumeli Hisarı' && sideOf(f.x, f.z) === 'avrupa') && forts.some((f) => f.name === 'Anadolu Hisarı' && sideOf(f.x, f.z) === 'anadolu') && forts.every((f) => !layout.isWater(f.x, f.z)), 'Rumeli Hisarı (Avrupa) and Anadolu Hisarı (Anadolu) stand on dry land');
   check(layout.landmarks.some((l) => l.type === 'lighthouse' && l.name === 'Fenerbahçe Feneri' && !layout.isWater(l.x, l.z)), 'Fenerbahçe Feneri on the point');
@@ -340,6 +340,63 @@ section('enlarged map');
   check(named('Caddebostan Sahil Yolu') > 700 && named('Kennedy Caddesi') > 1100 && named('Kuzey Otoyolu') > 900 && named('Hisarüstü Yolu') > 500 && named('Kandilli Yolu') > 800, `long drives: Caddebostan Sahil Yolu ${Math.round(named('Caddebostan Sahil Yolu'))} m, Kennedy Caddesi ${Math.round(named('Kennedy Caddesi'))} m, Kuzey Otoyolu ${Math.round(named('Kuzey Otoyolu'))} m, Hisarüstü Yolu ${Math.round(named('Hisarüstü Yolu'))} m, Kandilli Yolu ${Math.round(named('Kandilli Yolu'))} m`);
   const woods = layout.areas.filter((a) => a.type === 'woods');
   check(woods.length >= 6 && woods.filter((a) => a.reserved).length >= 6 && woods.filter((a) => a.reserved).every((a) => buildings.every((b) => !(a.shape === 'rect' ? pointInRect(b.x, b.z, a) : Math.hypot(b.x - a.x, b.z - a.z) < a.radius))), `${woods.length} woods areas, all free of buildings`);
+}
+
+// ---------------------------------------------------------------- the third enlargement: airport, military zone, no vacant lots
+section('Lodos Havalimanı + Poyraz Askeri Bölgesi + vacant lots');
+{
+  const ap = layout.airports && layout.airports[0], rw = ap && ap.runway;
+  check(!!rw && rw.length >= 1200 && rw.width === 45 && Math.abs(Math.hypot(rw.bx - rw.ax, rw.bz - rw.az) - rw.length) < 0.01 && Math.abs(Math.sin(rw.heading) - rw.dirX) < 1e-3 && rw.thresholds.length === 2 && rw.thresholds.map((t) => t.number).join('/') === '09/27' && rw.approachLights.length >= 10,
+    `runway ${rw && rw.name}: ${rw && rw.length} m × ${rw && rw.width} m, heading ${rw && rw.headingDeg}°, ${rw && rw.approachLights.length} approach lights`);
+  let rwBad = 0;
+  for (let s2 = 0; s2 <= rw.length; s2 += 10) for (const o of [-rw.width / 2 - 60, 0, rw.width / 2 + 60]) {
+    const x = rw.ax + rw.dirX * s2 - rw.dirZ * o, z = rw.az + rw.dirZ * s2 + rw.dirX * o;
+    if (layout.isWater(x, z) || layout.heightAt(x, z) !== 0 || nav.nearestRoad(x, z).dist < 30 || buildings.some((b) => pointInRect(x, z, b, 3))) rwBad++;
+  }
+  check(rwBad === 0 && layout.surfaceAt((rw.ax + rw.bx) / 2, rw.az) === 'asphalt', `runway + 60 m strip: dry, flat, no road or building (${rwBad})`);
+  const inFence = (x, z) => pointInPoly(x, z, ap.fence);
+  check(ap.gates.length >= 4 && ap.parkingSpots.length >= 6 && ap.parkingSpots.every((p) => inFence(p.x, p.z) && pointInRect(p.x, p.z, ap.apron, 1)) && ap.terminal.building >= 0 && buildings[ap.terminal.building].poi === 'airport_terminal' && ap.hangars.every((h) => h.building >= 0), `airport: ${ap.gates.length} gates, ${ap.parkingSpots.length} aircraft stands on the apron, terminal + ${ap.hangars.length} hangars`);
+  check(edges.every((e) => [0, 0.5, 1].every((t) => !inFence(e.ax + (e.bx - e.ax) * t, e.az + (e.bz - e.az) * t))) && nodes.some((n) => n.end === 'barrier' && Math.hypot(n.x - ap.gate.x, n.z - ap.gate.z) < 15), 'no public road inside the airport fence; Kargo Yolu ends at a barrier by the gate');
+  const fb = layout.militaryBases && layout.militaryBases[0];
+  const inBase = (x, z) => pointInPoly(x, z, fb.polygon);
+  check(!!fb && fb.polygon.length >= 4 && fb.gate.width > 6 && fb.spawnPoints.length >= 8 && fb.spawnPoints.every((p) => inBase(p.x, p.z)) && inBase(fb.helipad.x, fb.helipad.z) && fb.motorPool.slots.length === 3 && fb.motorPool.slots.every((p) => inBase(p.x, p.z)) && fb.towers.length >= 5 && inBase(fb.crate.x, fb.crate.z) && fb.signs.length >= 10 && fb.signText.includes('GİRİLMEZ'),
+    `military base: ${fb.polygon.length}-gon fence, gate ${fb.gate.width} m, ${fb.spawnPoints.length} spawn points, ${fb.towers.length} towers, ${fb.signs.length} warning signs`);
+  const baseB = buildings.filter((b) => inBase(b.x, b.z));
+  check(baseB.length >= 8 && baseB.every((b) => fb.buildings.includes(b.id)) && edges.every((e) => [0, 0.5, 1].every((t) => !inBase(e.ax + (e.bx - e.ax) * t, e.az + (e.bz - e.az) * t))) && layout.areas.some((a) => a.type === 'military' && a.id === fb.area), `${baseB.length} base buildings; no road inside the fence; 'military' area polygon`);
+  const pg = layout.poi('military_gate'), pt = layout.poi('airport_terminal'), prs = layout.poi('airport_runway_start'), ph = layout.poi('airport_hangar');
+  check(pg && pt && prs && ph && Math.abs(prs.yaw - rw.heading) < 1e-3 && !inBase(pg.x, pg.z) && Math.hypot(pg.x - fb.gate.x, pg.z - fb.gate.z) < 80 && buildings[ph.building].poi === 'airport_hangar', 'POIs airport_terminal, airport_runway_start (yaw along the runway), airport_hangar, military_gate');
+  for (const [a, b] of [['ferry_pier', 'airport_terminal'], ['ferry_pier', 'military_gate'], ['airport_terminal', 'military_gate']]) {
+    const p = nav.findPath(layout.poi(a), layout.poi(b));
+    check(p.length > 2, `${a} → ${b}: ${Math.round(nav.pathLength(p))} m by road`);
+  }
+  for (const n of ['airport_terminal', 'military_gate']) {
+    const p = nav.findPath(layout.poi(n), layout.poi('expressway_start')), exp = p.some((q) => edges[nav.nearestRoad(q.x, q.z).edge.id].kind === 'expressway');
+    check(exp, `${n} reaches the expressway network`);
+  }
+  // vacant lots: sample dry land of the paved district types; nothing may stay bare grey (> 22 m from any building,
+  // road, area or landmark)
+  const rng = new RNG(21), B = layout.bounds; let bare = 0, tested = 0;
+  const near = (x, z, r) => buildings.some((b) => Math.abs(b.x - x) < r + b.w + b.d && Math.abs(b.z - z) < r + b.w + b.d && pointInRect(x, z, b, r));
+  const covered = (x, z) => layout.areas.some((a) => (a.shape === 'rect' ? pointInRect(x, z, a, 4) : a.shape === 'circle' ? Math.hypot(x - a.x, z - a.z) < a.radius + 4 : a.type === 'military' && pointInPoly(x, z, a.points)));
+  for (let i = 0; i < 3000; i++) {
+    const x = rng.range(B.minX + 30, B.maxX - 30), z = rng.range(B.minZ + 30, B.maxZ - 30), d = layout.districtAt(x, z);
+    if (!['merkez', 'eski_carsi'].includes(d.id) || offshore(x, z) > -60) continue;
+    tested++;
+    if (nav.nearestRoad(x, z).dist < 26 || covered(x, z) || near(x, z, 11) || layout.landmarks.some((l) => Math.hypot(l.x - x, l.z - z) < l.radius + 8)) continue;
+    bare++;
+  }
+  check(bare <= tested * 0.01, `vacant lots filled: ${bare} of ${tested} sampled points of the paved districts are bare (≤ 1 %); ${layout.stats.fillAreas} fill areas`);
+  let fillHits = 0;
+  for (const a of layout.areas) if (a.fill) {
+    if (buildings.some((b) => Math.abs(b.x - a.x) < 80 && Math.abs(b.z - a.z) < 80 && obbOverlap(a.x, a.z, 1, 0, a.w / 2, a.d / 2, b.x, b.z, Math.cos(b.yaw), -Math.sin(b.yaw), b.w / 2, b.d / 2))) fillHits++;
+    else if (layout.isRoad(a.x, a.z) || layout.isWater(a.x, a.z)) fillHits++;
+  }
+  check(fillHits === 0, `fill areas stay off buildings, roads and water (${fillHits})`);
+  // density report
+  const land = {}, cnt = {};
+  for (let z = B.minZ + 10; z < B.maxZ; z += 20) for (let x = B.minX + 10; x < B.maxX; x += 20) if (!layout.isWater(x, z)) { const k = layout.districtAt(x, z).key; land[k] = (land[k] || 0) + 400; }
+  for (const b of buildings) { const k = layout.districtAt(b.x, b.z).key; cnt[k] = (cnt[k] || 0) + 1; }
+  console.log('  density (buildings / km² of land):', Object.keys(land).sort((a, b) => (cnt[b] || 0) / land[b] - (cnt[a] || 0) / land[a]).map((k) => `${k} ${Math.round((cnt[k] || 0) / land[k] * 1e6)}`).join(', '));
 }
 
 console.log(failed ? `\n${failed} CHECK(S) FAILED` : '\nall checks passed');

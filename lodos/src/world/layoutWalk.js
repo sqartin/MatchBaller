@@ -149,7 +149,7 @@ export function buildWalkGraph({ nodes, edges, areas, decks, buildings = [] }) {
   }
   // squares and parks: a centre node with paths to the surrounding corners
   for (const a of areas) {
-    if (!(a.type === 'plaza' || a.type === 'park') || a.id === 'roundabout') continue;
+    if (!(a.type === 'plaza' || a.type === 'park') || a.id === 'roundabout' || a.fill) continue;
     const c = addNode(a.x + (a.type === 'plaza' && a.shape === 'rect' ? 9 : 0), a.z, a.type, -1);
     const r = a.shape === 'rect' ? Math.hypot(a.w, a.d) * 0.5 + 16 : a.radius + 26;
     const near = [];                                   // the 4 nearest corners (ties by id)
@@ -204,8 +204,9 @@ export function buildParking({ edges, nodes, areas, rng }) {
   }
   for (const a of areas) {
     if (a.type !== 'parking') continue;
+    if (a.fill && (a.w < 30 || a.d < 18)) continue;                   // small neighbourhood lots: no painted bays
     const c = Math.cos(a.yaw), s = Math.sin(a.yaw);
-    const cols = Math.floor((a.w - 8) / 2.7), x0 = -(cols - 1) * 1.35;
+    const cols = Math.min(a.fill ? 12 : 999, Math.floor((a.w - 8) / 2.7)), x0 = -(cols - 1) * 1.35;
     // double rows of bays separated by 6.4 m aisles, laid out across the depth
     let row = 0;
     for (let lz = -a.d * 0.5 + 3.6; lz + 2.6 <= a.d * 0.5 - 1; row++) {
@@ -214,6 +215,7 @@ export function buildParking({ edges, nodes, areas, rng }) {
         add(a.x + lx * c + lz * s, a.z - lx * s + lz * c, a.yaw + (row % 2 ? Math.PI : 0), 'lot', -1, a.id);
       }
       lz += row % 2 ? 5.4 : 5.2 + 6.4;
+      if (a.fill) break;                                                 // neighbourhood lots: one row of bays
     }
   }
   return spots;

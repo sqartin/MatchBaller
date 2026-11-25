@@ -15,6 +15,8 @@ export function createWorldData(seed = WORLD_SEED) {
     seed, layout, nav,
     size: { minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ },
     pois: layout.pois,
+    airports: layout.airports,              // [0] = Lodos Havalimanı (runway for aircraft, see layout.js header)
+    militaryBases: layout.militaryBases,    // [0] = Poyraz Askeri Bölgesi (polygon = trespass zone)
     heightAt: (x, z) => layout.heightAt(x, z),
     isWater: (x, z) => layout.isWater(x, z),
     waterDepthAt: (x, z) => layout.waterDepthAt(x, z),

@@ -5,7 +5,10 @@
 // (floodlit stone, wall / tower colliders), the Fenerbahçe lighthouse, the Çamlıca TV tower on the eastern hills, the Kapalıçarşı domes, two ferries that shuttle across the strait
 // (Üsküdar ⇄ Beşiktaş, Kadıköy ⇄ Eminönü), Ahırkapı lighthouse with a rotating night beam, the Dolmabahçe clock tower
 // with working dials, the Haydarpaşa quay cranes and container stacks, gasworks tanks, the Kadıköy stadium, fountains,
-// the port gate, moored yachts, sailboats and fishing boats. Geometry: landmarkGeo.js (merged, vertex-coloured, night
+// the port gate, moored yachts, sailboats and fishing boats; Lodos Havalimanı (runway / taxiway / apron paint, edge,
+// threshold and approach lights, control tower, perimeter fence, cargo gate) and Poyraz Askeri Bölgesi (razor-wire fence with
+// "ASKERİ BÖLGE — GİRİLMEZ" plates, gate checkpoint, watchtowers, helipad, motor pool, firing range, parade ground) — the
+// flat site meshes use a separate material instance (not in lodMeshes()). Geometry: landmarkGeo.js (merged, vertex-coloured, night
 // glow attribute). createLandmarks(game, data) → { init, update(dt), dispose } — world/world.js calls it.
 // Static box / cylinder colliders (moving ferries have none). Billboards are drawn by props.js.
 //
@@ -26,9 +29,12 @@ import {
   buildLighthouse, buildBeam, buildClockTower, buildDials, buildFerrisBase, buildFerrisWheel, buildGondola, buildCrane, buildContainer,
   buildRadioTower, buildOilTank, buildStadium, buildFountain, buildGate, buildYacht, buildSailboat, buildFishingBoat, buildFerry,
   buildMosque, buildGalataTower, buildMaidenTower, buildBridgeTower, buildBridgeCables, buildAnchorage, buildTvTower, buildBazaar, buildFortress,
+  buildControlTower, buildWatchtower, buildFence, buildAirfield, buildMilitaryGround,
 } from './landmarkGeo.js';
 
 const TAU = Math.PI * 2, SEA = -0.5;
+/** uv rects of the four rows of the sign texture (row 0 at the top). */
+const SIGN_UV = [0, 1, 2, 3].map((i) => [0, 1 - (i + 1) / 4, 1, 1 - i / 4]);
 const CONTAINER_COLORS = [0xb5432e, 0x2f5f8f, 0x3c7a4e, 0xd08a2a, 0x7d8388, 0x8c2f39, 0x1f6f78, 0xc9c4b4, 0x4a4f6e];
 const CABIN_COLORS = [0xd9412f, 0xf2c230, 0x2d6fb8, 0x2f9a78, 0xe8793a, 0xf5f2ea];
 const BOAT_COLORS = [0x2d6fb8, 0xd9412f, 0xf5f2ea, 0x2f9a78, 0xf2c230];
@@ -64,7 +70,7 @@ export function createLandmarks(game, data) {
   const meshes = [], disposables = [], bodies = [], boats = [], fleetMeshes = [], ferryList = [];
   const stats = { meshes: 0, triangles: 0, colliders: 0, containers: 0, boats: 0, mosques: 0, ferries: 0 };
   const objects = {};
-  let night = { value: 0 }, mat = null, beamMat = null, blinkMat = null, signMat = null, dialMat = null, cableMat = null;
+  let night = { value: 0 }, mat = null, siteMat = null, beamMat = null, blinkMat = null, signMat = null, dialMat = null, cableMat = null;
   let wheel = null, gondolas = null, wheelAngle = 0, clock = 10.17, ready = false, t = 0;
   const lmOf = (type) => layout.landmarks.filter((l) => l.type === type);
   const ground = (x, z) => Math.max(0, layout.heightAt(x, z));
@@ -120,7 +126,10 @@ export function createLandmarks(game, data) {
       uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uHour: { value: 0 }, uMinute: { value: 0 }, uNight: { value: 0 } }]),
       vertexShader: DIAL_VERT, fragmentShader: DIAL_FRAG, fog: true,
     });
-    disposables.push(mat, beamMat, blinkMat, dialMat);
+    // separate instance for the flat airfield / military ground + fences (not a landmark silhouette: kept out of lodMeshes)
+    siteMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+    siteMat.onBeforeCompile = mat.onBeforeCompile;
+    disposables.push(mat, beamMat, blinkMat, dialMat, siteMat);
   }
 
   // ------------------------------------------------------------------------------------------- builders
@@ -133,7 +142,7 @@ export function createLandmarks(game, data) {
     add(beam);
     if (!objects.lighthouse) { objects.lighthouse = lh; objects.beam = beam; }
     (objects.lighthouses || (objects.lighthouses = [])).push(lh); (objects.beams || (objects.beams = [])).push(beam);
-    cyl(l.x, l.z, LIGHTHOUSE.radius, 24, y); box(l, -7.6, 0.5, 3.5, 1.9, 2.6, y);
+    cyl(l.x, l.z, LIGHTHOUSE.radius, 24, y); cyl(l.x, l.z, 5.6, 2.2, y); box(l, -7.6, 0.5, 3.5, 1.9, 2.6, y);   // + the plinth
   }
   function clockTower(l) {
     const y = ground(l.x, l.z);
@@ -198,9 +207,11 @@ export function createLandmarks(game, data) {
     let n = 0;
     const L20 = 6.06, H = 2.59, W = 2.44, bay = L20 * 2 + 0.3, rows = 4, pitch = W + 0.16, depth = rows * pitch, aisle = 8.5;
     for (const a of yards) {
+      let bays = a.fill ? 2 : 1e9;                     // neighbourhood storage lots (vacant-lot fill): a few stacks only
       for (let bz = -a.d / 2 + 7; bz + depth <= a.d / 2 - 7; bz += depth + aisle) {
         let k = 0;
         for (let bx = -a.w / 2 + 7; bx + bay <= a.w / 2 - 7; bx += bay + (++k % 3 === 0 ? 7 : 0.6)) {
+          if (bays-- <= 0) break;
           const cx = a.x + bx + bay / 2, cz = a.z + bz + depth / 2, r = rng.next(), base = rng.int(1, 3);
           if (r < 0.18 || layout.isRoad(cx, cz) || layout.isWater(cx, cz)) continue;
           const road = nav.nearestRoad(cx, cz, 40);
@@ -246,21 +257,72 @@ export function createLandmarks(game, data) {
     const N = 20, A = w / 2 - 2, B = d / 2 - 2;
     for (let i = 0; i < N; i++) {
       const a = ((i + 0.5) / N) * TAU, tx = -A * Math.sin(a), tz = B * Math.cos(a), len = Math.hypot(tx, tz) * (TAU / N) / 2 + 0.8;
-      if (physicsOk()) { const [x, z] = toWorld(l, Math.cos(a) * A, Math.sin(a) * B); bodies.push(staticBox({ position: [x, 10, z], halfExtents: [2.2, 10, len], yaw: l.yaw + Math.atan2(tx, tz) })); stats.colliders++; }
+      if (physicsOk()) { const [x, z] = toWorld(l, Math.cos(a) * A, Math.sin(a) * B); const sh = Math.max(20, (l.size || 28)) / 2; bodies.push(staticBox({ position: [x, y + sh, z], halfExtents: [2.2, sh, len], yaw: l.yaw + Math.atan2(tx, tz) })); stats.colliders++; }
     }
-    for (const s of [-1, 1]) { const [x, z] = toWorld(l, s * (w / 2 + 0.35), 0); signs.quad(38, 4.75, x, y + l.size * 0.56, z, 0xffffff, { ry: l.yaw + s * Math.PI / 2, uv: [0, 0, 1, 0.5] }); }
+    for (const s of [-1, 1]) { const [x, z] = toWorld(l, s * (w / 2 + 0.35), 0); signs.quad(38, 4.75, x, y + l.size * 0.56, z, 0xffffff, { ry: l.yaw + s * Math.PI / 2, uv: SIGN_UV[1] }); }
   }
   function fountain(l) {
     const g = new Geo(); buildFountain(g, 0, 0, l.radius, l.size);
     add(mesh(g.build(), l.x, ground(l.x, l.z), l.z, l.yaw));
-    cyl(l.x, l.z, l.radius - 0.3, 1.0, ground(l.x, l.z));
+    const fy = ground(l.x, l.z);
+    cyl(l.x, l.z, l.radius - 0.3, 1.0, fy); cyl(l.x, l.z, 2.2, 2.3, fy); cyl(l.x, l.z, 0.6, Math.max(2.5, (l.size || 4) - 0.8), fy);   // basin, bowl, column
   }
   function gate(l, signs) {
     const r = nav.nearestRoad(l.x, l.z, 30), width = r ? r.edge.width : 9, hx = gateHalf(width), y = ground(l.x, l.z);
     objects.gate = add(mesh(buildGate(width), l.x, y, l.z, l.yaw));
-    for (const s of [-1, 1]) { box(l, s * hx, 0, 0.6, 3.7, 0.6); const [x, z] = toWorld(l, 0, s * 0.68); signs.quad(Math.min(hx * 2 - 0.6, 15), 1.25, x, y + GATE.beamY + 0.75, z, 0xffffff, { ry: l.yaw + (s > 0 ? 0 : Math.PI), uv: [0, 0.5, 1, 1] }); }
+    for (const s of [-1, 1]) { box(l, s * hx, 0, 0.6, 3.7, 0.6); const [x, z] = toWorld(l, 0, s * 0.68); signs.quad(Math.min(hx * 2 - 0.6, 15), 1.25, x, y + GATE.beamY + 0.75, z, 0xffffff, { ry: l.yaw + (s > 0 ? 0 : Math.PI), uv: SIGN_UV[l.sign === 'military' ? 3 : l.sign === 'airport' ? 2 : 0] }); }
     box(l, hx + 2.7, 0, 1.5, 1.4, 1.5);
   }
+  // ------------------------------------------------------------------------------------------- airport + military zone
+  function controlTower(l) {
+    const y = ground(l.x, l.z);
+    objects.controlTower = add(mesh(buildControlTower(l.size), l.x, y, l.z, l.yaw));
+    box(l, 0, 0, 9, 4.5, 6, y); cyl(l.x, l.z, 3.6, l.size);
+  }
+  function watchtowers() {
+    const list = lmOf('watchtower'); if (!list.length) return;
+    const g = buildWatchtower(list[0].size); disposables.push(g);
+    const im = new THREE.InstancedMesh(g, siteMat, list.length);
+    list.forEach((l, i) => { _m.compose(_p.set(l.x, ground(l.x, l.z), l.z), _q.setFromEuler(_e.set(0, l.yaw, 0)), _s.set(1, 1, 1)); im.setMatrixAt(i, _m); cyl(l.x, l.z, 2.4, l.size - 3.6); });
+    im.castShadow = !!game.quality.shadows; im.receiveShadow = true; im.computeBoundingSphere();
+    objects.watchtowers = add(im);
+  }
+  /** Long thin static boxes along fence runs. */
+  function fenceColliders(runs, height) {
+    if (!physicsOk()) return;
+    for (const f of runs) {
+      const len = Math.hypot(f.bx - f.ax, f.bz - f.az); if (len < 0.5) continue;
+      bodies.push(game.physics.addStaticBox({ position: [(f.ax + f.bx) / 2, height / 2, (f.az + f.bz) / 2], halfExtents: [0.2, height / 2, len / 2], yaw: Math.atan2(f.bx - f.ax, f.bz - f.az) })); stats.colliders++;
+    }
+  }
+  function siteMesh(geometry, cast = false) { const m = mesh(geometry, 0, 0, 0, 0, siteMat, cast); return add(m); }
+  function airports() {
+    objects.airports = [];
+    for (const ap of layout.airports || []) {
+      objects.airports.push(siteMesh(buildAirfield(ap)), siteMesh(buildFence(ap.fenceRuns, { height: 2.8 }), true));
+      fenceColliders(ap.fenceRuns, 2.8);
+    }
+  }
+  function militaryBases(signs) {
+    objects.military = [];
+    for (const mb of layout.militaryBases || []) {
+      objects.military.push(siteMesh(buildMilitaryGround(mb)), siteMesh(buildFence(mb.fenceRuns, { height: 3.2, post: 6, wires: 5, razor: true, color: 0x7d8466 }), true));
+      fenceColliders(mb.fenceRuns, 3.6);
+      const r = mb.range; if (physicsOk()) { bodies.push(game.physics.addStaticBox({ position: [r.x + r.w / 2 + 3, 3, r.z], halfExtents: [5, 3, r.d / 2 + 4] })); stats.colliders++; }
+      const posts = new Geo();
+      for (const sg of mb.signs) {                   // "ASKERİ BÖLGE — GİRİLMEZ" plates on the outside of the fence
+        const fx = Math.sin(sg.yaw), fz = Math.cos(sg.yaw);
+        signs.quad(3.2, 0.4, sg.x + fx * 0.08, 1.75, sg.z + fz * 0.08, 0xffffff, { ry: sg.yaw, uv: SIGN_UV[3] });
+        posts.box(3.4, 0.56, 0.05, sg.x, 1.75, sg.z, 0xb3261e, { ry: sg.yaw });
+      }
+      // gate checkpoint: lowered barrier arm stripes + concrete blocks forming a chicane outside the gate
+      const gt = mb.gate, gx = Math.sin(gt.yaw), gz = Math.cos(gt.yaw), rx = gz, rz = -gx;
+      posts.beam([gt.barrier.x + rx * (gt.width / 2 - 0.4), 1.05, gt.barrier.z + rz * (gt.width / 2 - 0.4)], [gt.barrier.x - rx * (gt.width / 2 - 2.2), 1.05, gt.barrier.z - rz * (gt.width / 2 - 2.2)], 0.14, 0xf4f4ee);
+      for (const k of [-1, 1]) posts.box(1.0, 0.9, 2.2, gt.x - gx * 16 + rx * k * (gt.width / 2 - 1.2), 0.45, gt.z - gz * 16 + rz * k * (gt.width / 2 - 1.2) + 0, 0xc9c4b6, { ry: gt.yaw });
+      objects.military.push(siteMesh(posts.build()));
+    }
+  }
+
   // ------------------------------------------------------------------------------------------- İstanbul
   function mosques() {
     const list = lmOf('mosque'); objects.mosques = [];
@@ -268,7 +330,10 @@ export function createLandmarks(game, data) {
       const m = buildMosque(l.dome, l.minarets, l.court);
       const y = ground(l.x, l.z);
       objects.mosques.push(add(mesh(m.geometry, l.x, y, l.z, l.yaw)));
-      box(l, 0, m.hall.z, m.hall.half, m.hall.height * 0.5, m.hall.half, y);
+      // prayer hall body up to the drum, then the dome as a cylinder (one box to the dome top left invisible corners)
+      const dr = l.dome || m.hall.half * 0.5, hb = Math.max(4, m.hall.height - dr * 1.25);
+      box(l, 0, m.hall.z, m.hall.half, hb * 0.5, m.hall.half, y);
+      { const [hx, hz] = toWorld(l, 0, m.hall.z); cyl(hx, hz, dr * 1.02, m.hall.height - hb, y + hb); }
       for (const q of m.minarets) { const [x, z] = toWorld(l, q.x, q.z); cyl(x, z, q.r * 1.3, q.h, y); }
       const c = m.court, hw = c.w / 2, hd = c.d / 2, seg = (c.w - c.gate) / 4;
       for (const s of [-1, 1]) {
@@ -281,12 +346,12 @@ export function createLandmarks(game, data) {
   function galata(l) {
     const y = ground(l.x, l.z);
     objects.galata = add(mesh(buildGalataTower(), l.x, y, l.z, l.yaw));
-    cyl(l.x, l.z, 8.4, 46, y);
+    cyl(l.x, l.z, 8.6, 38.6, y); cyl(l.x, l.z, 9.5, 2.6, y + 36); cyl(l.x, l.z, 7.6, 7.4, y + 38.6); cyl(l.x, l.z, 3.6, 10, y + 46);   // body + gallery, upper drum, cone
   }
   function maiden(l) {
     const y = Math.max(0, ground(l.x, l.z));
     objects.maiden = add(mesh(buildMaidenTower(), l.x, y, l.z, l.yaw));
-    box(l, 1, -4, 3.6, 10, 3.6, y); box(l, -2, 5, 7.6, 2.8, 4.6, y);
+    box(l, 1, -4, 3.6, 10, 3.6, y); box(l, -2, 5, 7.6, 2.8, 4.6, y); cyl(l.x, l.z, 16.8, 3.2, y - 1.6);   // + the fortified platform
   }
   function bogaz(blink) {
     objects.bridge = []; objects.cablesAll = [];
@@ -336,7 +401,7 @@ export function createLandmarks(game, data) {
   function bazaar(l) {
     const y = ground(l.x, l.z);
     objects.bazaar = add(mesh(buildBazaar(l.w, l.d), l.x, y, l.z, l.yaw));
-    box(l, 0, 0, l.w / 2, 4, l.d / 2, y);
+    box(l, 0, 0, l.w / 2, 4, l.d / 2, y); box(l, 0, 0, l.w / 2 - 1.5, 1.4, l.d / 2 - 1.5, y + 8);   // + the dome field
   }
   /** Ferries shuttling between pier heads: dock point = head centre + head axis · (d/2 + 6.5). */
   function ferries() {
@@ -410,10 +475,11 @@ export function createLandmarks(game, data) {
   }
   function signMesh(signs) {
     if (!signs.triangles) return;
-    const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 256;
+    const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 512;
     const c = cv.getContext('2d');
-    const row = (y, bg, fg, text) => { c.fillStyle = bg; c.fillRect(0, y, 1024, 128); c.strokeStyle = fg; c.lineWidth = 6; c.strokeRect(8, y + 8, 1008, 112); c.fillStyle = fg; c.font = '900 84px "Arial Narrow", Arial, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(text, 512, y + 68); };
+    const row = (y, bg, fg, text) => { c.fillStyle = bg; c.fillRect(0, y, 1024, 128); c.strokeStyle = fg; c.lineWidth = 6; c.strokeRect(8, y + 8, 1008, 112); c.fillStyle = fg; let fs = 84; c.font = `900 ${fs}px "Arial Narrow", Arial, sans-serif`; while (fs > 40 && c.measureText(text).width > 960) { fs -= 4; c.font = `900 ${fs}px "Arial Narrow", Arial, sans-serif`; } c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(text, 512, y + 68); };
     row(0, '#17324d', '#f2ead0', 'HAYDARPAŞA LİMANI'); row(128, '#f1eee6', '#1f4f8a', 'KADIKÖY STADYUMU');
+    row(256, '#1f4f8a', '#f2f2ee', 'LODOS HAVALİMANI'); row(384, '#b3261e', '#f7f3e8', 'ASKERİ BÖLGE — GİRİLMEZ');
     const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
     signMat = new THREE.MeshBasicMaterial({ map: tex });
     disposables.push(tex, signMat);
@@ -432,6 +498,7 @@ export function createLandmarks(game, data) {
       () => lmOf('stadium').forEach((l) => stadium(l, signs)), () => lmOf('fountain').forEach(fountain), () => lmOf('gate').forEach((l) => gate(l, signs)),
       mosques, () => lmOf('galata_tower').forEach(galata), () => lmOf('maiden_tower').forEach(maiden), () => bogaz(blink), () => lmOf('fortress').forEach(fortress),
       () => lmOf('tv_tower').forEach((l) => tvTower(l, blink)), () => lmOf('bazaar').forEach(bazaar), fleet, ferries,
+      () => lmOf('control_tower').forEach(controlTower), watchtowers, airports, () => militaryBases(signs),
     ];
     for (const step of steps) { try { step(); } catch (err) { game._report?.('landmarks', 'build', err); } }
     if (blink.triangles) objects.blink = add(mesh(blink.build(), 0, 0, 0, 0, blinkMat, false));
@@ -467,7 +534,7 @@ export function createLandmarks(game, data) {
     },
     dispose() {
       ready = false;
-      for (const o of [objects.lighthouse, objects.beam, objects.clock, objects.dials, objects.ferris, objects.cranes, objects.containers, objects.radio, objects.tanks, objects.stadium, objects.gate, objects.galata, objects.maiden, objects.cables, objects.tv, objects.bazaar, objects.blink, objects.signs, ...(objects.mosques || []), ...(objects.bridge || []), ...(objects.ferries || []), ...(objects.fortresses || []), ...(objects.cablesAll || []), ...(objects.lighthouses || []), ...(objects.beams || [])]) if (o && o.parent) o.parent.remove(o);
+      for (const o of [objects.lighthouse, objects.beam, objects.clock, objects.dials, objects.ferris, objects.cranes, objects.containers, objects.radio, objects.tanks, objects.stadium, objects.gate, objects.galata, objects.maiden, objects.cables, objects.tv, objects.bazaar, objects.blink, objects.signs, objects.controlTower, objects.watchtowers, ...(objects.airports || []), ...(objects.military || []), ...(objects.mosques || []), ...(objects.bridge || []), ...(objects.ferries || []), ...(objects.fortresses || []), ...(objects.cablesAll || []), ...(objects.lighthouses || []), ...(objects.beams || [])]) if (o && o.parent) o.parent.remove(o);
       ferryList.length = 0;
       for (const m of meshes) { if (m.parent) m.parent.remove(m); if (m.isInstancedMesh) m.dispose(); }
       for (const d of disposables) d.dispose();

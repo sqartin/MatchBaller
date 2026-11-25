@@ -231,7 +231,7 @@ export function createDevMenu(game) {
         return pl || null;
       }
       if (p.inVehicle) p.exitVehicle({ instant: true, silent: true });
-      const pl = air.spawnOnRoad(type, p.position);
+      const pl = (where === 'airport' && typeof air.spawnAtAirport === 'function' ? air.spawnAtAirport(type) : null) || air.spawnOnRoad(type, p.position);
       if (!pl) { notify('Yakında uygun düz yol yok'); return null; }
       // put the player beside the door, facing the plane
       const d = pl.doorPosition('left');

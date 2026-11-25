@@ -3,7 +3,14 @@
 // Facade tiles are ONE BAY × ONE FLOOR and are repeated in the shader, so windows always align with floor counts.
 // Light neutral pixels take the per-building vertex tint; dark or saturated pixels (shutters, frames, glass) keep their colour.
 //
-// API: TILES.<NAME> = { layer, bw }   bw = nominal bay width (facade tiles) or tile size in metres (surface tiles)
+// Wave 3 (Istanbul): tiles may be FAMILIES of n variant layers (the shader picks one per facade cell); alpha is a material
+// class (1 / 0.9 glass, 0.6 fabric / interior, 0.3 shutter, 0 wall — see buildings.js). Families: apartment windows
+// (APT_W / APT_D / APT_L / APT_S / APT_R / STAIR / APT_E), ground-floor shops (SHOP, incl. rolled kepenk shutters),
+// balcony fronts (BAL), Pera masonry (MAS_W / MAS_G / BRK_W / CORNICE), Ottoman timber (WOOD_W / WOOD_G / CUMBA / CLAP),
+// gecekondu (GEC_W), party walls (FIRE), roof clutter (TANK / ACU / DISH), industry (FACT / SAW / WS …), offices, curtain
+// walls, hotels, villas, civic. Sign strips carry original Turkish shop names (bakkal, eczane, kuaför, emlak, büfe …).
+// API: TILES.<NAME> = { layer, bw, n }   bw = nominal bay width (facade tiles) or tile size in metres (surface tiles),
+//      n = family size (layers layer … layer + n − 1)
 //      SIGNS.shop[i] | .work[i] | .roof[i] | .poi[name] = { layer, v0, v1, aspect }   (u spans 0..1)
 //      LAYER_COUNT, createFacadeTexture(size = 256, photo = false) → THREE.DataArrayTexture
 //        photo = true paints flat wall areas (no procedural grain / ribs): the photographic surface arrays supply the material.
@@ -336,9 +343,14 @@ function kepenk(P, x, y, w, h, down = 1, tag = false) {
   P.r(x - 0.01, y - 0.045, w + 0.02, 0.045, '#7d8083', SHUT);
   P.g(x, y, w, hh, '#a7abad', '#8a8e90', SHUT);
   for (let yy = y + 0.012; yy < y + hh; yy += 0.024) { P.r(x, yy, w, 0.006, 'rgba(0,0,0,0.28)'); P.r(x, yy + 0.006, w, 0.004, 'rgba(255,255,255,0.22)'); }
-  if (tag) {
-    const cols = ['#1d1d1d', '#c22d4a', '#2a62b8', '#e0a21b'];
-    for (let i = 0; i < 7; i++) P.poly([x + 0.08 + i * 0.09, y + hh * 0.6, x + 0.13 + i * 0.09, y + hh * 0.42, x + 0.16 + i * 0.09, y + hh * 0.55, x + 0.11 + i * 0.09, y + hh * 0.72], cols[i % 4], SHUT);
+  if (tag) { // a spray-painted tag: a few loose looping strokes
+    const c = ['#1d1d1d', '#a8283e', '#2a52a0', '#2b2b2b'][(P.rnd() * 4) | 0];
+    for (const g of [P.ctx, P.mctx]) {
+      g.save(); g.strokeStyle = g === P.ctx ? c : 'rgb(77,77,77)'; g.lineWidth = Math.max(1, P.S * 0.012); g.lineCap = 'round'; g.beginPath();
+      let px = x + w * 0.2, py = y + hh * 0.6; g.moveTo(px * P.S, py * P.S);
+      for (let i = 0; i < 9; i++) { const nx = px + w * (0.03 + P.rnd() * 0.06), ny = y + hh * (0.35 + P.rnd() * 0.4); g.quadraticCurveTo((px + nx) / 2 * P.S, (py - hh * 0.25) * P.S, nx * P.S, ny * P.S); px = nx; py = ny; }
+      g.stroke(); g.restore();
+    }
   }
   P.r(x, y + hh - 0.012, w, 0.012, '#5d6063', SHUT);
 }
@@ -348,7 +360,7 @@ const CURT = ['#d9cfb8', '#c9b38f', '#e0d8cc', '#b9a58a'];
 /** Single window bay, four flats' worth of variety (frames, tulle, curtains, AC unit, pots). */
 def('APT_W', 3.4, (P, k) => {
   wall(P, '#ece8df'); floorLine(P, '#ddd8cc');
-  const x = 0.29, y = 0.25, w = 0.42, h = 0.46;
+  const x = 0.27, y = 0.22, w = 0.46, h = 0.5;
   const frame = [FRAMES.pvc, FRAMES.alu, FRAMES.pvc, FRAMES.wood][k];
   resWin(P, x, y, w, h, { frame, tulle: k === 0 ? 0.6 : k === 3 ? 1 : 0, curtain: k === 2 ? '#d8d0c0' : k === 0 ? CURT[1] : null, blind: k === 1 ? 0.35 : 0, boxCol: k === 3 ? '#d9d3c4' : null });
   if (k === 1) acUnit(P, x + w + 0.04, y + h - 0.02);
@@ -370,10 +382,9 @@ def('APT_L', 3.4, (P, k) => {
 /** Kitchen / bathroom bay (side walls): small high window + vent. */
 def('APT_S', 3.4, (P, k) => {
   wall(P, '#ece8df'); floorLine(P, '#ddd8cc');
-  resWin(P, 0.18, 0.25, 0.22, 0.3, { frame: FRAMES.pvc, mv: 0, blind: 0.4, box: false });
-  resWin(P, 0.6, 0.22, 0.22, 0.2, { frame: k ? FRAMES.alu : FRAMES.pvc, mv: 0, glass: GP, g0: '#8a9aa0', g1: '#5d6a70', box: false });
-  P.disc(0.71, 0.55, 0.035, '#b8b6ae'); P.disc(0.71, 0.55, 0.025, '#55575a');
-  if (k) acUnit(P, 0.14, 0.66, 0.85);
+  resWin(P, 0.14, 0.24, 0.3, 0.42, { frame: FRAMES.pvc, mv: 1, tulle: 0.7, box: k === 0 });
+  resWin(P, 0.6, 0.22, 0.24, 0.24, { frame: k ? FRAMES.alu : FRAMES.pvc, mv: 0, glass: GP, g0: '#8a9aa0', g1: '#5d6a70', box: false });
+  if (k) acUnit(P, 0.6, 0.6, 0.85);
 }, 2);
 /** Stair core: half-landing window between floors (glass block or small window). */
 def('STAIR', 2.2, (P, k) => {
@@ -472,7 +483,11 @@ def('MAS_G', 3.6, (P, k) => {
   const x = 0.14, y = 0.18, w = 0.72, h = 0.82;
   P.arch(x - 0.03, y - 0.03, w + 0.06, h + 0.03, '#ece5d7'); P.r(x + w / 2 - 0.035, y - 0.03, 0.07, 0.08, '#f4efe4');
   P.arch(x, y, w, h, '#2b2e31');
-  if (k === 0) { P.arch(x + 0.02, y + 0.02, w - 0.04, h - 0.02, '#6d7c82', GP); P.g(x + 0.02, y + 0.38, w - 0.04, 0.44, '#8a8f8a', '#3d4447', GP); for (let s = 0; s < 2; s++) for (let i = 0; i < 8; i++) P.r(x + 0.04 + i * 0.08, y + 0.42 + s * 0.16, 0.06, 0.08, GOODS[3][(i + s) % 6], FAB); P.r(x + 0.02, y + 0.36, w - 0.04, 0.012, '#2b2e31'); }
+  if (k === 0) { // a lit shop behind a glazed arch: back-wall shelves, counter, a hanging lamp
+    P.arch(x + 0.02, y + 0.02, w - 0.04, h - 0.02, '#6d7c82', GP); P.g(x + 0.02, y + 0.38, w - 0.04, 0.44, '#b9ae98', '#6b6253', GP);
+    for (let s = 0; s < 3; s++) { const sy = y + 0.42 + s * 0.11; P.r(x + 0.06, sy + 0.06, w - 0.12, 0.008, '#4a3a2a', FAB); for (let i = 0; i < 14; i++) if (P.rnd() < 0.8) P.r(x + 0.07 + i * 0.042, sy + 0.06 - 0.03 - P.rnd() * 0.025, 0.028, 0.03 + P.rnd() * 0.02, GOODS[(s + i) % 4][(i * 7 + s) % 6], FAB); }
+    P.r(x + 0.1, y + 0.72, w * 0.45, 0.1, '#5a4030', FAB); P.r(x + w * 0.55, y + 0.36, 0.006, 0.08, '#333'); P.disc(x + w * 0.55, y + 0.45, 0.025, '#f4d9a0', GP);
+    P.r(x + 0.02, y + 0.36, w - 0.04, 0.012, '#2b2e31'); P.r(x + w / 2 - 0.006, y + 0.36, 0.012, h - 0.36, '#2b2e31'); }
   else if (k === 1) { P.arch(x + 0.02, y + 0.02, w - 0.04, 0.34, '#55666e', GP); kepenk(P, x + 0.02, y + 0.36, w - 0.04, h - 0.36, 1, true); }
   else { P.arch(x + 0.02, y + 0.02, w - 0.04, 0.3, '#3b4a52', GP); for (let i = 1; i < 4; i++) P.r(x + 0.02 + i * (w - 0.04) / 4, y + 0.06, 0.008, 0.28, '#2b2e31'); door(P, x + 0.1, y + 0.33, w - 0.2, h - 0.33, '#4a2e1c', '#2f1c10', { frame: '#2b2e31' }); }
 }, 3);
@@ -483,16 +498,17 @@ def('BRK_W', 3.6, (P, k) => {
   P.r(x - 0.05, y - 0.06, w + 0.1, h + 0.1, '#e9e2d2'); P.r(x - 0.05, y + h + 0.04, w + 0.1, 0.012, SHADOW);
   for (let i = 0; i < 7; i++) P.r(x - 0.05 + i * ((w + 0.1) / 7), y - 0.1, (w + 0.1) / 7 - 0.006, 0.04, i === 3 ? '#f4efe4' : '#e3dbc9');
   P.g(x, y, w, h, GLASS0, GLASS1, GP); P.r(x + w / 2 - 0.006, y, 0.012, h, '#e9e2d2'); P.r(x, y + h * 0.35, w, 0.01, '#e9e2d2');
-  if (k) shutterPair(P, x, y, w, h, '#6b2f24', '#45190f'); else { P.r(x, y, w * 0.22, h, '#cdbf9f', FAB); P.r(x + w * 0.78, y, w * 0.22, h, '#cdbf9f', FAB); }
+  if (k) { for (const sx of [x - 0.13, x + w + 0.01]) { P.r(sx, y, 0.12, h, '#3c5a4a'); for (let yy = y + 0.015; yy < y + h; yy += 0.022) P.r(sx + 0.01, yy, 0.1, 0.007, '#24392e'); } P.r(x, y + h * 0.4, w, h * 0.6, '#ddd3bd', FAB); }
+  else { P.r(x, y, w * 0.22, h, '#cdbf9f', FAB); P.r(x + w * 0.78, y, w * 0.22, h, '#cdbf9f', FAB); }
 }, 2);
 function brick(P) {
-  P.clear('#a85a3e');
+  P.clear('#7d6a5c');
   const rows = 26;
   for (let r = 0; r < rows; r++) for (let c = 0; c < 9; c++) {
     const x = (c + (r & 1) * 0.5) / 9 - 0.05, y = r / rows;
     const t = P.rnd(); P.r(x, y, 1 / 9 - 0.008, 1 / rows - 0.008, t < 0.3 ? '#9a4c33' : t < 0.6 ? '#b4644a' : t < 0.85 ? '#a3563c' : '#8d4a35');
   }
-  for (let r = 0; r < rows; r++) P.r(0, r / rows - 0.004, 1, 0.006, '#c9bba4');
+  for (let r = 0; r < rows; r++) P.r(0, r / rows - 0.003, 1, 0.005, '#8c7f70');
   if (!P.photo) P.grain(0.18, 0.25);
 }
 
@@ -505,7 +521,7 @@ def('WOOD_W', 2.8, (P, k) => {
     const y = 0.17, w = 0.24, h = 0.6;
     P.r(x - 0.035, y - 0.06, w + 0.07, 0.05, '#f5f2ea'); P.r(x - 0.035, y - 0.01, w + 0.07, 0.008, SHADOW);
     P.r(x - 0.02, y - 0.01, w + 0.04, h + 0.03, '#f5f2ea');
-    P.g(x, y, w, h, GLASS0, GLASS1, GP); P.r(x + w / 2 - 0.006, y, 0.012, h, '#f5f2ea'); P.r(x, y + h * 0.5, w, 0.012, '#f5f2ea');
+    P.g(x, y, w, h, '#6d7b84', '#38434a', GP); P.g(x, y + h * 0.35, w, h * 0.65, '#e4e0d6', '#cbc6ba', FAB); P.r(x + w / 2 - 0.008, y, 0.016, h, '#f5f2ea'); P.r(x, y + h * 0.5, w, 0.016, '#f5f2ea'); P.r(x, y + h * 0.25, w, 0.01, '#f5f2ea');
     if (k === 0) { P.r(x, y, w, h, '#e3dccb', FAB); P.r(x + w / 2 - 0.006, y, 0.012, h, '#f5f2ea'); for (let i = 1; i < 3; i++) P.r(x, y + (h * i) / 3, w, 0.01, '#f5f2ea'); }
     if (k === 1) { // kafes: timber lattice over the lower half
       for (let i = 0; i <= 8; i++) { P.r(x + (i * w) / 8 - 0.003, y + h * 0.45, 0.006, h * 0.55, '#5a3d26'); }

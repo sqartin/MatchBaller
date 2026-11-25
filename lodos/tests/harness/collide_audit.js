@@ -4,8 +4,8 @@
 // rays, the DRAWN top surface (THREE raycast against the visible static meshes) with the COLLIDABLE top surface
 // (physics.raycast, STATIC | PROP). Per class (= what the visual ray hit):
 //   noHit    the drawn surface is > tol above the physics one (you would walk / drive through it)  — overhangs (eaves,
-//            balconies, awnings with free space under them) are skipped: an upward visual ray from the physics
-//            surface must not hit anything within 2.2 m
+//            balconies, awnings, parasols with free space under them) are skipped: an upward visual ray from the
+//            physics surface must not hit anything within 1.9 m; sea-bed and bridge cables are not counted
 //   phantom  the physics surface is > tol above the drawn one (an invisible wall / box)
 // Plus targeted rays at prop instances (props.find near each probe: vertical at the centre + horizontal at +0.5 m).
 //   node tools/harness.mjs tests/harness/collide_audit.js --seconds 1500 --quality medium
@@ -123,11 +123,12 @@ try {
       const yv = v.point.y, yp = physTop(x, z);
       const cls = classOf(v.object, x, z), c = stat(cls);
       c.n++;
+      if (cls === 'terrain:water' || /cables|blink/.test(cls)) continue;   // swimming depth / thin cables / lamps: not walkable surfaces
       const tol = /^terrain/.test(cls) ? 0.3 : yv > 4 ? 1.6 : 0.6;
       if (yv - yp > tol) {
         // overhang? (free space under the drawn surface)
         const up = visualUp(list, x, yp + 0.05, z, Math.min(yv - yp + 0.5, 60));
-        if (up && up.point.y - yp > 2.2) continue;
+        if (up && up.point.y - yp > 1.9) continue;
         c.noHit++; if (c.ex.length < 4) c.ex.push([+x.toFixed(1), +z.toFixed(1), +yv.toFixed(2), +yp.toFixed(2), p.label]);
       } else if (yp - yv > Math.max(tol, 0.8)) {
         c.phantom++; if (c.ex.length < 4) c.ex.push([+x.toFixed(1), +z.toFixed(1), +yv.toFixed(2), +yp.toFixed(2), p.label, 'phantom']);

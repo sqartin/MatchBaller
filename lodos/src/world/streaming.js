@@ -186,8 +186,8 @@ export function createStreaming(game, world) {
     let c = cmap.get(k);
     if (!c) {
       c = { x0: ix * CCELL, z0: iz * CCELL, x1: (ix + 1) * CCELL, z1: (iz + 1) * CCELL, descs: [], lazy: null, bodies: null, st: 0, d: Infinity };
-      cmap.set(k, c); cellList.push(c);
-      if (colliders.layer) { colliders.layer.items.push(c); stats.layers.colliders.items++; }
+      cmap.set(k, c); cellList.push(c);              // (cellList is the colliders layer's item list)
+      c.st = 0; if (colliders.layer) stats.layers.colliders.items = cellList.length;
       stats.cells = cellList.length;
     }
     return c;
