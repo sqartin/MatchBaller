@@ -54,11 +54,11 @@ function spline(pts) {
 /** European waterline (land WEST of it), z → x. North of Bebek the strait narrows at Rumeli Hisarı (z ≈ −1100). */
 export const euroX = spline([[-1460, -330], [-1360, -298], [-1260, -238], [-1180, -194], [-1100, -164], [-1020, -178], [-930, -212], [-820, -228], [-640, -246], [-440, -262], [-300, -238], [-160, -214], [0, -192], [120, -178], [250, -150], [380, -136], [470, -150], [560, -200]]);
 /** European Marmara coast (land NORTH of it), x → z. */
-export const marmaraZ = spline([[-1500, 668], [-1200, 650], [-950, 636], [-700, 618], [-480, 604], [-330, 586], [-220, 556], [-150, 512], [-100, 470]]);
+export const marmaraZ = spline([[-3900, 716], [-3400, 708], [-2900, 700], [-2400, 696], [-1800, 686], [-1500, 668], [-1200, 650], [-950, 636], [-700, 618], [-480, 604], [-330, 586], [-220, 556], [-150, 512], [-100, 470]]);
 const anatolX = spline([[-1460, 318], [-1360, 284], [-1260, 232], [-1180, 198], [-1100, 186], [-1010, 202], [-920, 214], [-820, 206], [-640, 194], [-440, 182], [-300, 204], [-150, 232], [0, 250], [120, 266], [160, 292], [PORT_Z0, PORT_X], [PORT_Z1, PORT_X],
   [480, 352], [530, 396], [580, 380], [640, 334], [700, 360], [760, 430], [830, 520], [900, 540], [970, 528], [1040, 520]]);
 /** Anatolian Marmara coast (land NORTH of it) east of the Fenerbahçe point, x → z (Caddebostan / Bostancı). */
-export const anMarmaraZ = spline([[420, 1075], [520, 1062], [600, 1030], [680, 985], [780, 958], [920, 962], [1080, 975], [1240, 968], [1420, 960], [1600, 958]]);
+export const anMarmaraZ = spline([[420, 1075], [520, 1062], [600, 1030], [680, 985], [780, 958], [920, 962], [1080, 975], [1240, 968], [1420, 960], [1600, 958], [1900, 950], [2300, 936], [2700, 944], [3100, 930], [3500, 934]]);
 /**
  * Adalar (Princes' Islands-like) — scenery islands in the Marmara, not reachable by road. Each is a convex polygon
  * `pts` (vertices ≥ 30 m apart, so the terrain's shore slabs follow its edges exactly) around { x, z } with nominal

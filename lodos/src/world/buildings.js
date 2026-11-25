@@ -15,7 +15,13 @@
 //   · Photographic walls: when game.assets is available the Poly Haven sets plaster, plaster_old, brick, roof_tiles,
 //     metal_corrugated, concrete_wall and concrete are packed into two more arrays (albedo+roughness, normal) and mapped
 //     at real scale under the window tiles, tinted per building. Without assets the procedural tiles carry the look.
-//   · One static box collider per building (physics.addStaticBox with yaw).
+//   · Colliders follow the drawn silhouette: the far shell of every building is cut into height bands (towers with
+//     setbacks get one box per tier, pitched roofs a box up to mid-roof), registered with world.streaming.colliders
+//     (built only near the player). Without world.streaming: physics.addStaticBox directly, as before.
+// Streaming (wave 3, world/streaming.js): far shells (and the colliders) are generated for the whole city at init; the
+//   near + mid meshes of a chunk are generated only when the camera / player comes within the mid LOD distance
+//   (+ margin), one building per time slice, and disposed again beyond it (+120 m). chunk.near / chunk.mid are null
+//   while a chunk is streamed out (the far shell is drawn instead); chunk.ver increments on every change.
 // Beyond the contract: stats { buildings, chunks, colliders, triangles, midTriangles, midMs (mid LOD generation), farTriangles, initMs, photo, layers },
 //   chunks (array, read-only: { near, mid, far, minX, maxX, minZ, maxZ, state }), material, farMaterial,
 //   setNight(v | null) (override the night uniform for tools; null = follow the sky), legacyLod() (re-run the built-in
@@ -118,13 +124,67 @@ const FRAG_NORMAL = `
 #endif
 `;
 
+/**
+ * Collider boxes that follow a building's far shell (vertices [v0, v1) of writer W, world space): the shell is cut at its
+ * distinct heights; each band gets the footprint of everything at / above its top (towers: one box per setback tier;
+ * short sloped bands — pitched roofs, domes — use the mean of the band's bottom and top footprints). ≤ 4 boxes.
+ * → [{ box: [hx, hy, hz], x, y, z, yaw }]
+ */
+export function colliderBoxes(W, v0, v1, b) {
+  const yaw = b.yaw || 0, c = Math.cos(yaw), s = Math.sin(yaw), P = W.pos, n = v1 - v0;
+  const single = () => { const h = colliderHeight(b); return [{ box: [b.w / 2, h / 2, b.d / 2], x: b.x, y: h / 2, z: b.z, yaw }]; };
+  if (n < 8) return single();
+  const ys = new Float32Array(n), lx = new Float32Array(n), lz = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const k = (v0 + i) * 3, dx = P[k] - b.x, dz = P[k + 2] - b.z;
+    ys[i] = Math.round(P[k + 1] * 4) / 4; lx[i] = dx * c - dz * s; lz[i] = dx * s + dz * c;
+  }
+  const levels = Array.from(new Set(ys)).sort((a, q) => a - q);
+  if (levels.length < 2 || levels[levels.length - 1] - levels[0] < 1) return single();
+  // footprint of all vertices at / above each level (sweep from the top)
+  const order = Array.from({ length: n }, (_, i) => i).sort((i, j) => ys[j] - ys[i]);
+  const fp = new Map();
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, k = 0;
+  for (let li = levels.length - 1; li >= 0; li--) {
+    const L = levels[li];
+    while (k < n && ys[order[k]] >= L) { const i = order[k++]; if (lx[i] < x0) x0 = lx[i]; if (lx[i] > x1) x1 = lx[i]; if (lz[i] < z0) z0 = lz[i]; if (lz[i] > z1) z1 = lz[i]; }
+    fp.set(L, [x0, x1, z0, z1]);
+  }
+  let bands = [];
+  for (let li = 0; li + 1 < levels.length; li++) {
+    const ya = levels[li], yb = levels[li + 1], top = fp.get(yb), bot = fp.get(ya);
+    const f = yb - ya < 3.5 && li + 2 === levels.length || yb - ya < 1.2 ? [(top[0] + bot[0]) / 2, (top[1] + bot[1]) / 2, (top[2] + bot[2]) / 2, (top[3] + bot[3]) / 2] : top.slice();
+    bands.push({ ya, yb, f });
+  }
+  // merge bands with nearly the same footprint (keep the larger), then the thinnest until ≤ 4
+  const area = (f) => Math.max(0, f[1] - f[0]) * Math.max(0, f[3] - f[2]);
+  const join = (a, q) => ({ ya: a.ya, yb: q.yb, f: [Math.min(a.f[0], q.f[0]), Math.max(a.f[1], q.f[1]), Math.min(a.f[2], q.f[2]), Math.max(a.f[3], q.f[3])] });
+  for (let i = 0; i + 1 < bands.length;) {
+    const a = bands[i], q = bands[i + 1], A = area(a.f), Bq = area(q.f), J = area(join(a, q).f);
+    if (J <= Math.max(A, Bq) * 1.1 + 0.5) bands.splice(i, 2, join(a, q)); else i++;
+  }
+  while (bands.length > 4) {
+    let bi = 0, bh = Infinity;
+    for (let i = 0; i + 1 < bands.length; i++) { const h = bands[i + 1].yb - bands[i].ya; if (h < bh) { bh = h; bi = i; } }
+    bands.splice(bi, 2, join(bands[bi], bands[bi + 1]));
+  }
+  const out = [];
+  for (const bd of bands) {
+    const f = bd.f, hx = Math.max(0.3, (f[1] - f[0]) / 2), hz = Math.max(0.3, (f[3] - f[2]) / 2), hy = (bd.yb - bd.ya) / 2;
+    if (!(hy > 0.05)) continue;
+    const cx = (f[0] + f[1]) / 2, cz = (f[2] + f[3]) / 2;
+    out.push({ box: [hx, hy, hz], x: b.x + cx * c + cz * s, y: bd.ya + hy, z: b.z - cx * s + cz * c, yaw });
+  }
+  return out.length ? out : single();
+}
+
 export function createBuildings(game, data) {
   const chunks = [];
   const bodies = [];
   let material = null, farMaterial = null, tiles = null, surf = null, group = null, built = false, disposed = false;
   let nightRef = { value: 0 }, nightOverride = null, tick = 0;
   const own = { value: 0 };
-  const stats = { buildings: 0, chunks: 0, colliders: 0, triangles: 0, midTriangles: 0, midMs: 0, farTriangles: 0, initMs: 0, photo: false, layers: LAYER_COUNT };
+  const stats = { buildings: 0, chunks: 0, colliders: 0, triangles: 0, midTriangles: 0, midMs: 0, farTriangles: 0, initMs: 0, photo: false, layers: LAYER_COUNT, detailChunks: 0 };
 
   function resolveNight() {
     const sky = game.sky, u = sky && !sky.isStub ? sky.uniforms : null;
@@ -191,6 +251,46 @@ export function createBuildings(game, data) {
     return mesh;
   }
 
+  const streamer = () => { const w = game.world; return w && !w.isStub && w.streaming && w.streaming.addLayer ? w.streaming : null; };
+  /** Streaming: generate a chunk's near + mid meshes (one building per slice). */
+  function* loadDetail(it) {
+    const c = it.chunk;
+    if (c.near || !built && !group) return;
+    const photo = stats.photo, nearW = new MeshWriter(photo), midW = new MeshWriter(photo);
+    for (const b of c.list) {
+      genBuilding(nearW, b, true);
+      const tm = performance.now();
+      genBuilding(midW, b, 'mid');
+      stats.midMs += performance.now() - tm;
+      yield;
+    }
+    if (disposed || !group) return;
+    const near = toMesh(nearW, true), mid = toMesh(midW, true, farMaterial);
+    yield;
+    if (!near || !mid || disposed || !group) return;
+    near.visible = false; mid.visible = false;
+    group.add(near, mid);
+    c.near = near; c.mid = mid; c.ver++;
+    c.state = -1;                                         // legacy path: re-apply the visibility (core/lod.js watches c.ver)
+    stats.triangles += nearW.ni / 3; stats.midTriangles += midW.ni / 3; stats.detailChunks++;
+    const cul = game.culling; if (cul && !cul.isStub && cul.addStatic) { cul.addStatic(near, { kind: 'building' }); cul.addStatic(mid, { kind: 'building' }); }
+  }
+  function unloadDetail(it) {
+    const c = it.chunk;
+    if (!c.near) return;
+    const cul = game.culling, cOk = cul && !cul.isStub && cul.removeStatic;
+    for (const m of [c.near, c.mid]) {
+      if (!m) continue;
+      if (cOk) cul.removeStatic(m);
+      if (m.parent) m.parent.remove(m);
+      stats.triangles -= (m.geometry.index ? m.geometry.index.count : 0) / 3 * (m === c.near ? 1 : 0);
+      if (m === c.mid) stats.midTriangles -= (m.geometry.index ? m.geometry.index.count : 0) / 3;
+      m.geometry.dispose();
+    }
+    c.near = null; c.mid = null; c.ver++; stats.detailChunks--;
+    if (c.state === 1 || c.state === 3) { c.state = 2; c.far.visible = true; }
+  }
+
   /** Built-in two-level swap (near < detailDistance < far shell < drawDistance), used while core/lod.js is not in charge. */
   function legacyLod() {
     if (!built) return;
@@ -201,8 +301,9 @@ export function createBuildings(game, data) {
       const dx = cam.x < c.minX ? c.minX - cam.x : cam.x > c.maxX ? cam.x - c.maxX : 0;
       const dz = cam.z < c.minZ ? c.minZ - cam.z : cam.z > c.maxZ ? cam.z - c.maxZ : 0;
       const d = Math.sqrt(dx * dx + dz * dz), hy = c.state === 1 ? 10 : 0, hz = c.state !== 0 ? 15 : 0;
-      const state = d > draw + hz ? 0 : d < detail + hy ? 1 : 2;
-      if (state !== c.state) { c.state = state; c.near.visible = state === 1; c.far.visible = state === 2; if (c.mid.visible) c.mid.visible = false; }
+      let state = d > draw + hz ? 0 : d < detail + hy ? 1 : 2;
+      if (state === 1 && !c.near) state = 2;                    // detail not streamed in yet: far shell meanwhile
+      if (state !== c.state) { c.state = state; if (c.near) c.near.visible = state === 1; c.far.visible = state === 2; if (c.mid && c.mid.visible) c.mid.visible = false; }
     }
   }
 
@@ -231,33 +332,42 @@ export function createBuildings(game, data) {
 
       const layout = data.layout, list = layout.buildings, b0 = layout.bounds, map = new Map();
       const physics = game.physics && !game.physics.isStub ? game.physics : null;
+      const st = streamer(), reg = st ? st.colliders : null;
       for (let i = 0; i < list.length; i++) {
         const b = list[i];
         if (!(b.w > 0 && b.d > 0 && b.height > 0)) continue;
         const key = Math.floor((b.x - b0.minX) / CHUNK) + 1000 * Math.floor((b.z - b0.minZ) / CHUNK);
         let c = map.get(key);
-        if (!c) { c = { near: new MeshWriter(photo), mid: new MeshWriter(photo), far: new MeshWriter(photo, 256) }; map.set(key, c); }
-        genBuilding(c.near, b, true);
-        const tm = performance.now();
-        genBuilding(c.mid, b, 'mid');
-        stats.midMs += performance.now() - tm;
+        if (!c) { c = { list: [], far: new MeshWriter(photo, 256) }; map.set(key, c); }
+        c.list.push(b);
+        const v0 = c.far.nv;
         genBuilding(c.far, b, false);
         stats.buildings++;
         if (physics) {
-          const h = colliderHeight(b);
-          bodies.push(physics.addStaticBox({ position: [b.x, h / 2, b.z], halfExtents: [b.w / 2, h / 2, b.d / 2], yaw: b.yaw }));
+          for (const d of colliderBoxes(c.far, v0, c.far.nv, b)) {
+            if (reg) reg.add(d);
+            else bodies.push(physics.addStaticBox({ position: [d.x, d.y, d.z], halfExtents: d.box, yaw: d.yaw }));
+            stats.colliders++;
+          }
         }
       }
+      const items = [];
       for (const c of map.values()) {
-        const near = toMesh(c.near, true), mid = toMesh(c.mid, true, farMaterial), far = toMesh(c.far, false, farMaterial);
-        if (!near || !far || !mid) continue;
-        const bb = near.geometry.boundingBox;
-        near.visible = false; mid.visible = false; far.visible = false;
-        group.add(near, mid, far);
-        chunks.push({ near, mid, far, minX: bb.min.x, maxX: bb.max.x, minZ: bb.min.z, maxZ: bb.max.z, state: 0 });
-        stats.triangles += c.near.ni / 3; stats.midTriangles += c.mid.ni / 3; stats.farTriangles += c.far.ni / 3;
+        const far = toMesh(c.far, false, farMaterial);
+        if (!far) continue;
+        const bb = far.geometry.boundingBox;
+        far.visible = false;
+        group.add(far);
+        const ch = { near: null, mid: null, far, minX: bb.min.x - 2, maxX: bb.max.x + 2, minZ: bb.min.z - 2, maxZ: bb.max.z + 2, state: 0, ver: 0, list: c.list };
+        chunks.push(ch);
+        items.push({ chunk: ch, x0: ch.minX, z0: ch.minZ, x1: ch.maxX, z1: ch.maxZ });
+        stats.farTriangles += c.far.ni / 3;
       }
-      stats.chunks = chunks.length; stats.colliders = bodies.length;
+      stats.chunks = chunks.length;
+      if (st) {
+        const reach = () => { const qq = game.quality || {}; return (qq.detailDistance || 130) * 1.3 * 1.15 + 40; };
+        st.addLayer({ name: 'buildings', items, rIn: reach, rOut: () => reach() + 120, need: 160, prio: 1, load: loadDetail, unload: unloadDetail });
+      } else for (const ch of chunks) { const g = loadDetail({ chunk: ch }); while (!g.next().done) { /* all at once */ } }
       game.scene.add(group);
       built = true;
       api.update(0);
@@ -278,7 +388,7 @@ export function createBuildings(game, data) {
 
     dispose() {
       disposed = true;
-      if (group) { if (group.parent) group.parent.remove(group); for (const c of chunks) { c.near.geometry.dispose(); c.mid.geometry.dispose(); c.far.geometry.dispose(); } }
+      if (group) { if (group.parent) group.parent.remove(group); for (const c of chunks) { if (c.near) c.near.geometry.dispose(); if (c.mid) c.mid.geometry.dispose(); c.far.geometry.dispose(); c.near = c.mid = null; } }
       chunks.length = 0;
       if (material) material.dispose();
       if (farMaterial) farMaterial.dispose();

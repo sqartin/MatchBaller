@@ -5,6 +5,11 @@
 // bodies that never move. stepFixed() swaps world.bodies for the movers only while stepping (statics are still found
 // through the static grid by the broadphase / ray casts); world.addBody / removeBody calls made during a step (collide
 // handlers) are deferred to the end of the step. Outside stepFixed world.bodies is the complete list as before.
+// Streaming (wave 3): world/streaming.js adds / removes static colliders by distance all the time, so the static grid
+// is maintained incrementally (insert / remove per body, no full rebuild). A static body that is MOVED after it was
+// added (pooled prop colliders) must be re-registered with physics.updateStatic(body) — otherwise the grid keeps it at
+// its old place and neither the broadphase nor ray casts find it at the new one.
+// Extra API: updateStatic(body), stats { statics, movers, bigStatics, gridCells, rebuilds }.
 import * as CANNON from 'cannon-es';
 import * as THREE from 'three';
 import { GROUPS, GRAVITY } from '../core/config.js';
@@ -32,25 +37,47 @@ export function createPhysics(game) {
   let gridDirty = true, stamp = 0;
   const key = (ix, iz) => ix * 73856093 ^ iz * 19349663;
   const fullBodies = world.bodies;       // cannon mutates this array in place; world.bodies is swapped only inside stepFixed
+  const pstats = { statics: 0, movers: 0, bigStatics: 0, gridCells: 0, rebuilds: 0 };
+  /** Insert one static body into the grid (or the big list); remembers its cells in b._gk for removal. */
+  function gridInsert(b) {
+    b.updateAABB();
+    const lo = b.aabb.lowerBound, hi = b.aabb.upperBound;
+    const x0 = Math.floor(lo.x / CELL), x1 = Math.floor(hi.x / CELL), z0 = Math.floor(lo.z / CELL), z1 = Math.floor(hi.z / CELL);
+    if (!isFinite(x0) || !isFinite(x1) || (x1 - x0 + 1) * (z1 - z0 + 1) > 64) { bigStatics.push(b); b._gk = null; b._big = true; return; }
+    const ks = b._gk || (b._gk = []); ks.length = 0; b._big = false;
+    for (let ix = x0; ix <= x1; ix++) for (let iz = z0; iz <= z1; iz++) {
+      const k = key(ix, iz); let a = grid.get(k); if (!a) { a = []; grid.set(k, a); } a.push(b); ks.push(k);
+    }
+  }
+  function gridRemove(b) {
+    if (b._big) { const i = bigStatics.indexOf(b); if (i >= 0) { bigStatics[i] = bigStatics[bigStatics.length - 1]; bigStatics.pop(); } b._big = false; return; }
+    const ks = b._gk; if (!ks) return;
+    for (let j = 0; j < ks.length; j++) {
+      const a = grid.get(ks[j]); if (!a) continue;
+      const i = a.indexOf(b); if (i >= 0) { a[i] = a[a.length - 1]; a.pop(); }
+      if (!a.length) grid.delete(ks[j]);
+    }
+    ks.length = 0;
+  }
   function rebuildGrid() {
     grid.clear(); bigStatics.length = 0; movers.length = 0;
     for (const b of fullBodies) {
       if (b.type !== CANNON.Body.STATIC) { movers.push(b); continue; }
-      b.updateAABB();
-      const lo = b.aabb.lowerBound, hi = b.aabb.upperBound;
-      const x0 = Math.floor(lo.x / CELL), x1 = Math.floor(hi.x / CELL), z0 = Math.floor(lo.z / CELL), z1 = Math.floor(hi.z / CELL);
-      if (!isFinite(x0) || !isFinite(x1) || (x1 - x0 + 1) * (z1 - z0 + 1) > 64) { bigStatics.push(b); continue; }
-      for (let ix = x0; ix <= x1; ix++) for (let iz = z0; iz <= z1; iz++) {
-        const k = key(ix, iz); let a = grid.get(k); if (!a) { a = []; grid.set(k, a); } a.push(b);
-      }
+      gridInsert(b);
     }
-    gridDirty = false;
+    gridDirty = false; pstats.rebuilds++;
   }
-  // only static changes rebuild the grid; movers (characters, vehicles, knocked props) come and go constantly
-  world.addEventListener('addBody', (e) => { const b = e && e.body; if (!b || b.type === CANNON.Body.STATIC) gridDirty = true; else if (!gridDirty) movers.push(b); });
+  // static changes update the grid incrementally; movers (characters, vehicles, knocked props) come and go constantly
+  world.addEventListener('addBody', (e) => {
+    const b = e && e.body;
+    if (!b) { gridDirty = true; return; }
+    if (gridDirty) return;
+    if (b.type === CANNON.Body.STATIC) gridInsert(b); else movers.push(b);
+  });
   world.addEventListener('removeBody', (e) => {
     const b = e && e.body;
-    if (!b || b.type === CANNON.Body.STATIC) { gridDirty = true; return; }
+    if (!b) { gridDirty = true; return; }
+    if (b.type === CANNON.Body.STATIC) { if (!gridDirty) gridRemove(b); return; }
     const i = movers.indexOf(b); if (i >= 0) { movers[i] = movers[movers.length - 1]; movers.pop(); }
   });
   world.broadphase.aabbQuery = function (w, aabb, result = []) {
@@ -191,6 +218,20 @@ export function createPhysics(game) {
       if (body && body.world === world) world.removeBody(body);
     },
     entityOf(body) { return (body && body.userData && body.userData.entity) || null; },
+
+    /** Re-register a static body after moving it (position / quaternion changed): keeps the static grid correct. */
+    updateStatic(body) {
+      if (!body || body.world !== world || body.type !== CANNON.Body.STATIC) return;
+      body.aabbNeedsUpdate = true;
+      if (gridDirty) return;
+      gridRemove(body); gridInsert(body);
+    },
+    get stats() {
+      if (gridDirty) rebuildGrid();
+      pstats.movers = movers.length; pstats.bigStatics = bigStatics.length; pstats.gridCells = grid.size;
+      pstats.statics = fullBodies.length - movers.length;
+      return pstats;
+    },
 
     /** "Infinite" ground at height y. Implemented as a huge static box: cannon-es plane ray casts miss on half the world. */
     addGroundPlane(y = 0) {

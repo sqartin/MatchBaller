@@ -15,7 +15,8 @@ import * as THREE from 'three';
 export const TILES = {};
 export const SIGNS = { shop: [], work: [], roof: [], poi: {} };
 const PAINTERS = [];
-const def = (name, bw, paint) => { TILES[name] = { layer: PAINTERS.length, bw }; PAINTERS.push(paint); };
+/** n > 1: a family of n variant layers (consecutive); the shader picks one per facade cell (hashed). */
+const def = (name, bw, paint, n = 1) => { TILES[name] = { layer: PAINTERS.length, bw, n }; for (let k = 0; k < n; k++) PAINTERS.push((P) => paint(P, k)); };
 
 const SHOP_NAMES = [
   ['BAKKAL YILDIZ', '#b3261e', '#fff4d6'], ['KIYI KAHVESİ', '#3b2a1e', '#f2c14e'], ['LODOS FIRINI', '#f3e3bf', '#7a2e12'], ['ŞİFA ECZANESİ', '#ffffff', '#c8102e'],
@@ -24,6 +25,9 @@ const SHOP_NAMES = [
   ['BEREKET MANAV', '#2f7d32', '#fffde7'], ['ALTIN KUYUMCU', '#141414', '#e9c46a'], ['İNCİ PASTANESİ', '#f7c6d0', '#6d213c'], ['GÜL TUHAFİYE', '#8e2f5c', '#ffe9f3'],
   ['KASAP EMİN', '#8b1e1e', '#ffffff'], ['PAPATYA ÇİÇEKÇİLİK', '#fff7d1', '#3a7d44'], ['DEMİR NALBUR', '#e07a1f', '#1b1b1b'], ['EGE DONDURMA', '#bfe9f5', '#b03a6b'],
   ['TEKEL BÜFE', '#f2d024', '#1a1a1a'], ['NAKIŞ HALI', '#7a1f2b', '#f0d9a8'], ['ZAMAN SAATÇİ', '#22333b', '#eae0d5'], ['ANI FOTOĞRAF', '#0b0b0b', '#ff5d73'],
+  ['KUAFÖR SEVİM', '#2b2d42', '#f8c8dc'], ['GÜVEN EMLAK', '#0d3b66', '#faf0ca'], ['ÖZ BÜFE', '#e63946', '#ffffff'], ['DERYA ECZANESİ', '#ffffff', '#c1121f'],
+  ['ŞAFAK KIRTASİYE', '#3a86ff', '#ffffff'], ['KARDEŞLER DÖNER', '#7f1d1d', '#ffd166'], ['NUR OPTİK', '#14213d', '#e5e5e5'], ['AYDIN ELEKTRİK', '#ffbe0b', '#1b1b1b'],
+  ['UMUT BAKKALİYE', '#2d6a4f', '#fefae0'], ['KUAFÖR ERKAN', '#111111', '#4cc9f0'], ['YENİ EMLAK', '#8d0801', '#ffffff'], ['LEZZET PİDE SALONU', '#9c6644', '#fff3e0'],
 ];
 const WORK_NAMES = [
   ['OTO TAMİR', '#f2d024', '#16181c'], ['LASTİKÇİ', '#16181c', '#f2d024'], ['KAPORTA · BOYA', '#c8102e', '#ffffff'], ['TORNA ATÖLYESİ', '#1d3557', '#ffffff'],
@@ -128,9 +132,9 @@ function floorLine(P, col = '#ddd6c8') { P.r(0, 0.962, 1, 0.026, col); P.r(0, 0.
 function win(P, x, y, w, h, o = {}) {
   const f = o.fw ?? 0.016;
   P.r(x - f, y - f, w + 2 * f, h + 2 * f, o.frame || TRIM);
-  P.g(x, y, w, h, o.g0 || '#41586b', o.g1 || '#1c2731', 1);
-  if (o.curtain) { P.r(x, y, w * 0.26, h, o.curtain, 1); P.r(x + w * 0.74, y, w * 0.26, h, o.curtain, 1); }
-  if (o.blind) P.g(x, y, w, h * o.blind, '#e4decd', '#bdb6a4', 1);
+  P.g(x, y, w, h, o.g0 || '#41586b', o.g1 || '#1c2731', 0.9);
+  if (o.curtain) { P.r(x, y, w * 0.26, h, o.curtain, 0.6); P.r(x + w * 0.74, y, w * 0.26, h, o.curtain, 0.6); }
+  if (o.blind) P.g(x, y, w, h * o.blind, '#e4decd', '#bdb6a4', 0.6);
   P.g(x, y, w, 0.03, 'rgba(0,0,0,0.4)', 'rgba(0,0,0,0)');
   const mc = o.mull || o.frame || TRIM;
   for (let i = 1; i <= (o.mv || 0); i++) P.r(x + (w * i) / (o.mv + 1) - f * 0.4, y, f * 0.8, h, mc);
@@ -150,7 +154,7 @@ function door(P, x, y, w, h, col, dark, o = {}) {
     P.r(x + i * lw, y, 0.006, h, dark);
     P.r(x + i * lw + lw * 0.16, y + h * 0.08, lw * 0.68, h * 0.34, dark);
     P.r(x + i * lw + lw * 0.16, y + h * 0.52, lw * 0.68, h * 0.38, dark);
-    P.r(x + i * lw + lw * 0.2, y + h * 0.1, lw * 0.6, h * 0.3, o.glass ? '#2c3d4a' : col, o.glass ? 1 : 0);
+    P.r(x + i * lw + lw * 0.2, y + h * 0.1, lw * 0.6, h * 0.3, o.glass ? '#2c3d4a' : col, o.glass ? 0.9 : 0);
   }
   P.disc(x + w / 2 + 0.02, y + h * 0.55, 0.008, '#c9a23a');
 }
@@ -176,6 +180,13 @@ function accentArt(P, kind, x, y, s, fg, bg) {
   else if (kind === 'neon') { P.disc(cx, cy, s * 0.46, '#ff9f1c', 1); P.r(x, cy + s * 0.08, s, s * 0.5, bg, 0.22); for (let i = 0; i < 3; i++) P.r(x + s * 0.08, cy + s * (0.14 + i * 0.13), s * 0.84, s * 0.05, fg, 1); }
   else if (kind === 'target') { P.disc(cx, cy, s * 0.48, fg, 0.9); P.disc(cx, cy, s * 0.38, bg, 0.2); P.disc(cx, cy, s * 0.24, fg, 0.9); P.disc(cx, cy, s * 0.12, '#c8102e', 1); P.r(cx - 0.004, y, 0.008, s, fg, 0.9); P.r(x, cy - 0.004, s, 0.008, fg, 0.9); }
 }
+
+// ---------------------------------------------------------------- alpha classes of facade tiles (see buildings.js)
+// 1.0 glass that may carry a rolling shutter (residential) · 0.9 plain glass · 0.6 fabric / interior (curtains, tulle,
+// blinds, shop goods: tinted per window by day, glowing through at night) · 0.3 shutter (closed, faint light slits) · 0 wall.
+const GL = 1, GP = 0.9, FAB = 0.6, SHUT = 0.3;
+const GLASS0 = '#56656f', GLASS1 = '#1d252c';
+const FRAMES = { pvc: '#eeeee8', alu: '#4d3a2c', wood: '#e3d9c2', grey: '#8e9192', green: '#33503f', oxide: '#6b2f24' };
 
 // ---------------------------------------------------------------- surface tiles
 def('BLANK', 4, (P) => { P.clear('#ffffff', 0); });
@@ -205,19 +216,19 @@ def('CONCRETE', 4, (P) => {
   wall(P, '#d3d0c9', 0.4, 0.35);
   P.r(0, 0, 1, 0.006, SOFT); P.r(0, 0.5, 1, 0.006, SOFT); P.r(0, 0, 0.006, 1, SOFT); P.r(0.5, 0, 0.006, 1, SOFT);
 });
-def('STONE', 3, (P) => {
-  wall(P, '#e7e0d0', 0.3, 0.3);
-  const rows = 6;
+def('STONE', 3, (P) => stoneWall(P, 6));
+function stoneWall(P, rows, base = '#e7e0d0') {
+  P.clear(base); if (!P.photo) P.grain(0.3, 0.3);
   for (let r = 0; r < rows; r++) {
-    P.r(0, r / rows, 1, 0.01, 'rgba(60,50,35,0.4)'); P.r(0, r / rows + 0.01, 1, 0.008, 'rgba(255,255,255,0.3)');
+    P.r(0, r / rows, 1, 0.012, 'rgba(60,50,35,0.4)'); P.r(0, r / rows + 0.012, 1, 0.008, 'rgba(255,255,255,0.3)');
     for (let c = 0; c < 3; c++) { const x = (c + (r & 1) * 0.5) / 3; P.r(x, r / rows, 0.008, 1 / rows, 'rgba(60,50,35,0.35)'); if (P.rnd() < 0.4) P.r(x, r / rows, 1 / 3, 1 / rows, `rgba(90,70,40,${0.04 + P.rnd() * 0.07})`); }
   }
-});
+}
 def('WHITE', 1, (P) => { P.clear('#ffffff', 1); });
 def('DARK', 2, (P) => { wall(P, '#2a2d32', 0.3, 0.2); });
 def('AWNING', 1, (P) => {
-  const pairs = [['#b3261e', '#f4ead2'], ['#1f4e79', '#f4ead2'], ['#2f6b3a', '#f4ead2'], ['#c9861a', '#d99a2b']];
-  pairs.forEach(([a, b], k) => { for (let i = 0; i < 8; i++) P.r(i / 8, k / 4, 1 / 8, 0.25, i & 1 ? b : a); P.g(0, k / 4, 1, 0.25, 'rgba(0,0,0,0)', 'rgba(0,0,0,0.25)'); });
+  const pairs = [['#a8322a', '#efe4cc'], ['#1f4e79', '#efe4cc'], ['#2f6b3a', '#efe4cc'], ['#7a2f2a', '#c98a2b']];
+  pairs.forEach(([a, b], k) => { for (let i = 0; i < 8; i++) P.r(i / 8, k / 4, 1 / 8, 0.25, i & 1 ? b : a); P.g(0, k / 4, 1, 0.25, 'rgba(0,0,0,0)', 'rgba(0,0,0,0.25)'); P.r(0, k / 4 + 0.2, 1, 0.05, 'rgba(255,255,255,0.18)'); });
   P.grain(0.15, 0.1);
 });
 def('SOLAR', 2, (P) => {
@@ -225,7 +236,7 @@ def('SOLAR', 2, (P) => {
   for (let i = 1; i < 6; i++) { P.r(i / 6 - 0.004, 0.03, 0.008, 0.94, '#5d7392'); P.r(0.03, i / 6 - 0.004, 0.94, 0.008, '#5d7392'); }
 });
 def('GLASSRAIL', 2, (P) => {
-  P.g(0, 0, 1, 1, '#a9c4cf', '#86a5b3', 1); P.r(0, 0, 1, 0.07, '#d9dde0'); P.r(0, 0.94, 1, 0.06, '#c9cdd0');
+  P.g(0, 0, 1, 1, '#a9c4cf', '#86a5b3', GP); P.r(0, 0, 1, 0.07, '#d9dde0'); P.r(0, 0.94, 1, 0.06, '#c9cdd0');
   P.r(0, 0, 0.02, 1, '#d9dde0'); P.r(0.5, 0, 0.02, 1, '#d9dde0');
 });
 def('MECH', 3, (P) => {
@@ -233,139 +244,333 @@ def('MECH', 3, (P) => {
   for (let y = 0.06; y < 0.94; y += 0.05) { P.g(0.04, y, 0.92, 0.034, '#8b9094', '#4a4e52'); }
   P.r(0, 0, 1, 0.03, '#d6d8da'); P.r(0, 0.97, 1, 0.03, '#8d9194'); P.r(0, 0, 0.03, 1, '#c6c8ca'); P.r(0.5, 0, 0.02, 1, '#c6c8ca');
 });
-
-// ---------------------------------------------------------------- old town (bay 3.2 m)
-const OT_SH = [['#2f6b52', '#1f4a38'], ['#2f5f8f', '#1e3f61'], ['#7a4a2a', '#54311a']];
-function otWindow(P, k) {
-  wall(P); floorLine(P);
-  const [sc, sd] = OT_SH[k];
-  const x = 0.36, y = 0.2, w = 0.28, h = 0.5;
-  P.r(x - 0.05, y - 0.07, w + 0.1, 0.045, '#e0d9ca'); P.r(x - 0.05, y - 0.025, w + 0.1, 0.01, SHADOW);
-  win(P, x, y, w, h, { mv: 1, mh: k === 2 ? 2 : 1, curtain: k === 1 ? null : '#d9cfb8', blind: k === 1 ? 0.35 : 0, frame: k === 2 ? '#e8dcc6' : TRIM });
-  if (k === 1) { shutter(P, x, y, w * 0.5, h, sc, sd); shutter(P, x + w * 0.5, y + h * 0.42, w * 0.5, h * 0.58, sc, sd); }
-  else { shutter(P, x - 0.17, y - 0.01, 0.15, h + 0.02, sc, sd); shutter(P, x + w + 0.02, y - 0.01, 0.15, h + 0.02, sc, sd); }
-  if (k === 0) { // iron juliet balcony
-    P.r(x - 0.2, y + h + 0.03, w + 0.4, 0.03, '#cfc8b8'); P.r(x - 0.2, y + h + 0.06, w + 0.4, 0.014, SHADOW);
-    P.r(x - 0.19, y + h - 0.2, w + 0.38, 0.012, '#22252a');
-    for (let i = 0; i <= 14; i++) P.r(x - 0.19 + (i * (w + 0.37)) / 14, y + h - 0.2, 0.007, 0.23, '#22252a');
-  } else if (k === 2) { // flower box
-    P.r(x - 0.03, y + h + 0.01, w + 0.06, 0.05, '#7a4a2a');
-    for (let i = 0; i < 9; i++) P.disc(x + (i * w) / 8, y + h + 0.005, 0.022, i % 3 ? '#3f7d3a' : '#d6336c');
+/** Roof water tanks (stainless or beige plastic) — u around the tank, v along it. */
+def('TANK', 2, (P) => {
+  P.g(0, 0, 0.5, 1, '#f4f4f0', '#9da2a4', 0, true); P.g(0.5, 0, 0.5, 1, '#9da2a4', '#d8dad8', 0, true);
+  for (const y of [0.18, 0.5, 0.82]) { P.r(0, y, 1, 0.025, 'rgba(60,60,60,0.35)'); }
+  for (let i = 0; i < 5; i++) P.g(P.rnd(), 0.3 + P.rnd() * 0.3, 0.02, 0.3, 'rgba(110,80,50,0.25)', 'rgba(110,80,50,0)');
+});
+/** Outdoor air-conditioner unit (front face). */
+def('ACU', 1, (P) => {
+  P.clear('#e6e6e0'); P.r(0, 0.9, 1, 0.1, '#bdbdb6'); P.r(0, 0, 1, 0.04, '#f6f6f2');
+  P.disc(0.36, 0.48, 0.3, '#3a3d40'); P.disc(0.36, 0.48, 0.27, '#55595c');
+  for (let i = -3; i <= 3; i++) P.r(0.09, 0.48 + i * 0.07, 0.54, 0.018, '#2c2f32');
+  P.r(0.76, 0.2, 0.17, 0.6, '#d0d0ca'); P.g(0.0, 0.0, 1, 1, 'rgba(0,0,0,0)', 'rgba(90,70,40,0.18)');
+});
+/** Satellite dish (front: dish, back: grey). */
+def('DISH', 1, (P) => {
+  P.clear('#c9cbca'); P.disc(0.5, 0.5, 0.49, '#f2f2ee'); P.disc(0.47, 0.47, 0.36, '#e4e4de'); P.disc(0.5, 0.5, 0.06, '#5a5d60');
+});
+/** Wooden clapboard siding: boards take the house colour, trims stay a little lighter. */
+def('CLAP', 2, (P) => { clapboard(P); });
+function clapboard(P, rows = 16) {
+  P.clear('#dedbd4');
+  for (let r = 0; r < rows; r++) {
+    const y = r / rows;
+    P.g(0, y, 1, 1 / rows, '#ecebe6', '#c9c5bc');
+    P.r(0, y + 1 / rows - 0.008, 1, 0.008, 'rgba(30,20,10,0.42)');
+    if (P.rnd() < 0.35) P.r(P.rnd() * 0.8, y, 0.1 + P.rnd() * 0.3, 1 / rows, `rgba(${P.rnd() < 0.5 ? '255,255,255' : '60,40,20'},${0.05 + P.rnd() * 0.08})`);
   }
-  P.g(0, 0.72, 1, 0.24, 'rgba(60,40,20,0)', 'rgba(60,40,20,0.07)');
+  for (let i = 0; i < 4; i++) P.g(P.rnd(), P.rnd() * 0.5, 0.01 + P.rnd() * 0.02, 0.3 + P.rnd() * 0.4, 'rgba(70,50,30,0.16)', 'rgba(70,50,30,0)');
 }
-def('OT_A', 3.2, (P) => otWindow(P, 0));
-def('OT_B', 3.2, (P) => otWindow(P, 1));
-def('OT_C', 3.2, (P) => otWindow(P, 2));
-function shopFront(P, k) {
-  wall(P); floorLine(P, '#d6cfbf');
-  const wood = k ? '#3d5a4c' : '#6b4226', woodD = k ? '#27392f' : '#472a16';
-  P.r(0.05, 0.06, 0.9, 0.17, 'rgba(40,30,20,0.10)');                     // sign zone (a board is placed here in 3D)
-  P.r(0.04, 0.25, 0.92, 0.75, wood); P.r(0.04, 0.25, 0.92, 0.02, woodD);
-  if (k === 0) {
-    P.g(0.08, 0.3, 0.5, 0.52, '#51697a', '#22303b', 1); P.r(0.08, 0.3, 0.5, 0.1, '#c9b68a', 1);
-    for (let i = 0; i < 5; i++) P.r(0.11 + i * 0.095, 0.66 - (i % 2) * 0.05, 0.06, 0.16 + (i % 2) * 0.05, ['#d9a441', '#b8433a', '#e9dcc0', '#5a8a6a', '#c97b3a'][i], 1);
-    P.r(0.32, 0.3, 0.012, 0.52, wood);
-    P.r(0.08, 0.82, 0.5, 0.18, woodD); P.r(0.1, 0.85, 0.46, 0.11, wood);
-    P.g(0.66, 0.3, 0.24, 0.7, '#465c6b', '#1f2b35', 1); P.r(0.66, 0.3, 0.24, 0.02, woodD); P.r(0.64, 0.3, 0.022, 0.7, woodD); P.r(0.9, 0.3, 0.022, 0.7, woodD);
-    P.r(0.66, 0.62, 0.24, 0.015, woodD); P.r(0.7, 0.64, 0.012, 0.07, '#c9a23a');
-  } else {
-    P.arch(0.09, 0.3, 0.36, 0.7, '#22303b', 1); P.arch(0.11, 0.32, 0.32, 0.5, '#4b6272', 1); P.r(0.09, 0.82, 0.36, 0.18, woodD); P.r(0.265, 0.34, 0.012, 0.5, wood);
-    P.arch(0.56, 0.3, 0.34, 0.7, '#1f2b35', 1); P.arch(0.58, 0.32, 0.3, 0.68, '#41586b', 1); P.r(0.725, 0.34, 0.012, 0.66, wood); P.r(0.56, 0.6, 0.34, 0.014, wood);
-    for (let i = 0; i < 4; i++) P.r(0.13 + i * 0.075, 0.68 - (i % 2) * 0.04, 0.05, 0.13, ['#e9dcc0', '#b8433a', '#d9a441', '#6a8fb0'][i], 1);
-  }
-  P.r(0, 0.955, 1, 0.045, '#8f8878'); P.g(0.04, 0.25, 0.92, 0.07, 'rgba(0,0,0,0.35)', 'rgba(0,0,0,0)');
-}
-def('OT_SHOP_A', 3.2, (P) => shopFront(P, 0));
-def('OT_SHOP_B', 3.2, (P) => shopFront(P, 1));
-def('OT_DOOR', 3.2, (P) => {
-  wall(P); floorLine(P, '#d6cfbf');
-  P.r(0.27, 0.17, 0.46, 0.83, '#d9d1c0'); P.arch(0.31, 0.2, 0.38, 0.8, '#3a2616');
-  P.arch(0.34, 0.23, 0.32, 0.2, '#32434f', 1); P.r(0.31, 0.42, 0.38, 0.02, '#d9d1c0');
-  door(P, 0.33, 0.44, 0.34, 0.56, '#5d3a1e', '#3f2611', { frame: '#3a2616' });
-  win(P, 0.07, 0.36, 0.13, 0.26, { mh: 1, sill: true }); for (let i = 0; i < 4; i++) P.r(0.075 + i * 0.04, 0.36, 0.008, 0.26, '#22252a');
-  win(P, 0.8, 0.36, 0.13, 0.26, { mh: 1, sill: true }); for (let i = 0; i < 4; i++) P.r(0.805 + i * 0.04, 0.36, 0.008, 0.26, '#22252a');
-  P.r(0, 0.94, 1, 0.06, '#b9b2a2'); P.r(0.27, 0.96, 0.46, 0.04, '#a39c8c');
+/** Moulded cornice band (u along the facade, v over the band height): light stone, deep shadow under the drip. */
+def('CORNICE', 2, (P) => {
+  P.clear('#efe9dc');
+  P.r(0, 0, 1, 0.12, '#f7f3ea'); P.r(0, 0.12, 1, 0.05, '#bdb5a5'); P.r(0, 0.17, 1, 0.18, '#ece5d6'); P.g(0, 0.35, 1, 0.12, '#aaa292', '#6d665a');
+  for (let i = 0; i < 12; i++) { P.r(i / 12 + 0.01, 0.47, 0.045, 0.2, '#e8e1d2'); P.r(i / 12 + 0.055, 0.47, 0.01, 0.2, 'rgba(40,30,20,0.4)'); }
+  P.g(0, 0.47, 1, 0.2, 'rgba(0,0,0,0.12)', 'rgba(0,0,0,0)'); P.r(0, 0.67, 1, 0.08, '#f2ece0'); P.r(0, 0.75, 1, 0.06, '#c9c1b0'); P.r(0, 0.81, 1, 0.19, '#e6dfcf');
+  P.r(0, 0.96, 1, 0.04, 'rgba(60,50,40,0.35)');
 });
-def('OT_GWIN', 3.2, (P) => {
-  wall(P); floorLine(P, '#d6cfbf');
-  win(P, 0.33, 0.3, 0.34, 0.42, { mv: 1, mh: 1, curtain: '#cfc6ae' });
-  for (let i = 0; i <= 8; i++) P.r(0.33 + i * 0.0415, 0.3, 0.008, 0.42, '#22252a'); P.r(0.33, 0.5, 0.34, 0.01, '#22252a');
-  P.r(0, 0.86, 1, 0.14, '#cfc8b8'); P.r(0, 0.86, 1, 0.012, SOFT);
-});
+/** Blank party wall (exposed where a lower neighbour stops): patched render, damp, a faded painted advert on some. */
+def('FIRE', 4, (P, k) => {
+  wall(P, '#e5e0d6', 0.3, 0.35);
+  for (let i = 0; i < 5; i++) P.r(P.rnd() * 0.8, P.rnd() * 0.8, 0.1 + P.rnd() * 0.25, 0.08 + P.rnd() * 0.2, `rgba(${P.rnd() < 0.5 ? '255,255,250' : '120,110,95'},${0.12 + P.rnd() * 0.14})`);
+  for (let i = 0; i < 6; i++) P.g(P.rnd(), 0, 0.01 + P.rnd() * 0.03, 0.4 + P.rnd() * 0.6, 'rgba(70,60,50,0.2)', 'rgba(70,60,50,0)');
+  if (k === 1) { P.r(0, 0.42, 1, 0.3, 'rgba(170,140,110,0.28)'); for (let i = 0; i < 9; i++) P.r(0.04 + i * 0.105, 0.44 + (i % 3) * 0.08, 0.06 + (i % 2) * 0.03, 0.06, 'rgba(160,165,170,0.5)'); }
+  P.r(0, 0, 1, 0.012, SOFT);
+}, 2);
 
-// ---------------------------------------------------------------- apartments (bay 3.4 m) / modern shop
-def('APT_A', 3.4, (P) => { // balcony door + window (a 3D balcony sits in front)
-  wall(P, '#efebe2'); floorLine(P, '#d9d4c8');
-  win(P, 0.1, 0.22, 0.3, 0.74, { mv: 1, curtain: '#e6dcc4', sill: false, frame: '#f8f6f0' });
-  win(P, 0.5, 0.22, 0.38, 0.48, { mv: 1, blind: 0.3, frame: '#f8f6f0' });
-  P.r(0.06, 0.12, 0.86, 0.05, '#dcd6c9'); P.r(0.06, 0.17, 0.86, 0.012, SHADOW);
-});
-def('APT_B', 3.4, (P) => {
-  wall(P, '#efebe2'); floorLine(P, '#d9d4c8');
-  win(P, 0.14, 0.26, 0.27, 0.44, { mv: 1, curtain: '#d8d2c0', frame: '#f8f6f0' });
-  win(P, 0.59, 0.26, 0.27, 0.44, { mv: 1, blind: 0.45, frame: '#f8f6f0' });
-  P.r(0.44, 0.74, 0.14, 0.1, '#d9dbdc'); P.r(0.455, 0.755, 0.11, 0.07, '#8f9498'); P.r(0.44, 0.84, 0.14, 0.012, SHADOW);
-});
-def('APT_G', 3.4, (P) => {
-  wall(P, '#d9d3c6'); P.r(0, 0, 1, 0.07, '#bfb8a8'); P.r(0, 0.07, 1, 0.012, SHADOW);
-  P.r(0.2, 0.16, 0.6, 0.84, '#3b3f44'); P.g(0.23, 0.19, 0.54, 0.81, '#4f6777', '#24323d', 1);
-  P.r(0.49, 0.19, 0.02, 0.81, '#3b3f44'); P.r(0.23, 0.36, 0.54, 0.018, '#3b3f44'); P.r(0.45, 0.62, 0.012, 0.1, '#c9cdd0'); P.r(0.54, 0.62, 0.012, 0.1, '#c9cdd0');
-  P.r(0.84, 0.4, 0.07, 0.16, '#9a9d9f'); for (let i = 0; i < 4; i++) P.r(0.85, 0.415 + i * 0.035, 0.05, 0.02, '#2a2d32');
+// ---------------------------------------------------------------- shared window parts
+/** Istanbul residential window: PVC / aluminium / wood frame, rolling-shutter box, marble sill, glass + curtains. */
+function resWin(P, x, y, w, h, o = {}) {
+  const fc = o.frame || FRAMES.pvc, f = 0.016;
+  if (o.box !== false) { P.r(x - 0.012, y - 0.07, w + 0.024, 0.062, o.boxCol || fc); P.r(x - 0.012, y - 0.016, w + 0.024, 0.008, 'rgba(0,0,0,0.3)'); P.r(x + 0.01, y - 0.03, w - 0.02, 0.006, 'rgba(0,0,0,0.25)'); }
+  P.r(x - f, y - f, w + 2 * f, h + 2 * f, fc);
+  P.g(x, y, w, h, o.g0 || GLASS0, o.g1 || GLASS1, o.glass ?? GL);
+  P.g(x, y, w, h * 0.3, 'rgba(200,220,235,0.18)', 'rgba(200,220,235,0)');
+  if (o.tulle) P.g(x, y + h * (1 - o.tulle), w, h * o.tulle, '#e9e7e0', '#cfccc2', FAB);
+  if (o.curtain) { P.r(x, y, w * 0.24, h, o.curtain, FAB); P.r(x + w * 0.76, y, w * 0.24, h, o.curtain, FAB); P.r(x + w * 0.235, y, w * 0.01, h, 'rgba(0,0,0,0.25)'); }
+  if (o.blind) { for (let yy = y; yy < y + h * o.blind; yy += 0.012) P.r(x, yy, w, 0.008, '#e8e2d2', FAB); }
+  const mv = o.mv ?? 1;
+  for (let i = 1; i <= mv; i++) P.r(x + (w * i) / (mv + 1) - f * 0.5, y, f, h, fc);
+  if (o.transom) P.r(x, y + h * o.transom, w, f, fc);
+  P.g(x, y, w, 0.025, 'rgba(0,0,0,0.4)', 'rgba(0,0,0,0)');
+  if (o.sill !== false) { P.r(x - 0.03, y + h + f, w + 0.06, 0.02, '#f1eee6'); P.r(x - 0.03, y + h + f + 0.02, w + 0.06, 0.01, SHADOW); }
+}
+function acUnit(P, x, y, s = 1) {
+  const w = 0.2 * s, h = 0.14 * s;
+  P.r(x, y, w, h, '#e4e4de'); P.r(x, y + h - 0.012, w, 0.012, '#aeaea6');
+  P.disc(x + w * 0.36, y + h * 0.5, h * 0.36, '#43474a'); for (let i = -2; i <= 2; i++) P.r(x + w * 0.1, y + h * 0.5 + i * h * 0.13, w * 0.52, 0.006, '#2a2d30');
+  P.r(x, y + h, w, 0.012, SHADOW); P.r(x + w * 0.2, y + h, 0.006, 0.03, '#555'); P.r(x + w * 0.8, y + h, 0.006, 0.03, '#555');
+  P.g(x + w * 0.5, y + h + 0.012, 0.006, 0.25, 'rgba(60,50,40,0.25)', 'rgba(60,50,40,0)');
+}
+function pots(P, x, y, w) {
+  for (let i = 0; i < 4; i++) { const px = x + (i + 0.2) * (w / 4); P.r(px, y - 0.04, w / 6, 0.045, i & 1 ? '#a85a34' : '#c06a3c'); P.disc(px + w / 12, y - 0.05, w / 9, i === 2 ? '#c2335a' : '#3f7a36'); }
+}
+function dish(P, cx, cy, r) {
+  P.disc(cx, cy, r, '#efefea'); P.disc(cx - r * 0.1, cy - r * 0.1, r * 0.75, '#e0e0da'); P.r(cx + r * 0.1, cy, r * 1.0, 0.007, '#555'); P.disc(cx + r * 1.05, cy, r * 0.12, '#333');
+}
+function laundry(P, x, y, w) {
+  P.r(x, y, w, 0.005, '#777');
+  const cols = ['#e8e3da', '#3d6ea8', '#c94b4b', '#f1d36b', '#ffffff', '#7a9a5a', '#d98bb0', '#4a4a4a'];
+  let px = x + 0.01;
+  while (px < x + w - 0.06) { const cw = 0.03 + P.rnd() * 0.06, ch = 0.06 + P.rnd() * 0.12; P.r(px, y, cw, ch, cols[(P.rnd() * cols.length) | 0]); P.r(px, y + ch - 0.006, cw, 0.006, 'rgba(0,0,0,0.2)'); px += cw + 0.008; }
+}
+function grille(P, x, y, w, h, col = '#2a2c2e') {
+  for (let i = 0; i <= 6; i++) P.r(x + (i * w) / 6 - 0.004, y, 0.008, h, col);
+  P.r(x, y + h * 0.33, w, 0.008, col); P.r(x, y + h * 0.66, w, 0.008, col);
+}
+/** Rolled metal shop shutter (kepenk), closed or down to `down` (0..1 of the opening). */
+function kepenk(P, x, y, w, h, down = 1, tag = false) {
+  const hh = h * down;
+  P.r(x - 0.01, y - 0.045, w + 0.02, 0.045, '#7d8083', SHUT);
+  P.g(x, y, w, hh, '#a7abad', '#8a8e90', SHUT);
+  for (let yy = y + 0.012; yy < y + hh; yy += 0.024) { P.r(x, yy, w, 0.006, 'rgba(0,0,0,0.28)'); P.r(x, yy + 0.006, w, 0.004, 'rgba(255,255,255,0.22)'); }
+  if (tag) {
+    const cols = ['#1d1d1d', '#c22d4a', '#2a62b8', '#e0a21b'];
+    for (let i = 0; i < 7; i++) P.poly([x + 0.08 + i * 0.09, y + hh * 0.6, x + 0.13 + i * 0.09, y + hh * 0.42, x + 0.16 + i * 0.09, y + hh * 0.55, x + 0.11 + i * 0.09, y + hh * 0.72], cols[i % 4], SHUT);
+  }
+  P.r(x, y + hh - 0.012, w, 0.012, '#5d6063', SHUT);
+}
+
+// ---------------------------------------------------------------- Istanbul apartments (bay 3.4 m × floor 3.1 m)
+const CURT = ['#d9cfb8', '#c9b38f', '#e0d8cc', '#b9a58a'];
+/** Single window bay, four flats' worth of variety (frames, tulle, curtains, AC unit, pots). */
+def('APT_W', 3.4, (P, k) => {
+  wall(P, '#ece8df'); floorLine(P, '#ddd8cc');
+  const x = 0.29, y = 0.25, w = 0.42, h = 0.46;
+  const frame = [FRAMES.pvc, FRAMES.alu, FRAMES.pvc, FRAMES.wood][k];
+  resWin(P, x, y, w, h, { frame, tulle: k === 0 ? 0.6 : k === 3 ? 1 : 0, curtain: k === 2 ? '#d8d0c0' : k === 0 ? CURT[1] : null, blind: k === 1 ? 0.35 : 0, boxCol: k === 3 ? '#d9d3c4' : null });
+  if (k === 1) acUnit(P, x + w + 0.04, y + h - 0.02);
+  if (k === 2) pots(P, x, y + h + 0.016, w);
+  if (k === 3) acUnit(P, x - 0.25, y + 0.2, 0.9);
+}, 4);
+/** Balcony door + window (behind a balcony band). */
+def('APT_D', 3.4, (P, k) => {
+  wall(P, '#ece8df'); floorLine(P, '#ddd8cc');
+  resWin(P, 0.12, 0.2, 0.28, 0.76, { frame: k ? FRAMES.alu : FRAMES.pvc, tulle: 0.9, sill: false, mv: 0, transom: 0.7 });
+  resWin(P, 0.5, 0.25, 0.38, 0.46, { frame: k ? FRAMES.alu : FRAMES.pvc, curtain: CURT[k + 1], tulle: k ? 0 : 0.5 });
+}, 2);
+/** Living-room bay: one wide window (often a newer PVC replacement). */
+def('APT_L', 3.4, (P, k) => {
+  wall(P, '#ece8df'); floorLine(P, '#ddd8cc');
+  resWin(P, 0.14, 0.25, 0.72, 0.46, { frame: k ? FRAMES.grey : FRAMES.pvc, mv: 2, tulle: k ? 0.5 : 0.75, curtain: CURT[k * 2] });
+  if (k) acUnit(P, 0.66, 0.78, 0.9);
+}, 2);
+/** Kitchen / bathroom bay (side walls): small high window + vent. */
+def('APT_S', 3.4, (P, k) => {
+  wall(P, '#ece8df'); floorLine(P, '#ddd8cc');
+  resWin(P, 0.18, 0.25, 0.22, 0.3, { frame: FRAMES.pvc, mv: 0, blind: 0.4, box: false });
+  resWin(P, 0.6, 0.22, 0.22, 0.2, { frame: k ? FRAMES.alu : FRAMES.pvc, mv: 0, glass: GP, g0: '#8a9aa0', g1: '#5d6a70', box: false });
+  P.disc(0.71, 0.55, 0.035, '#b8b6ae'); P.disc(0.71, 0.55, 0.025, '#55575a');
+  if (k) acUnit(P, 0.14, 0.66, 0.85);
+}, 2);
+/** Stair core: half-landing window between floors (glass block or small window). */
+def('STAIR', 2.2, (P, k) => {
+  wall(P, '#e6e1d6'); floorLine(P, '#ddd8cc');
+  if (k) { P.r(0.2, 0.34, 0.6, 0.5, '#d8d6cf'); for (let i = 0; i < 4; i++) for (let j = 0; j < 5; j++) P.r(0.215 + i * 0.145, 0.355 + j * 0.095, 0.13, 0.08, '#b9c6c9', GP); }
+  else resWin(P, 0.25, 0.42, 0.5, 0.38, { frame: FRAMES.pvc, glass: GP, mv: 1, box: false });
+}, 2);
+/** Apartment entrance (aluminium glass door, canopy zone, intercom, house number). */
+def('APT_E', 3.4, (P, k) => {
+  wall(P, '#d6d0c3'); P.r(0, 0, 1, 0.06, '#c4bdae');
+  const dc = k ? '#2f3133' : '#8e8f8c';
+  P.r(0.27, 0.18, 0.46, 0.82, '#bfb8a8'); P.r(0.3, 0.21, 0.4, 0.79, dc);
+  P.g(0.33, 0.25, 0.16, 0.7, '#7d939e', '#2c3a42', GP); P.g(0.51, 0.25, 0.16, 0.7, '#7d939e', '#2c3a42', GP);
+  P.r(0.33, 0.25, 0.34, 0.12, '#93a7b0', GP); P.r(0.3, 0.37, 0.4, 0.012, dc);
+  P.r(0.76, 0.5, 0.06, 0.1, '#bbb'); P.r(0.77, 0.51, 0.04, 0.08, '#444'); P.r(0.36, 0.08, 0.1, 0.07, '#1f4e8c'); P.text(String(12 + k * 27), 0.41, 0.115, 0.08, 0.05, '#fff');
   P.r(0, 0.95, 1, 0.05, '#9c9688');
-});
-def('SHOP_M', 3.4, (P) => { // modern shopfront with a sign fascia
-  wall(P, '#d9d3c6'); P.r(0, 0, 1, 0.05, '#bfb8a8');
-  P.r(0.03, 0.06, 0.94, 0.19, '#2a2d32'); P.r(0.05, 0.085, 0.9, 0.14, '#f1ede4', 0.5);
-  for (let i = 0; i < 3; i++) P.r(0.09 + i * 0.3, 0.12, 0.22, 0.07, ['#c8102e', '#1557b0', '#2f7d32'][i], 0.9);
-  P.r(0.03, 0.25, 0.94, 0.75, '#2a2d32'); P.g(0.055, 0.28, 0.55, 0.62, '#5c7686', '#27353f', 1);
-  for (let i = 0; i < 4; i++) P.r(0.09 + i * 0.125, 0.62 - (i % 2) * 0.08, 0.08, 0.22 + (i % 2) * 0.08, ['#e9dcc0', '#d9a441', '#9db8c7', '#b8433a'][i], 1);
-  P.g(0.64, 0.28, 0.3, 0.72, '#546d7d', '#222f38', 1); P.r(0.785, 0.28, 0.014, 0.72, '#2a2d32'); P.r(0.76, 0.62, 0.012, 0.1, '#c9cdd0');
-  P.r(0.055, 0.9, 0.55, 0.1, '#4a4e52');
-});
+}, 2);
+/** Raised ground floor flat: window with an iron grille. */
+def('APT_R', 3.4, (P, k) => {
+  wall(P, '#d6d0c3'); floorLine(P, '#c9c2b2');
+  resWin(P, 0.29, 0.22, 0.42, 0.46, { frame: k ? FRAMES.alu : FRAMES.pvc, tulle: 0.8 });
+  grille(P, 0.28, 0.21, 0.44, 0.48, k ? '#2a2c2e' : '#e8e6e0');
+  P.r(0, 0.86, 1, 0.14, '#b8b1a1'); P.r(0, 0.86, 1, 0.012, SOFT);
+}, 2);
+/** Ground-floor shop (bay 3.4 × ground floor): sign zone on top (3D sign boards go there), lit interiors. */
+const GOODS = [['#d9a441', '#b8433a', '#e9dcc0', '#5a8a6a', '#c97b3a', '#3a6ea5'], ['#f4f4f0', '#8fcf9a', '#ffffff', '#3a9a5a', '#dfe9e2', '#c6e8cf'],
+  ['#d8d4cf', '#2b2b2b', '#f0e6d6', '#9a7656', '#ffffff', '#3d3d3d'], ['#7b4a2a', '#e6c88f', '#b8433a', '#f1e3c4', '#5a3a22', '#e09a3a']];
+def('SHOP', 3.4, (P, k) => {
+  wall(P, '#cfc9bc'); P.r(0, 0, 1, 0.04, '#bfb8a8');
+  P.r(0.02, 0.05, 0.96, 0.17, '#34373a'); P.r(0.02, 0.215, 0.96, 0.012, 'rgba(0,0,0,0.5)');
+  const fr = k === 2 ? '#c9cbcc' : '#3a3c3f';
+  P.r(0.02, 0.23, 0.96, 0.77, fr);
+  if (k >= 4) { // closed (or half-down) rolled shutter
+    if (k === 5) { shopInside(P, 0, fr); kepenk(P, 0.045, 0.255, 0.91, 0.745, 0.42); }
+    else kepenk(P, 0.045, 0.255, 0.91, 0.745, 1, true);
+  } else shopInside(P, k, fr);
+  P.r(0, 0.955, 1, 0.045, '#8f8878');
+}, 6);
+function shopInside(P, k, fr) {
+  const G = GOODS[k];
+  P.g(0.045, 0.26, 0.6, 0.66, k === 1 ? '#e9efe9' : '#9aa6a9', k === 1 ? '#b9c4bd' : '#4a5357', GP);
+  if (k === 2) { for (let i = 0; i < 3; i++) { P.r(0.08 + i * 0.19, 0.32, 0.12, 0.24, '#c8d4da', GP); P.r(0.09 + i * 0.19, 0.6, 0.1, 0.12, '#2b2b2b', FAB); P.r(0.12 + i * 0.19, 0.72, 0.03, 0.12, '#555', FAB); } }
+  else if (k === 3) { for (let i = 0; i < 3; i++) { P.r(0.08 + i * 0.19, 0.66, 0.13, 0.03, '#f1e3c4', FAB); P.r(0.135 + i * 0.19, 0.69, 0.02, 0.16, '#5a3a22', FAB); } P.g(0.045, 0.26, 0.6, 0.2, 'rgba(255,200,120,0.4)', 'rgba(255,200,120,0)'); }
+  else for (let s = 0; s < 3; s++) { P.r(0.05, 0.36 + s * 0.17, 0.59, 0.012, '#6b6b6b', FAB); for (let i = 0; i < 9; i++) P.r(0.06 + i * 0.064, 0.3 + s * 0.17, 0.05, 0.06, G[(i + s * 2) % G.length], FAB); }
+  P.r(0.045, 0.84, 0.6, 0.12, fr); P.r(0.33, 0.26, 0.012, 0.58, fr);
+  P.g(0.68, 0.26, 0.26, 0.74, '#6e848f', '#26323a', GP); P.r(0.665, 0.26, 0.016, 0.74, fr); P.r(0.68, 0.6, 0.26, 0.012, fr); P.r(0.72, 0.62, 0.012, 0.08, '#c9cdd0');
+}
+/** Balcony band front (bay × band height ≈ 1.25 m): slab edge, then one of five balconies. */
+def('BAL', 3.4, (P, k) => {
+  P.clear('#6b655c'); P.g(0, 0, 1, 0.84, '#4e4a44', '#6f695f');
+  resWin(P, 0.12, -0.25, 0.3, 0.95, { frame: FRAMES.pvc, tulle: 0.8, sill: false, mv: 0, box: false, glass: GP });
+  P.r(0, 0.84, 1, 0.16, '#e2ddd2'); P.r(0, 0.84, 1, 0.014, '#f4f1ea'); P.r(0, 0.985, 1, 0.015, 'rgba(0,0,0,0.35)');
+  if (k === 3) { // solid parapet (takes the building colour) with a coping
+    P.r(0, 0.06, 1, 0.78, '#e8e4da'); P.r(0, 0.06, 1, 0.05, '#f6f4ee'); P.r(0, 0.11, 1, 0.012, SHADOW);
+    P.g(0, 0.12, 1, 0.72, 'rgba(0,0,0,0)', 'rgba(60,50,40,0.1)'); pots(P, 0.55, 0.06, 0.35);
+    return;
+  }
+  if (k === 2) { // glazed-in balcony (aluminium sliding windows over a low wall)
+    P.r(0, 0.5, 1, 0.34, '#e8e4da'); P.r(0, 0.5, 1, 0.012, SHADOW);
+    P.r(0, 0, 1, 0.5, '#d6d6d0'); for (let i = 0; i < 4; i++) { P.g(0.015 + i * 0.247, 0.02, 0.225, 0.46, '#6f828c', '#2f3b42', GP); if (i === 1 || i === 2) P.r(0.015 + i * 0.247, 0.02, 0.225, 0.46, i === 1 ? '#d9d1bf' : '#cfc4a8', FAB); }
+    return;
+  }
+  // open balcony with an iron railing; things behind the bars
+  if (k === 0) { P.r(0.55, 0.42, 0.08, 0.42, '#9a7a5a'); P.r(0.6, 0.5, 0.18, 0.04, '#9a7a5a'); P.disc(0.85, 0.52, 0.09, '#3f7a36'); P.r(0.81, 0.6, 0.08, 0.24, '#b5653a'); P.disc(0.3, 0.6, 0.07, '#4f8a3f'); P.r(0.27, 0.66, 0.06, 0.18, '#c06a3c'); }
+  else if (k === 1) { laundry(P, 0.05, 0.08, 0.9); dish(P, 0.83, 0.55, 0.11); }
+  else { P.r(0.08, 0.45, 0.3, 0.06, '#d8d8d2'); P.r(0.1, 0.51, 0.02, 0.33, '#d8d8d2'); P.r(0.34, 0.51, 0.02, 0.33, '#d8d8d2'); P.r(0.5, 0.0, 0.42, 0.5, '#b89a62'); for (let i = 0; i < 20; i++) P.r(0.5 + i * 0.021, 0, 0.006, 0.5, 'rgba(70,50,20,0.4)'); acUnit(P, 0.62, 0.56, 1.1); }
+  const rc = k === 1 ? '#e8e6e0' : '#26282a';
+  P.r(0, 0.24, 1, 0.03, rc); P.r(0, 0.8, 1, 0.02, rc);
+  for (let i = 0; i < 24; i++) P.r(i / 24 + 0.01, 0.26, 0.007, 0.56, rc);
+  if (k === 0) for (let i = 0; i < 6; i++) P.r(i / 6 + 0.02, 0.4, 0.13, 0.008, rc);
+}, 5);
 
-// ---------------------------------------------------------------- hotels (bay 3.6 m)
-def('HOTEL', 3.6, (P) => {
-  wall(P, '#f1ede6', 0.15, 0.12); P.r(0, 0.955, 1, 0.045, '#dcd7cc'); P.r(0, 0, 1, 0.07, '#e4dfd4'); P.r(0, 0.07, 1, 0.014, SHADOW);
-  P.r(0.06, 0.12, 0.88, 0.835, '#f8f6f0'); P.g(0.08, 0.14, 0.84, 0.815, '#4d6a80', '#213140', 1);
-  P.r(0.08, 0.14, 0.2, 0.815, '#e9e0c8', 1); P.r(0.36, 0.14, 0.018, 0.815, '#f8f6f0'); P.r(0.64, 0.14, 0.018, 0.815, '#f8f6f0');
-  P.r(0.72, 0.14, 0.2, 0.815, '#d6ccb2', 1); P.g(0.08, 0.14, 0.84, 0.06, 'rgba(0,0,0,0.45)', 'rgba(0,0,0,0)');
-  P.r(0, 0, 0.03, 1, '#e4dfd4'); P.r(0.03, 0, 0.008, 1, SOFT);
-});
-def('HOTEL_G', 3.6, (P) => {
-  wall(P, '#e6e0d4', 0.15, 0.12); P.r(0, 0, 1, 0.1, '#cfc8b8'); P.r(0, 0.1, 1, 0.016, SHADOW);
-  P.g(0.12, 0.14, 0.76, 0.86, '#6a8798', '#2a3b47', 1); P.r(0.49, 0.14, 0.02, 0.86, '#c9b37a'); P.r(0.12, 0.14, 0.76, 0.02, '#c9b37a'); P.r(0.12, 0.42, 0.76, 0.014, '#c9b37a');
-  P.g(0.16, 0.5, 0.3, 0.5, 'rgba(255,220,150,0.35)', 'rgba(255,220,150,0.05)');
-  P.r(0, 0.12, 0.12, 0.88, '#ded7c8'); P.r(0.88, 0.12, 0.12, 0.88, '#ded7c8'); P.r(0.115, 0.12, 0.008, 0.88, SHADOW);
-  P.r(0, 0.95, 1, 0.05, '#a8a294');
-});
+// ---------------------------------------------------------------- 19th-century masonry (Beyoğlu / Pera; bay 3.6 × floor 3.8)
+function pilasters(P) {
+  for (const x of [0, 0.94]) { P.r(x, 0, 0.06, 1, '#f1ebdf'); P.r(x + (x ? 0 : 0.054), 0, 0.006, 1, 'rgba(40,30,20,0.25)'); }
+  P.r(0, 0.955, 1, 0.045, '#e9e2d2'); P.r(0, 0.95, 1, 0.008, 'rgba(255,255,255,0.4)'); P.r(0, 0.992, 1, 0.008, SHADOW);
+}
+def('MAS_W', 3.6, (P, k) => {
+  wall(P, '#e8e2d6', 0.2, 0.2); pilasters(P);
+  const x = 0.33, y = 0.2, w = 0.34, h = 0.56;
+  P.r(x - 0.05, y - 0.05, w + 0.1, h + 0.08, '#f2ecdf'); P.r(x - 0.05, y + h + 0.03, w + 0.1, 0.01, SHADOW);
+  P.arch(x - 0.03, y - 0.035, w + 0.06, h + 0.04, '#f6f1e6');
+  P.r(x - 0.08, y - 0.12, w + 0.16, 0.035, '#f6f1e6'); P.r(x - 0.08, y - 0.085, w + 0.16, 0.012, SHADOW); P.poly([x - 0.07, y - 0.12, x + w / 2, y - 0.17, x + w + 0.07, y - 0.12], '#efe8da');
+  P.r(x + w / 2 - 0.025, y - 0.04, 0.05, 0.06, '#efe8da');
+  P.arch(x, y, w, h, GLASS1, GP); P.g(x, y + 0.1, w, h - 0.1, GLASS0, GLASS1, GP);
+  P.r(x + w / 2 - 0.006, y + 0.08, 0.012, h - 0.08, '#e6dcc8'); P.r(x, y + h * 0.3, w, 0.01, '#e6dcc8');
+  if (k === 0) { P.r(x + 0.02, y + 0.17, w * 0.25, h - 0.17, '#d7cbb0', FAB); P.r(x + w * 0.73, y + 0.17, w * 0.25, h - 0.17, '#d7cbb0', FAB); }
+  if (k === 1) { shutterPair(P, x, y + 0.08, w, h - 0.08, '#3c5a4a', '#24392e'); }
+  if (k === 2) { P.r(x, y + 0.2, w, h - 0.2, '#e3dccb', FAB); P.r(x - 0.09, y + h, w + 0.18, 0.025, '#f1ebdf'); P.r(x - 0.08, y + h - 0.16, w + 0.16, 0.01, '#1f2124'); for (let i = 0; i <= 12; i++) { P.r(x - 0.08 + i * ((w + 0.16) / 12), y + h - 0.16, 0.006, 0.17, '#1f2124'); } for (let i = 0; i < 6; i++) P.disc(x - 0.04 + i * 0.09, y + h - 0.08, 0.025, '#1f2124'); }
+}, 3);
+function shutterPair(P, x, y, w, h, c, d) {
+  for (const sx of [x, x + w / 2]) { P.r(sx, y, w / 2, h, c, SHUT); for (let yy = y + 0.015; yy < y + h - 0.01; yy += 0.02) P.r(sx + 0.01, yy, w / 2 - 0.02, 0.007, d, SHUT); P.r(sx, y, 0.006, h, d, SHUT); }
+}
+def('MAS_G', 3.6, (P, k) => {
+  stoneWall(P, 7, '#d9d1c0'); P.r(0, 0, 1, 0.07, '#ebe4d6'); P.r(0, 0.07, 1, 0.012, SHADOW);
+  const x = 0.14, y = 0.18, w = 0.72, h = 0.82;
+  P.arch(x - 0.03, y - 0.03, w + 0.06, h + 0.03, '#ece5d7'); P.r(x + w / 2 - 0.035, y - 0.03, 0.07, 0.08, '#f4efe4');
+  P.arch(x, y, w, h, '#2b2e31');
+  if (k === 0) { P.arch(x + 0.02, y + 0.02, w - 0.04, h - 0.02, '#6d7c82', GP); P.g(x + 0.02, y + 0.38, w - 0.04, 0.44, '#8a8f8a', '#3d4447', GP); for (let s = 0; s < 2; s++) for (let i = 0; i < 8; i++) P.r(x + 0.04 + i * 0.08, y + 0.42 + s * 0.16, 0.06, 0.08, GOODS[3][(i + s) % 6], FAB); P.r(x + 0.02, y + 0.36, w - 0.04, 0.012, '#2b2e31'); }
+  else if (k === 1) { P.arch(x + 0.02, y + 0.02, w - 0.04, 0.34, '#55666e', GP); kepenk(P, x + 0.02, y + 0.36, w - 0.04, h - 0.36, 1, true); }
+  else { P.arch(x + 0.02, y + 0.02, w - 0.04, 0.3, '#3b4a52', GP); for (let i = 1; i < 4; i++) P.r(x + 0.02 + i * (w - 0.04) / 4, y + 0.06, 0.008, 0.28, '#2b2e31'); door(P, x + 0.1, y + 0.33, w - 0.2, h - 0.33, '#4a2e1c', '#2f1c10', { frame: '#2b2e31' }); }
+}, 3);
+/** Red-brick variant of the Pera block (stone trim, segmental arches). */
+def('BRK_W', 3.6, (P, k) => {
+  brick(P); pilasters(P);
+  const x = 0.33, y = 0.22, w = 0.34, h = 0.54;
+  P.r(x - 0.05, y - 0.06, w + 0.1, h + 0.1, '#e9e2d2'); P.r(x - 0.05, y + h + 0.04, w + 0.1, 0.012, SHADOW);
+  for (let i = 0; i < 7; i++) P.r(x - 0.05 + i * ((w + 0.1) / 7), y - 0.1, (w + 0.1) / 7 - 0.006, 0.04, i === 3 ? '#f4efe4' : '#e3dbc9');
+  P.g(x, y, w, h, GLASS0, GLASS1, GP); P.r(x + w / 2 - 0.006, y, 0.012, h, '#e9e2d2'); P.r(x, y + h * 0.35, w, 0.01, '#e9e2d2');
+  if (k) shutterPair(P, x, y, w, h, '#6b2f24', '#45190f'); else { P.r(x, y, w * 0.22, h, '#cdbf9f', FAB); P.r(x + w * 0.78, y, w * 0.22, h, '#cdbf9f', FAB); }
+}, 2);
+function brick(P) {
+  P.clear('#a85a3e');
+  const rows = 26;
+  for (let r = 0; r < rows; r++) for (let c = 0; c < 9; c++) {
+    const x = (c + (r & 1) * 0.5) / 9 - 0.05, y = r / rows;
+    const t = P.rnd(); P.r(x, y, 1 / 9 - 0.008, 1 / rows - 0.008, t < 0.3 ? '#9a4c33' : t < 0.6 ? '#b4644a' : t < 0.85 ? '#a3563c' : '#8d4a35');
+  }
+  for (let r = 0; r < rows; r++) P.r(0, r / rows - 0.004, 1, 0.006, '#c9bba4');
+  if (!P.photo) P.grain(0.18, 0.25);
+}
+
+// ---------------------------------------------------------------- Ottoman timber houses (bay 2.8 × floor 3.0)
+def('WOOD_W', 2.8, (P, k) => {
+  clapboard(P, 18);
+  for (const x of [0, 0.955]) P.r(x, 0, 0.045, 1, '#f2efe8');
+  P.r(0, 0.955, 1, 0.045, '#f2efe8'); P.r(0, 0.95, 1, 0.006, SHADOW);
+  for (const x of [0.2, 0.56]) {
+    const y = 0.17, w = 0.24, h = 0.6;
+    P.r(x - 0.035, y - 0.06, w + 0.07, 0.05, '#f5f2ea'); P.r(x - 0.035, y - 0.01, w + 0.07, 0.008, SHADOW);
+    P.r(x - 0.02, y - 0.01, w + 0.04, h + 0.03, '#f5f2ea');
+    P.g(x, y, w, h, GLASS0, GLASS1, GP); P.r(x + w / 2 - 0.006, y, 0.012, h, '#f5f2ea'); P.r(x, y + h * 0.5, w, 0.012, '#f5f2ea');
+    if (k === 0) { P.r(x, y, w, h, '#e3dccb', FAB); P.r(x + w / 2 - 0.006, y, 0.012, h, '#f5f2ea'); for (let i = 1; i < 3; i++) P.r(x, y + (h * i) / 3, w, 0.01, '#f5f2ea'); }
+    if (k === 1) { // kafes: timber lattice over the lower half
+      for (let i = 0; i <= 8; i++) { P.r(x + (i * w) / 8 - 0.003, y + h * 0.45, 0.006, h * 0.55, '#5a3d26'); }
+      for (let j = 0; j <= 6; j++) P.r(x, y + h * 0.45 + (j * h * 0.55) / 6, w, 0.006, '#5a3d26');
+    }
+    if (k === 2) { const c = x < 0.4 ? '#2f4f3f' : '#2f4f3f'; P.r(x - 0.12, y, 0.11, h, c, SHUT); P.r(x + w + 0.01, y, 0.11, h, c, SHUT); for (let yy = y + 0.02; yy < y + h; yy += 0.03) { P.r(x - 0.11, yy, 0.09, 0.008, '#1e3328', SHUT); P.r(x + w + 0.02, yy, 0.09, 0.008, '#1e3328', SHUT); } }
+    P.r(x - 0.03, y + h + 0.02, w + 0.06, 0.02, '#ece7dc'); P.r(x - 0.03, y + h + 0.04, w + 0.06, 0.008, SHADOW);
+  }
+}, 3);
+/** Cumba (projecting bay) face: a band of close-set windows. */
+def('CUMBA', 2.4, (P, k) => {
+  clapboard(P, 18); P.r(0, 0.955, 1, 0.045, '#f2efe8');
+  for (let i = 0; i < 3; i++) {
+    const x = 0.06 + i * 0.31, y = 0.18, w = 0.26, h = 0.56;
+    P.r(x - 0.015, y - 0.015, w + 0.03, h + 0.03, '#f5f2ea'); P.g(x, y, w, h, GLASS0, GLASS1, GP); P.r(x, y + h * 0.42, w, 0.01, '#f5f2ea');
+    if (k) { for (let j = 0; j <= 5; j++) P.r(x + (j * w) / 5 - 0.003, y + h * 0.42, 0.006, h * 0.58, '#5a3d26'); P.r(x, y, w, h * 0.42, '#e2d9c4', FAB); }
+    else P.r(x, y + h * 0.42, w, h * 0.58, '#ddd3bd', FAB);
+  }
+  P.r(0, 0.84, 1, 0.025, '#f5f2ea'); P.r(0, 0.865, 1, 0.008, SHADOW);
+}, 2);
+/** Masonry ground floor of a timber house: rubble stone, small barred window, door on k = 1. */
+def('WOOD_G', 2.8, (P, k) => {
+  stoneWall(P, 8, '#cfc6b2'); P.r(0, 0, 1, 0.07, '#e9e2d0'); P.r(0, 0.07, 1, 0.012, SHADOW);
+  if (k) { P.r(0.28, 0.24, 0.44, 0.76, '#e3dccb'); door(P, 0.31, 0.28, 0.38, 0.72, '#6a3f22', '#45281a', { frame: '#3b2414' }); P.r(0.28, 0.17, 0.44, 0.06, '#5a3d26'); }
+  else { resWin(P, 0.34, 0.3, 0.32, 0.36, { frame: '#f5f2ea', mv: 1, glass: GP, box: false, tulle: 0.7 }); grille(P, 0.33, 0.29, 0.34, 0.38); }
+}, 2);
+
+// ---------------------------------------------------------------- gecekondu / unfinished blocks (bay 3.2 × floor 2.9)
+def('GEC_W', 3.2, (P, k) => {
+  brick(P);
+  P.r(0, 0, 1, 0.1, '#a8a49b'); P.r(0, 0, 0.08, 1, '#a8a49b'); P.r(0, 0.1, 1, 0.008, SHADOW);
+  if (k) { P.r(0.08, 0.1, 0.55, 0.9, '#d8d0bf'); P.r(0.08, 0.1, 0.008, 0.9, SHADOW); }
+  resWin(P, 0.3, 0.3, 0.36, 0.4, { frame: k ? FRAMES.pvc : FRAMES.wood, glass: GL, box: false, curtain: '#c9b38f', mv: 1 });
+  if (!k) P.r(0.72, 0.4, 0.016, 0.6, '#6f7072');
+  for (let i = 0; i < 3; i++) P.g(0.2 + i * 0.3, 0.1, 0.012, 0.3, 'rgba(60,40,30,0.25)', 'rgba(60,40,30,0)');
+}, 2);
 
 // ---------------------------------------------------------------- offices (bay 3.6 m)
-def('OFF_BAND', 3.6, (P) => {
+def('OFF_BAND', 3.6, (P, k) => {
   wall(P, '#e2dfd8', 0.2, 0.15);
-  P.r(0, 0.14, 1, 0.5, '#30353a'); P.g(0, 0.155, 1, 0.47, '#7d99ab', '#405464', 1);
+  P.r(0, 0.14, 1, 0.5, '#30353a'); P.g(0, 0.155, 1, 0.47, '#7d99ab', '#405464', GP);
+  if (k) P.r(0.51, 0.155, 0.48, 0.2, '#dcd8cc', FAB); else P.r(0.02, 0.155, 0.47, 0.32, '#e2ded2', FAB);
   P.r(0.495, 0.155, 0.014, 0.47, '#30353a'); P.r(0, 0.155, 0.007, 0.47, '#30353a'); P.r(0.993, 0.155, 0.007, 0.47, '#30353a');
-  P.g(0.03, 0.155, 0.44, 0.16, '#dfe3e6', '#b9bfc4', 1);
   P.r(0, 0.64, 1, 0.012, SHADOW); P.r(0, 0.985, 1, 0.015, SOFT); P.r(0, 0.125, 1, 0.015, SOFT);
-});
-def('OFF_GRID', 3.6, (P) => {
+}, 2);
+def('OFF_GRID', 3.6, (P, k) => {
   wall(P, '#dedad2', 0.3, 0.25); P.r(0, 0, 0.012, 1, SOFT); P.r(0, 0.985, 1, 0.015, SHADOW);
   P.r(0.1, 0.16, 0.8, 0.62, '#b9b4a8'); P.r(0.1, 0.16, 0.8, 0.02, SHADOW);
-  win(P, 0.14, 0.2, 0.33, 0.54, { frame: '#3a3f44', g0: '#6f8a9b', g1: '#33444f', sill: false, blind: 0.25 });
-  win(P, 0.53, 0.2, 0.33, 0.54, { frame: '#3a3f44', g0: '#6f8a9b', g1: '#33444f', sill: false });
-});
-def('OFF_G', 3.6, (P) => {
+  for (const x of [0.14, 0.53]) { P.r(x - 0.012, 0.188, 0.354, 0.564, '#3a3f44'); P.g(x, 0.2, 0.33, 0.54, '#6f8a9b', '#33444f', GP); if ((x > 0.5) === !!k) P.r(x, 0.2, 0.33, 0.2, '#e2ded2', FAB); }
+  if (k) acUnit(P, 0.4, 0.8, 0.9);
+}, 2);
+def('OFF_G', 3.6, (P, k) => {
   wall(P, '#cfcac0', 0.25, 0.2); P.r(0, 0, 1, 0.12, '#8d9296'); P.r(0, 0.12, 1, 0.014, SHADOW);
-  P.g(0.1, 0.15, 0.8, 0.85, '#6c8a9c', '#2a3a45', 1); P.r(0.49, 0.15, 0.016, 0.85, '#2f3338'); P.r(0.1, 0.4, 0.8, 0.014, '#2f3338');
+  P.g(0.1, 0.15, 0.8, 0.85, '#6c8a9c', '#2a3a45', GP); P.r(0.49, 0.15, 0.016, 0.85, '#2f3338'); P.r(0.1, 0.4, 0.8, 0.014, '#2f3338');
+  if (k) for (let i = 0; i < 6; i++) P.r(0.14 + i * 0.12, 0.6 - (i % 2) * 0.06, 0.08, 0.2 + (i % 2) * 0.06, GOODS[0][i], FAB);
   P.r(0, 0.13, 0.1, 0.87, '#b5b0a5'); P.r(0.9, 0.13, 0.1, 0.87, '#b5b0a5'); P.r(0, 0.95, 1, 0.05, '#8c877c');
-});
+}, 2);
 
 // ---------------------------------------------------------------- tower curtain walls (bay 3 m × 3.7 m)
-function curtain(P, k) {
-  P.g(0, 0, 1, 1, '#b3bcc4', '#98a2ab', 1);
+function curtain(P, k, v) {
+  P.g(0, 0, 1, 1, v ? '#a9b4bd' : '#b3bcc4', v ? '#8e99a3' : '#98a2ab', GP);
+  if (v) P.r(0.03, 0.02, 0.94, 0.25, '#d9dcd8', FAB);
   if (k === 0) {
-    P.r(0, 0.78, 1, 0.22, '#7e8891', 0.25); P.r(0, 0.78, 1, 0.012, '#5c646c'); P.r(0, 0.988, 1, 0.012, '#5c646c');
-    P.r(0, 0, 0.014, 1, '#646c74'); P.r(0.5, 0, 0.01, 0.78, '#767e86');
+    P.r(0, 0.78, 1, 0.22, '#6e7881', 0.25); P.r(0, 0.78, 1, 0.012, '#4c545c'); P.r(0, 0.988, 1, 0.012, '#4c545c');
+    P.r(0, 0, 0.014, 1, '#565e66'); P.r(0.5, 0, 0.01, 0.78, '#666e76');
     P.g(0.02, 0.02, 0.46, 0.2, 'rgba(255,255,255,0.22)', 'rgba(255,255,255,0)');
   } else if (k === 1) {
     P.r(0, 0, 0.09, 1, '#e9ebed'); P.r(0.09, 0, 0.02, 1, 'rgba(0,0,0,0.3)'); P.r(0.5, 0, 0.05, 1, '#dfe2e4'); P.r(0.55, 0, 0.015, 1, 'rgba(0,0,0,0.25)');
@@ -376,27 +581,45 @@ function curtain(P, k) {
     P.g(0, 0, 1, 0.1, 'rgba(0,0,0,0.3)', 'rgba(0,0,0,0)');
   }
 }
-def('CW_A', 3, (P) => curtain(P, 0));
-def('CW_B', 3, (P) => curtain(P, 1));
-def('CW_C', 3, (P) => curtain(P, 2));
+def('CW_A', 3, (P, k) => curtain(P, 0, k), 2);
+def('CW_B', 3, (P, k) => curtain(P, 1, k), 2);
+def('CW_C', 3, (P, k) => curtain(P, 2, k), 2);
 def('CW_G', 6, (P) => { // double-height lobby
   P.clear('#3a3e43'); P.r(0, 0, 1, 0.1, '#d9dcde'); P.r(0, 0.1, 1, 0.015, 'rgba(0,0,0,0.4)');
-  P.g(0.06, 0.13, 0.88, 0.87, '#8fa9b8', '#33444f', 1);
+  P.g(0.06, 0.13, 0.88, 0.87, '#8fa9b8', '#33444f', GP);
   for (let i = 1; i < 4; i++) P.r(0.06 + i * 0.22 - 0.006, 0.13, 0.012, 0.87, '#2f3338');
   P.r(0.06, 0.55, 0.88, 0.012, '#2f3338'); P.g(0.1, 0.6, 0.8, 0.4, 'rgba(255,214,150,0.4)', 'rgba(255,214,150,0.08)');
   P.r(0, 0.11, 0.06, 0.89, '#c9cccf'); P.r(0.94, 0.11, 0.06, 0.89, '#c9cccf'); P.r(0, 0.965, 1, 0.035, '#55595e');
 });
 
-// ---------------------------------------------------------------- villas (bay 3.6 m)
-def('VILLA_W', 3.6, (P) => {
-  wall(P, '#f3f0ea', 0.16, 0.14); P.r(0, 0.985, 1, 0.015, SOFT);
-  win(P, 0.24, 0.24, 0.52, 0.52, { mv: 2, curtain: '#e9e2d0', frame: '#fbfaf6' });
-  shutter(P, 0.1, 0.23, 0.12, 0.54, '#8a6a44', '#62492c'); shutter(P, 0.78, 0.23, 0.12, 0.54, '#8a6a44', '#62492c');
+// ---------------------------------------------------------------- hotels (bay 3.6 m)
+def('HOTEL', 3.6, (P, k) => {
+  wall(P, '#f1ede6', 0.15, 0.12); P.r(0, 0.955, 1, 0.045, '#dcd7cc'); P.r(0, 0, 1, 0.07, '#e4dfd4'); P.r(0, 0.07, 1, 0.014, SHADOW);
+  P.r(0.06, 0.12, 0.88, 0.835, '#f8f6f0'); P.g(0.08, 0.14, 0.84, 0.815, '#4d6a80', '#213140', GP);
+  P.r(0.08, 0.14, k ? 0.36 : 0.2, 0.815, '#e9e0c8', FAB); P.r(0.36, 0.14, 0.018, 0.815, '#f8f6f0'); P.r(0.64, 0.14, 0.018, 0.815, '#f8f6f0');
+  P.r(0.72, 0.14, 0.2, 0.815, k ? '#cdb48c' : '#d6ccb2', FAB); P.g(0.08, 0.14, 0.84, 0.06, 'rgba(0,0,0,0.45)', 'rgba(0,0,0,0)');
+  P.r(0, 0, 0.03, 1, '#e4dfd4'); P.r(0.03, 0, 0.008, 1, SOFT);
+}, 2);
+def('HOTEL_G', 3.6, (P) => {
+  wall(P, '#e6e0d4', 0.15, 0.12); P.r(0, 0, 1, 0.1, '#cfc8b8'); P.r(0, 0.1, 1, 0.016, SHADOW);
+  P.g(0.12, 0.14, 0.76, 0.86, '#6a8798', '#2a3b47', GP); P.r(0.49, 0.14, 0.02, 0.86, '#c9b37a'); P.r(0.12, 0.14, 0.76, 0.02, '#c9b37a'); P.r(0.12, 0.42, 0.76, 0.014, '#c9b37a');
+  P.g(0.16, 0.5, 0.3, 0.5, 'rgba(255,220,150,0.35)', 'rgba(255,220,150,0.05)');
+  P.r(0, 0.12, 0.12, 0.88, '#ded7c8'); P.r(0.88, 0.12, 0.12, 0.88, '#ded7c8'); P.r(0.115, 0.12, 0.008, 0.88, SHADOW);
+  P.r(0, 0.95, 1, 0.05, '#a8a294');
 });
+
+// ---------------------------------------------------------------- villas (bay 3.6 m)
+def('VILLA_W', 3.6, (P, k) => {
+  wall(P, '#f3f0ea', 0.16, 0.14); P.r(0, 0.985, 1, 0.015, SOFT);
+  resWin(P, 0.24, 0.24, 0.52, 0.52, { mv: 2, curtain: '#e9e2d0', frame: '#fbfaf6', glass: GP, box: false });
+  const c = k ? '#3c5a4a' : '#8a6a44', d = k ? '#24392e' : '#62492c';
+  P.r(0.1, 0.23, 0.12, 0.54, c, SHUT); P.r(0.78, 0.23, 0.12, 0.54, c, SHUT);
+  for (let yy = 0.25; yy < 0.76; yy += 0.026) { P.r(0.11, yy, 0.1, 0.009, d, SHUT); P.r(0.79, yy, 0.1, 0.009, d, SHUT); }
+}, 2);
 def('VILLA_G', 3.6, (P) => {
   wall(P, '#f3f0ea', 0.16, 0.14); P.r(0, 0.9, 1, 0.1, '#c9bfa8'); P.r(0, 0.9, 1, 0.012, SOFT);
-  P.r(0.17, 0.17, 0.66, 0.73, '#fbfaf6'); P.g(0.2, 0.2, 0.6, 0.7, '#56707f', '#25343f', 1);
-  P.r(0.39, 0.2, 0.02, 0.7, '#fbfaf6'); P.r(0.59, 0.2, 0.02, 0.7, '#fbfaf6'); P.r(0.2, 0.2, 0.18, 0.7, '#e6dfcc', 1);
+  P.r(0.17, 0.17, 0.66, 0.73, '#fbfaf6'); P.g(0.2, 0.2, 0.6, 0.7, '#56707f', '#25343f', GP);
+  P.r(0.39, 0.2, 0.02, 0.7, '#fbfaf6'); P.r(0.59, 0.2, 0.02, 0.7, '#fbfaf6'); P.r(0.2, 0.2, 0.18, 0.7, '#e6dfcc', FAB);
   P.g(0.2, 0.2, 0.6, 0.05, 'rgba(0,0,0,0.4)', 'rgba(0,0,0,0)');
 });
 
@@ -408,7 +631,7 @@ function ribs(P) {
 // ---------------------------------------------------------------- industry: one cell = bay × whole wall height
 def('WH', 6, (P) => { // corrugated wall with a clerestory strip
   ribs(P);
-  P.r(0.06, 0.12, 0.88, 0.13, '#4a4f54'); P.g(0.07, 0.13, 0.86, 0.11, '#9fb6c2', '#6f8794', 1);
+  P.r(0.06, 0.12, 0.88, 0.13, '#4a4f54'); P.g(0.07, 0.13, 0.86, 0.11, '#9fb6c2', '#6f8794', GP);
   for (let i = 1; i < 6; i++) P.r(0.07 + (i * 0.86) / 6 - 0.004, 0.13, 0.008, 0.11, '#4a4f54');
   P.r(0, 0.5, 1, 0.006, 'rgba(0,0,0,0.25)'); P.r(0, 0.86, 1, 0.14, '#9a968c'); P.r(0, 0.86, 1, 0.01, 'rgba(0,0,0,0.3)');
   for (let i = 0; i < 6 && !P.photo; i++) P.g(P.rnd(), 0.26 + P.rnd() * 0.2, 0.01 + P.rnd() * 0.012, 0.2 + P.rnd() * 0.25, 'rgba(110,58,26,0.4)', 'rgba(110,58,26,0)');
@@ -422,21 +645,36 @@ def('WH_DOOR', 6, (P) => { // big sliding door
   for (let i = 0; i < 10; i++) P.poly([0.12 + i * 0.076, 0.93, 0.158 + i * 0.076, 0.93, 0.196 + i * 0.076, 1, 0.158 + i * 0.076, 1], i & 1 ? '#16181c' : '#f2c21a');
   P.r(0.8, 0.5, 0.03, 0.12, '#c8102e', 0.7); P.grain(0.2, 0.3);
 });
-def('WS', 4.5, (P) => { // workshop wall: rendered plinth, steel-framed window
+/** Brick factory bay: tall steel window under a segmental arch, whole wall height. */
+def('FACT', 5, (P, k) => {
+  brick(P); P.r(0, 0, 1, 0.05, '#cfc6b2'); P.r(0, 0.9, 1, 0.1, '#8f8a80');
+  P.r(0.18, 0.14, 0.64, 0.6, '#d8cfbc'); P.arch(0.21, 0.12, 0.58, 0.6, '#3c4146'); P.g(0.23, 0.18, 0.54, 0.52, '#7f98a6', '#42545f', GP);
+  for (let i = 1; i < 6; i++) P.r(0.23 + (i * 0.54) / 6 - 0.004, 0.18, 0.008, 0.52, '#3c4146');
+  for (let j = 1; j < 6; j++) P.r(0.23, 0.18 + (j * 0.52) / 6, 0.54, 0.006, '#3c4146');
+  if (k) for (let i = 0; i < 5; i++) P.r(0.23 + P.rnd() * 0.48, 0.2 + P.rnd() * 0.45, 0.06, 0.085, '#2a2e31', 0);
+}, 2);
+/** Sawtooth roof glazing (north lights). */
+def('SAW', 3, (P) => {
+  P.clear('#4a4f54'); P.g(0.03, 0.06, 0.94, 0.86, '#a9bcc6', '#6f8794', GP);
+  for (let i = 1; i < 6; i++) P.r(0.03 + (i * 0.94) / 6 - 0.005, 0.06, 0.01, 0.86, '#4a4f54');
+  P.r(0.03, 0.48, 0.94, 0.012, '#4a4f54'); for (let i = 0; i < 4; i++) P.g(P.rnd(), 0.06, 0.03, 0.4, 'rgba(40,40,30,0.3)', 'rgba(40,40,30,0)');
+});
+def('WS', 4.5, (P, k) => { // workshop wall: rendered plinth, steel-framed window
   wall(P, '#e4dfd4', 0.32, 0.3);
-  P.r(0.14, 0.2, 0.72, 0.36, '#3c4146'); P.g(0.155, 0.215, 0.69, 0.33, '#7f98a6', '#42545f', 1);
+  P.r(0.14, 0.2, 0.72, 0.36, '#3c4146'); P.g(0.155, 0.215, 0.69, 0.33, '#7f98a6', '#42545f', GP);
   for (let i = 1; i < 5; i++) P.r(0.155 + (i * 0.69) / 5 - 0.005, 0.215, 0.01, 0.33, '#3c4146');
-  P.r(0.155, 0.37, 0.69, 0.01, '#3c4146'); P.r(0.293, 0.215, 0.138, 0.155, '#aebcc4', 1);
+  P.r(0.155, 0.37, 0.69, 0.01, '#3c4146'); P.r(0.293, 0.215, 0.138, 0.155, k ? '#2c3134' : '#aebcc4', GP);
   P.r(0.12, 0.565, 0.76, 0.02, '#bdb7aa'); P.r(0.12, 0.585, 0.76, 0.012, SHADOW);
   P.r(0, 0.8, 1, 0.2, '#8f8b82'); P.r(0, 0.8, 1, 0.012, 'rgba(0,0,0,0.3)');
   P.g(0.3, 0.6, 0.05, 0.2, 'rgba(60,50,40,0.3)', 'rgba(60,50,40,0)'); P.r(0, 0, 1, 0.05, '#c9c3b6'); P.r(0, 0.05, 1, 0.012, SHADOW);
-});
+  if (k) acUnit(P, 0.66, 0.62, 1);
+}, 2);
 def('ROLL', 4.5, (P) => { // roll-up door bay
   wall(P, '#e4dfd4', 0.32, 0.3); P.r(0, 0, 1, 0.05, '#c9c3b6');
   P.r(0.08, 0.24, 0.84, 0.76, '#33373c'); P.r(0.1, 0.2, 0.8, 0.07, '#4a4f55');
   P.g(0.11, 0.27, 0.78, 0.73, '#566a78', '#3f505c');
   for (let y = 0.275; y < 0.99; y += 0.033) { P.r(0.11, y, 0.78, 0.007, 'rgba(0,0,0,0.35)'); P.r(0.11, y + 0.007, 0.78, 0.006, 'rgba(255,255,255,0.14)'); }
-  for (let i = 0; i < 4; i++) P.r(0.2 + i * 0.17, 0.44, 0.1, 0.06, '#8fa5b0', 1);
+  for (let i = 0; i < 4; i++) P.r(0.2 + i * 0.17, 0.44, 0.1, 0.06, '#8fa5b0', GP);
   P.r(0.11, 0.95, 0.78, 0.05, '#e0b81c'); for (let i = 0; i < 8; i++) P.poly([0.11 + i * 0.1, 0.95, 0.16 + i * 0.1, 0.95, 0.2 + i * 0.1, 1, 0.15 + i * 0.1, 1], '#17191c');
   P.r(0, 0.86, 0.08, 0.14, '#8f8b82'); P.r(0.92, 0.86, 0.08, 0.14, '#8f8b82');
 });
@@ -450,17 +688,17 @@ def('CIV_W', 4, (P) => {
 });
 def('CIV_G', 4, (P) => {
   TILE_STONE(P); P.r(0, 0, 1, 0.06, '#d6cebc'); P.r(0, 0.06, 1, 0.012, SHADOW);
-  P.arch(0.24, 0.16, 0.52, 0.66, '#d9d1bf'); P.arch(0.28, 0.2, 0.44, 0.6, '#31434f', 1);
+  P.arch(0.24, 0.16, 0.52, 0.66, '#d9d1bf'); P.arch(0.28, 0.2, 0.44, 0.6, '#31434f', GP);
   P.r(0.49, 0.2, 0.02, 0.6, '#f4f0e6'); P.r(0.28, 0.5, 0.44, 0.016, '#f4f0e6');
   P.r(0, 0.86, 1, 0.14, '#b9b19f'); P.r(0, 0.86, 1, 0.012, SHADOW);
 });
 def('CIV_D', 4, (P) => {
   TILE_STONE(P); P.r(0, 0, 1, 0.06, '#d6cebc');
-  P.r(0.14, 0.1, 0.72, 0.9, '#d9d1bf'); P.g(0.2, 0.16, 0.6, 0.84, '#7e9aaa', '#2c3c47', 1);
+  P.r(0.14, 0.1, 0.72, 0.9, '#d9d1bf'); P.g(0.2, 0.16, 0.6, 0.84, '#7e9aaa', '#2c3c47', GP);
   P.r(0.2, 0.36, 0.6, 0.02, '#2f3338'); P.r(0.49, 0.36, 0.02, 0.64, '#2f3338'); P.r(0.34, 0.36, 0.012, 0.64, '#2f3338'); P.r(0.65, 0.36, 0.012, 0.64, '#2f3338');
   P.g(0.22, 0.5, 0.56, 0.5, 'rgba(255,225,170,0.4)', 'rgba(255,225,170,0.1)'); P.r(0, 0.96, 1, 0.04, '#a8a08e');
 });
-function TILE_STONE(P) { if (P.photo) P.clear('#ebe5d8'); else PAINTERS[TILES.STONE.layer](P); }
+function TILE_STONE(P) { if (P.photo) P.clear('#ebe5d8'); else stoneWall(P, 6); }
 
 // ---------------------------------------------------------------- signs
 function strip(list, bucket, start) {       // four 4:1 signs per layer

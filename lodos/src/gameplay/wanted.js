@@ -27,6 +27,13 @@
 //   pursuitTime               seconds of pursuit at the current level;  escalation 0..1 progress to the next time step
 //   reports                   live array of pending civilian calls { witness, kind, points, t, delay, position }
 //   ESCALATE, REPORT_DELAY, COP_SIGHT (exported tuning)
+//   holdMin(level, seconds)   minimum-level floor (restricted areas, e.g. the military base): the level cannot drop below
+//                             `level` (search expiry, clear(), maxLevel aside) until `seconds` have run out; calling it again
+//                             keeps the longer of the two timers, so calling it every frame while inside an area holds the
+//                             floor there and for `seconds` after leaving. holdMin(0) drops it; reset() (respawn / new game)
+//                             drops it too. The search timer keeps running under the floor, so an evaded search ends the
+//                             moment the floor expires.
+//   holdLevel, holdTime       current floor level (0 = none) and seconds left
 //   dispose()
 // Events: 'wanted:changed' { level, prev }, 'wanted:state' { state }, 'wanted:crime' { reason, points, witnessed: 'cop'|'civilian'|'victim' },
 //         'wanted:report' { state: 'calling'|'reported'|'cancelled', witness, kind } (payload reused),
@@ -89,6 +96,7 @@ export function createWanted(game) {
 
   let heat = 0, level = 0, state = 'none', maxLevel = 5;
   let locked = false, suppressed = false;
+  let holdLvl = 0, holdT = 0;          // minimum-level floor (holdMin)
   let seen = false, sinceSeen = 0, searchT = 0, searchDur = 0;
   let sightT = 0, sightCursor = 0, sinceShot = 999;
   let musicMine = null, musicPrev = null, musicHeld = false;
@@ -232,6 +240,7 @@ export function createWanted(game) {
 
   function applyLevel(next, silent) {
     next = Math.max(0, Math.min(maxLevel, Math.round(num(next))));
+    if (holdT > 0 && next < level && next < holdLvl) next = Math.min(level, Math.max(next, Math.min(holdLvl, maxLevel)));
     if (next === level) return;
     const prev = level;
     level = next;
@@ -350,6 +359,7 @@ export function createWanted(game) {
   function reset() {
     const prev = level;
     heat = 0; seen = false; sinceSeen = 0; sinceShot = 999; downed = false; lastPoliceCar = null; pursuitT = 0;
+    holdLvl = 0; holdT = 0;
     while (reports.length) dropReport(reports.length - 1, '');
     for (const k in cooldowns) cooldowns[k] = 0;
     if (prev !== 0) applyLevel(0, true);
@@ -452,6 +462,15 @@ export function createWanted(game) {
     },
     add, crime,
     clear() { if (level !== 0) applyLevel(0, false); else { heat = 0; setState('none'); } },
+    holdMin(n, seconds) {
+      n = Math.max(0, Math.min(5, Math.round(num(n))));
+      const s = Math.max(0, num(seconds));
+      if (n <= 0 || s <= 0) { holdLvl = 0; holdT = 0; return; }
+      if (n > holdLvl || holdT <= 0) holdLvl = n;
+      if (s > holdT) holdT = s;
+    },
+    get holdLevel() { return holdT > 0 ? holdLvl : 0; },
+    get holdTime() { return holdT; },
     lock(on) { locked = on !== false; },
     reportSighting(position) { if (level > 0) { seen = true; noticed(position || null); } },
     reset,
@@ -475,6 +494,7 @@ export function createWanted(game) {
       if (notifyT > 0) notifyT -= dt;
       for (const k in cooldowns) if (cooldowns[k] > 0) cooldowns[k] -= dt;
       if (reports.length) updateReports(dt);
+      if (holdT > 0) { holdT -= dt; if (holdT <= 0) { holdT = 0; holdLvl = 0; } }
       if (level === 0) return;
       sightT -= dt;
       if (sightT <= 0) {

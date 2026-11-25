@@ -150,6 +150,7 @@ export function createProps(game, data) {
 
   function addMesh(key, geometry, material, cap, o = {}) {
     const im = new THREE.InstancedMesh(geometry, material, Math.max(1, cap));
+    im.name = 'prop:' + key;
     im.frustumCulled = true; im.boundingSphere = new THREE.Sphere(); im.count = 0; im.visible = false; im.matrixAutoUpdate = false;
     im.castShadow = !!o.cast; im.receiveShadow = o.receive !== false;
     if (o.order) im.renderOrder = o.order;

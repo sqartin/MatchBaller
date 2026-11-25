@@ -72,6 +72,7 @@ export const MOSQUES = Object.freeze([
   { id: 'fatih', name: 'Fatih Camii', x: -760, z: 420, dome: 13, minarets: 2, court: [66, 80], yaw: 0 },
   { id: 'ortakoy', name: 'Ortaköy Camii', x: -282, z: -386, dome: 7, minarets: 2, court: [30, 26], yaw: -Math.PI / 2 },
   { id: 'mihrimah', name: 'Mihrimah Sultan Camii', x: 345, z: -150, dome: 10, minarets: 2, court: [50, 56], yaw: -Math.PI / 2 },
+  { id: 'eyupsultan', name: 'Eyüp Sultan Camii', x: -1625, z: -105, dome: 12, minarets: 2, court: [64, 76], yaw: 0 },
 ]);
 export const GALATA = Object.freeze({ x: -420, z: 30, name: 'Galata Kulesi' });
 export const CLOCK_SQUARE = Object.freeze({ x: -278, z: -112, w: 52, d: 46, name: 'Dolmabahçe Meydanı' });
@@ -89,3 +90,43 @@ export const RUMELI_HISARI = Object.freeze({ x: r2(euroInlandX(-1035, 92)), z: -
 export const ANADOLU_HISARI = Object.freeze({ x: r2(inlandX(-1000, 38)), z: -1000, w: 40, d: 44, radius: 26, name: 'Anadolu Hisarı' });
 /** Fenerbahçe Feneri at the tip of the Fenerbahçe point. */
 export const FENER_SITE = Object.freeze({ x: 545, z: 1036, name: 'Fenerbahçe Feneri' });
+
+
+// ------------------------------------------------------------------------------------------- the 3rd enlargement
+/**
+ * Lodos Havalimanı (fictional, inspired by the old Yeşilköy airport) in the far west on the Marmara coast. All rects
+ * are world-aligned { x, z, w, d }. The runway runs west → east (a → b); threshold numbers: '09' at a, '27' at b.
+ * Airside is fenced (fence polygon, closed) with one vehicle gate (Kargo Kapısı) where Kargo Yolu ends.
+ */
+export const AIRPORT = (() => {
+  const rw = { ax: -3600, az: 470, bx: -2350, bz: 470, width: 45 };
+  return Object.freeze({
+    id: 'lodos', name: 'Lodos Havalimanı',
+    runway: Object.freeze(rw),
+    taxiway: Object.freeze({ z: 370, x0: -3560, x1: -2390, width: 23, links: Object.freeze([-3560, -2975, -2390]) }),
+    apron: Object.freeze({ x: -3047.5, z: 301.5, w: 995, d: 113 }),
+    terminal: Object.freeze({ x: -2850, z: 196, w: 220, d: 40, height: 19 }),
+    tower: Object.freeze({ x: -2660, z: 198, height: 48, radius: 9 }),
+    hangars: Object.freeze([[-3500, 280], [-3420, 280], [-3340, 280]].map(([x, z]) => Object.freeze({ x, z, w: 64, d: 50, height: 17 }))),
+    fence: Object.freeze([[-3770, 225], [-2130, 225], [-2130, 640], [-3770, 640]]),
+    gate: Object.freeze({ x: -3250, z: 225, name: 'Kargo Kapısı' }),
+    carPark: Object.freeze({ x: -2850, z: 119, w: 200, d: 32 }),
+    approach: Object.freeze({ west: 150, east: 200, spacing: 30 }),
+  });
+})();
+
+/**
+ * Poyraz Askeri Bölgesi (fictional military zone) on the north-eastern hills of the Anatolian side. polygon = the
+ * fence line (closed, counter-clockwise in x/z); the only opening is the guarded gate on the west fence, reached by
+ * Askeri Bölge Yolu from the Kuzey Marmara Yolu expressway.
+ */
+export const MILITARY = Object.freeze({
+  id: 'poyraz', name: 'Poyraz Askeri Bölgesi',
+  polygon: Object.freeze([[2640, -1135], [2640, -610], [2980, -540], [3310, -600], [3310, -1135]]),
+  gate: Object.freeze({ x: 2640, z: -880, yaw: Math.PI / 2 }),     // yaw: heading INTO the base
+  road: Object.freeze({ x0: 2450, x1: 2627, z: -880 }),
+  helipad: Object.freeze({ x: 3170, z: -790, radius: 15 }),
+  motorPool: Object.freeze({ x: 3060, z: -1030, w: 130, d: 96 }),
+  range: Object.freeze({ x: 2930, z: -665, w: 320, d: 50 }),
+  parade: Object.freeze({ x: 2860, z: -780, w: 90, d: 64 }),
+});

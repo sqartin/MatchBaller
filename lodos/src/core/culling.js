@@ -31,7 +31,11 @@
 //   isOccluded(object3D) → bool   hidden as occluded on the last rendered frame (characters skip animation with it)
 //   addStatic(mesh, { kind?, sphere?, dynamic? })   register one more static mesh (frustum + occlusion tested, its own
 //                                 visible flag respected) — core/lod.js adds HLOD proxies and landmark far meshes
+//   removeStatic(mesh)            unregister (mesh disposed: streamed-out building chunks, released HLOD proxies)
 // Building chunks are registered with all three LOD meshes (near, mid, far).
+// Streaming (wave 3, world/streaming.js): meshes come and go. addStatic is idempotent (a mesh is registered once);
+//   removeStatic(mesh) drops a mesh that was disposed (building near / mid chunks); a registered mesh that is merely
+//   out of the scene (terrain chunk streamed out) is skipped for free (no parent).
 import * as THREE from 'three';
 import { createCullRaster } from './cullRaster.js';
 import { isLowEnd } from './config.js';
@@ -83,12 +87,20 @@ export function createCulling(game) {
     const rz = Math.abs(e[2]) * ex + Math.abs(e[6]) * ey + Math.abs(e[10]) * ez + 0.25;
     rec.x0 = wx - rx; rec.y0 = wy - ry; rec.z0 = wz - rz; rec.x1 = wx + rx; rec.y1 = wy + ry; rec.z1 = wz + rz;
   }
+  const staticOf = new Map();             // mesh → rec (idempotent registration, removal)
+  function removeStatic(obj) {
+    const rec = staticOf.get(obj); if (!rec) return;
+    staticOf.delete(obj);
+    const i = statics.indexOf(rec); if (i >= 0) statics.splice(i, 1);
+  }
   function addStatic(obj, o = {}) {
     if (!obj || !obj.isMesh || obj.frustumCulled === false || !obj.geometry) return;
+    const old = staticOf.get(obj);
+    if (old) { boxFromObject(old); return; }
     const m = Array.isArray(obj.material) ? obj.material[0] : obj.material;
     const rec = { obj, x0: 0, y0: 0, z0: 0, x1: 0, y1: 0, z1: 0, sphere: !!o.sphere, dynamic: !!o.dynamic, fog: !!o.fog && !!m && m.fog !== false && !m.transparent, cast: !!obj.castShadow, occN: 0, kind: o.kind || '' };
     boxFromObject(rec);
-    statics.push(rec);
+    statics.push(rec); staticOf.set(obj, rec);
   }
 
   function init() {
@@ -426,6 +438,7 @@ export function createCulling(game) {
     testBoxShadow,
     registerInstanced,
     addStatic(obj, o = {}) { try { addStatic(obj, o); } catch (err) { game._report && game._report('culling', 'addStatic', err); } },
+    removeStatic(obj) { try { removeStatic(obj); } catch (err) { game._report && game._report('culling', 'removeStatic', err); } },
     /** Hidden as occluded on the previous rendered frame (or this one). */
     isOccluded(obj) { const f = occFrame.get(obj); return f !== undefined && game.time.frame - f <= 1; },
     dispose() {

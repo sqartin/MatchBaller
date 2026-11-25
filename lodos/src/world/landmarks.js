@@ -83,14 +83,27 @@ export function createLandmarks(game, data) {
     return m;
   }
   const physicsOk = () => game.physics && !game.physics.isStub;
+  // colliders go through world.streaming.colliders (built only near the player); stand-alone: straight into physics
+  const reg = () => { const w = game.world; return w && !w.isStub && w.streaming && w.streaming.colliders ? w.streaming.colliders : null; };
+  function staticBox(o) {
+    const r = reg();
+    if (r) { r.add({ box: o.halfExtents, x: o.position[0], y: o.position[1], z: o.position[2], yaw: o.yaw || 0 }); return null; }
+    return game.physics.addStaticBox(o);
+  }
+  function staticCyl(o) {
+    const r = reg();
+    if (r) { r.add({ cyl: [o.radius, o.height], x: o.position[0], y: o.position[1], z: o.position[2] }); return null; }
+    return game.physics.addStaticCylinder(o);
+  }
   function box(l, lx, lz, hx, hy, hz, y = 0) {
     if (!physicsOk()) return;
     const [x, z] = toWorld(l, lx, lz);
-    bodies.push(game.physics.addStaticBox({ position: [x, y + hy, z], halfExtents: [hx, hy, hz], yaw: l.yaw })); stats.colliders++;
+    bodies.push(staticBox({ position: [x, y + hy, z], halfExtents: [hx, hy, hz], yaw: l.yaw })); stats.colliders++;
   }
-  function cyl(x, z, radius, height) {
+  /** Vertical cylinder standing on y (base). */
+  function cyl(x, z, radius, height, y = 0) {
     if (!physicsOk()) return;
-    bodies.push(game.physics.addStaticCylinder({ position: [x, height / 2, z], radius, height })); stats.colliders++;
+    bodies.push(staticCyl({ position: [x, y + height / 2, z], radius, height })); stats.colliders++;
   }
 
   function makeMaterials() {
@@ -120,13 +133,13 @@ export function createLandmarks(game, data) {
     add(beam);
     if (!objects.lighthouse) { objects.lighthouse = lh; objects.beam = beam; }
     (objects.lighthouses || (objects.lighthouses = [])).push(lh); (objects.beams || (objects.beams = [])).push(beam);
-    cyl(l.x, l.z, LIGHTHOUSE.radius, 24); box(l, -7.6, 0.5, 3.5, 1.9, 2.6);
+    cyl(l.x, l.z, LIGHTHOUSE.radius, 24, y); box(l, -7.6, 0.5, 3.5, 1.9, 2.6, y);
   }
   function clockTower(l) {
     const y = ground(l.x, l.z);
     objects.clock = add(mesh(buildClockTower(), l.x, y, l.z, l.yaw));
     objects.dials = add(mesh(buildDials(), l.x, y, l.z, l.yaw, dialMat, false));
-    box(l, 0, 0, 2.8, 11, 2.8); box(l, 0, 0, 4, 0.5, 4);
+    box(l, 0, 0, 2.8, 11, 2.8, y); box(l, 0, 0, 4, 0.5, 4, y);
   }
   function ferris(l) {
     const y = ground(l.x, l.z), group = new THREE.Group();
@@ -164,7 +177,7 @@ export function createLandmarks(game, data) {
     const im = new THREE.InstancedMesh(g, mat, list.length), tints = [0xe8793a, 0x2d6fb8, 0xe8793a, 0xf2c230];
     list.forEach((l, i) => {
       _e.set(0, l.yaw, 0); _m.compose(_p.set(l.x, ground(l.x, l.z), l.z), _q.setFromEuler(_e), _s); im.setMatrixAt(i, _m); im.setColorAt(i, _c.set(tints[i % tints.length]));
-      for (const [lx, lz] of CRANE.legs) box(l, lx, lz, 1.3, 7, 2.1);
+      for (const [lx, lz] of CRANE.legs) box(l, lx, lz, 1.3, 7, 2.1, ground(l.x, l.z));
       const [bx, bz] = toWorld(l, 0, 3); blink.box(0.9, 0.9, 0.9, bx, CRANE.top + 0.6, bz, 0xffffff);
     });
     im.computeBoundingSphere(); im.castShadow = !!game.quality.shadows; im.receiveShadow = true;
@@ -195,6 +208,8 @@ export function createLandmarks(game, data) {
           if (pois.some((p) => Math.abs(p.x - cx) < bay / 2 + 6 && Math.abs(p.z - cz) < depth / 2 + 6)) continue;
           for (let row = 0; row < rows; row++) {
             const levels = base + (rng.chance(0.35) ? 1 : 0) - (rng.chance(0.15) ? 1 : 0), z = a.z + bz + (row + 0.5) * pitch;
+            // one collider per row at the row's real stack height (was: one box per stack at the base height)
+            if (levels > 0 && physicsOk()) { bodies.push(staticBox({ position: [cx, levels * H / 2, z], halfExtents: [bay / 2, levels * H / 2, pitch / 2] })); stats.colliders++; }
             for (let lv = 0; lv < levels && n < CAP - 2; lv++) {
               const long = rng.chance(0.45);
               for (let h = 0; h < (long ? 1 : 2); h++) {
@@ -204,7 +219,6 @@ export function createLandmarks(game, data) {
               }
             }
           }
-          if (physicsOk()) { bodies.push(game.physics.addStaticBox({ position: [cx, base * H / 2, cz], halfExtents: [bay / 2, base * H / 2, depth / 2] })); stats.colliders++; }
         }
       }
     }
@@ -216,7 +230,7 @@ export function createLandmarks(game, data) {
     const y = ground(l.x, l.z);
     objects.radio = add(mesh(buildRadioTower(), l.x, y, l.z, l.yaw));
     blink.box(1.0, 1.0, 1.0, l.x, y + l.size + 0.6, l.z, 0xffffff).box(0.8, 0.8, 0.8, l.x + 2.3, y + 43.6, l.z + 2.3, 0xffffff).box(0.8, 0.8, 0.8, l.x - 1.6, y + 63.6, l.z - 1.6, 0xffffff);
-    box(l, 0, 0, 4.4, 9, 4.4); box(l, 7.5, 0, 3, 1.6, 2.3);
+    box(l, 0, 0, 4.4, 9, 4.4, y); box(l, 7.5, 0, 3, 1.6, 2.3, y);
   }
   function tanks(list) {
     if (!list.length) return;
@@ -232,14 +246,14 @@ export function createLandmarks(game, data) {
     const N = 20, A = w / 2 - 2, B = d / 2 - 2;
     for (let i = 0; i < N; i++) {
       const a = ((i + 0.5) / N) * TAU, tx = -A * Math.sin(a), tz = B * Math.cos(a), len = Math.hypot(tx, tz) * (TAU / N) / 2 + 0.8;
-      if (physicsOk()) { const [x, z] = toWorld(l, Math.cos(a) * A, Math.sin(a) * B); bodies.push(game.physics.addStaticBox({ position: [x, 10, z], halfExtents: [2.2, 10, len], yaw: l.yaw + Math.atan2(tx, tz) })); stats.colliders++; }
+      if (physicsOk()) { const [x, z] = toWorld(l, Math.cos(a) * A, Math.sin(a) * B); bodies.push(staticBox({ position: [x, 10, z], halfExtents: [2.2, 10, len], yaw: l.yaw + Math.atan2(tx, tz) })); stats.colliders++; }
     }
     for (const s of [-1, 1]) { const [x, z] = toWorld(l, s * (w / 2 + 0.35), 0); signs.quad(38, 4.75, x, y + l.size * 0.56, z, 0xffffff, { ry: l.yaw + s * Math.PI / 2, uv: [0, 0, 1, 0.5] }); }
   }
   function fountain(l) {
     const g = new Geo(); buildFountain(g, 0, 0, l.radius, l.size);
     add(mesh(g.build(), l.x, ground(l.x, l.z), l.z, l.yaw));
-    cyl(l.x, l.z, l.radius - 0.3, 1.0);
+    cyl(l.x, l.z, l.radius - 0.3, 1.0, ground(l.x, l.z));
   }
   function gate(l, signs) {
     const r = nav.nearestRoad(l.x, l.z, 30), width = r ? r.edge.width : 9, hx = gateHalf(width), y = ground(l.x, l.z);
@@ -255,7 +269,7 @@ export function createLandmarks(game, data) {
       const y = ground(l.x, l.z);
       objects.mosques.push(add(mesh(m.geometry, l.x, y, l.z, l.yaw)));
       box(l, 0, m.hall.z, m.hall.half, m.hall.height * 0.5, m.hall.half, y);
-      for (const q of m.minarets) { const [x, z] = toWorld(l, q.x, q.z); cyl(x, z, q.r * 1.3, q.h); }
+      for (const q of m.minarets) { const [x, z] = toWorld(l, q.x, q.z); cyl(x, z, q.r * 1.3, q.h, y); }
       const c = m.court, hw = c.w / 2, hd = c.d / 2, seg = (c.w - c.gate) / 4;
       for (const s of [-1, 1]) {
         box(l, s * hw, 0, 0.45, c.wallH / 2, hd, y);
@@ -267,7 +281,7 @@ export function createLandmarks(game, data) {
   function galata(l) {
     const y = ground(l.x, l.z);
     objects.galata = add(mesh(buildGalataTower(), l.x, y, l.z, l.yaw));
-    cyl(l.x, l.z, 8.4, 46);
+    cyl(l.x, l.z, 8.4, 46, y);
   }
   function maiden(l) {
     const y = Math.max(0, ground(l.x, l.z));
@@ -281,13 +295,13 @@ export function createLandmarks(game, data) {
       for (const t of br.towers) {
         objects.bridge.push(add(mesh(buildBridgeTower(br.towerHeight, br.legOffset, deckAt(t.x)), t.x, 0, t.z, Math.PI / 2)));
         for (const s of [-1, 1]) {
-          if (physicsOk()) { bodies.push(game.physics.addStaticBox({ position: [t.x, br.towerHeight / 2, t.z + s * br.legOffset], halfExtents: [1.8, br.towerHeight / 2, 2.4] })); stats.colliders++; }
+          if (physicsOk()) { bodies.push(staticBox({ position: [t.x, br.towerHeight / 2, t.z + s * br.legOffset], halfExtents: [1.8, br.towerHeight / 2, 2.4] })); stats.colliders++; }
           blink.box(1.0, 1.0, 1.0, t.x, br.towerHeight + 1.2, t.z + s * br.legOffset, 0xffffff);
         }
       }
       for (const x of br.anchors) {
         objects.bridge.push(add(mesh(buildAnchorage(), x, 0, br.z, Math.PI / 2)));
-        for (const s of [-1, 1]) if (physicsOk()) { bodies.push(game.physics.addStaticBox({ position: [x, 4.5, br.z + s * ANCHOR_LAT], halfExtents: [8, 4.5, 5.5] })); stats.colliders++; }
+        for (const s of [-1, 1]) if (physicsOk()) { bodies.push(staticBox({ position: [x, 4.5, br.z + s * ANCHOR_LAT], halfExtents: [8, 4.5, 5.5] })); stats.colliders++; }
       }
       const cg = buildBridgeCables(br, deckAt, br.width / 2 + 0.75);
       disposables.push(cg);
@@ -306,13 +320,17 @@ export function createLandmarks(game, data) {
     for (const w of f.walls) {
       const len = Math.hypot(w.bx - w.ax, w.bz - w.az); if (len < 0.5) continue;
       const [x, z] = toWorld(l, (w.ax + w.bx) / 2, (w.az + w.bz) / 2);
-      bodies.push(game.physics.addStaticBox({ position: [x, y + w.h / 2, z], halfExtents: [w.t / 2, w.h / 2, len / 2], yaw: l.yaw + Math.atan2(w.bx - w.ax, w.bz - w.az) })); stats.colliders++;
+      bodies.push(staticBox({ position: [x, y + w.h / 2, z], halfExtents: [w.t / 2, w.h / 2, len / 2], yaw: l.yaw + Math.atan2(w.bx - w.ax, w.bz - w.az) })); stats.colliders++;
     }
-    for (const t of f.towers) { const [x, z] = toWorld(l, t.x, t.z); cyl(x, z, t.r, t.h); }
+    for (const t of f.towers) { const [x, z] = toWorld(l, t.x, t.z); cyl(x, z, t.r, t.h, y); }
   }
   function tvTower(l, blink) {
     const y = l.y || hillHeight(l.x, l.z, layout.bounds);
     objects.tv = add(mesh(buildTvTower(l.size), l.x, y, l.z, l.yaw, mat, false));
+    // base, shaft and the two pods (was: no collider at all)
+    const h = l.size || 220, shaft = h * 0.72;
+    cyl(l.x, l.z, 13, 10, y); cyl(l.x, l.z, 7.5, shaft, y);
+    cyl(l.x, l.z, 11, 15, y + shaft * 0.62 - 3); cyl(l.x, l.z, 13, 20, y + shaft - 7); cyl(l.x, l.z, 2.4, h - shaft, y + shaft + 13);
     blink.box(2.4, 2.4, 2.4, l.x, y + l.size + 1, l.z, 0xffffff).box(1.6, 1.6, 1.6, l.x + 5, y + l.size * 0.55, l.z, 0xffffff);
   }
   function bazaar(l) {
@@ -359,13 +377,15 @@ export function createLandmarks(game, data) {
         if (rng.chance(0.2) || !layout.isWater(x, z) || !layout.isWater(fx, fz)) continue;
         const yaw = j.yaw + (s > 0 ? 0 : Math.PI);
         lists[kind].push({ x, z, yaw, ph: rng.range(0, TAU), tint: 0xffffff });
-        if (physicsOk()) { bodies.push(game.physics.addStaticBox({ position: [x, 0.2, z], halfExtents: [1.7, 1.4, kind === 'yacht' ? 5.4 : 4.4], yaw })); stats.colliders++; }
+        if (physicsOk()) { bodies.push(staticBox({ position: [x, 0.2, z], halfExtents: [1.7, 1.4, kind === 'yacht' ? 5.4 : 4.4], yaw })); stats.colliders++; }
       }
     }
     for (let z = -1300; z < 600; z += 82) {
       const x = coastX(z) - rng.range(60, 120), zz = z + rng.range(-20, 20);
       if (layout.waterDepthAt(x, zz) < 2 || layout.decks.some((d) => Math.hypot(d.x - x, d.z - zz) < Math.max(d.w, d.d) / 2 + 14) || Math.hypot(x - 112, zz - 40) < 60) continue;
-      lists.fish.push({ x, z: zz, yaw: rng.range(0, TAU), ph: rng.range(0, TAU), tint: rng.pick(BOAT_COLORS) });
+      const fyaw = rng.range(0, TAU);
+      lists.fish.push({ x, z: zz, yaw: fyaw, ph: rng.range(0, TAU), tint: rng.pick(BOAT_COLORS) });
+      if (physicsOk()) { bodies.push(staticBox({ position: [x, 0.2, zz], halfExtents: [1.5, 1.3, 3.6], yaw: fyaw })); stats.colliders++; }
     }
     for (const [name, build] of [['yacht', buildYacht], ['sail', buildSailboat], ['fish', buildFishingBoat]]) {
       const list = lists[name]; if (!list.length) continue;

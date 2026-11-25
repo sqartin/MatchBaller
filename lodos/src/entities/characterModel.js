@@ -22,6 +22,9 @@
 //                                     holds the applied outfit.
 // Look extras (beyond the presets above): top 'tactical' (vest + pouches over a long-sleeve shirt), hat 'helmet',
 //   mask (balaclava: dark head with an eye slit), gloves (dark hands). Preset 'swat': police special forces.
+//   camo (bool): woodland camouflage pattern over the top / bottom part colours (procedural, in the shared shader; a
+//   per-material uniform, no extra draw call or program). Preset 'soldier': army (camo uniform, olive plate carrier,
+//   helmet, boots) — used by ai/military.js.
 import * as THREE from 'three';
 import { RNG } from '../core/rng.js';
 
@@ -532,7 +535,7 @@ function buildGeometry(look) {
 }
 
 // ------------------------------------------------------------------------------------------------ looks
-export const PRESETS = Object.freeze(['player', 'riza', 'selin', 'baron', 'komiser', 'cop', 'swat', 'gang_a', 'gang_b', 'worker', 'tourist', 'civilian']);
+export const PRESETS = Object.freeze(['player', 'riza', 'selin', 'baron', 'komiser', 'cop', 'swat', 'soldier', 'gang_a', 'gang_b', 'worker', 'tourist', 'civilian']);
 
 const SKIN = [0xf0c8a4, 0xe6b68c, 0xd9a273, 0xc68e5e, 0xb07a4d, 0x94633c, 0xf4d3b6];
 const HAIR = [0x17120e, 0x241a12, 0x3a2717, 0x4d321c, 0x6b4526, 0x2a2a2c, 0x8a5a2b, 0xb08a4e];
@@ -566,6 +569,8 @@ const FIXED = {
   cop: (r) => base({ sex: r.chance(0.25) ? 'f' : 'm', build: r.pick(['average', 'average', 'heavy']), top: 'uniform', topColor: 0x1c2a4a, accent: 0xd9b24a, extra: 0x0e1422, bottomColor: 0x161f36, shoeColor: 0x0c0c0e, hat: 'policecap', hatColor: 0x16213d, hair: 'short', hairColor: r.pick(HAIR), moustache: r.chance(0.35), skin: r.pick(SKIN), scale: r.range(0.97, 1.04) }),
   // police special forces (Özel Harekât): dark navy tactical uniform, black plate carrier, helmet, balaclava, gloves
   swat: (r) => base({ build: r.pick(['average', 'heavy', 'average']), top: 'tactical', topColor: 0x1b2436, accent: 0x272b31, bottomColor: 0x18202f, shoeColor: 0x0d0d0f, hat: 'helmet', hatColor: 0x1a1e25, hair: 'bald', hairColor: 0xc9d0d8, mask: true, gloves: true, skin: r.pick(SKIN), scale: r.range(1.0, 1.05) }),
+  // army soldier: woodland camo uniform, olive plate carrier, olive helmet, brown boots
+  soldier: (r) => base({ build: r.pick(['average', 'average', 'heavy', 'slim']), top: 'tactical', topColor: 0x7c7a55, accent: 0x4d5235, bottomColor: 0x7c7a55, shoeColor: 0x2e2419, hat: 'helmet', hatColor: 0x4f5634, hair: 'short', hairColor: r.pick(HAIR), moustache: r.chance(0.3), gloves: r.chance(0.5), camo: true, skin: r.pick(SKIN), scale: r.range(0.98, 1.05) }),
   // crew A: black tracksuits with red stripes, shaved or short hair
   gang_a: (r) => base({ build: r.pick(['slim', 'average', 'average']), top: 'track', bottom: 'track', topColor: 0x15161a, bottomColor: 0x15161a, accent: 0xd3232e, shoeColor: 0xf0f0ee, hair: r.pick(['short', 'bald', 'short']), hairColor: r.pick([0x17120e, 0x241a12]), hat: r.chance(0.3) ? 'beanie' : null, hatColor: 0xd3232e, skin: r.pick(SKIN), scale: r.range(0.97, 1.04) }),
   // crew B: dark leather jackets over mustard, mustard beanies
@@ -661,13 +666,21 @@ export function modelStats() { return { geometries: geoCache.size, triangles: la
 function patchShader(shader) {
   shader.uniforms.uPart = this.userData.uPart;
   shader.uniforms.uTint = this.userData.uTint;
+  shader.uniforms.uCamo = this.userData.uCamo;
   shader.vertexShader = shader.vertexShader
-    .replace('#include <common>', '#include <common>\nattribute float partId;\nattribute float shade;\nuniform vec3 uPart[8];\nvarying vec3 vPartColor;')
-    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPartColor = uPart[int(partId + 0.5)] * shade;');
+    .replace('#include <common>', '#include <common>\nattribute float partId;\nattribute float shade;\nuniform vec3 uPart[8];\nvarying vec3 vPartColor;\nvarying vec4 vCamo;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPartColor = uPart[int(partId + 0.5)] * shade;\nvCamo = vec4(position, (abs(partId - 2.0) < 0.5 || abs(partId - 3.0) < 0.5) ? 1.0 : 0.0);');
   shader.fragmentShader = shader.fragmentShader
-    .replace('#include <common>', '#include <common>\nvarying vec3 vPartColor;\nuniform vec4 uTint;')
-    .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= mix(vPartColor, uTint.rgb, uTint.a);');
+    .replace('#include <common>', '#include <common>\nvarying vec3 vPartColor;\nvarying vec4 vCamo;\nuniform vec4 uTint;\nuniform float uCamo;')
+    .replace('#include <color_fragment>', '#include <color_fragment>\nvec3 partC = vPartColor;\n' + CAMO_GLSL + '\ndiffuseColor.rgb *= mix(partC, uTint.rgb, uTint.a);');
 }
+// woodland camouflage (uniform branch: characters without camo skip it): blotches from summed sines of the bind-pose
+// position, so the pattern sticks to the cloth
+const CAMO_GLSL = `if (uCamo > 0.5 && vCamo.w > 0.5) {
+  vec3 q = vCamo.xyz * 9.0;
+  float cn = sin(q.x * 1.7 + sin(q.y * 1.3) * 1.9) + sin(q.y * 2.1 + sin(q.z * 1.9 + q.x) * 1.6) + sin(q.z * 1.9 + q.y * 0.7) * 0.8;
+  partC *= cn > 1.05 ? vec3(0.3, 0.3, 0.28) : cn > 0.15 ? vec3(0.55, 0.68, 0.5) : cn < -0.95 ? vec3(0.9, 0.72, 0.52) : vec3(1.0);
+}`;
 const programKey = () => 'lodos-character';
 const _c = new THREE.Color();
 
@@ -675,12 +688,14 @@ function makeMaterial() {
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.74, metalness: 0.0 });
   m.userData.uPart = { value: new Float32Array(24) };
   m.userData.uTint = { value: new THREE.Vector4(0, 0, 0, 0) };
+  m.userData.uCamo = { value: 0 };
   m.onBeforeCompile = patchShader;
   m.customProgramCacheKey = programKey;
   return m;
 }
 
-function writeColors(arr, look) {
+function writeColors(arr, look, material) {
+  if (material) material.userData.uCamo.value = look.camo ? 1 : 0;
   const set = (i, hex, mul = 1) => { _c.setHex(hex); arr[i * 3] = _c.r * mul; arr[i * 3 + 1] = _c.g * mul; arr[i * 3 + 2] = _c.b * mul; };
   set(P_SKIN, look.skin); set(P_HAIR, look.hairColor); set(P_TOP, look.topColor); set(P_BOTTOM, look.bottomColor);
   set(P_SHOE, look.shoeColor); set(P_ACCENT, look.accent); set(P_EXTRA, look.extra); set(P_DARK, 0x0b0b0d);
@@ -703,7 +718,7 @@ export function buildCharacterModel(look) {
     bones.push(bone);
   }
   const material = makeMaterial();
-  writeColors(material.userData.uPart.value, look);
+  writeColors(material.userData.uPart.value, look, material);
   const mesh = new THREE.SkinnedMesh(entry.geometry, material);
   mesh.castShadow = true; mesh.receiveShadow = false;
   mesh.add(bones[0]);
@@ -722,7 +737,7 @@ export function buildCharacterModel(look) {
   let disposed = false;
   return {
     group, mesh, bones, rest, rightHand, leftHand, look, material,
-    setColors(l) { writeColors(material.userData.uPart.value, l); },
+    setColors(l) { writeColors(material.userData.uPart.value, l, material); },
     /** Swap silhouette + colours (outfits). Bones, bind pose and material stay; one draw call as before. */
     setLook(l) {
       if (disposed || !l) return;
@@ -736,7 +751,7 @@ export function buildCharacterModel(look) {
         mesh.geometry = e.geometry;
         lastTriangles = e.geometry.index.count / 3;
       }
-      writeColors(material.userData.uPart.value, l);
+      writeColors(material.userData.uPart.value, l, material);
     },
     /** Multiply-tint the whole character (e.g. charred / wet / highlight); null clears it. */
     setTint(hex, amount = 1) { const t = material.userData.uTint.value; if (hex == null) t.w = 0; else { _c.setHex(hex); t.set(_c.r, _c.g, _c.b, amount); } },

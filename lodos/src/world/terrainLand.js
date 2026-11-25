@@ -5,7 +5,9 @@
 // barrier, the mountain backdrop on all four sides and all non-road colliders (land slabs, shore slabs along the
 // traced waterlines, beach slope, islet, decks, railings, portals, world walls).
 //
-// API: buildLand(layout, b /* builder */, col /* colliders */, { promenadeY })
+// API: buildLand(layout, b /* builder */, col /* colliders */, { promenadeY, lazyCol? })
+//   lazyCol(x0, z0, x1, z1, fn(col)) — optional: the shore-band gap-filler colliders of each 20 m band cell are produced
+//   on demand (fn writes into the col-like object it is given) instead of up front.
 import { M } from './terrainBuild.js';
 import { LAYER as L, tintOf } from './terrainMaterial.js';
 import { offshore, groundAt, quayFactor, coastX, hillHeight, ISLAND, BEACH_WIDTH, BEACH_TOP, SEA_BED, BEACH_Z0, BEACH_Z1 } from './layoutCoast.js';
@@ -402,9 +404,9 @@ export function buildLand(layout, b, col, opts) {
         return false;
       };
       const ST = 1.25, half = ST * 0.5;
-      for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
-        if (landCell[j * NX + i] !== 2) continue;
-        const x0 = B.minX + i * CELL, z0 = B.minZ + j * CELL;
+      // per band cell; with opts.lazyCol(x0, z0, x1, z1, fn(col)) the (costly) sampling runs only when the collider
+      // streaming (world/streaming.js) first needs that spot — it was ~half of the terrain build time
+      const gapCell = (x0, z0, col) => {
         let open = new Map();                              // "c0:c1" → { r0, r1 }: identical spans in consecutive rows merge
         const emit = (key, o) => { const [c0, c1] = key.split(':').map(Number); const xa = x0 + c0 * ST, xb = x0 + c1 * ST, za = z0 + o.r0 * ST, zb = z0 + o.r1 * ST; col.box({ x: (xa + xb) * 0.5, y: -1.5, z: (za + zb) * 0.5, hx: (xb - xa) * 0.5 + 0.05, hy: 1.5, hz: (zb - za) * 0.5 + 0.05 }); };
         for (let r = 0; r <= CELL / ST; r++) {
@@ -412,13 +414,18 @@ export function buildLand(layout, b, col, opts) {
           let run = -1;
           if (r < CELL / ST) for (let c = 0; c <= CELL / ST; c++) {
             const x = x0 + (c + 0.5) * ST;
-            const need = c < CELL / ST && !smoothAt(x, z) && offshore(x, z) < -half - 0.05 && Math.abs(H(x, z)) < 0.05 && !covered(x, z);
+            const need = c < CELL / ST && !smoothAt(x, z) && !covered(x, z) && offshore(x, z) < -half - 0.05 && Math.abs(H(x, z)) < 0.05;   // cheap tests first (offshore dominates the terrain build)
             if (need) { if (run < 0) run = c; continue; }
             if (run >= 0) { const key = run + ':' + c, o = open.get(key); next.set(key, o ? (o.r1 = r + 1, o) : { r0: r, r1: r + 1 }); open.delete(key); run = -1; }
           }
           for (const [key, o] of open) emit(key, o);
           open = next;
         }
+      };
+      for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
+        if (landCell[j * NX + i] !== 2) continue;
+        const x0 = B.minX + i * CELL, z0 = B.minZ + j * CELL;
+        if (opts.lazyCol) opts.lazyCol(x0, z0, x0 + CELL, z0 + CELL, (c) => gapCell(x0, z0, c)); else gapCell(x0, z0, col);
       }
     }
     // the Moda beach: sloped slabs along the Anatolian waterline

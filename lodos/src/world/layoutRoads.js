@@ -7,8 +7,8 @@
 // merges in the old towns, dangling ends pruned. District grids are clipped to dry land (offshore < −margin) and kept
 // out of reserved sites (mosque courtyards, squares, the bridge corridor).
 import { segIntersect, round2 } from './layoutGeom.js';
-import { coastX, inlandX, euroInlandX, offshore, marmaraZ, HALIC, KORDON_OFFSET, EURO_OFFSET } from './layoutCoast.js';
-import { BRIDGE, BRIDGES, nearBridge, PIERS, ROUNDABOUT, MOSQUES, GALATA, CLOCK_SQUARE, BAZAAR, ORTAKOY_PLAZA, GALATA_BRIDGE_X, KIZ_KULESI, CAUSEWAY_Z, LIGHTHOUSE_SITE } from './layoutSites.js';
+import { coastX, inlandX, euroInlandX, offshore, marmaraZ, anMarmaraZ, HALIC, KORDON_OFFSET, EURO_OFFSET } from './layoutCoast.js';
+import { BRIDGE, BRIDGES, nearBridge, PIERS, ROUNDABOUT, MOSQUES, GALATA, CLOCK_SQUARE, BAZAAR, ORTAKOY_PLAZA, GALATA_BRIDGE_X, KIZ_KULESI, CAUSEWAY_Z, LIGHTHOUSE_SITE, AIRPORT, MILITARY } from './layoutSites.js';
 
 export { ROUNDABOUT };
 
@@ -53,6 +53,8 @@ function halicAt(s) {
   }
   return null;
 }
+/** x of the tunnel portals at the western / eastern map edge (expressways, coast roads). */
+export const XW_EDGE = -3790, XE_EDGE = 3340;
 /** The European shore ring: Ortaköy → Beşiktaş → Karaköy → around the Haliç → Eminönü → Sarayburnu → Marmara coast. */
 function europeanRing() {
   const out = [];
@@ -63,7 +65,8 @@ function europeanRing() {
   for (let k = 0; k <= 6; k++) { const a = an - (k / 6) * Math.PI; out.push([hx + Math.cos(a) * R, hz + Math.sin(a) * R]); }
   for (let s = total - 40; s >= 120; s -= 45) { const [x, z, dx, dz, hw] = halicAt(s); out.push([x + dz * (hw + off), z - dx * (hw + off)]); }
   for (let z = 300; z <= 460; z += 32) out.push([euroRoadX(z), z]);
-  for (let x = -244; x >= -1440; x -= 46) out.push([x, marmaraZ(x) - 34]);
+  for (let x = -244; x >= XW_EDGE; x -= 46) out.push([x, marmaraZ(x) - 34]);
+  out.push([XW_EDGE, marmaraZ(XW_EDGE) - 34]);
   // drop points that double back (the joins between the parts)
   const pts = [out[0]];
   for (let i = 1; i < out.length; i++) {
@@ -85,6 +88,16 @@ const NAMES = {
   sariyer: ['Emirgan', 'Yeniköy', 'Tarabya', 'Kireçburnu', 'Baltalimanı', 'Hisarüstü', 'Reşitpaşa', 'Maslak', 'Ayazağa', 'Kocataş'],
   north: ['Çengelköy', 'Kandilli', 'Vaniköy', 'Beylerbeyi', 'Yalıboyu', 'Burhaniye', 'Kısıklı', 'Bulgurlu', 'Libadiye', 'Ferah', 'Ünalan', 'Kuleli'],
   sanayi: ['Hasanpaşa', 'Gazhane', 'Fikirtepe', 'Dumlupınar', 'Kurbağalıdere', 'Uzunçayır', 'Eğitim', 'Rasimpaşa'],
+  kagithane: ['Gürsel', 'Hamidiye', 'Talatpaşa', 'Seyrantepe', 'Çağlayan', 'Nurtepe', 'Hürriyet', 'Gültepe', 'Sanayi', 'Emniyet', 'Ortabayır', 'Yahya Kemal'],
+  eyup: ['Nişancı', 'Defterdar', 'Düğmeciler', 'Rami', 'Topçular', 'Islambey', 'Feshane', 'Bahariye', 'Silahtarağa', 'Zal Mahmut', 'Göl', 'Kalenderhane'],
+  esenler: ['Atışalanı', 'Menderes', 'Tuna', 'Oruçreis', 'Fevzi Çakmak', 'Kemer', 'Birlik', 'Davutpaşa', 'Turgutreis', 'Namık Kemal', 'Havaalanı', 'Yavuz Selim'],
+  bayrampasa: ['Sağmalcılar', 'Kocatepe', 'Altıntepsi', 'Terazidere', 'Muratpaşa', 'Yıldırım', 'Cevatpaşa', 'Vatan', 'Orta', 'İsmetpaşa'],
+  zeytinburnu: ['Kazlıçeşme', 'Telsiz', 'Beştelsiz', 'Merkezefendi', 'Seyitnizam', 'Sümer', 'Yenidoğan', 'Ataköy', 'Cevizlik', 'Zuhuratbaba', 'İstasyon', 'Kartaltepe', 'Osmaniye', 'Şenlikköy'],
+  umraniye: ['Atakent', 'Çakmak', 'Esenevler', 'Tantavi', 'Ihlamurkuyu', 'Armağanevler', 'Site', 'Namık Kemal', 'Dumlupınar', 'Huzur', 'İnkılap', 'Yamanevler', 'Saray', 'Tepeüstü'],
+  atasehir: ['Barbaros', 'Atatürk', 'Mustafa Kemal', 'Kayışdağı', 'Küçükbakkalköy', 'İçerenköy', 'Yenisahra', 'Örnek', 'İnönü', 'Esatpaşa', 'Feneryolu', 'Zümrütevler', 'Cevizli', 'Altayçeşme', 'Gülsuyu', 'Başıbüyük'],
+  kartal: ['Yakacık', 'Soğanlık', 'Uğur Mumcu', 'Cumhuriyet', 'Hürriyet', 'Kordonboyu', 'Orhantepe', 'Topselvi', 'Petrol İş', 'Esentepe', 'Yalı', 'Karlıktepe'],
+  dudullu: ['Organize Sanayi', 'Dudullu', 'Tatlısu', 'Necip Fazıl', 'Aşağı Dudullu', 'Yukarı Dudullu', 'Parseller', 'Elmalıkent', 'Mimar Sinan', 'Kazım Karabekir'],
+  cekmekoy: ['Taşdelen', 'Ömerli', 'Reşadiye', 'Alemdağ', 'Hamidiye', 'Mehmet Akif', 'Nişantepe', 'Sultançiftliği'],
 };
 
 /**
@@ -134,7 +147,7 @@ function authorRoads(rng) {
 
   // ---- the ring: Çevre Yolu (Boğaz Köprüsü, z = −440) and Kuzey Otoyolu (Fatih Sultan Mehmet Köprüsü, z = −1180),
   // joined by two at-grade expressway links (x = XW / XE) into one loop; every arm ends in a tunnel at the map edge.
-  const XW = -1250, XE = 1200, xw = -1440, xe = 1390;
+  const XW = -1250, XE = 1200, xw = XW_EDGE, xe = XE_EDGE;
   const B2 = BRIDGES[1];
   const ring = (Bk) => { const p = [[xw, Bk.z, 0], [XW, Bk.z, 0]]; for (const [x, y] of Bk.stations) p.push([x, Bk.z, y]); p.push([XE, Bk.z, 0], [xe, Bk.z, 0]); return p; };
   R('Çevre Yolu', 'expressway', ring(B), { end0: 'tunnel', end1: 'tunnel', sections: [{ when: (x) => Math.abs(x - B.xm) < B.Dm + 0.5, name: 'Boğaz Köprüsü' }] });
@@ -163,7 +176,7 @@ function authorRoads(rng) {
     sections: [
       { when: (x, z) => z < -150 && x > -400, name: 'Çırağan Caddesi' }, { when: (x, z) => z < 70 && x > -260, name: 'Dolmabahçe Caddesi' },
       { when: (x, z) => z < 150 && x > -800, name: 'Tersane Caddesi' }, { when: (x, z) => x <= -760 && z < 260, name: 'Haliç Yolu' },
-      { when: (x, z) => z < 300 && x > -760, name: 'Abdülezel Paşa Caddesi' }, { when: () => true, name: 'Kennedy Caddesi' },
+      { when: (x, z) => z < 300 && x > -760, name: 'Abdülezel Paşa Caddesi' }, { when: (x) => x < -2120, name: 'Florya Sahil Yolu' }, { when: () => true, name: 'Kennedy Caddesi' },
     ],
   });
   R('Ortaköy Caddesi', 'street', [[EU(-362), -362], [-340, -362], [-340, -395], [XW - 12, -395]], { trim1: true });
@@ -222,10 +235,72 @@ function authorRoads(rng) {
   // Fenerbahçe point and the Caddebostan coast road (Kadıköy → Bostancı along the Marmara)
   R('Fenerbahçe Caddesi', 'street', [[640, 724], [640, 800], [628, 860], [612, 912]], { parking: 'right' });
   R('Fener Yolu', 'street', [[666, 900], [650, 942], [612, 968]], { ...HILL, trim0: true, end1: 'culdesac' });
-  R('Caddebostan Sahil Yolu', 'boulevard', [[568, 903], [612, 912], [700, 929], [800, 909], [900, 913], [1000, 921], [1100, 926], [1200, 922], [1300, 916], [xe, 912]], { end0: 'culdesac', end1: 'tunnel' });
+  R('Caddebostan Sahil Yolu', 'boulevard', [[568, 903], [612, 912], [700, 929], [800, 909], [900, 913], [1000, 921], [1100, 926], [1200, 922], [1300, 916],
+    ...[1600, 1900, 2200, 2500, 2800, 3100].map((x) => [x, r2(anMarmaraZ(x) - 48)]), [xe, r2(anMarmaraZ(xe) - 48)]], {
+    end0: 'culdesac', end1: 'tunnel', sections: [{ when: (x) => x > 2450, name: 'Kartal Sahil Yolu' }, { when: (x) => x > 1400, name: 'Maltepe Sahil Yolu' }],
+  });
   R('Caddebostan Caddesi', 'street', [[900, 724], [900, 960]], { trim1: true });
   R('Suadiye Caddesi', 'street', [[1060, 724], [1060, 960]], { trim1: true, parking: 'right' });
+  authorOutskirts(R, rng, { XW, XE, xw, xe });
   return roads;
+}
+
+const r2 = (v) => Math.round(v * 100) / 100;
+
+/**
+ * The third enlargement (2.5 × the area): the western outskirts (Kağıthane, Bayrampaşa, Eyüp, Esenler, Zeytinburnu,
+ * Bakırköy, Yeşilköy with Lodos Havalimanı, Kemerburgaz woods) and the eastern ones (Ümraniye, Dudullu, Ataşehir,
+ * Maltepe, Kartal, Çekmeköy, Poyraz Askeri Bölgesi). Expressways: the D-100 (west z = 80, east z = 300), the Basın
+ * Ekspres Yolu (x = −2450) and the Kuzey Marmara Yolu (x = 2450); the Çevre Yolu / Kuzey Otoyolu run on to the new edges.
+ * Every new district also reaches the core by an avenue with sidewalks (one pedestrian graph per side).
+ */
+function authorOutskirts(R, rng, { XW, XE, xw, xe }) {
+  const ZB = BRIDGE.z, ZN = BRIDGES[1].z;
+  const TRUCK2 = { lanes: 2, laneWidth: 3.75, speedLimit: 13.9 };
+  const IND = { parking: 'none' };
+  // ---------------------------------------------------------------- west
+  R('D-100 Karayolu', 'expressway', [[xw, 80], [XW, 80]], { end0: 'tunnel' });
+  R('Basın Ekspres Yolu', 'expressway', [[-2450, ZN], [-2450, 80]]);
+  R('Kağıthane Caddesi', 'avenue', [[-1850, ZN], [-1850, 720]], {
+    trim1: true, sections: [{ when: (x, z) => z > 80, name: 'İncirli Caddesi' }, { when: (x, z) => z > ZB, name: 'Eyüp Sultan Caddesi' }],
+  });
+  R('Esenler Caddesi', 'avenue', [[-3150, ZN], [-3150, 80]]);
+  R('Bayrampaşa Caddesi', 'avenue', [[-3600, ZN], [-3600, 80]]);
+  R('Cendere Caddesi', 'avenue', [[-3600, -900], [XW, -900]]);
+  R('Hamidiye Caddesi', 'avenue', [[-3600, -630], [XW, -630]]);
+  R('Alibeyköy Caddesi', 'avenue', [[-3600, -210], [XW, -210]]);
+  R('Yeşilköy Caddesi', 'avenue', [[-2090, 80], [-2090, 720]], { trim1: true });
+  R('Millet Caddesi', 'avenue', [[-2090, 395], [XW, 395]]);
+  R('Kemerburgaz Yolu', 'street', [[-1850, ZN], [-1900, -1250], [-2010, -1300], [-2150, -1315], [-2300, -1300], [-2400, -1250], [-2450, ZN]], { ...HILL });
+  R('Göktürk Yolu', 'street', [[-2450, ZN], [-2500, -1250], [-2640, -1296], [-2820, -1306], [-3000, -1292], [-3100, -1250], [-3150, ZN]], { ...HILL });
+  // Lodos Havalimanı: terminal road, car park access, cargo gate (barrier) — the airside has no public roads
+  const A = AIRPORT;
+  R('Havalimanı Yolu', 'avenue', [[-2700, 80], [-2700, 150]]);
+  R('Terminal Caddesi', 'avenue', [[A.gate.x, 150], [-2090, 150]]);
+  R('Kargo Yolu', 'service', [[A.gate.x, 80], [A.gate.x, A.gate.z - 11]], { ...TRUCK2, end1: 'barrier' });
+  const maslak = { x: -1340, z: -800, w: 174, d: 544 };
+  grid(R, rng.fork(31), { box: [-2440, -1140, -1262, -485], xs: [-2300, -2150, -2000, -1700, -1550, -1400], zs: [-1040, -770, -540], names: NAMES.kagithane, margin: 30, keep: [maslak] });
+  grid(R, rng.fork(32), { box: [-3780, -1140, -2460, -485], xs: [-3450, -3300, -3000, -2800, -2600], zs: [-1040, -770, -540], names: NAMES.bayrampasa, opts: IND });
+  grid(R, rng.fork(33), { box: [-2440, -398, -1262, 38], xs: [-2300, -2150, -2000, -1720, -1520, -1400], zs: [-320, -110, -20], names: NAMES.eyup, jitter: 4, opts: { ...OLD, old: false }, keep: [mosqueKeep('eyupsultan')] });
+  grid(R, rng.fork(34), { box: [-3780, -398, -2460, 38], xs: [-3450, -3300, -3000, -2850, -2700, -2550], zs: [-320, -110, -20], names: NAMES.esenler });
+  grid(R, rng.fork(35), { box: [-2080, 125, -1262, 720], xs: [-1990, -1700, -1550, -1400], zs: [215, 300, 490, 580], names: NAMES.zeytinburnu, margin: 30, keep: [{ x: -1340, z: 560, w: 140, d: 80 }] });
+  // ---------------------------------------------------------------- east
+  R('D-100 Karayolu', 'expressway', [[XE, 300], [xe, 300]], { end1: 'tunnel' });
+  R('Kuzey Marmara Yolu', 'expressway', [[2450, ZN], [2450, 300]]);
+  R('Alemdağ Caddesi', 'avenue', [[1850, ZN], [1850, 1000]], {
+    trim1: true, sections: [{ when: (x, z) => z > 724, name: 'Maltepe Caddesi' }, { when: (x, z) => z > 300, name: 'Ataşehir Caddesi' }, { when: (x, z) => z > ZB, name: 'Şerifali Caddesi' }],
+  });
+  R('Kartal Caddesi', 'avenue', [[2900, ZB], [2900, 1000]], { trim1: true, sections: [{ when: (x, z) => z < 300, name: 'Dudullu Caddesi' }] });
+  R('Ümraniye Caddesi', 'avenue', [[XE, -190], [2900, -190]]);
+  R('Ataşehir Bulvarı', 'avenue', [[XE, 560], [2900, 560]]);
+  R('Çekmeköy Yolu', 'street', [[XE, -1104], [1300, -1080], [1450, -1040], [1600, -1010], [1750, -990], [1850, -980], [2000, -1000], [2150, -960], [2300, -920], [2450, MILITARY.road.z]], { ...HILL });
+  R('Ömerli Yolu', 'street', [[1850, ZN], [1900, -1250], [2050, -1300], [2250, -1296], [2400, -1250], [2450, ZN]], { ...HILL });
+  R('Askeri Bölge Yolu', 'service', [[MILITARY.road.x0, MILITARY.road.z], [MILITARY.road.x1, MILITARY.road.z]], { end1: 'barrier', speedLimit: 11.1 });
+  grid(R, rng.fork(41), { box: [1190, -398, 2440, 258], xs: [1380, 1550, 1700, 2000, 2150, 2300], zs: [-330, -60, 60, 180], names: NAMES.umraniye, margin: 30, keep: [{ x: 1306, z: -217, w: 132, d: 330 }] });
+  grid(R, rng.fork(42), { box: [2460, -398, 3330, 258], xs: [2600, 2750, 3050, 3200], zs: [-300, -60, 100], names: NAMES.dudullu, opts: IND });
+  grid(R, rng.fork(43), { box: [1190, 345, 2440, 960], xs: [1380, 1550, 1700, 2000, 2150, 2300], zs: [440, 640, 815], names: NAMES.atasehir, margin: 30 });
+  grid(R, rng.fork(44), { box: [2460, 345, 3330, 960], xs: [2600, 2750, 3050, 3200], zs: [440, 640, 815], names: NAMES.kartal, margin: 30 });
+  grid(R, rng.fork(45), { box: [1400, -1140, 2440, -485], xs: [1600, 2150], zs: [-700], names: NAMES.cekmekoy, opts: HILL, margin: 30 });
 }
 
 function resolveProps(road, mx, mz) {

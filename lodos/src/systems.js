@@ -18,6 +18,7 @@ import { createPeds } from './ai/peds.js';
 import { createNpcs } from './ai/npcs.js';
 import { createWanted } from './gameplay/wanted.js';
 import { createPolice } from './ai/police.js';
+import { createMilitary } from './ai/military.js';
 import { createMissions } from './story/missions.js';
 import { createActivities } from './gameplay/activities.js';
 import { createCameraRig } from './core/camera.js';
@@ -51,6 +52,7 @@ const FACTORIES = [
   ['npcs', createNpcs],
   ['wanted', createWanted],
   ['police', createPolice],
+  ['military', createMilitary],
   ['missions', createMissions],
   ['activities', createActivities],
   ['cameraRig', createCameraRig],

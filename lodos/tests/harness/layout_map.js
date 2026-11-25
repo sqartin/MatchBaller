@@ -16,7 +16,7 @@ const g = canvas.getContext('2d');
 
 const ROAD = { expressway: '#e8a33a', avenue: '#f4f0e6', boulevard: '#fff6d8', street: '#d9d6cc', alley: '#b9b4a6', bridge: '#c9b28a', service: '#a9adb0' };
 const DISTRICT = { merkez: [96, 132, 190], eski_carsi: [196, 98, 70], kordon: [238, 190, 110], liman: [120, 130, 140], sanayi: [150, 128, 104], yamaclar: [232, 226, 210] };
-const AREA = { beach: '#ecd9a0', promenade: '#d8cdb8', island: '#7da35e', quay: '#b6b2a8', container_yard: '#7d8791', parking: '#5a6068', truck_park: '#5a6068', plaza: '#d6c7a8', park: '#6fa558', stadium: '#b9b9a4', scrapyard: '#8a6e4f', tank_farm: '#93805f', garden: '#86b06a', woods: '#4f7d3a' };
+const AREA = { runway: '#2b2d30', taxiway: '#3a3c40', apron: '#8d8f93', airfield: '#7fae62', helipad: '#c9c9c9', motor_pool: '#55595f', firing_range: '#a0805a', parade_ground: '#bdb7a8', military: '#6b7a4a', beach: '#ecd9a0', promenade: '#d8cdb8', island: '#7da35e', quay: '#b6b2a8', container_yard: '#7d8791', parking: '#5a6068', truck_park: '#5a6068', plaza: '#d6c7a8', park: '#6fa558', stadium: '#b9b9a4', scrapyard: '#8a6e4f', tank_farm: '#93805f', garden: '#86b06a', woods: '#4f7d3a' };
 
 function draw(view, title) {
   const scale = Math.min(W / (view.maxX - view.minX), H / (view.maxZ - view.minZ));
@@ -33,7 +33,8 @@ function draw(view, title) {
     g.fillStyle = s === 'water' ? (layout.waterDepthAt(x + step / 2, z + step / 2) > 2 ? '#2f6f93' : '#4f9bb8') : s === 'sand' ? '#ecd9a0' : s === 'grass' ? '#93b27a' : s === 'dirt' ? '#a8977c' : s === 'asphalt' ? '#7d8188' : '#c9c4b8';
     g.fillRect(X(x), Z(z), step * scale + 1, step * scale + 1);
   }
-  for (const a of layout.areas) {
+  const BIG = { airfield: 0, military: 0, woods: 1 };
+  for (const a of layout.areas.slice().sort((p, q) => (BIG[p.type] ?? 2) - (BIG[q.type] ?? 2))) {
     const c = AREA[a.type] || '#f0f';
     if (a.shape === 'rect') poly(rectCorners(a), c, '#00000030');
     else if (a.shape === 'circle') { g.beginPath(); g.arc(X(a.x), Z(a.z), a.radius * scale, 0, 7); g.fillStyle = c; g.fill(); }
@@ -93,18 +94,21 @@ function draw(view, title) {
 }
 
 const B0 = layout.bounds;
-const VIEWS = {
+const only = (new URLSearchParams(location.search).get('views') || '').split(',').filter(Boolean);
+const ALL = {
   city: { minX: B0.minX - 10, maxX: B0.maxX + 10, minZ: B0.minZ - 10, maxZ: B0.maxZ + 10 },
-  north_bosphorus: { minX: -1450, maxX: 1400, minZ: -1400, maxZ: -760 },
-  hisarlar: { minX: -720, maxX: 640, minZ: -1260, maxZ: -860 },
-  levent_bebek: { minX: -1140, maxX: -180, minZ: -800, maxZ: -380 },
-  besiktas_galata: { minX: -1000, maxX: -120, minZ: -420, maxZ: 160 },
+  core: { minX: -1450, maxX: 1400, minZ: -1400, maxZ: 1100 },
+  west: { minX: -3810, maxX: -1200, minZ: -1410, maxZ: 760 },
+  east: { minX: 1150, maxX: 3360, minZ: -1410, maxZ: 1000 },
+  airport: { minX: -3800, maxX: -2050, minZ: 40, maxZ: 700 },
+  military: { minX: 2380, maxX: 3350, minZ: -1200, maxZ: -500 },
+  kagithane: { minX: -2460, maxX: -1240, minZ: -1200, maxZ: -420 },
+  umraniye_atasehir: { minX: 1180, maxX: 2460, minZ: -420, maxZ: 760 },
   peninsula_yenikapi: { minX: -1450, maxX: -100, minZ: 100, maxZ: 1100 },
-  bridge: { minX: -820, maxX: 740, minZ: -560, maxZ: -320 },
   beylerbeyi_uskudar: { minX: 120, maxX: 1400, minZ: -800, maxZ: 180 },
   port_kadikoy_moda: { minX: 220, maxX: 1100, minZ: 150, maxZ: 800 },
-  fenerbahce_bostanci: { minX: 380, maxX: 1400, minZ: 640, maxZ: 1100 },
 };
+const VIEWS = only.length ? Object.fromEntries(only.map((k) => [k, ALL[k]])) : ALL;
 let lengths = null;
 for (const [name, view] of Object.entries(VIEWS)) {
   lengths = draw(view, `İstanbul — ${name}`);

@@ -32,6 +32,11 @@
 //     particles (fx/particles.js): spawn counts fade out between fxNear and fxFar × drawDistance; decals fade out by
 //     view distance in their shader.
 // Culling: every proxy / mid / far mesh is registered with core/culling.js (frustum + Hi-Z occlusion, addStatic).
+// Streaming (wave 3, world/streaming.js): building near / mid meshes exist only near the camera (chunk.near / chunk.mid
+//   null otherwise, chunk.ver bumps on change): a chunk whose wanted level is not built yet shows the next coarser one
+//   (mid → far). L1 terrain proxies are merged on demand (one per frame at most) when their node comes within
+//   drawDistance + 60 m and released (CPU + GPU) beyond + 300 m, so terrain memory follows the camera; building far
+//   shells, building / landmark HLOD proxies and landmark far meshes are resident (they are the skyline).
 //
 // API (game.lod)
 //   enabled                       LOD / HLOD on (default true). setEnabled(false) restores the legacy per-chunk paths
@@ -169,7 +174,7 @@ const triCount = (g) => (g ? (g.index ? g.index.count : g.attributes.position.co
 export function createLod(game) {
   const stats = {
     ms: 0, buildMs: 0, nodes: [0, 0, 0], shown: { bld: [0, 0, 0], ter: [0, 0, 0], lm: [0, 0, 0] },
-    bldNear: 0, bldMid: 0, bldFar: 0, lmNear: 0, lmFar: 0, terNear: 0, terFar: 0, proxyTris: 0, lmFarTris: 0, lmNearTris: 0, ready: false,
+    bldNear: 0, bldMid: 0, bldFar: 0, lmNear: 0, lmFar: 0, terNear: 0, terFar: 0, proxyTris: 0, lmFarTris: 0, lmNearTris: 0, ready: false, terProxies: 0, terBuildMs: 0,
   };
   const levels = [[], [], []], maps = [new Map(), new Map(), new Map()];
   const bChunks = [], tChunks = [], lmItems = [], hills = [];   // hills: { mesh (merged), parts: [original meshes] }
@@ -212,11 +217,11 @@ export function createLod(game) {
     list.push(() => {
       group = new THREE.Group(); group.name = 'hlod'; group.matrixAutoUpdate = false;
       game.scene.add(group);
-      if (bld && bld.chunks && bld.chunks.length && bld.chunks[0].mid) {
+      if (bld && bld.chunks && bld.chunks.length && 'mid' in bld.chunks[0]) {
         mats.bld = bld.farMaterial || bld.material;
         for (const c of bld.chunks) {
           const cell = nodeAt(0, (c.minX + c.maxX) / 2, (c.minZ + c.maxZ) / 2);
-          const it = { chunk: c, cell, level: -1 };
+          const it = { chunk: c, cell, level: -1, ver: -1 };
           cell.bld.push(it); grow(cell, c.minX, c.minZ, c.maxX, c.maxZ); bChunks.push(it);
         }
       }
@@ -291,6 +296,7 @@ export function createLod(game) {
   function collect(k, type) { return k.mesh[type] ? [k.mesh[type].geometry] : k.kids.flatMap((c) => collect(c, type)); }
   function buildNode(n) {
     for (const type of TYPES) {
+      if (buildingTer && type !== 'ter') continue;    // on-demand terrain proxy (terBuild)
       if (type === 'ter' && n.lv > 0) continue;       // terrain: 400 m nodes only (bigger ones drew too much off-screen / beyond-fog ground)
       let parts;
       if (n.lv === 0) {
@@ -298,6 +304,7 @@ export function createLod(game) {
         else if (type === 'ter') {
           // full terrain incl. markings: all marking-free parts first, then every chunk's markings → farCount
           if (!n.ter.length) continue;
+          if (!buildingTer) { n.terLazy = true; continue; }      // merged on demand near the camera (see terJobs)
           const g = mergeGeometries(n.ter.map((it) => ({ geometry: it.chunk.mesh.geometry })), ATTRS.ter);
           const ia = g.index.array, keep = [], marks = [];
           let off = 0, vo = 0;
@@ -315,6 +322,45 @@ export function createLod(game) {
       } else parts = n.kids.flatMap((k) => collect(k, type)).map((g) => ({ geometry: g, count: type === 'ter' && g.userData.farCount >= 0 ? g.userData.farCount : undefined }));
       if (n.lv > 0 && parts.length < 2) continue;          // a parent with one child would just duplicate it
       if (parts.length) n.mesh[type] = proxy(mergeGeometries(parts, ATTRS[type]), type, n.lv);
+    }
+  }
+
+  // ---- on-demand L1 terrain proxies
+  let buildingTer = false;
+  const terQueue = [];
+  function terBuild(n) {
+    buildingTer = true;
+    try { buildNode(n); } finally { buildingTer = false; }
+    const m = n.mesh.ter;
+    if (m) {
+      n.terFar = false;
+      const cul = game.culling && !game.culling.isStub && typeof game.culling.addStatic === 'function' ? game.culling : null;
+      if (cul && ready) cul.addStatic(m, { kind: 'hlod' });
+      stats.terProxies++;
+    }
+  }
+  function terRelease(n) {
+    const m = n.mesh.ter; if (!m) return;
+    const cul = game.culling && !game.culling.isStub && typeof game.culling.removeStatic === 'function' ? game.culling : null;
+    if (cul) cul.removeStatic(m);
+    if (m.parent) m.parent.remove(m);
+    const i = proxyMeshes.indexOf(m); if (i >= 0) { proxyMeshes[i] = proxyMeshes[proxyMeshes.length - 1]; proxyMeshes.pop(); }
+    stats.proxyTris -= triCount(m.geometry);
+    m.geometry.dispose();
+    n.mesh.ter = null; n.act.ter = false; stats.terProxies--;
+  }
+  function terJobs(terMax) {
+    const L = levels[0];
+    for (let i = 0; i < L.length; i++) {
+      const n = L[i];
+      if (!n.terLazy) continue;
+      if (!n.mesh.ter && !n.terQ && n.d < terMax + 60) { n.terQ = true; terQueue.push(n); }
+      else if (n.mesh.ter && n.d > terMax + 300) terRelease(n);
+    }
+    if (terQueue.length) {
+      let bi = 0; for (let i = 1; i < terQueue.length; i++) if (terQueue[i].d < terQueue[bi].d) bi = i;
+      const n = terQueue[bi]; terQueue[bi] = terQueue[terQueue.length - 1]; terQueue.pop(); n.terQ = false;
+      if (!n.mesh.ter && n.d < terMax + 120) { const t0 = performance.now(); terBuild(n); stats.terBuildMs = Math.max(stats.terBuildMs || 0, performance.now() - t0); }
     }
   }
 
@@ -389,6 +435,7 @@ export function createLod(game) {
         if (lv === 0 && n.mesh.ter) { const f = n.d > Tt; if (f !== n.terFar) { n.terFar = f; n.mesh.ter.geometry.setDrawRange(0, f ? n.terFarCount : Infinity); } }
       }
     }
+    terJobs(terMax);
     // top-down: a node is covered when an ancestor (with a proxy) is active; shown = active, has a proxy, not covered
     for (const type of TYPES) { const s = stats.shown[type]; s[0] = s[1] = s[2] = 0; }
     for (let lv = LEVELS.length - 1; lv >= 0; lv--) {
@@ -416,9 +463,12 @@ export function createLod(game) {
     for (let i = 0; i < bChunks.length; i++) {
       const it = bChunks[i], c = it.chunk, cell = it.cell;
       const lvl = (cell.act.bld && cell.mesh.bld) || cell.cov.bld ? 4 : select(it.level, boxDist4(c), E3);
-      if (lvl !== it.level) {
-        it.level = lvl; c.state = lvl === 0 ? 1 : lvl === 1 ? 3 : lvl === 2 ? 2 : 0;
-        setVis(c.near, lvl === 0); setVis(c.mid, lvl === 1); setVis(c.far, lvl === 2);
+      if (lvl !== it.level || c.ver !== it.ver) {
+        it.level = lvl; it.ver = c.ver;
+        // streamed out (world/streaming.js): draw the next coarser level that exists
+        const show = lvl === 0 ? (c.near ? 0 : c.mid ? 1 : 2) : lvl === 1 ? (c.mid ? 1 : 2) : lvl;
+        c.state = show === 0 ? 1 : show === 1 ? 3 : show === 2 ? 2 : 0;
+        setVis(c.near, show === 0); setVis(c.mid, show === 1); setVis(c.far, show === 2);
       }
       if (lvl === 0) stats.bldNear++; else if (lvl === 1) stats.bldMid++; else if (lvl === 2) stats.bldFar++;
     }

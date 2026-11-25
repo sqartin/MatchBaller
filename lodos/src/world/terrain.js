@@ -15,6 +15,12 @@
 //   terrain.chunks                [{ mesh, cx, cy, cz, radius, backdrop, farCount }] (read-only; farCount = index entries
 //                                 without the lane markings, see terrainBuild.js). While game.lod.manages('terrain') the
 //                                 lod system (core/lod.js) drives chunk visibility / marking LOD / HLOD instead of update().
+// Streaming (wave 3, streaming.js): the chunk meshes always exist (CPU arrays kept) but are only in the scene — and on the
+//   GPU — while within drawDistance + 60 m of the camera / player (dropped beyond + 220 m: geometry.dispose() frees the
+//   GPU buffers, the arrays stay for the next stream-in and for the HLOD proxies). Colliders are registered with
+//   world.streaming.colliders (built only near the player); the shore gap-filler colliders are even generated lazily.
+//   Without world.streaming (stand-alone harnesses) everything is built up front as before.
+//   terrain.chunks[i].inScene  true while streamed in
 import * as THREE from 'three';
 import { createTerrainMaterial } from './terrainMaterial.js';
 import { createBuilder, createColliders } from './terrainBuild.js';
@@ -28,6 +34,7 @@ export function createTerrain(game, data) {
   const layout = data.layout;
   const group = new THREE.Group(); group.name = 'terrain';
   let chunks = [], bodies = [], mat = null;
+  const streamer = () => { const w = game.world; return w && !w.isStub && w.streaming && w.streaming.addLayer ? w.streaming : null; };
   const terrain = {
     group, SIDEWALK_Y,
     get chunks() { return chunks; },
@@ -38,30 +45,64 @@ export function createTerrain(game, data) {
       const pending = createTerrainMaterial(game);
       const b = createBuilder(CHUNK), col = createColliders();
       buildRoads(layout, b, col);
-      buildLand(layout, b, col, { promenadeY: SIDEWALK_Y });
+      const lazyCols = [];
+      buildLand(layout, b, col, { promenadeY: SIDEWALK_Y, lazyCol: (x0, z0, x1, z1, fn) => lazyCols.push([x0, z0, x1, z1, fn]) });
       buildBridge(layout, b, col);
       const tGeo = performance.now() - t0;
       mat = await pending;
       const triangles = b.triangles;
       chunks = b.build((key) => (/^hill/.test(key) ? mat.backdrop : mat.material));
-      for (const c of chunks) { c.backdrop = /hill|seabed/.test(c.mesh.name); group.add(c.mesh); }
+      const st = streamer();
+      const items = [];
+      for (const c of chunks) {
+        c.backdrop = /hill|seabed/.test(c.mesh.name);
+        c.inScene = false;
+        if (c.backdrop || !st) { group.add(c.mesh); c.inScene = true; continue; }
+        const bb = c.mesh.geometry.boundingBox || (c.mesh.geometry.computeBoundingBox(), c.mesh.geometry.boundingBox);
+        items.push({ chunk: c, x0: bb.min.x, z0: bb.min.z, x1: bb.max.x, z1: bb.max.z });
+      }
       game.scene.add(group);
+      if (st) {
+        const dd = () => (game.quality && game.quality.drawDistance) || 480;
+        st.addLayer({
+          name: 'terrain', items, rIn: () => dd() + 60, rOut: () => dd() + 220, need: 260, prio: 1.5,
+          load(it) {
+            const c = it.chunk; if (c.inScene) return;
+            group.add(c.mesh); c.inScene = true;
+            const cul = game.culling; if (cul && !cul.isStub && cul.addStatic) cul.addStatic(c.mesh, { kind: 'terrain' });
+          },
+          unload(it) {
+            const c = it.chunk; if (!c.inScene) return;
+            group.remove(c.mesh); c.inScene = false; c.mesh.geometry.dispose();
+          },
+        });
+      }
 
       const physics = game.physics;
       if (physics && !physics.isStub) {
         bodies.push(physics.addGroundPlane(layout.coast.seaBed));
-        const m = new THREE.Matrix4(), q = new THREE.Quaternion();
-        for (const d of col.list()) {
-          const o = { position: [d.x, d.y, d.z], halfExtents: [d.hx, d.hy, d.hz], yaw: d.yaw || 0 };
+        const m = new THREE.Matrix4(), q = new THREE.Quaternion(), v0 = new THREE.Vector3(), v1 = new THREE.Vector3(), v2 = new THREE.Vector3();
+        const reg = st ? st.colliders : null;
+        const desc = (d) => {
+          const o = { box: [d.hx, d.hy, d.hz], x: d.x, y: d.y, z: d.z, yaw: d.yaw || 0 };
           if (d.basis) {
-            m.makeBasis(new THREE.Vector3(...d.basis[0]), new THREE.Vector3(...d.basis[1]), new THREE.Vector3(...d.basis[2]));
+            m.makeBasis(v0.fromArray(d.basis[0]), v1.fromArray(d.basis[1]), v2.fromArray(d.basis[2]));
             q.setFromRotationMatrix(m); o.quaternion = { x: q.x, y: q.y, z: q.z, w: q.w };
           }
-          bodies.push(physics.addStaticBox(o));
+          return o;
+        };
+        for (const d of col.list()) {
+          const o = desc(d);
+          if (reg) { reg.add(o); continue; }
+          bodies.push(physics.addStaticBox({ position: [o.x, o.y, o.z], halfExtents: o.box, yaw: o.yaw, quaternion: o.quaternion }));
+        }
+        for (const L of lazyCols) {
+          if (reg) reg.addLazy(L[0], L[1], L[2], L[3], (add) => L[4]({ box: (d) => add(desc(d)) }));
+          else L[4]({ box: (d) => { const o = desc(d); bodies.push(physics.addStaticBox({ position: [o.x, o.y, o.z], halfExtents: o.box, yaw: o.yaw, quaternion: o.quaternion })); } });
         }
       }
       Object.assign(terrain.stats, {
-        chunks: chunks.length, triangles, bodies: bodies.length, photographic: mat.photographic, textureSize: mat.textureSize,
+        chunks: chunks.length, triangles, bodies: bodies.length, colliders: col.list().length, lazyColliderCells: lazyCols.length, photographic: mat.photographic, textureSize: mat.textureSize,
         geometryMs: Math.round(tGeo), initMs: Math.round(performance.now() - t0),
       });
       terrain.update();
@@ -88,7 +129,7 @@ export function createTerrain(game, data) {
     },
 
     dispose() {
-      for (const c of chunks) { group.remove(c.mesh); c.mesh.geometry.dispose(); }
+      for (const c of chunks) { group.remove(c.mesh); c.inScene = false; c.mesh.geometry.dispose(); }
       chunks = [];
       if (group.parent) group.parent.remove(group);
       const physics = game.physics;
