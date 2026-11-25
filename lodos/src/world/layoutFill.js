@@ -61,10 +61,16 @@ export function markCity(occ, { edges, nodes, areas, landmarks, decks, buildings
     const mx = cx(bi) + S * 0.5 - CELL * 0.5, mz = cz(bj) + S * 0.5 - CELL * 0.5, u = offshore(mx, mz);
     if (u < -(60 + S)) continue;
     const all = u > S;
-    for (let j = bj; j < Math.min(nz, bj + B); j++) for (let i = bi; i < Math.min(nx, bi + B); i++) {
-      if (all) { g[j * nx + i] = 1; continue; }
-      const x = cx(i), z = cz(j);
-      if (offshore(x, z) > -shoreClear(x, z) - 2) g[j * nx + i] = 1;
+    // band blocks: 4 × 4 cell sub-blocks first (offshore is ~1-Lipschitz; half diagonal 11.3 m, shoreClear 5 … 50 m)
+    for (let sj = bj; sj < Math.min(nz, bj + B); sj += 4) for (let si = bi; si < Math.min(nx, bi + B); si += 4) {
+      const su = all ? 1e9 : offshore(cx(si) + CELL * 1.5, cz(sj) + CELL * 1.5);
+      if (su < -70) continue;
+      const full = su > 8;
+      for (let j = sj; j < Math.min(nz, sj + 4); j++) for (let i = si; i < Math.min(nx, si + 4); i++) {
+        if (full) { g[j * nx + i] = 1; continue; }
+        const x = cx(i), z = cz(j);
+        if (offshore(x, z) > -shoreClear(x, z) - 2) g[j * nx + i] = 1;
+      }
     }
   }
   // map margin

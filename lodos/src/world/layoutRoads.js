@@ -7,7 +7,7 @@
 // merges in the old towns, dangling ends pruned. District grids are clipped to dry land (offshore < −margin) and kept
 // out of reserved sites (mosque courtyards, squares, the bridge corridor).
 import { segIntersect, round2 } from './layoutGeom.js';
-import { coastX, inlandX, euroInlandX, offshore, marmaraZ, anMarmaraZ, HALIC, KORDON_OFFSET, EURO_OFFSET } from './layoutCoast.js';
+import { coastX, inlandX, euroInlandX, offshore, marmaraZ, anMarmaraZ, HALIC, KORDON_OFFSET, EURO_OFFSET, CAPES, BUYUKADA, blackInlandZ, pendInlandX } from './layoutCoast.js';
 import { BRIDGE, BRIDGES, nearBridge, PIERS, ROUNDABOUT, MOSQUES, GALATA, CLOCK_SQUARE, BAZAAR, ORTAKOY_PLAZA, GALATA_BRIDGE_X, KIZ_KULESI, CAUSEWAY_Z, LIGHTHOUSE_SITE, AIRPORT, MILITARY } from './layoutSites.js';
 
 export { ROUNDABOUT };
@@ -97,6 +97,10 @@ const NAMES = {
   atasehir: ['Barbaros', 'Atatürk', 'Mustafa Kemal', 'Kayışdağı', 'Küçükbakkalköy', 'İçerenköy', 'Yenisahra', 'Örnek', 'İnönü', 'Esatpaşa', 'Feneryolu', 'Zümrütevler', 'Cevizli', 'Altayçeşme', 'Gülsuyu', 'Başıbüyük'],
   kartal: ['Yakacık', 'Soğanlık', 'Uğur Mumcu', 'Cumhuriyet', 'Hürriyet', 'Kordonboyu', 'Orhantepe', 'Topselvi', 'Petrol İş', 'Esentepe', 'Yalı', 'Karlıktepe'],
   dudullu: ['Organize Sanayi', 'Dudullu', 'Tatlısu', 'Necip Fazıl', 'Aşağı Dudullu', 'Yukarı Dudullu', 'Parseller', 'Elmalıkent', 'Mimar Sinan', 'Kazım Karabekir'],
+  buyukdere: ['Çayırbaşı', 'Kefeliköy', 'Piyasa', 'Mesarburnu', 'Bahçe', 'Yazlık', 'Kireçburnu', 'Derebaşı', 'Ferahevler', 'Pazar'],
+  beykoz: ['Paşabahçe', 'Çubuklu', 'Yalıköy', 'İncirköy', 'Kanlıca', 'Göksu', 'Abraham Paşa', 'Ortaçeşme', 'Soğuksu', 'Tokatköy'],
+  pendik: ['Bahçelievler', 'Batı', 'Doğu', 'Esenyalı', 'Kaynarca', 'Velibaba', 'Yenişehir', 'Güzelyalı', 'Fevzi Çakmak', 'Dolayoba', 'Çamçeşme', 'Kavakpınar'],
+  tuzla: ['Tersane', 'İçmeler', 'Aydınlı', 'Postane', 'Şifa', 'Mimar Sinan', 'Evliya Çelebi', 'Orhanlı', 'Akfırat', 'Aydıntepe'],
   cekmekoy: ['Taşdelen', 'Ömerli', 'Reşadiye', 'Alemdağ', 'Hamidiye', 'Mehmet Akif', 'Nişantepe', 'Sultançiftliği'],
 };
 
@@ -156,8 +160,8 @@ function authorRoads(rng) {
   R('Kavacık Bağlantı Yolu', 'expressway', [[XE, B.z], [XE, B2.z]]);
 
   // =========================================================================================== AVRUPA YAKASI
-  R('Büyükdere Caddesi', 'avenue', [[-880, -1390], [-880, 660]], {
-    end0: 'tunnel', trim1: true, sections: [{ when: (x, z) => z > -440 && z <= 130, name: 'Halaskargazi Caddesi' }, { when: (x, z) => z > 130, name: 'Vatan Caddesi' }],
+  R('Büyükdere Caddesi', 'avenue', [[-880, -2800], [-880, 660]], {
+    trim1: true, sections: [{ when: (x, z) => z > -440 && z <= 130, name: 'Halaskargazi Caddesi' }, { when: (x, z) => z > 130, name: 'Vatan Caddesi' }],
   });
   R('Bebek Caddesi', 'avenue', [...[-788, -740, -690, -640, -590].map((z) => [EU(z), z]), [EU(-532), -532]]);
   R('Rumeli Hisarı Caddesi', 'street', [-1125, -1075, -1025, -975, -925, -880, -834, -788].map((z) => [EU(z), z]), { ...HILL });
@@ -167,7 +171,13 @@ function authorRoads(rng) {
   R('Emirgan Korusu Yolu', 'street', [[EU(-880), -880], [-340, -892], [-420, -872], [-500, -900], [-580, -934], [-660, -906], [-740, -872], [-810, -862], [-880, -858]], { ...HILL });
   // Sarıyer north of the Fatih Sultan Mehmet Köprüsü
   R('Sarıyer Caddesi', 'avenue', [[-880, -1300], [-620, -1296], [EU(-1300), -1300]]);
-  R('Sarıyer Sahil Yolu', 'street', [[EU(-1242), -1242], [EU(-1300), -1300], [EU(-1350), -1350], [EU(-1390), -1390]], { ...HILL, end0: 'culdesac', end1: 'culdesac' });
+  // … and on along the northern Boğaz (Tarabya, Büyükdere, Rumeli Kavağı), round the Rumeli Feneri cape and west along
+  // the Black Sea (Kilyos) to a tunnel at the western edge (4th enlargement)
+  R('Sarıyer Sahil Yolu', 'street', [[EU(-1242), -1242], [EU(-1300), -1300], [EU(-1350), -1350], [EU(-1390), -1390], ...northShore('eu')], {
+    ...HILL, end0: 'culdesac', end1: 'tunnel',
+    sections: [{ when: (x) => x < -1000, name: 'Kilyos Sahil Yolu' }, { when: (x, z) => z < -2950, name: 'Rumeli Kavağı Yolu' },
+      { when: (x, z) => z < -2300, name: 'Büyükdere Sahil Yolu' }, { when: (x, z) => z < -1700, name: 'Tarabya Caddesi' }],
+  });
   // the western outskirts: Topkapı Caddesi runs from the Çevre Yolu down to the Marmara (Kennedy Caddesi)
   R('Topkapı Caddesi', 'avenue', [[XW, B.z], [XW, 700]], { trim1: true });
   grid(R, rng.fork(11), { box: [-1112, -782, -270, -505], xs: [-1040, -960, -800, -720, -640, -560, -480, -400, -330], zs: [-730, -530], names: NAMES.levent, margin: 30 });
@@ -194,14 +204,17 @@ function authorRoads(rng) {
   });
 
   // =========================================================================================== ANADOLU YAKASI
-  R('Çamlıca Caddesi', 'avenue', [[820, -1390], [820, 745]], { end0: 'tunnel', trim1: true });
+  R('Çamlıca Caddesi', 'avenue', [[820, -2250], [820, 745]], { trim1: true });
   R('Beylerbeyi Caddesi', 'street', [...[-1125, -1075, -1025, -975, -925, -875, -830, -788, -740, -690, -640, -590, -540].map((z) => [inlandX(z, 74), z]), [inlandX(-500, 74), -500], [XE + 12, -500]], {
     ...HILL, trim1: true, sections: [{ when: (x, z) => z < -800, name: 'Anadolu Hisarı Caddesi' }],
   });
   // Kandilli hills between the bridges, Beykoz north of the Fatih Sultan Mehmet Köprüsü
   R('Kandilli Yolu', 'street', [[inlandX(-1125, 74), -1125], [340, -1132], [420, -1112], [500, -1080], [580, -1062], [660, -1078], [740, -1100], [820, -1112], [920, -1100], [1020, -1078], [1110, -1090], [XE, -1104]], { ...HILL });
   R('Beykoz Caddesi', 'avenue', [[XE, -1300], [820, -1300], [600, -1296], [inlandX(-1300, 74), -1300]]);
-  R('Beykoz Sahil Yolu', 'street', [[inlandX(-1242, 74), -1242], [inlandX(-1300, 74), -1300], [inlandX(-1350, 74), -1350], [inlandX(-1390, 74), -1390]], { ...HILL, end0: 'culdesac', end1: 'culdesac' });
+  R('Beykoz Sahil Yolu', 'street', [[inlandX(-1242, 74), -1242], [inlandX(-1300, 74), -1300], [inlandX(-1350, 74), -1350], [inlandX(-1390, 74), -1390], ...northShore('an')], {
+    ...HILL, end0: 'culdesac', end1: 'tunnel',
+    sections: [{ when: (x) => x >= 2600, name: 'Şile Yolu' }, { when: (x) => x > 1000, name: 'Riva Sahil Yolu' }, { when: (x, z) => z < -2450, name: 'Anadolu Kavağı Yolu' }],
+  });
   // the eastern outskirts: Libadiye Caddesi from the Çevre Yolu down to the Marmara, the Çamlıca hill loop
   R('Libadiye Caddesi', 'avenue', [[XE, B.z], [XE, 960]], { trim1: true });
   R('Çamlıca Tepesi Yolu', 'street', [[XE, -60], [1262, -84], [1318, -140], [1350, -214], [1340, -290], [1296, -340], [XE, -350]], { ...HILL });
@@ -236,13 +249,66 @@ function authorRoads(rng) {
   R('Fenerbahçe Caddesi', 'street', [[640, 724], [640, 800], [628, 860], [612, 912]], { parking: 'right' });
   R('Fener Yolu', 'street', [[666, 900], [650, 942], [612, 968]], { ...HILL, trim0: true, end1: 'culdesac' });
   R('Caddebostan Sahil Yolu', 'boulevard', [[568, 903], [612, 912], [700, 929], [800, 909], [900, 913], [1000, 921], [1100, 926], [1200, 922], [1300, 916],
-    ...[1600, 1900, 2200, 2500, 2800, 3100].map((x) => [x, r2(anMarmaraZ(x) - 48)]), [xe, r2(anMarmaraZ(xe) - 48)]], {
-    end0: 'culdesac', end1: 'tunnel', sections: [{ when: (x) => x > 2450, name: 'Kartal Sahil Yolu' }, { when: (x) => x > 1400, name: 'Maltepe Sahil Yolu' }],
+    ...[1600, 1900, 2200, 2500, 2800].map((x) => [x, r2(anMarmaraZ(x) - 48)]), ...pendikShore()], {
+    end0: 'culdesac', end1: 'barrier',
+    sections: [{ when: (x, z) => z > 2050, name: 'Tuzla Sahil Yolu' }, { when: (x, z) => z > 960, name: 'Pendik Sahil Yolu' },
+      { when: (x) => x > 2450, name: 'Kartal Sahil Yolu' }, { when: (x) => x > 1400, name: 'Maltepe Sahil Yolu' }],
   });
   R('Caddebostan Caddesi', 'street', [[900, 724], [900, 960]], { trim1: true });
   R('Suadiye Caddesi', 'street', [[1060, 724], [1060, 960]], { trim1: true, parking: 'right' });
   authorOutskirts(R, rng, { XW, XE, xw, xe });
+  authorSquare(R, rng);
   return roads;
+}
+
+/** Shore road vertices north of the old map: along the strait bank (European: 34 m inland, Anatolian: 74 m), a chord
+ *  round the cape and along the Black Sea coast (70 m inland) to the map edge. */
+function northShore(side) {
+  const eu = side === 'eu', cape = eu ? CAPES.euro : CAPES.anat, out = [];
+  for (let z = -1440; z > cape[1] + 90; z -= 50) out.push([r2(eu ? euroRoadX(z) : inlandX(z, 74)), z]);
+  const x0 = eu ? cape[0] - 90 : cape[0] + 90, xEnd = eu ? XW_EDGE : XE_EDGE, step = eu ? -70 : 70;
+  for (let x = x0; eu ? x > xEnd + 35 : x < xEnd - 35; x += step) out.push([r2(x), r2(blackInlandZ(x, 70))]);
+  out.push([xEnd, r2(blackInlandZ(xEnd, 70))]);
+  return out;
+}
+/** Kartal → Pendik → Tuzla shore road vertices (50 m inland of the coast that turns south at the Kartal corner). */
+function pendikShore() {
+  const c = CAPES.pendik, out = [[r2(pendInlandX(c[1] - 48, 50)), r2(c[1] - 48)]];
+  for (let z = 980; z <= 2940; z += 80) out.push([r2(pendInlandX(z, 50)), z]);
+  return out;
+}
+
+/**
+ * The fourth enlargement (square map, x −3800…3350, z −3960…3190): the northern Boğaz with Tarabya, Büyükdere,
+ * Rumeli Kavağı, Kilyos and the Belgrad forest (Avrupa) and Beykoz, Anadolu Kavağı, Polonezköy and Riva (Anadolu) up to
+ * the Black Sea; in the south Büyükada (reached by the low Büyükada Köprüsü from Maltepe) and Pendik / Tuzla on the coast
+ * that turns south at Kartal. The shore roads (Sarıyer / Beykoz Sahil Yolu, Kartal Sahil Yolu) are extended in authorRoads.
+ */
+function authorSquare(R, rng) {
+  const EU = euroRoadX, AN = (z) => inlandX(z, 74);
+  // ---------------------------------------------------------------- Avrupa: Tarabya / Büyükdere / Belgrad / Kilyos
+  R('Yeniköy Yokuşu', 'street', [[-880, -1650], [r2(EU(-1650) + 15), -1650]], { ...HILL, trim1: true });
+  R('Tarabya Yokuşu', 'street', [[-880, -1950], [r2(EU(-1950) + 15), -1950]], { ...HILL, trim1: true });
+  R('Bahçeköy Caddesi', 'street', [[r2(EU(-2250) + 15), -2250], [-880, -2250], [-1100, -2240], [-1400, -2280], [-1700, -2260], [-2000, -2210], [-2150, -2150]], { ...HILL, trim0: true });
+  R('Bahçeköy Yolu', 'street', [[-2150, -2150], [-2190, -1900], [-2120, -1650], [-2170, -1450], [-2150, -1315]], { ...HILL });
+  R('Kilyos Yolu', 'street', [[-2150, -2150], [-2350, -2450], [-2550, -2750], [-2750, -3050], [-2850, -3300], [-2860, r2(blackInlandZ(-2860, 22))]], { ...HILL, trim1: true });
+  R('Rumeli Kavağı Caddesi', 'street', [[-880, -2800], [r2(EU(-2800) + 15), -2800]], { ...HILL, trim1: true });
+  R('Zekeriyaköy Yolu', 'street', [[-880, -2800], [-1200, -2830], [-1600, -2790], [-2000, -2820], [-2400, -2800], [-2700, -2900]], { ...HILL, trim1: true });
+  grid(R, rng.fork(51), { box: [-1000, -2760, -700, -2330], xs: [-800, -720], zs: [-2420, -2520, -2620, -2720], names: NAMES.buyukdere, margin: 50, opts: { ...OLD, old: false } });
+  // ---------------------------------------------------------------- Anadolu: Beykoz / Anadolu Kavağı / Polonezköy / Riva
+  R('Beykoz Yokuşu', 'street', [[r2(AN(-1650) - 15), -1650], [820, -1650]], { ...HILL, trim0: true });
+  R('Polonezköy Yolu', 'street', [[r2(AN(-2250) - 15), -2250], [820, -2250], [1100, -2270], [1400, -2230], [1700, -2250], [2000, -2290], [2250, -2250]], { ...HILL, trim0: true });
+  R('Riva Yolu', 'street', [[2250, -1296], [2230, -1600], [2270, -1950], [2250, -2250], [2290, -2600], [2320, -2950], [2310, r2(blackInlandZ(2310, 22))]], { ...HILL, trim1: true });
+  grid(R, rng.fork(52), { box: [560, -2180, 800, -1450], xs: [640, 730], zs: [-1550, -1760, -1900, -2050], names: NAMES.beykoz, margin: 40 });
+  // ---------------------------------------------------------------- Pendik / Tuzla
+  R('Pendik Caddesi', 'avenue', [[3150, 850], [3150, 3180]], { trim0: true, end1: 'tunnel', sections: [{ when: (x, z) => z > 2050, name: 'Tuzla Caddesi' }] });
+  grid(R, rng.fork(53), { box: [2880, 1000, 3330, 2040], xs: [3060, 3250], zs: [1150, 1350, 1550, 1750, 1950], names: NAMES.pendik, margin: 30 });
+  grid(R, rng.fork(54), { box: [2850, 2120, 3330, 3150], xs: [2960, 3250], zs: [2300, 2550, 2800, 3050], names: NAMES.tuzla, margin: 30, opts: { parking: 'none' } });
+  // ---------------------------------------------------------------- Büyükada: the low bridge from Maltepe + the island ring
+  const I = BUYUKADA, ring = [];
+  for (let k = 0; k <= 16; k++) { const a = -Math.PI / 2 + (k % 16) * (Math.PI * 2) / 16; ring.push([r2(I.x + Math.cos(a) * 255), r2(I.z + Math.sin(a) * 175)]); }
+  R('Büyükada Köprüsü', 'bridge', [[I.x, 870], ring[0]], { lanes: 2, trim0: true });
+  R('Büyükada Çevre Yolu', 'street', ring, { ...HILL, speedLimit: 11.1 });
 }
 
 const r2 = (v) => Math.round(v * 100) / 100;

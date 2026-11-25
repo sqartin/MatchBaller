@@ -6,7 +6,7 @@
 // corridor, a reserved area, a landmark, the shore strip or another building.
 import { obbOverlap, circleObbOverlap, pointInRect, pointInPoly, rectCorners, segParam, round2 } from './layoutGeom.js';
 import {
-  coastX, inlandX, euroX, euroInlandX, offshore, marmaraZ, anMarmaraZ, adalarSdf, ADALAR, groundAt, SEA_LEVEL, ISLAND, BEACH_WIDTH, KORDON_OFFSET, EURO_OFFSET, BEACH_Z0, BEACH_Z1, HALIC, PORT_X,
+  coastX, inlandX, euroX, euroInlandX, offshore, marmaraZ, anMarmaraZ, adalarSdf, ADALAR, BUYUKADA, buyukadaSdf, blackZ, pendX, CAPES, blackInlandZ, groundAt, SEA_LEVEL, ISLAND, BEACH_WIDTH, KORDON_OFFSET, EURO_OFFSET, BEACH_Z0, BEACH_Z1, HALIC, PORT_X,
 } from './layoutCoast.js';
 import { kordonX, euroRoadX } from './layoutRoads.js';
 import {
@@ -34,6 +34,11 @@ const DLIST = [
   ['umraniye', 'Ümraniye', 'merkez', 'anadolu'], ['dudullu', 'Dudullu', 'sanayi', 'anadolu'], ['atasehir', 'Ataşehir', 'merkez', 'anadolu'],
   ['maltepe', 'Maltepe', 'kordon', 'anadolu'], ['kartal', 'Kartal', 'merkez', 'anadolu'], ['cekmekoy', 'Çekmeköy', 'yamaclar', 'anadolu'],
   ['askeri', 'Poyraz Askeri Bölgesi', 'yamaclar', 'anadolu'],
+  // the fourth enlargement (square map): the northern Boğaz up to the Black Sea, the Marmara with Büyükada, Pendik / Tuzla
+  ['tarabya', 'Tarabya', 'yamaclar', 'avrupa'], ['buyukdere', 'Büyükdere', 'eski_carsi', 'avrupa'], ['rumelikavagi', 'Rumeli Kavağı', 'yamaclar', 'avrupa'],
+  ['belgrad', 'Belgrad Ormanı', 'yamaclar', 'avrupa'], ['kilyos', 'Kilyos', 'yamaclar', 'avrupa'],
+  ['beykoz', 'Beykoz', 'kordon', 'anadolu'], ['anadolukavagi', 'Anadolu Kavağı', 'yamaclar', 'anadolu'], ['polonezkoy', 'Polonezköy', 'yamaclar', 'anadolu'],
+  ['riva', 'Riva', 'yamaclar', 'anadolu'], ['pendik', 'Pendik', 'merkez', 'anadolu'], ['tuzla', 'Tuzla', 'sanayi', 'anadolu'], ['buyukada', 'Büyükada', 'kordon', 'anadolu'],
 ];
 /** key → frozen { id (TYPE), key, name, type, side } — districtAt returns these shared objects. */
 export const DISTRICTS = Object.freeze(Object.fromEntries(DLIST.map(([key, name, type, side]) => [key, Object.freeze({ id: type, key, name, type, side })])));
@@ -50,6 +55,19 @@ function halicZ(x) {
 export function districtAt(x, z) {
   const D = DISTRICTS;
   if (!(x === x) || !(z === z)) return D.besiktas;
+  if (z < -1400) {                                   // 4th enlargement: the northern Boğaz and the Black Sea coast
+    const zc = z < -3300 ? -3300 : z, ex = euroX(zc), ax = coastX(zc);
+    if (x < (ex + ax) * 0.5) {
+      if (x > ex - 300 && x > -1450) return z > -2300 ? D.tarabya : z > -2950 ? D.buyukdere : D.rumelikavagi;
+      return z < blackZ(x) + 320 ? D.kilyos : D.belgrad;
+    }
+    if (x < ax + 320 && x < 1500) return z > -2450 ? D.beykoz : D.anadolukavagi;
+    return z < blackZ(x) + 320 ? D.riva : D.polonezkoy;
+  }
+  if (z > 1000) {                                    // 4th enlargement: Büyükada, Pendik / Tuzla
+    if (x > 1300 && x < 2600 && buyukadaSdf(x, z) < 150) return D.buyukada;
+    if (x > 2600) return z < 2050 ? D.pendik : D.tuzla;
+  }
   if (x < -1450) {                                   // western outskirts
     if (z < -1180) return D.kemerburgaz;
     if (z < -440) return x < -2450 ? D.bayrampasa : D.kagithane;
@@ -85,12 +103,13 @@ export function districtAt(x, z) {
 }
 
 /** Bounds of the playable rectangle (invisible walls). */
-export const BOUNDS = Object.freeze({ minX: -3800, maxX: 3350, minZ: -1400, maxZ: 1100 });
+export const BOUNDS = Object.freeze({ minX: -3800, maxX: 3350, minZ: -3960, maxZ: 3190 });
 const BUILD_MIN_X = BOUNDS.minX + 12, BUILD_MAX_X = BOUNDS.maxX - 12, BUILD_MIN_Z = BOUNDS.minZ + 12, BUILD_MAX_Z = BOUNDS.maxZ - 12;
 
 /** Minimum distance of a building from the waterline (promenades stay open, yalı shores may be built up). */
 export function shoreClear(x, z) {
-  const zc = Math.max(-1400, Math.min(840, z));
+  if (z > 1000 && x > 1300 && x < 2600) return 12;              // Büyükada köşks by the water
+  const zc = Math.max(-3300, Math.min(840, z));
   const asia = x > (euroX(zc) + coastX(zc)) * 0.5;
   if (asia) {
     if (z < -470) return 5;                                    // Beylerbeyi / Kandilli yalıları
@@ -135,6 +154,8 @@ export function authorDecks() {
   const out = [];
   const [g0, g1] = waterSpanZ(GALATA_BRIDGE_X, 60, 320);
   out.push(D('galata_bridge', 'bridge', 'Galata Köprüsü', { x: GALATA_BRIDGE_X, z: (g0 + g1) / 2, w: 22, d: g1 - g0 + 24, yaw: 0 }));
+  const [k0, k1] = waterSpanZ(BUYUKADA.x, 880, 1400);
+  out.push(D('buyukada_bridge', 'bridge', 'Büyükada Köprüsü', { x: BUYUKADA.x, z: (k0 + k1) / 2, w: 22, d: k1 - k0 + 24, yaw: 0 }));
   const [c0, c1] = waterSpanX(CAUSEWAY_Z, ISLAND.x + 4, coastX(CAUSEWAY_Z) + 20);
   out.push(D('causeway', 'bridge', 'Kız Kulesi Yolu', { x: (c0 + c1) / 2, z: CAUSEWAY_Z, w: c1 - c0 + 10, d: 15, yaw: 0 }));
   for (const [key, p] of Object.entries(PIERS)) {
@@ -252,6 +273,18 @@ export function authorAreas() {
   add('woods_belgrad_2', 'woods', 'Belgrad Ormanı', 'grass', 'rect', rect(-1650, -1295, 350, 180));
   add('woods_alemdag', 'woods', 'Alemdağ Korusu', 'grass', 'rect', rect(1625, -1295, 410, 180));
   add('woods_riva', 'woods', 'Riva Korusu', 'grass', 'rect', rect(2900, -1295, 860, 180));
+  // ---- the fourth enlargement: forests of the northern Boğaz, the Kilyos / Riva beaches, Büyükada, the Tuzla shipyard
+  add('woods_belgrad_3', 'woods', 'Belgrad Ormanı', 'grass', 'rect', rect(-3000, -2100, 1400, 900));
+  add('woods_belgrad_4', 'woods', 'Belgrad Ormanı', 'grass', 'rect', rect(-1650, -1850, 700, 600));
+  add('woods_kilyos', 'woods', 'Kilyos Korusu', 'grass', 'rect', rect(-1900, -2900, 900, 500));
+  add('woods_beykoz_2', 'woods', 'Beykoz Korusu', 'grass', 'rect', rect(1150, -1800, 300, 500));
+  add('woods_polonezkoy', 'woods', 'Polonezköy Korusu', 'grass', 'rect', rect(1700, -1900, 800, 600));
+  add('woods_riva_2', 'woods', 'Riva Ormanı', 'grass', 'rect', rect(2800, -2300, 900, 1200));
+  add('woods_buyukada', 'woods', 'Büyükada Çamlığı', 'grass', 'circle', { x: BUYUKADA.x, z: BUYUKADA.z, radius: 115 });
+  add('beach_kilyos', 'beach', 'Kilyos Plajı', 'sand', 'rect', rect(-3200, -3425, 240, 30));
+  add('beach_riva', 'beach', 'Riva Plajı', 'sand', 'rect', rect(1800, -3300, 240, 30));
+  add('lot_kilyos', 'parking', 'Kilyos Otoparkı', 'asphalt', 'rect', rect(-3200, -3360, 60, 40));
+  add('quay_tuzla', 'quay', 'Tuzla Tersanesi', 'sidewalk', 'rect', rect(2738, 2800, 22, 160));
   for (const a of out) { for (const k of ['x', 'z', 'yaw']) if (a[k] !== undefined) a[k] = Math.round(a[k] * 1000) / 1000; }
   return out;
 }
@@ -292,6 +325,10 @@ export function authorLandmarks(decks, bounds = BOUNDS) {
   L('control_tower', `${AIRPORT.name} Kulesi`, AIRPORT.tower.x, AIRPORT.tower.z, Math.PI, AIRPORT.tower.height, AIRPORT.tower.radius);
   L('gate', AIRPORT.gate.name, AIRPORT.gate.x, AIRPORT.gate.z, 0, 8, 2, { sign: 'airport' });
   L('gate', `${MILITARY.name} Kapısı`, MILITARY.gate.x, MILITARY.gate.z, MILITARY.gate.yaw, 8, 2, { sign: 'military' });
+  // the fourth enlargement: the two lighthouses at the Black Sea mouth of the Boğaz, the Tuzla shipyard cranes
+  L('lighthouse', 'Rumeli Feneri', CAPES.euro[0] - 12, CAPES.euro[1] + 12, Math.PI / 4, 30, 6);
+  L('lighthouse', 'Anadolu Feneri', CAPES.anat[0] + 12, CAPES.anat[1] + 12, -Math.PI / 4, 28, 6);
+  for (const z of [2760, 2840]) L('crane', 'Tersane Vinci', 2735, z, Math.PI / 2, 50, 14);
   for (const [x, z] of watchtowerSites()) L('watchtower', 'Gözetleme Kulesi', x, z, Math.atan2(MILITARY_C[0] - x, MILITARY_C[1] - z) + Math.PI, 12, 4);
   return out;
 }
@@ -344,12 +381,13 @@ const ISLAND_HOUSES = [
 const CAP = {
   kagithane: 85, bayrampasa: 55, eyup: 75, esenler: 75, zeytinburnu: 75, bakirkoy: 50, yesilkoy: 14, kemerburgaz: 22,
   umraniye: 90, dudullu: 55, atasehir: 70, maltepe: 45, kartal: 70, cekmekoy: 26, askeri: 0,
+  tarabya: 40, buyukdere: 60, rumelikavagi: 18, belgrad: 18, kilyos: 26, beykoz: 50, anadolukavagi: 16, polonezkoy: 16, riva: 20, pendik: 80, tuzla: 45, buyukada: 26,
   sariyer: 24, kandilli: 20, camlica: 14, yenikapi: 26, fenerbahce: 14, bostanci: 34, adalar: 12, besiktas: 72, altunizade: 60, uskudar: 88, fatih: 80, sultanahmet: 56, beyoglu: 58, beylerbeyi: 48, bebek: 40, sisli: 34, levent: 56, kadikoy: 58, hasanpasa: 36, moda: 30, kasimpasa: 12, ortakoy: 12, haydarpasa: 8 };
 const THIN = { beyoglu: 0.3, fatih: 0.3, sultanahmet: 0.3, uskudar: 0.3, kadikoy: 0.2, sisli: 0.3, besiktas: 0.3, altunizade: 0.3, bebek: 0.3 };
-const YARD_CHANCE = { sariyer: 0.5, kandilli: 0.5, camlica: 0.6, yenikapi: 0.3, fenerbahce: 0.35, bostanci: 0.3, hasanpasa: 0.45, kasimpasa: 0.35, beylerbeyi: 0.4, haydarpasa: 0.2, sisli: 0.2, altunizade: 0.3, besiktas: 0.2 };
+const YARD_CHANCE = { tarabya: 0.4, rumelikavagi: 0.4, belgrad: 0.6, kilyos: 0.4, anadolukavagi: 0.4, polonezkoy: 0.6, riva: 0.4, buyukada: 0.3, beykoz: 0.2, sariyer: 0.5, kandilli: 0.5, camlica: 0.6, yenikapi: 0.3, fenerbahce: 0.35, bostanci: 0.3, hasanpasa: 0.45, kasimpasa: 0.35, beylerbeyi: 0.4, haydarpasa: 0.2, sisli: 0.2, altunizade: 0.3, besiktas: 0.2 };
 
 /** Districts whose frontage is spread evenly over the street length (outskirts with a small budget per km of street). */
-const STRETCH = new Set(['kagithane', 'bayrampasa', 'eyup', 'esenler', 'zeytinburnu', 'bakirkoy', 'yesilkoy', 'umraniye', 'dudullu', 'atasehir', 'maltepe', 'kartal', 'yenikapi', 'altunizade', 'hasanpasa', 'sisli']);
+const STRETCH = new Set(['tarabya', 'buyukdere', 'rumelikavagi', 'belgrad', 'kilyos', 'beykoz', 'anadolukavagi', 'polonezkoy', 'riva', 'pendik', 'tuzla', 'buyukada', 'kagithane', 'bayrampasa', 'eyup', 'esenler', 'zeytinburnu', 'bakirkoy', 'yesilkoy', 'umraniye', 'dudullu', 'atasehir', 'maltepe', 'kartal', 'yenikapi', 'altunizade', 'hasanpasa', 'sisli']);
 /** Maximum depth (m) a generic building may grow back into its block. */
 const DEEP = { apartment: 26, oldtown: 18, shop: 20, office: 32, hotel: 26, workshop: 30, warehouse: 44 };
 
@@ -385,7 +423,7 @@ function recipe(zone, rng, x, z, edge) {
       const floors = rng.int(6, 13);
       return { style: 'apartment', roof: 'flat', w: R(24, 36), d: R(15, 20), setback: R(3, 5), gap: R(6, 11), height: floors * 3.1, floors, clear: 3 };
     }
-    case 'kagithane': case 'esenler': case 'zeytinburnu': case 'umraniye': case 'kartal': {   // outer residential: apartment blocks
+    case 'kagithane': case 'esenler': case 'zeytinburnu': case 'umraniye': case 'kartal': case 'pendik': {   // outer residential: apartment blocks
       if (rng.chance(0.14)) { const floors = rng.int(4, 8); return { style: 'office', roof: 'flat', w: R(26, 38), d: R(18, 24), setback: R(3, 5), gap: R(8, 12), height: floors * 3.5, floors, clear: 3 }; }
       if (edge.rank >= 4 && rng.chance(0.3)) { const floors = rng.int(2, 3); return { style: 'shop', roof: 'flat', w: R(18, 28), d: R(13, 18), setback: R(1.5, 3), gap: R(3, 7), height: floors * 3.4, floors, clear: 2 }; }
       const floors = rng.int(5, 12);
@@ -406,11 +444,11 @@ function recipe(zone, rng, x, z, edge) {
       const floors = rng.int(4, 7);
       return { style: 'apartment', roof: 'flat', w: R(16, 24), d: R(12, 16), setback: R(1.5, 3), gap: rng.chance(0.4) ? 0 : R(4, 8), height: floors * 3.1, floors, clear: 0 };
     }
-    case 'beyoglu': case 'fatih': case 'sultanahmet': case 'uskudar': case 'eyup': {
+    case 'beyoglu': case 'fatih': case 'sultanahmet': case 'uskudar': case 'eyup': case 'buyukdere': {
       const floors = rng.int(2, 4), main = edge.kind !== 'alley' && edge.sidewalk > 2;
       return { style: rng.chance(main ? 0.55 : 0.18) ? 'shop' : 'oldtown', roof: rng.chance(0.6) ? 'gable' : 'hip', w: R(16, 25), d: R(10, 13.5), setback: R(0.8, 1.4), gap: rng.chance(0.62) ? 0 : R(5, 12), height: floors * 3.2, floors, clear: 0 };
     }
-    case 'bebek': case 'ortakoy': case 'moda': case 'fenerbahce': case 'bostanci': case 'bakirkoy': case 'maltepe': {
+    case 'bebek': case 'ortakoy': case 'moda': case 'fenerbahce': case 'bostanci': case 'bakirkoy': case 'maltepe': case 'beykoz': {
       const k = rng.next();
       if (k < 0.45) { const floors = rng.int(4, 8); return { style: 'hotel', roof: 'flat', w: R(26, 40), d: R(16, 22), setback: R(3, 6), gap: R(8, 14), height: floors * 3.3, floors, clear: 4 }; }
       if (k < 0.85) { const floors = rng.int(3, 6); return { style: 'apartment', roof: 'hip', w: R(16, 24), d: R(13, 17), setback: R(3, 5), gap: R(5, 10), height: floors * 3.1, floors, clear: 3 }; }
@@ -419,7 +457,7 @@ function recipe(zone, rng, x, z, edge) {
     }
     case 'haydarpasa':
       return { style: 'warehouse', roof: 'gable', w: R(40, 60), d: R(24, 34), setback: R(5, 8), gap: R(8, 14), height: R(9, 13), floors: 1, clear: 4 };
-    case 'kasimpasa': case 'hasanpasa': case 'bayrampasa': case 'dudullu': {
+    case 'kasimpasa': case 'hasanpasa': case 'bayrampasa': case 'dudullu': case 'tuzla': {
       const k = rng.next();
       if (k < 0.55) return { style: 'workshop', roof: rng.chance(0.5) ? 'flat' : 'gable', w: R(22, 34), d: R(16, 22), setback: R(3, 6), gap: R(12, 22), height: R(5, 8), floors: 1, clear: 2 };
       if (k < 0.85) return { style: 'warehouse', roof: 'gable', w: R(34, 50), d: R(20, 28), setback: R(4, 7), gap: R(14, 24), height: R(8, 12), floors: 1, clear: 3 };
@@ -651,6 +689,24 @@ export function resolvePois(ctx) {
     ['airport_hangar', 'Hangar 2', 'hangar', AIRPORT.hangars[1].x, AIRPORT.hangars[1].z + AIRPORT.hangars[1].d / 2 + 14, 'point', {}],
     ['airport_runway_start', `${AIRPORT.name} Pisti (09)`, 'runway', AIRPORT.runway.ax + 60, AIRPORT.runway.az, 'point', { yaw: Math.atan2(AIRPORT.runway.bx - AIRPORT.runway.ax, AIRPORT.runway.bz - AIRPORT.runway.az) }],
     ['military_gate', `${MILITARY.name} Kapısı`, 'military', MILITARY.road.x1 - 50, MILITARY.road.z, 'lane', { road: 'Askeri Bölge Yolu' }],
+    // the outskirts get their own shops (4th enlargement): `face` claims a low building whose FRONT faces a street with a
+    // sidewalk near the hint and puts the kerb POI right in front of its door (activitiesShops finds them by name prefix)
+    ['burger_shop_4', 'Kağıthane Burgercisi', 'food', -1835, -760, 'kerb', { claim: 'shop', face: true }],
+    ['clothing_store_3', 'Kağıthane Butik', 'clothes', -2050, -615, 'kerb', { claim: 'shop', face: true }],
+    ['police_station_3', 'Kağıthane Karakolu', 'police', -1700, -885, 'kerb', { claim: 'civic', face: true }],
+    ['gun_shop_3', 'Eyüp Av Bayii', 'shop', -1950, -195, 'kerb', { claim: 'shop', face: true }],
+    ['clothing_store_4', 'Zeytinburnu Tekstil', 'clothes', -1835, 250, 'kerb', { claim: 'shop', face: true }],
+    ['burger_shop_5', 'Bakırköy Burgercisi', 'food', -1780, 410, 'kerb', { claim: 'shop', face: true }],
+    ['hospital_4', 'Bakırköy Devlet Hastanesi', 'hospital', -1835, 560, 'kerb', { claim: 'civic', face: true, big: true }],
+    ['gun_shop_4', 'Ümraniye Av Bayii', 'shop', 2100, -175, 'kerb', { claim: 'shop', face: true }],
+    ['hospital_5', 'Ümraniye Devlet Hastanesi', 'hospital', 1865, 100, 'kerb', { claim: 'civic', face: true, big: true }],
+    ['burger_shop_6', 'Ataşehir Burgercisi', 'food', 1865, 420, 'kerb', { claim: 'shop', face: true }],
+    ['police_station_4', 'Ataşehir Karakolu', 'police', 2050, 545, 'kerb', { claim: 'civic', face: true }],
+    ['clothing_store_5', 'Maltepe Butik', 'clothes', 1865, 800, 'kerb', { claim: 'shop', face: true }],
+    ['burger_shop_7', 'Kartal Burgercisi', 'food', 2915, 700, 'kerb', { claim: 'shop', face: true }],
+    ['gun_shop_5', 'Kartal Av Bayii', 'shop', 2600, 455, 'kerb', { claim: 'shop', face: true }],
+    ['burger_shop_8', 'Pendik Burgercisi', 'food', 3165, 1500, 'kerb', { claim: 'shop', face: true }],
+    ['clothing_store_6', 'Büyükdere Butik', 'clothes', -865, -2550, 'kerb', { claim: 'shop', face: true }],
     ['expressway_start', 'Çevre Yolu Anadolu Girişi', 'road', 1000, BRIDGE.z, 'lane', { road: 'Çevre Yolu', reverse: true }],
     ['expressway_end', 'Çevre Yolu Avrupa Çıkışı', 'road', -1030, BRIDGE.z, 'lane', { road: 'Çevre Yolu', reverse: true }],
     // hidden packages
@@ -675,12 +731,19 @@ export function resolvePois(ctx) {
     ['race_6', 'Yarış: Kennedy Caddesi', 'race', -760, marmaraZ(-760) - 34, 'lane', { road: 'Kennedy Caddesi', reverse: true }],
   ];
   const pois = [];
-  for (const [name, label, type, hx, hz, mode, opt = {}] of specs) {
+  for (const spec of specs) {
+    const [name, label, type, , , mode, opt = {}] = spec;
+    let [, , , hx, hz] = spec;
     const poi = { name, label, type, x: hx, z: hz, yaw: 0, district: '', edge: -1, building: -1 };
+    let faced = null;
+    if (opt.face) {
+      faced = facingSite(hx, hz, opt, edges, buildings, queries);
+      if (faced) { hx = faced.x; hz = faced.z; }
+    }
     if (mode !== 'point') {
       let best = null, bd = Infinity, bt = 0;
       for (const e of edges) {
-        if (opt.road ? e.name !== opt.road : (e.kind === 'expressway' || e.ring)) continue;
+        if (faced ? e !== faced.edge : opt.road ? e.name !== opt.road : (e.kind === 'expressway' || e.ring)) continue;
         const t = segParam(hx, hz, e.ax, e.az, e.bx, e.bz);
         const d = Math.hypot(e.ax + (e.bx - e.ax) * t - hx, e.az + (e.bz - e.az) * t - hz);
         if (d < bd) { bd = d; best = e; bt = t; }
@@ -704,6 +767,11 @@ export function resolvePois(ctx) {
     }
     // link the building this POI belongs to
     let owner = buildings.find((b) => b.poi === name);
+    if (!owner && faced) { owner = faced.building; owner.poi = name; owner.style = opt.claim; }
+    if (!owner && opt.claim) {                                                 // a free building whose front door faces the kerb POI
+      owner = frontOwner(poi, buildings, queries);
+      if (owner) { owner.poi = name; owner.style = opt.claim; }
+    }
     if (!owner && opt.claim) {
       let bd = 90;
       for (const b of buildings) { if (b.poi) continue; const d = Math.hypot(b.x - hx, b.z - hz); if (d < bd) { bd = d; owner = b; } }
@@ -725,6 +793,64 @@ export function resolvePois(ctx) {
     pois.push(poi);
   }
   return pois;
+}
+
+/**
+ * A shop site for a `face` claim: the free building (no POI, not a tower; ≤ 14 floors, or a big one with opt.big) within
+ * 110 m of the hint whose FRONT faces a two-sided street (sidewalk, not an expressway / bridge / the ring) across a clear
+ * sidewalk: the front facade parallel to the street, 0.5 … 14 m behind the sidewalk, the stretch in front away from the
+ * junction boxes, nothing built and no water between the door and the kerb. Returns { building, edge, x, z (front
+ * centre = the kerb hint) } or null.
+ */
+function facingSite(hx, hz, opt, edges, buildings, queries) {
+  let best = null, bs = Infinity;
+  for (const b of buildings) {
+    if (b.poi || b.style === 'tower' || Math.abs(b.x - hx) > 110 || Math.abs(b.z - hz) > 110) continue;
+    if (opt.big ? b.w < 22 || b.floors < 3 : b.w < 12 || b.floors > 14) continue;     // (a shop takes the ground floor)
+    const fx = Math.sin(b.yaw), fz = Math.cos(b.yaw), Fx = b.x + fx * b.d * 0.5, Fz = b.z + fz * b.d * 0.5;
+    for (const e of edges) {
+      if ((e.ax < Fx - 45 && e.bx < Fx - 45) || (e.ax > Fx + 45 && e.bx > Fx + 45) || (e.az < Fz - 45 && e.bz < Fz - 45) || (e.az > Fz + 45 && e.bz > Fz + 45)) continue;
+      if (e.kind === 'expressway' || e.kind === 'bridge' || e.ring || e.oneWay || !(e.sidewalk > 0)) continue;
+      if (Math.abs(e.dirX * fx + e.dirZ * fz) > 0.12) continue;                         // facade parallel to the street
+      const t = segParam(Fx, Fz, e.ax, e.az, e.bx, e.bz), s = t * e.length;
+      if (s < 16 || s > e.length - 16) continue;                                      // not in a junction box
+      const px = e.ax + (e.bx - e.ax) * t, pz = e.az + (e.bz - e.az) * t, vx = px - Fx, vz = pz - Fz;
+      const along = vx * fx + vz * fz, gap = along - e.width * 0.5 - e.sidewalk;
+      if (gap < 0.5 || gap > 14 || Math.abs(vx * fz - vz * fx) > 1) continue;          // the street lies straight ahead
+      let clear = true;
+      for (let k = 1; k <= 6 && clear; k++) {
+        const x = Fx + fx * along * k / 7, z = Fz + fz * along * k / 7;
+        if (queries.isWater(x, z)) clear = false;
+        for (const o of buildings) if (o !== b && Math.abs(o.x - x) < 40 && Math.abs(o.z - z) < 40 && pointInRect(x, z, o, 0.4)) { clear = false; break; }
+      }
+      if (!clear) continue;
+      const score = Math.hypot(Fx - hx, Fz - hz) + gap * 2 + (opt.big ? 0 : Math.max(0, b.floors - 4) * 5);
+      if (score < bs) { bs = score; best = { building: b, edge: e, x: Fx, z: Fz }; }
+    }
+  }
+  return best;
+}
+
+/** Nearest free building (not a tower) within 60 m whose FRONT faces the kerb POI `p` (the POI straight ahead of the
+ *  front facade, 2 … 25 m out, nothing built and no water in between), or null. */
+function frontOwner(p, buildings, queries) {
+  let best = null, bd = Infinity;
+  for (const b of buildings) {
+    if (b.poi || b.style === 'tower' || Math.abs(b.x - p.x) > 60 || Math.abs(b.z - p.z) > 60) continue;
+    const fx = Math.sin(b.yaw), fz = Math.cos(b.yaw), Fx = b.x + fx * b.d * 0.5, Fz = b.z + fz * b.d * 0.5, vx = p.x - Fx, vz = p.z - Fz;
+    const along = vx * fx + vz * fz, lat = Math.abs(vx * fz - vz * fx);
+    if (along < 2 || along > 25 || lat > b.w * 0.5 - 2) continue;
+    const d = Math.hypot(b.x - p.x, b.z - p.z);
+    if (d >= bd) continue;
+    let clear = true;
+    for (let k = 1; k <= 6 && clear; k++) {
+      const x = p.x - fx * along * k / 7, z = p.z - fz * along * k / 7;
+      if (queries.isWater(x, z)) clear = false;
+      for (const o of buildings) if (o !== b && Math.abs(o.x - x) < 40 && Math.abs(o.z - z) < 40 && pointInRect(x, z, o, 0.4)) { clear = false; break; }
+    }
+    if (clear) { bd = d; best = b; }
+  }
+  return best;
 }
 
 /** Surface of a rect / circle area covering the point, or null (the shore strip and the island are analytic, see layout.js). */

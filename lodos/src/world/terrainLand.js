@@ -139,6 +139,7 @@ export function buildLand(layout, b, col, opts) {
   const AREA = {
     quay: U(L.concrete, tintOf(L.concrete, 134, 132, 127), 0.6), container_yard: U(L.concrete, tintOf(L.concrete, 104, 106, 108), 0.7), truck_park: U(L.asphalt, [1.35, 1.33, 1.28], 0.9),
     parking: U(L.asphalt, [1.05, 1.05, 1.07], 0.9), plaza: U(L.plaza, tintOf(L.plaza, 176, 164, 148), 0.6), stadium: U(L.concrete, tintOf(L.concrete, 166, 164, 158), 0.6),
+    beach: U(L.sand, tintOf(L.sand, 216, 194, 152), 0.4),       // rect beaches (Kilyos, Riva); the Moda beach is a poly + analytic slope
     park: U(L.grass, tintOf(L.grass, 78, 120, 50), 0.3), garden: U(L.grass, tintOf(L.grass, 84, 122, 56), 0.3), scrapyard: U(L.dirt, tintOf(L.dirt, 98, 86, 76), 0.3), tank_farm: U(L.asphalt_worn, tintOf(L.asphalt_worn, 112, 108, 102), 0.5),
   };
   const edging = M(L.concrete, { tint: tintOf(L.concrete, 176, 174, 168), wet: 0.5 });

@@ -321,7 +321,8 @@ export function placeProps(data, opts = {}) {
     if (a.type === 'woods') {
       // scenery forest (Belgrad Ormanı, Emirgan / Kandilli / Çamlıca korusu, the Adalar): sparse jittered grid of
       // pines, planes and cypresses, value-noise clearings, no paths or furniture (cheap on phones)
-      const sp = ['pine', 'pine', 'plane', 'cypress', 'pine', 'olive'], step = 18;
+      // (the big forests of the square map — over 0.3 km² — get a wider grid: mobile instance budget)
+      const sp = ['pine', 'pine', 'plane', 'cypress', 'pine', 'olive'], step = a.shape === 'rect' && a.w * a.d > 3e5 ? 25 : 18;
       const hw = a.shape === 'circle' ? a.radius : a.w / 2, hd = a.shape === 'circle' ? a.radius : a.d / 2;
       for (let lx = -hw + 5; lx < hw - 4; lx += step) for (let lz = -hd + 5; lz < hd - 4; lz += step) {
         const [x, z] = a.shape === 'circle' ? [a.x + lx + rng.range(-5, 5), a.z + lz + rng.range(-5, 5)] : local(a.x, a.z, a.yaw, lx + rng.range(-5, 5), lz + rng.range(-5, 5));
@@ -475,12 +476,13 @@ export function placeProps(data, opts = {}) {
   // =============================================================================================== free greenery
   {
     const rng = root.fork(8101), b = layout.bounds;
+    const SPARSE = { belgrad: 0.45, polonezkoy: 0.45, kilyos: 0.6, riva: 0.6, tarabya: 0.7, rumelikavagi: 0.7, anadolukavagi: 0.7 };   // the wide open north of the square map
     const DENS = { yamaclar: 1, kordon: 0.5, eski_carsi: 0.3, merkez: 0.25, sanayi: 0.12, liman: 0.06 };
     const SP = { yamaclar: ['cypress', 'cypress', 'pine', 'olive', 'shrub'], kordon: ['palm', 'pine', 'shrub'], eski_carsi: ['olive', 'cypress', 'plane'], merkez: ['plane', 'shrub', 'cypress'], sanayi: ['pine', 'shrub'], liman: ['shrub'] };
     const tries = Math.round(5200 * Math.max(1, 0.7 * (b.maxX - b.minX) * (b.maxZ - b.minZ) / 3.6e6));   // tuned on the 3.6 km² map
     for (let i = 0; i < tries; i++) {
       const x = rng.range(b.minX, b.maxX), z = rng.range(b.minZ, b.maxZ), r = rng.next();
-      const d = layout.districtAt(x, z); if (!d || r > (DENS[d.id] || 0)) continue;
+      const d = layout.districtAt(x, z); if (!d || r > (DENS[d.id] || 0) * (SPARSE[d.key] || 1)) continue;
       if (!dry(x, z) || layout.surfaceAt(x, z) === 'sand' || inReserved(x, z) || nearLandmark(x, z, 3) || inBuilding(x, z, 2.2) || !roadClear(x, z, 1.6) || nearPath(x, z, 2)) continue;
       if (layout.surfaceAt(x, z) === 'sidewalk' || layout.surfaceAt(x, z) === 'asphalt') continue;
       tree(rng.pick(SP[d.id] || ['shrub']), x, z, rng, 1);

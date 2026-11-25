@@ -94,7 +94,7 @@ function draw(view, title) {
 }
 
 const B0 = layout.bounds;
-const only = (new URLSearchParams(location.search).get('views') || '').split(',').filter(Boolean);
+const only = (window.__MAP_VIEWS || new URLSearchParams(location.search).get('views') || '').split(',').filter(Boolean);
 const ALL = {
   city: { minX: B0.minX - 10, maxX: B0.maxX + 10, minZ: B0.minZ - 10, maxZ: B0.maxZ + 10 },
   core: { minX: -1450, maxX: 1400, minZ: -1400, maxZ: 1100 },
@@ -107,6 +107,10 @@ const ALL = {
   peninsula_yenikapi: { minX: -1450, maxX: -100, minZ: 100, maxZ: 1100 },
   beylerbeyi_uskudar: { minX: 120, maxX: 1400, minZ: -800, maxZ: 180 },
   port_kadikoy_moda: { minX: 220, maxX: 1100, minZ: 150, maxZ: 800 },
+  north_avrupa: { minX: -3810, maxX: 0, minZ: -3600, maxZ: -1300 },
+  north_anadolu: { minX: -100, maxX: 3360, minZ: -3600, maxZ: -1300 },
+  buyukdere: { minX: -1300, maxX: -300, minZ: -3350, maxZ: -2200 },
+  south: { minX: 1200, maxX: 3360, minZ: 800, maxZ: 3200 },
 };
 const VIEWS = only.length ? Object.fromEntries(only.map((k) => [k, ALL[k]])) : ALL;
 let lengths = null;

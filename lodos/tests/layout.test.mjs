@@ -21,7 +21,7 @@ for (let i = 0; i < 5; i++) { const t = performance.now(); layout = generateLayo
 times.sort((a, b) => a - b);
 const second = generateLayout(WORLD_SEED);
 check(layoutHash(layout) === layoutHash(second) && JSON.stringify(layout) === JSON.stringify(second, null, 0).replace(/"generationMs":[\d.]+/, `"generationMs":${layout.stats.generationMs}`), `same seed → identical data (hash ${layoutHash(layout)})`);
-check(times[0] < 300, `generation takes ${times[0].toFixed(1)} ms best of 5 (< 300 ms for the 17.9 km² map; median ${times[2].toFixed(1)}, max ${times[4].toFixed(1)})`);
+check(times[0] < 450, `generation takes ${times[0].toFixed(1)} ms best of 5 (< 450 ms for the 51.1 km² square map; median ${times[2].toFixed(1)}, max ${times[4].toFixed(1)})`);
 check(layout.warnings.length === 0, `self-validation clean${layout.warnings.length ? ': ' + layout.warnings.join(' | ') : ''}`);
 for (const seed of [1, 7, 424242]) {
   const other = generateLayout(seed);
@@ -33,7 +33,7 @@ const kinds = {}; for (const e of edges) kinds[e.kind] = (kinds[e.kind] || 0) + 
 console.log('  edges by kind', JSON.stringify(kinds));
 const styles = {}; for (const b of buildings) styles[b.style] = (styles[b.style] || 0) + 1;
 console.log('  buildings by style', JSON.stringify(styles));
-check(buildings.length >= 1200 && buildings.length <= 1800, `${buildings.length} buildings (1200–1800, ≈ 2 × the 842 of the 7.1 km² map)`);
+check(buildings.length >= 1500 && buildings.length <= 2300, `${buildings.length} buildings (1500–2300; the square map adds sea, forest and villages, not a denser city)`);
 check(parkingSpots.length >= 150, `${parkingSpots.length} parking spots (≥ 150)`);
 
 // ---------------------------------------------------------------- road graph
@@ -329,7 +329,7 @@ section('Boğaz Köprüsü + Fatih Sultan Mehmet Köprüsü');
 section('enlarged map');
 {
   const B = layout.bounds, area = (B.maxX - B.minX) * (B.maxZ - B.minZ) / 1e6;
-  check(area >= 2850 * 2500 / 1e6 * 2.4 && area <= 2850 * 2500 / 1e6 * 3, `playable area ${area.toFixed(2)} km² (2.4–3 × the 7.13 km² of the second İstanbul map; ${(B.maxX - B.minX)} × ${(B.maxZ - B.minZ)} m)`);
+  check(B.maxX - B.minX === B.maxZ - B.minZ && area >= 40 && area <= 52 && B.minX === -3800 && B.maxX === 3350 && B.minZ <= -1400 && B.maxZ >= 1100, `square playable area ${area.toFixed(2)} km² (${(B.maxX - B.minX)} × ${(B.maxZ - B.minZ)} m, contains the 7150 × 2500 m third map)`);
   const forts = layout.landmarks.filter((l) => l.type === 'fortress');
   check(forts.length === 2 && forts.some((f) => f.name === 'Rumeli Hisarı' && sideOf(f.x, f.z) === 'avrupa') && forts.some((f) => f.name === 'Anadolu Hisarı' && sideOf(f.x, f.z) === 'anadolu') && forts.every((f) => !layout.isWater(f.x, f.z)), 'Rumeli Hisarı (Avrupa) and Anadolu Hisarı (Anadolu) stand on dry land');
   check(layout.landmarks.some((l) => l.type === 'lighthouse' && l.name === 'Fenerbahçe Feneri' && !layout.isWater(l.x, l.z)), 'Fenerbahçe Feneri on the point');
@@ -397,6 +397,46 @@ section('Lodos Havalimanı + Poyraz Askeri Bölgesi + vacant lots');
   for (let z = B.minZ + 10; z < B.maxZ; z += 20) for (let x = B.minX + 10; x < B.maxX; x += 20) if (!layout.isWater(x, z)) { const k = layout.districtAt(x, z).key; land[k] = (land[k] || 0) + 400; }
   for (const b of buildings) { const k = layout.districtAt(b.x, b.z).key; cnt[k] = (cnt[k] || 0) + 1; }
   console.log('  density (buildings / km² of land):', Object.keys(land).sort((a, b) => (cnt[b] || 0) / land[b] - (cnt[a] || 0) / land[a]).map((k) => `${k} ${Math.round((cnt[k] || 0) / land[k] * 1e6)}`).join(', '));
+}
+
+// ---------------------------------------------------------------- the fourth enlargement: square map + outskirts shops
+section('square map: northern Boğaz, Black Sea, Büyükada, Pendik / Tuzla, outskirts shops');
+{
+  const B = layout.bounds, key = (x, z) => layout.districtAt(x, z).key;
+  check(layout.isWater(0, B.minZ + 100) && layout.isWater(-3000, B.minZ + 100) && layout.isWater(3000, B.minZ + 100) && layout.isWater(0, -2400) && layout.isWater(0, B.maxZ - 100) && layout.isWater(-2000, 2500),
+    'the Black Sea along the north edge, the strait up to it, the open Marmara in the south');
+  const fen = ['Rumeli Feneri', 'Anadolu Feneri'].map((n) => layout.landmarks.find((l) => l.name === n));
+  check(fen.every((l) => l && !layout.isWater(l.x, l.z)) && sideOf(fen[0].x, fen[0].z) === 'avrupa' && sideOf(fen[1].x, fen[1].z) === 'anadolu', 'Rumeli Feneri and Anadolu Feneri stand on the capes at the Black Sea mouth');
+  const newKeys = ['tarabya', 'buyukdere', 'rumelikavagi', 'belgrad', 'kilyos', 'beykoz', 'anadolukavagi', 'polonezkoy', 'riva', 'pendik', 'tuzla', 'buyukada'];
+  const per = {}; for (const b of buildings) { const k = key(b.x, b.z); per[k] = (per[k] || 0) + 1; }
+  check(newKeys.every((k) => per[k] > 0), `new districts have buildings ${JSON.stringify(Object.fromEntries(newKeys.map((k) => [k, per[k] || 0])))}`);
+  const edgesOut = layout.boundary.portals.map((p) => (p.x < B.minX + 20 ? 'W' : p.x > B.maxX - 20 ? 'E' : p.z > B.maxZ - 20 ? 'S' : p.z < B.minZ + 20 ? 'N' : '?'));
+  check(!edgesOut.includes('?') || layout.boundary.portals.filter((p, i) => edgesOut[i] === '?').every((p) => p.type === 'barrier'), `tunnel portals sit on the map edges (${edgesOut.join('')})`);
+  const named = (n) => edges.filter((e) => e.name === n).reduce((s2, e) => s2 + e.length, 0);
+  check(named('Kilyos Sahil Yolu') > 1500 && named('Şile Yolu') > 300 && named('Pendik Sahil Yolu') > 800 && named('Tarabya Caddesi') > 400 && named('Büyükada Çevre Yolu') > 1000,
+    `new drives: Kilyos Sahil Yolu ${Math.round(named('Kilyos Sahil Yolu'))} m, Şile Yolu ${Math.round(named('Şile Yolu'))} m, Pendik Sahil Yolu ${Math.round(named('Pendik Sahil Yolu'))} m, Tarabya Caddesi ${Math.round(named('Tarabya Caddesi'))} m, Büyükada Çevre Yolu ${Math.round(named('Büyükada Çevre Yolu'))} m`);
+  const isle = nav.nearestNode(1900, 1500 - 175), toIsle = nav.findPath(layout.poi('ferry_pier'), { x: isle.x, z: isle.z });
+  const deck = layout.decks.find((d) => d.id === 'buyukada_bridge');
+  check(key(isle.x, isle.z) === 'buyukada' && toIsle.length > 2 && !!deck && layout.heightAt(deck.x, deck.z) === 0 && layout.isWater(deck.x + deck.w / 2 + 4, deck.z), `Büyükada: reached over the low Büyükada Köprüsü (${Math.round(nav.pathLength(toIsle))} m from ferry_pier)`);
+  for (const [a, b2] of [['ferry_pier', 'clothing_store_6'], ['ferry_pier', 'burger_shop_8'], ['burger_shop_4', 'burger_shop_8']]) {
+    const p = nav.findPath(layout.poi(a), layout.poi(b2)); check(p.length > 2, `${a} → ${b2}: ${Math.round(nav.pathLength(p))} m by road`);
+  }
+  // outskirts shops: name prefix (activitiesShops), Turkish label with the district, own a building whose FRONT faces the
+  // kerb POI across a clear sidewalk (shopDoor puts the walk-in door there)
+  const SHOPS = { burger_shop_4: 'kagithane', clothing_store_3: 'kagithane', police_station_3: 'kagithane', gun_shop_3: 'eyup', clothing_store_4: 'zeytinburnu', burger_shop_5: 'bakirkoy',
+    hospital_4: 'bakirkoy', gun_shop_4: 'umraniye', hospital_5: 'umraniye', burger_shop_6: 'atasehir', police_station_4: 'atasehir', clothing_store_5: 'maltepe', burger_shop_7: 'kartal',
+    gun_shop_5: 'kartal', burger_shop_8: 'pendik', clothing_store_6: 'buyukdere' };
+  const badShops = [];
+  for (const [n, k] of Object.entries(SHOPS)) {
+    const p = layout.poi(n), b = p && buildings[p.building];
+    const dname = layout.districts.find((d) => d.id === k).name.split(' ')[0];
+    if (!p || !b || b.poi !== n || key(p.x, p.z) !== k || !p.label.includes(dname)) { badShops.push(n + ':record'); continue; }
+    const fx = Math.sin(b.yaw), fz = Math.cos(b.yaw), Fx = b.x + fx * b.d / 2, Fz = b.z + fz * b.d / 2, vx = p.x - Fx, vz = p.z - Fz;
+    const along = vx * fx + vz * fz, lat = Math.abs(vx * fz - vz * fx);
+    if (along < 2 || along > 25 || lat > b.w / 2 - 1.5) { badShops.push(n + ':facing'); continue; }
+    for (let k2 = 1; k2 < 8; k2++) { const x = Fx + vx * k2 / 8, z = Fz + vz * k2 / 8; if (layout.isWater(x, z) || buildings.some((o) => o !== b && pointInRect(x, z, o, 0.2))) { badShops.push(n + ':blocked'); break; } }
+  }
+  check(badShops.length === 0, `${Object.keys(SHOPS).length} outskirts shops (burger, clothes, gun, hospital, police) face their street with a clear door${badShops.length ? ': ' + badShops.join(', ') : ''}`);
 }
 
 console.log(failed ? `\n${failed} CHECK(S) FAILED` : '\nall checks passed');

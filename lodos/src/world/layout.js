@@ -10,8 +10,9 @@
 //   Right-hand traffic: for travel direction d the right side is (−d.z, d.x).
 //   Ids are array indices: layout.nodes[id].id === id (same for edges, buildings, walk.nodes, walk.edges, parkingSpots, blocks).
 //
-// GEOGRAPHY (7150 × 2500 m = 17.9 km², bounds x −3800…3350, z −1400…1100; 2.5× the 2850 × 2500 m second map, whose core —
-//   x −1450…1400 — and every POI are unchanged; the 3rd enlargement adds the western and eastern outskirts, see below)
+// GEOGRAPHY (SQUARE: 7150 × 7150 m = 51.1 km², bounds x −3800…3350, z −3960…3190. The 7150 × 2500 m third map — z −1400…1100 —
+//   with its core and every POI is unchanged; the 4th enlargement adds the northern Boğaz up to the Black Sea and the
+//   Marmara with Büyükada and Pendik / Tuzla, see below. Before: 2.5× the 2850 × 2500 m second map.)
 //   The Boğaz (strait, 340–600 m wide) runs north → south through the middle and opens into the Marmara in the south.
 //   WEST = Avrupa Yakası: Sarıyer (north: wooded hills — Belgrad Ormanı, Emirgan / Maslak korusu —, villas, Rumeli
 //   Hisarı fortress at the narrows) · Levent (business towers, NW) · Bebek · Şişli · Beşiktaş / Ortaköy (Ortaköy
@@ -40,6 +41,18 @@
 //   New expressways: D-100 Karayolu (west z = 80, east z = 300, tunnels at the map edges), Basın Ekspres Yolu (x = −2450),
 //   Kuzey Marmara Yolu (x = 2450); the Çevre Yolu / Kuzey Otoyolu / Kennedy Caddesi (→ Florya Sahil Yolu) / Bağdat
 //   Caddesi / Caddebostan Sahil Yolu (→ Maltepe / Kartal Sahil Yolu) run on to tunnels at the new edges.
+//   4th ENLARGEMENT (square map; cheap ground: sea, forest, villages). NORTH: the Boğaz runs on north (wider, with bays) to the
+//   Black Sea (Karadeniz, coast z ≈ −3220…−3470, open sea to the north edge); capes with Rumeli Feneri / Anadolu Feneri
+//   lighthouses. Avrupa: Tarabya (yalı villas), Büyükdere (old town grid), Rumeli Kavağı, Kilyos (Black Sea beach) and
+//   the Belgrad Ormanı forest inland; Anadolu: Beykoz (seaside town + grid), Anadolu Kavağı, Riva (beach) and the
+//   Polonezköy forest. Sarıyer / Beykoz Sahil Yolu continue along the strait, round the capes and along the Black Sea
+//   (Kilyos Sahil Yolu → tunnel at the west edge, Riva Sahil Yolu / Şile Yolu → tunnel at the east edge); Büyükdere and
+//   Çamlıca Caddesi run north (no tunnels at z −1390 any more); forest roads (Bahçeköy, Kilyos, Zekeriyaköy, Polonezköy,
+//   Riva Yolu) close loops with Kemerburgaz / Ömerli. SOUTH: the Marmara; Büyükada (big island, ring road, köşks, pine
+//   wood) reached from Maltepe by the low Büyükada Köprüsü (deck, kind 'bridge'); at Kartal the Anatolian coast turns
+//   south: Pendik (apartment grid) and Tuzla (industry, Tuzla Tersanesi quay + cranes) on Pendik / Tuzla Sahil Yolu
+//   (ends at the shipyard barrier) and Pendik Caddesi (→ tunnel at the south edge). The expressway ring and both bridges
+//   are unchanged. The outskirts of the 3rd enlargement got their own shops (burger / clothes / gun / hospital / police).
 //   NO EMPTY CITY: generic buildings are spread evenly along the frontages of budget-limited districts, then grow back
 //   into their blocks (deeper footprints); every vacant lot that is left in the paved districts becomes an area
 //   (layoutFill.js: park / cep parkı / halı saha / meydan / pazar yeri / otopark / mezarlık / tır parkı / depolama /
@@ -51,7 +64,8 @@
 //   districts [{ id, name, type, side }]  id = unique district KEY (levent, bebek, sisli, besiktas, ortakoy, beyoglu,
 //       kasimpasa, fatih, sultanahmet, beylerbeyi, uskudar, altunizade, haydarpasa, hasanpasa, kadikoy, moda, sariyer,
 //       yenikapi, adalar, kandilli, camlica, fenerbahce, bostanci, + kagithane, bayrampasa, eyup, esenler, zeytinburnu, bakirkoy,
-//       yesilkoy (the airport), kemerburgaz, umraniye, dudullu, atasehir, maltepe, kartal, cekmekoy, askeri (the military zone));
+//       yesilkoy (the airport), kemerburgaz, umraniye, dudullu, atasehir, maltepe, kartal, cekmekoy, askeri (the military zone),
+//       + tarabya, buyukdere, rumelikavagi, belgrad, kilyos, beykoz, anadolukavagi, polonezkoy, riva, pendik, tuzla, buyukada);
 //       type = one of the six legacy district TYPES merkez | eski_carsi | kordon | liman | sanayi | yamaclar that drive
 //       look, traffic mix and pedestrians; side 'avrupa' | 'anadolu'.
 //       NOTE: the `district` field of edges / buildings / blocks / pois and districtAt(x, z).id are the TYPE;
@@ -81,7 +95,7 @@
 //       The elevated corridor from the west ramp foot (a) to the east one (b): s = metres from a along (dirX, dirZ);
 //       profile = piecewise-linear deck height (same stations as the road nodes). half = corridor half width where
 //       heightAt returns the deck. Terrain builds deck / ramps / railings / piers, landmarks the towers and cables.
-//   buildings [{ id, x, z, w, d, yaw, height, floors, style, roof, district, seed, poi }]   (1200–1800; towers in Levent + Ataşehir)
+//   buildings [{ id, x, z, w, d, yaw, height, floors, style, roof, district, seed, poi }]   (1500–2300; towers in Levent + Ataşehir)
 //       style: 'tower'|'office'|'apartment'|'oldtown'|'hotel'|'villa'|'warehouse'|'workshop'|'shop'|'civic';
 //       roof: 'flat'|'gable'|'hip' (ridge along local X); height = eaves height (m); seed = per-building int for variation;
 //       poi = POI name this building houses, or null.
@@ -119,7 +133,7 @@
 //       yaw }] } · range { x, z, w, d, targets } · parade · towers [{ x, z, height }] (watchtower landmarks) · crate { x, z }
 //       (weapons crate spot) · buildings [ids inside] · fenceRuns · signs [{ x, z, yaw (facing out) }] "ASKERİ BÖLGE — GİRİLMEZ".
 //   decks [{ id, type: 'bridge'|'pier'|'jetty', name, x, z, w, d, yaw }]   flat platforms at y = 0 above the water
-//       (galata_bridge, causeway, ferry_pier / ferry_head (Üsküdar), kadikoy_*, besiktas_*, eminonu_*, jetty_*)
+//       (galata_bridge, causeway, buyukada_bridge, ferry_pier / ferry_head (Üsküdar), kadikoy_*, besiktas_*, eminonu_*, jetty_*)
 //   landmarks [{ id, type, name, x, z, yaw, size, radius, w?, d?, y?, minarets?, dome? }]   type: 'mosque' (dome radius,
 //       minaret count, court [w, d] local; w / d = world-aligned courtyard extent) | 'galata_tower' | 'maiden_tower' |
 //       'bridge_tower' | 'bridge_anchor' (cable anchorages, clearance only; both carry bridge: 'bogaz' | 'fsm') | 'tv_tower'
@@ -130,7 +144,11 @@
 //   coast { seaLevel, seaBed, coastline: [[x, z]] (ANATOLIAN waterline, north → south to the Fenerbahçe point, then east
 //           along the Marmara; land on the left of travel), euroCoastline: [[x, z]] (European waterline incl. the Haliç and
 //           the Marmara coast, followed by the closed Adalar loops; land on the right of travel), island: [[x, z]] (Kız
-//           Kulesi islet), adalar: [[[x, z]]] (the three Adalar polygons), water: [polygon] (islands not cut out) }
+//           Kulesi islet), adalar: [[[x, z]]] (the three Adalar polygons), buyukada: [[x, z]] (Büyükada, 4th enlargement),
+//           water: [polygon] (islands not cut out) }
+//       The Anatolian line now starts at the eastern edge on the Black Sea coast (west to the Anadolu Feneri cape) and
+//       ends going south along the Pendik / Tuzla coast; the European line starts at the western edge on the Black Sea
+//       coast (east to the Rumeli Feneri cape); its island loops are the Adalar + Büyükada.
 //   boundary { walls: [[x, z]] (closed), hills: [[x, z]], portals: [{ node, type: 'tunnel'|'barrier', name, x, z, yaw (out of the city) }] }
 //   pois [{ name, label (Turkish), type, x, z, yaw, district, edge, building }]   edge = road edge id the POI sits on (−1 for
 //       hidden packages), building = id or −1. Driving POIs sit at the kerb (or in the lane for race grids / expressway
@@ -143,6 +161,11 @@
 //       3rd enlargement: airport_terminal (kerb of Terminal Caddesi, owns the terminal), airport_runway_start ('point', yaw
 //       along the runway), airport_hangar ('point' at the hangar door, owns it), military_gate ('lane' on Askeri Bölge Yolu
 //       heading into the base, ~50 m before the gate).
+//       4th enlargement (shops of the outskirts, all 'kerb' with a `face` claim: the POI sits at the kerb right in front
+//       of the door of the building it owns): burger_shop_4 Kağıthane, burger_shop_5 Bakırköy, burger_shop_6 Ataşehir,
+//       burger_shop_7 Kartal, burger_shop_8 Pendik, clothing_store_3 Kağıthane, clothing_store_4 Zeytinburnu,
+//       clothing_store_5 Maltepe, clothing_store_6 Büyükdere, gun_shop_3 Eyüp, gun_shop_4 Ümraniye, gun_shop_5 Kartal,
+//       hospital_4 Bakırköy, hospital_5 Ümraniye, police_station_3 Kağıthane, police_station_4 Ataşehir.
 //       Both sides have POIs; many missions cross the bridge.
 //   parkingSpots [{ id, x, z, yaw, kind: 'kerb'|'lot', edge (id | −1), area (id | null) }]   5.6 × 2.2 m kerb slots, 2.7 × 5.2 m bays
 //   signals [{ node, cycle, offset, green: [g0, g1], yellow, allRed, groups: { edgeId: 0|1 } }]   two-phase plans, seconds;
@@ -162,14 +185,14 @@
 //   surfaceAt(x, z) → 'asphalt'|'sidewalk'|'grass'|'sand'|'dirt'|'water'
 //   isRoad(x, z) → bool                    inside a carriageway (kerb to kerb)
 //   districtAt(x, z) → { id (TYPE), key, name, type, side }        shared frozen objects
-//   poi(name) → POI | null;   getMinimapData() → { bounds, roads, blocks, water, landmarks, islands (Kız Kulesi + Adalar), areas } (cached)
+//   poi(name) → POI | null;   getMinimapData() → { bounds, roads, blocks, water, landmarks, islands (Kız Kulesi + Adalar + Büyükada), areas } (cached)
 //
 // Extra exports: getMinimapData(layout), signalStateOf(signal, edgeId, time), corridorHalf(edge), DISTRICTS, SEA_LEVEL.
 import { WORLD_SEED } from '../core/config.js';
 import { RNG } from '../core/rng.js';
 import { buildSegmentGrid, distSqToSeg, round2, hashString } from './layoutGeom.js';
 import {
-  createCoastQueries, coastX, euroX, marmaraZ, anMarmaraZ, ADALAR, offshore, quayFactor, onIsland, halicSdf, HALIC, SEA_LEVEL, SEA_BED, BEACH_WIDTH, BEACH_Z0, BEACH_Z1, ISLAND,
+  createCoastQueries, coastX, euroX, marmaraZ, anMarmaraZ, ADALAR, BUYUKADA, CAPES, blackZ, pendX, offshore, quayFactor, onIsland, halicSdf, HALIC, SEA_LEVEL, SEA_BED, BEACH_WIDTH, BEACH_Z0, BEACH_Z1, ISLAND,
 } from './layoutCoast.js';
 import { buildRoadGraph, ROAD_KINDS, ROUNDABOUT } from './layoutRoads.js';
 import { DISTRICTS, DISTRICT_LIST, BOUNDS, PROMENADES, districtAt, authorDecks, authorAreas, authorLandmarks, generateBuildings, resolvePois, shoreClear } from './layoutCity.js';
@@ -186,7 +209,9 @@ export const corridorHalf = (edge) => edge.width * 0.5 + edge.sidewalk;
 const REQUIRED_POIS = ['ferry_pier', 'garage', 'safehouse', 'hospital', 'police_station', 'gun_shop', 'respray', 'marina_workshop', 'baron_villa',
   'port_gate', 'warehouse_13', 'container_yard', 'lighthouse', 'clock_square', 'scrapyard', 'stadium_or_terminal', 'beach_club', 'viewpoint',
   'expressway_start', 'expressway_end', 'hospital_2', 'gun_shop_2', 'burger_shop_1', 'burger_shop_2', 'burger_shop_3', 'clothing_store_1', 'clothing_store_2',
-  'hospital_3', 'police_station_2', 'viewpoint_2', 'viewpoint_3', 'airport_terminal', 'airport_runway_start', 'airport_hangar', 'military_gate'];
+  'hospital_3', 'police_station_2', 'viewpoint_2', 'viewpoint_3', 'airport_terminal', 'airport_runway_start', 'airport_hangar', 'military_gate',
+  'burger_shop_4', 'burger_shop_5', 'burger_shop_6', 'burger_shop_7', 'burger_shop_8', 'clothing_store_3', 'clothing_store_4', 'clothing_store_5', 'clothing_store_6',
+  'gun_shop_3', 'gun_shop_4', 'gun_shop_5', 'hospital_4', 'hospital_5', 'police_station_3', 'police_station_4'];
 
 /** Replaces the single centre node of Lodos Meydanı by a one-way ring (traffic keeps the island on its left). */
 function expandRoundabout(graph) {
@@ -333,7 +358,9 @@ function buildBridges(edges) {
   });
 }
 
-/** Water polygon (strait + Haliç + Marmara, as one simple loop slightly larger than the bounds) and the European waterline. */
+/** Water polygon (Black Sea + strait + Haliç + Marmara, as one simple loop slightly larger than the bounds) and the
+ *  European waterline (Black Sea coast from the western edge to the Rumeli Feneri cape, down the strait, round the Haliç,
+ *  west along the Marmara; then the closed island loops: the three Adalar and Büyükada). */
 function traceWater() {
   const M = 60, b = { minX: BOUNDS.minX - M, maxX: BOUNDS.maxX + M, minZ: BOUNDS.minZ - M, maxZ: BOUNDS.maxZ + M };
   const P = HALIC.pts; let total = 0; const acc = [0];
@@ -341,8 +368,12 @@ function traceWater() {
   const at = (s) => { let i = 1; while (i < P.length - 1 && acc[i] < s) i++; const l = acc[i] - acc[i - 1], t = (s - acc[i - 1]) / l, dx = (P[i][0] - P[i - 1][0]) / l, dz = (P[i][1] - P[i - 1][1]) / l, f = s / total; return [P[i - 1][0] + dx * l * t, P[i - 1][1] + dz * l * t, dx, dz, HALIC.hw0 + (HALIC.hw1 - HALIC.hw0) * f * f]; };
   const euro = [];
   const inStrait = (x, z) => x > euroX(z) - 0.5;
+  // the Black Sea coast (Kilyos) east to the Rumeli Feneri cape
+  const [ecx, ecz] = CAPES.euro;
+  for (let x = b.minX; x < ecx - 8; x += 20) euro.push([x, blackZ(x)]);
+  euro.push([ecx, ecz]);
   // European bank down to the Haliç
-  for (let z = b.minZ; z < 240; z += 10) { const x = euroX(z); if (halicSdf(x, z) > 0) euro.push([x, z]); else break; }
+  for (let z = Math.ceil((ecz + 4) / 10) * 10; z < 240; z += 10) { const x = euroX(z); if (halicSdf(x, z) > 0) euro.push([x, z]); else break; }
   for (let s = 0; s <= total; s += 12) { const [x, z, dx, dz, hw] = at(s), q = [x - dz * hw, z + dx * hw]; if (!inStrait(q[0], q[1])) euro.push(q); }
   { const [x, z, dx, dz] = at(total), a0 = Math.atan2(dx, -dz); for (let k = 1; k < 12; k++) { const a = a0 - (k / 12) * Math.PI; euro.push([x + Math.cos(a) * HALIC.hw1, z + Math.sin(a) * HALIC.hw1]); } }
   for (let s = total; s >= 0; s -= 12) { const [x, z, dx, dz, hw] = at(s), q = [x + dz * hw, z - dx * hw]; if (!inStrait(q[0], q[1])) euro.push(q); }
@@ -351,25 +382,32 @@ function traceWater() {
   const xc = euroX(zc);
   for (let x = xc; x >= b.minX; x -= 20) euro.push([x, marmaraZ(x)]);
   euro.push([b.minX, marmaraZ(b.minX)]);
-  // Anatolian waterline: north → south along the strait to the Fenerbahçe point, then east along the Marmara
+  // Anatolian waterline: Black Sea coast (Riva) west to the Anadolu Feneri cape, down the strait to the Fenerbahçe point,
+  // east along the Marmara to the Kartal corner, south along the Pendik / Tuzla coast
   const anat = anatolianWaterline(b);
-  const water = [...euro, [b.minX, b.maxZ], [b.maxX, b.maxZ], ...anat.slice().reverse()].map(([x, z]) => [round2(x), round2(z)]);
-  // the Adalar loops follow the European line (land on the right of travel, like the European bank)
-  const loops = ADALAR.map((a) => [...a.pts, a.pts[0]]);
+  const water = [...euro, [b.minX, b.maxZ], ...anat.slice().reverse(), [b.maxX, b.minZ], [b.minX, b.minZ]].map(([x, z]) => [round2(x), round2(z)]);
+  // the island loops follow the European line (land on the right of travel, like the European bank)
+  const loops = [...ADALAR, BUYUKADA].map((a) => [...a.pts, a.pts[0]]);
   const r = (p) => p.map(([x, z]) => [round2(x), round2(z)]);
-  return { water, euro: r([...euro, ...loops.flat()]), anat: r(anat), adalar: loops.map((l) => r(l.slice(0, -1))) };
+  return { water, euro: r([...euro, ...loops.flat()]), anat: r(anat), adalar: loops.slice(0, ADALAR.length).map((l) => r(l.slice(0, -1))), buyukada: r(BUYUKADA.pts) };
 }
 
-/** Anatolian waterline polyline (land to the left of travel): the strait bank north → south until it meets the
- *  Marmara coast at the Fenerbahçe point, then the Marmara coast eastwards to beyond the bounds. */
+/** Anatolian waterline polyline (land to the left of travel): the Black Sea coast from the eastern edge west to the
+ *  Anadolu Feneri cape, the strait bank north → south until it meets the Marmara coast at the Fenerbahçe point, the
+ *  Marmara coast east to the Kartal corner, then the Pendik / Tuzla coast south beyond the bounds. */
 function anatolianWaterline(b) {
   let zs = 700;
   while (zs < b.maxZ + 200 && anMarmaraZ(coastX(zs)) > zs) zs += 0.5;
   const out = [];
-  for (let z = b.minZ - 60; z < zs; z += 10) out.push([coastX(z), z]);
+  const [acx, acz] = CAPES.anat, [pcx, pcz] = CAPES.pendik;
+  for (let x = b.maxX; x > acx + 8; x -= 20) out.push([x, blackZ(x)]);
+  out.push([acx, acz]);
+  for (let z = Math.ceil((acz + 4) / 10) * 10; z < zs; z += 10) out.push([coastX(z), z]);
   const xs = coastX(zs);
   out.push([xs, zs]);
-  for (let x = Math.ceil((xs + 4) / 20) * 20; x <= b.maxX + 60; x += 20) out.push([x, anMarmaraZ(x)]);
+  for (let x = Math.ceil((xs + 4) / 20) * 20; x < pcx - 8; x += 20) out.push([x, anMarmaraZ(x)]);
+  out.push([pcx, pcz]);
+  for (let z = Math.ceil((pcz + 4) / 10) * 10; z <= b.maxZ; z += 10) out.push([pendX(z), z]);
   return out;
 }
 
@@ -441,7 +479,7 @@ export function generateLayout(seed = WORLD_SEED) {
   // ---- coast + boundary
   const island = areas.find((a) => a.id === 'island').points;
   const traced = traceWater();
-  const coast = { seaLevel: SEA_LEVEL, seaBed: SEA_BED, coastline: traced.anat, euroCoastline: traced.euro, island, adalar: traced.adalar, water: [traced.water] };
+  const coast = { seaLevel: SEA_LEVEL, seaBed: SEA_BED, coastline: traced.anat, euroCoastline: traced.euro, island, adalar: traced.adalar, buyukada: traced.buyukada, water: [traced.water] };
   const portals = nodes.filter((n) => n.end === 'tunnel' || n.end === 'barrier').map((n) => {
     const e = edges[n.edges[0]], out = e.a === n.id ? -1 : 1;
     return { node: n.id, type: n.end, name: e.name, x: n.x, z: n.z, yaw: Math.round(Math.atan2(e.dirX * out, e.dirZ * out) * 10000) / 10000 };
@@ -465,7 +503,7 @@ export function generateLayout(seed = WORLD_SEED) {
   for (let i = 1; i <= 12; i++) if (!poiByName.has(`package_${i}`)) warnings.push(`missing POI "package_${i}"`);
   for (let i = 1; i <= 6; i++) if (!poiByName.has(`race_${i}`)) warnings.push(`missing POI "race_${i}"`);
   for (const p of pois) if (p.edge >= 0 && !isRoad(p.x, p.z)) warnings.push(`POI "${p.name}" is not on a road`);
-  if (buildings.length < 1200 || buildings.length > 1800) warnings.push(`building count ${buildings.length} outside 1200–1800`);
+  if (buildings.length < 1500 || buildings.length > 2300) warnings.push(`building count ${buildings.length} outside 1500–2300`);
   if (parkingSpots.length < 150) warnings.push(`only ${parkingSpots.length} parking spots`);
   if (walkGraph.dropped > 0) warnings.push(`${walkGraph.dropped} sidewalk nodes were not connected`);
   for (const e of edges) {
@@ -503,7 +541,7 @@ export function generateLayout(seed = WORLD_SEED) {
           blocks: buildings.map((b) => ({ x: b.x, z: b.z, w: b.w, d: b.d, yaw: b.yaw, district: districtAt(b.x, b.z).key })),
           water: coast.water,
           landmarks: landmarks.map((l) => ({ type: l.type, name: l.name, x: l.x, z: l.z, yaw: l.yaw, size: l.size })),
-          islands: [island, ...coast.adalar],
+          islands: [island, ...coast.adalar, coast.buyukada],
           areas: areas.map((a) => ({ type: a.type, shape: a.shape, x: a.x, z: a.z, w: a.w, d: a.d, yaw: a.yaw, radius: a.radius, points: a.points })),
         };
       }
