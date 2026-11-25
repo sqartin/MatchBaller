@@ -3,16 +3,19 @@
 //                               plates, LOD1 body). All instances share ONE shader program; per-vehicle state lives in
 //                               material.userData.u = { uLights, uPaint, uPlate, uWear } (uniform objects).
 //                               Vertex attribute aux = (metalness, roughness, light id, paint mask).
-//   LIGHT                       light-id table for the uLights uniform array
+//   LIGHT                       light-id table for the uLights uniform array. LIGHT.lift is not a lamp: vertices tagged
+//                               with it are raised by uLights[lift] metres in the vertex shader (active rear spoiler)
 //   wheelMaterial() / burntWheelMaterial()   shared detail-shader materials for every wheel (no lamps)
 //   acquirePaint(hex, wear) / releasePaint(mat)   ref-counted clearcoat paint cache (per colour × wear step)
 //   glassMaterial(state)        0 clean, 1 cracked / dusty, 2 burnt
-//   blobMaterial(), beamMaterial(), unitPlane()   contact shadow and fake headlight pool
+//   blobMaterial(), beamMaterial(), unitPlane()   contact shadow and fake headlight pool (the pool fades out near the camera
+//                               while fx/cityLights.js lights the road with real headlight cones)
 //   WEAR_STEPS                  number of paint wear steps (0 = factory fresh … WEAR_STEPS = wreck)
 import * as THREE from 'three';
 import { getAtlasTexture } from './vehicleModelAtlas.js';
+import { CITY } from '../fx/cityLights.js';
 
-export const LIGHT = { none: 0, head: 1, tail: 2, brake: 3, reverse: 4, indL: 5, indR: 6, sirenR: 7, sirenB: 8, sign: 9, drl: 10, count: 12 };
+export const LIGHT = { none: 0, head: 1, tail: 2, brake: 3, reverse: 4, indL: 5, indR: 6, sirenR: 7, sirenB: 8, sign: 9, drl: 10, lift: 11, count: 12 };
 export const WEAR_STEPS = 5;
 
 function patchDetail(shader) {
@@ -20,6 +23,8 @@ function patchDetail(shader) {
   shader.uniforms.uLights = u.uLights; shader.uniforms.uPaint = u.uPaint; shader.uniforms.uPlate = u.uPlate; shader.uniforms.uWear = u.uWear;
   shader.vertexShader = shader.vertexShader
     .replace('#include <common>', '#include <common>\nattribute vec4 aux;\nvarying vec4 vAux;\nuniform vec2 uPlate;')
+    .replace('#include <common>', `#include <common>\nuniform float uLights[${LIGHT.count}];`)
+    .replace('#include <begin_vertex>', `#include <begin_vertex>\nif (abs(aux.z - ${LIGHT.lift}.0) < 0.5) { transformed.y += uLights[${LIGHT.lift}]; transformed.z -= uLights[${LIGHT.lift}] * 0.25; }`)
     .replace('#include <uv_vertex>', '#include <uv_vertex>\nvAux = aux;\n#ifdef USE_MAP\nif (uv.x > 1.5) vMapUv = uv - vec2(2.0, 0.0) + uPlate;\n#endif');
   shader.fragmentShader = shader.fragmentShader
     .replace('#include <common>', `#include <common>\nvarying vec4 vAux;\nuniform float uLights[${LIGHT.count}];\nuniform vec3 uPaint;\nuniform float uWear;`)
@@ -31,7 +36,7 @@ function patchDetail(shader) {
     .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = vAux.x * (1.0 - uWear * 0.8);')
     .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
       int vmLight = int(vAux.z + 0.5);
-      if (vmLight > 0) totalEmissiveRadiance += diffuseColor.rgb * uLights[vmLight];`);
+      if (vmLight > 0 && vmLight != ${LIGHT.lift}) totalEmissiveRadiance += diffuseColor.rgb * uLights[vmLight];`);
 }
 const detailKey = () => 'lodos-vehicle-detail';
 
@@ -153,6 +158,16 @@ export function beamMaterial() {
     });
     beamMat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
     beamMat.name = 'vehicle-beam';
+    // near the camera the clustered city lights (fx/cityLights.js) light the road with a real headlight cone: the
+    // painted pool fades in only beyond CITY.params.w metres (0 = system off → painted pool everywhere, as before)
+    beamMat.onBeforeCompile = (sh) => {
+      sh.uniforms.cityParams = { value: CITY.params };
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vBeamD;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvBeamD = -mvPosition.z;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vBeamD;\nuniform vec4 cityParams;')
+        .replace('#include <alphamap_fragment>', '#include <alphamap_fragment>\ndiffuseColor.a *= smoothstep( cityParams.w * 0.75, cityParams.w, vBeamD );');
+    };
+    beamMat.customProgramCacheKey = () => 'lodos-vehicle-beam';
   }
   return beamMat;
 }

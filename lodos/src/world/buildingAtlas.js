@@ -716,6 +716,65 @@ def('CIV_D', 4, (P) => {
 });
 function TILE_STONE(P) { if (P.photo) P.clear('#ebe5d8'); else stoneWall(P, 6); }
 
+// ---------------------------------------------------------------- variety pass (wave 3): cladding, construction sites
+/** Large-format ceramic / composite facade panels (light neutral: takes the building tint), open joints. bw = 2.4 m. */
+def('CERAMIC', 2.4, (P, k) => {
+  P.clear(k ? '#e9e7e2' : '#f1efe9'); if (!P.photo) P.grain(0.12, 0.1);
+  const n = k ? 3 : 2;
+  for (let i = 0; i < n; i++) { P.r(0, i / n, 1, 0.012, 'rgba(40,40,40,0.55)'); P.g(0, i / n + 0.012, 1, 0.05, 'rgba(255,255,255,0.25)', 'rgba(255,255,255,0)'); }
+  P.r(0, 0, 0.012, 1, 'rgba(40,40,40,0.55)'); P.r(0.5, 0, 0.008, 1, 'rgba(40,40,40,0.35)');
+  for (let i = 0; i < 3; i++) P.r(P.rnd() * 0.9, P.rnd() * 0.9, 0.1, 0.1, `rgba(${P.rnd() < 0.5 ? '255,255,255' : '90,90,90'},0.06)`);
+}, 2);
+/** 1960s–70s mosaic tile bands (small square tesserae, two tones). bw = 1.2 m. */
+def('MOSAIC', 1.2, (P, k) => {
+  const pal = [['#f3efe6', '#d9d2c4', '#c7bfae'], ['#e8e4da', '#cdd5d9', '#b4bec4']][k];
+  P.clear('#a39d92');
+  const n = 16;
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { const r = P.rnd(); P.r(i / n + 0.004, j / n + 0.004, 1 / n - 0.008, 1 / n - 0.008, pal[r < 0.6 ? 0 : r < 0.88 ? 1 : 2]); }
+}, 2);
+/** Construction-site hoarding (6 m panels): printed fictional development boards and warning text (Turkish). */
+def('HOARD', 6, (P, k) => {
+  P.clear(k ? '#1d4f7a' : '#e9e6de');
+  P.r(0, 0, 1, 0.05, '#2a2c2e'); P.r(0, 0.95, 1, 0.05, '#2a2c2e');
+  for (let i = 0; i < 4; i++) P.r(i / 4, 0, 0.006, 1, 'rgba(0,0,0,0.35)');
+  if (k) {
+    P.g(0.04, 0.12, 0.42, 0.62, '#9cc4dc', '#e8f1f4'); P.r(0.08, 0.36, 0.12, 0.38, '#f4f1ea'); P.r(0.22, 0.26, 0.1, 0.48, '#e2ddd2'); P.r(0.34, 0.42, 0.09, 0.32, '#f4f1ea');
+    for (let i = 0; i < 6; i++) for (let j = 0; j < 3; j++) { P.r(0.095 + j * 0.03, 0.4 + i * 0.055, 0.018, 0.03, '#5e7d92'); P.r(0.235 + j * 0.025, 0.3 + i * 0.07, 0.014, 0.03, '#5e7d92'); }
+    P.text('YAKAMOZ', 0.73, 0.32, 0.46, 0.2, '#ffffff'); P.text('KONUTLARI', 0.73, 0.52, 0.46, 0.13, '#f2c14e');
+    P.text('SATIŞ OFİSİ AÇILDI', 0.73, 0.72, 0.46, 0.07, '#ffffff', 0, '600');
+  } else {
+    for (let i = 0; i < 10; i++) P.poly([i / 10, 0.05, i / 10 + 0.05, 0.05, i / 10, 0.15], '#e0b020');
+    P.text('DİKKAT! İNŞAAT ALANI', 0.5, 0.42, 0.86, 0.17, '#b3261e');
+    P.text('GİRMEK YASAKTIR', 0.5, 0.66, 0.6, 0.11, '#2a2c2e');
+    for (let i = 0; i < 10; i++) P.poly([i / 10, 0.95, i / 10 + 0.05, 0.95, i / 10, 0.85], '#e0b020');
+  }
+  P.grain(0.12, 0.15);
+}, 2);
+/** Scaffold netting over a facade (green / blue mesh, scaffold tubes, boards). One bay × one floor (bw 3 m). */
+def('NET', 3, (P, k) => {
+  const c0 = k ? '#3f6f9a' : '#4f7d4a', c1 = k ? '#2c5478' : '#3a6136';
+  P.g(0, 0, 1, 1, c0, c1);
+  for (let i = 0; i < 24; i++) P.r(i / 24, 0, 0.004, 1, 'rgba(255,255,255,0.08)');
+  for (let i = 0; i < 24; i++) P.r(0, i / 24, 1, 0.004, 'rgba(255,255,255,0.06)');
+  P.r(0, 0, 1, 0.035, '#9aa0a4'); P.r(0, 0.5, 1, 0.025, 'rgba(160,165,170,0.7)'); P.r(0.02, 0, 0.03, 1, '#9aa0a4');
+  for (let i = 0; i < 3; i++) P.g(P.rnd(), 0.1, 0.05, 0.8, 'rgba(0,0,0,0.12)', 'rgba(0,0,0,0)');
+  P.r(0.3, 0.86, 0.4, 0.06, 'rgba(255,255,255,0.12)');
+}, 2);
+/** Lattice steel (tower-crane mast / jib): yellow chords + diagonals over dark sky-coloured gaps. */
+def('LATTICE', 1.6, (P) => {
+  P.clear('#55606a');
+  P.r(0, 0, 0.12, 1, '#e3b21b'); P.r(0.88, 0, 0.12, 1, '#e3b21b'); P.r(0, 0, 1, 0.08, '#d9a816'); P.r(0, 0.5, 1, 0.06, '#d9a816');
+  const S = P.S, c = P.ctx; c.save(); c.strokeStyle = '#e3b21b'; c.lineWidth = S * 0.06;
+  c.beginPath(); c.moveTo(0, 0); c.lineTo(S, S * 0.5); c.lineTo(0, S); c.stroke(); c.restore();
+});
+/** Concrete skeleton seen from afar: slab edges, columns, dark open floors (one bay × one floor, bw 4 m). */
+def('SKEL', 4, (P) => {
+  P.clear('#2b2e31'); P.g(0, 0.1, 1, 0.9, '#3a3d40', '#1e2023');
+  P.r(0, 0.82, 1, 0.18, '#b9b5ac'); P.r(0, 0.8, 1, 0.02, 'rgba(0,0,0,0.4)');
+  P.r(0, 0, 0.12, 0.82, '#a9a59c'); P.r(0.56, 0, 0.1, 0.82, '#a9a59c');
+  P.r(0.2, 0.6, 0.25, 0.2, '#6f6a60'); P.grain(0.3, 0.3);
+});
+
 // ---------------------------------------------------------------- signs
 function strip(list, bucket, start) {       // four 4:1 signs per layer
   for (let i = 0; i < list.length; i += 4) {

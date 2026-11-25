@@ -33,9 +33,20 @@
 //           helis, tanks, helisDown, tanksDown, stuckRespawns }
 //   clear()          remove every unit right now;  dispose()
 //   force(kind)      tests / missions: spawn 'patrol' | 'patrolSwat' | 'car' | 'swat' | 'roadblock' | 'heli' | 'tank' now → bool
+//                    | 'patrolCar' (level-0 patrol car in traffic)
 //   Event 'police:spawned' { unit } (reused payload), 'police:roadblock' { x, z }, 'police:heliDown' { heli, byPlayer },
 //   'police:armorDown' { vehicle, byPlayer }.
 // Needs real vehicles + aiDrivers for cars and real npcs for officers; whatever is missing is simply not spawned.
+// Witness reaction (wave 3): on every 'wanted:crime' that counts, each unit with an officer who saw it (line of sight
+// within REACT_SIGHT m, the cop wanted.js named as the witness, or earshot for gunfire / explosions) reacts AT ONCE (its
+// brain runs in the same frame): ambient patrols join the pursuit, sirens go on, patrol cars chase (aiDrivers.chase).
+// Violent crimes (wanted.violent: shooting, killing, armed assault, running people over, attacking the police,
+// explosions) → officers draw and engage (npcs.attack) on sight at every level, cars stop near a player on foot and the
+// crew gets out shooting; non-violent crimes (car theft, property damage, a fist fight) → chase and arrest, switching to
+// gunfire when the player resists (aims a gun near officers → wanted.markViolent(), shoots, hits or rams a cop). Officers
+// whose fight dropped (target lost for long) are re-ordered to attack while the stance is 'attack'; at level 0 every
+// officer is calmed (provocation cleared) so a leaving patrol never re-engages. A bark ('chase' / 'arrest') is shouted
+// through audio.barks when available. stats.reactions counts reacting units.
 import * as THREE from 'three';
 import { PRESETS } from '../entities/characterModel.js';
 import { createHeli, createHeliLight, prewarmHeli } from './heli.js';
@@ -54,6 +65,7 @@ const AMBIENT_CAR_GAP = [35, 75], AMBIENT_FOOT_GAP = [30, 70];
 const STUCK_RESPAWN = 9, HELI_DELAY = 3, HELI_RESPAWN = 35, TANK_DELAY = 6, TANK_RESPAWN = 45;
 const TANK_COLOR = 0x2c3542, SWAT_COLOR = 0x1d2a44, TANK_HEALTH = 4000;
 const ARREST_RADIUS = 2.5, ARREST_TIME = 1.5;
+const REACT_SIGHT = 70, REACT_RAYS = 10, ENGAGE_DISMOUNT = 45;
 const SPAWN_MIN = 70, SPAWN_MAX = 135, FAR_OK = 128;
 const num = (v, d = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const real = (s) => !!s && !s.isStub;
@@ -67,7 +79,7 @@ export function createPolice(game) {
   const offs = [];
   const stats = {
     spawnedCars: 0, spawnedOfficers: 0, roadblocks: 0, arrests: 0, despawned: 0, thinkMs: 0, ambientCars: 0, ambientFoot: 0,
-    swatVans: 0, helis: 0, tanks: 0, helisDown: 0, tanksDown: 0, stuckRespawns: 0,
+    swatVans: 0, helis: 0, tanks: 0, helisDown: 0, tanksDown: 0, stuckRespawns: 0, reactions: 0,
   };
   const SWAT_PRESET = PRESETS.indexOf('swat') >= 0 ? 'swat' : 'cop';
   const evHeli = { heli: null, byPlayer: false };
@@ -91,12 +103,14 @@ export function createPolice(game) {
 
   let enabled = true, ambient = true, nextId = 1;
   let spawnT = 2, ambientT = 12, blockT = 10, cursor = 0, failStreak = 0;
-  let stillT = 0, arrestT = 0, held = false, lastLevel = 0, hadHostile = false;
+  let stillT = 0, arrestT = 0, held = false, lastLevel = 0, hadHostile = false, reacting = false;
 
   // ------------------------------------------------------------------ helpers
   const level = () => { const w = game.wanted; return real(w) ? Math.max(0, Math.min(5, num(w.level) | 0)) : 0; };
   const wstate = () => (real(game.wanted) ? game.wanted.state : 'none');
   const sinceShot = () => (real(game.wanted) ? num(game.wanted.timeSinceShot, 999) : 999);
+  /** The player is known to be violent (or just fired): officers shoot instead of arresting. */
+  const aggressive = () => sinceShot() < 6 || (real(game.wanted) && game.wanted.violent === true);
   const canCars = () => real(game.vehicles) && real(game.aiDrivers) && real(game.world) && !!game.world.nav;
   const canOfficers = () => real(game.npcs);
   const rnd = () => game.rng.next();
@@ -357,16 +371,40 @@ export function createPolice(game) {
   function orderStop(u) { if (drive(u, 'stop')) u.driver.stop(); }
   function orderCruise(u) { if (drive(u, 'cruise')) u.driver.cruise(_cruise); }
 
-  function stance(u, s) {
-    if (s === 'arrest') { closeIn(u); return; }
-    if (u.stance === s && (s !== 'search' || u.orderT < 7)) return;
-    u.stance = s; u.orderT = 0;
-    const p = game.player;
+  /** Draw and fight: every officer on foot targets the player; ones whose fight dropped are re-ordered. */
+  function engageAll(u) {
+    const first = u.stance !== 'attack';
+    if (first) { u.stance = 'attack'; u.orderT = 0; }
+    const p = game.player, tg = p.character || p, acc = ACCURACY[level()];
     for (let i = 0; i < u.officers.length; i++) {
       const npc = u.officers[i];
       if (!onFoot(npc)) continue;
-      if (s === 'attack') npc.attack(p);
-      else if (s === 'search') {
+      if (!first && npc.target === tg && npc.behavior === 'attack') continue;
+      if (!first && npc.busy && npc.behavior !== 'goto') continue;          // boarding a car
+      if (typeof npc.accuracy === 'number' && npc.accuracy < acc) npc.accuracy = acc;
+      npc.attack(p);
+      // an officer who just watched the crime already has the weapon up: short reaction time
+      if (reacting && typeof npc.reactAt === 'number') npc.reactAt = Math.min(npc.reactAt, game.time.elapsed + 0.3 + rnd() * 0.25);
+    }
+  }
+  /** Level 0 / leaving: lower weapons and forget the provocation (an idle → guard officer must not re-engage). */
+  function calm(u) {
+    for (let i = 0; i < u.officers.length; i++) {
+      const npc = u.officers[i];
+      if (npc.alive === false) continue;
+      npc.provoked = null; npc.threat = null;
+      if (npc.target || npc.behavior === 'attack' || npc.behavior === 'guard') behave(npc, 'idle');
+    }
+  }
+  function stance(u, s) {
+    if (s === 'arrest') { closeIn(u); return; }
+    if (s === 'attack') { engageAll(u); return; }
+    if (u.stance === s && (s !== 'search' || u.orderT < 7)) return;
+    u.stance = s; u.orderT = 0;
+    for (let i = 0; i < u.officers.length; i++) {
+      const npc = u.officers[i];
+      if (!onFoot(npc)) continue;
+      if (s === 'search') {
         const lk = game.wanted.lastKnownPosition;
         _goto.set(lk.x + (rnd() - 0.5) * 36, num(lk.y), lk.z + (rnd() - 0.5) * 36);
         npc.goTo(_goto, _run);
@@ -400,7 +438,7 @@ export function createPolice(game) {
   function wantStance(lvl) {
     if (held || lvl === 0) return 'idle';
     if (wstate() === 'search') return 'search';
-    return lvl >= 3 || sinceShot() < 6 ? 'attack' : 'arrest';
+    return lvl >= 3 || aggressive() ? 'attack' : 'arrest';
   }
 
   // ------------------------------------------------------------------ unit brains
@@ -620,7 +658,7 @@ export function createPolice(game) {
       stance(u, 'idle');
       return;
     }
-    if (lvl === 0 && u.mode !== 'ambient' && u.mode !== 'leave') { u.mode = 'leave'; u.leaving = true; u.t = 0; u.stance = ''; siren(u, false); }
+    if (lvl === 0 && u.mode !== 'ambient' && u.mode !== 'leave') { u.mode = 'leave'; u.leaving = true; u.t = 0; u.stance = ''; siren(u, false); calm(u); }
     if (lvl > 0 && (u.mode === 'ambient' || (u.mode === 'leave' && !u.retired))) {
       u.leaving = false; u.t = 0; u.order = ''; u.stance = '';
       u.mode = u.vehicle ? (hasDriver(u) ? 'chase' : 'remount') : 'onfoot';
@@ -644,24 +682,26 @@ export function createPolice(game) {
         if (u.stuckT > 6 && d < 60 && u.officers.length) { u.stuckT = 0; dismount(u); u.mode = 'onfoot'; u.t = 0; break; }
         if (wstate() === 'search') { orderSearch(u); break; }
         orderChase(u, lvl);
-        if (catchable && d < (p.inVehicle ? 16 : 24) && u.officers.length) { orderStop(u); u.mode = 'stopping'; u.t = 0; }
+        // close enough to arrest, or a violent suspect on foot in range: stop and get out (shooting)
+        if (u.officers.length && ((catchable && d < (p.inVehicle ? 16 : 24)) || (!p.inVehicle && d < ENGAGE_DISMOUNT && aggressive() && u.kind !== 'tank'))) { orderStop(u); u.mode = 'stopping'; u.t = 0; }
         else if (d > 320 && outOfView(u.position.x, u.position.z, 200, false)) removeUnit(u);     // hopelessly behind: respawn closer
         break;
       }
       case 'stopping':
         if (!u.vehicle) { u.mode = 'onfoot'; break; }
         orderStop(u);
-        if (Math.abs(num(u.vehicle.speed)) < 2.2 || u.t > 2.5) { dismount(u); u.mode = 'onfoot'; u.t = 0; }
-        else if (!catchable && d > 30) { u.mode = 'chase'; u.order = ''; }
+        if (Math.abs(num(u.vehicle.speed)) < 2.2 || u.t > 2.5) { dismount(u); u.mode = 'onfoot'; u.t = 0; stance(u, wantStance(lvl)); }
+        else if (!catchable && d > (aggressive() && !p.inVehicle ? ENGAGE_DISMOUNT + 10 : 30)) { u.mode = 'chase'; u.order = ''; }
         break;
       case 'onfoot': {
         stance(u, wantStance(lvl));
+        if (u.stance === 'search' && sees(u, pp, 45) && real(game.wanted)) { game.wanted.reportSighting(); stance(u, wantStance(lvl)); }
         if (!u.vehicle) {
           if (d > 150 && outOfView(u.position.x, u.position.z, 120, false)) removeUnit(u);
           break;
         }
-        const fleeing = p.inVehicle && playerSpeed() > 6;
-        if (u.t > 2.5 && (fleeing || d > 55 || (wstate() === 'search' && u.t > 10 && d > 40))) { u.mode = 'remount'; u.t = 0; u.stance = ''; }
+        const fleeing = p.inVehicle && (playerSpeed() > 3 || d > 30);
+        if (u.t > 1.5 && (fleeing || d > 55 || (wstate() === 'search' && u.t > 10 && d > 40))) { u.mode = 'remount'; u.t = 0; u.stance = ''; }
         break;
       }
       case 'remount':
@@ -904,9 +944,86 @@ export function createPolice(game) {
     }
   }
 
+  // ------------------------------------------------------------------ witness reaction
+  function losTo(from, to) {
+    const ph = game.physics;
+    if (!real(ph) || typeof ph.raycast !== 'function') return true;
+    _rayOpts.mask = (ph.groups && ph.groups.STATIC) || 1;
+    _c.set(from.x, num(from.y) + 1.5, from.z); _d.set(to.x, num(to.y) + 1.1, to.z);
+    return !ph.raycast(_c, _d, _rayOpts);
+  }
+  /** Does any officer of the unit see the player (one ray: the first officer within range)? */
+  function sees(u, pp, range) {
+    for (let i = 0; i < u.officers.length; i++) {
+      const ch = u.officers[i].character;
+      if (!ch || ch.alive === false) continue;
+      const cp = ch.vehicle ? ch.vehicle.position : ch.position;
+      if (dist2(cp, pp) > range * range) continue;
+      return losTo(cp, pp);
+    }
+    return false;
+  }
+  function bark(ch, tag) {
+    const a = game.audio, b = real(a) ? a.barks : null;
+    if (!b || typeof b.speak !== 'function' || !ch) return;
+    try { b.speak(ch, tag); } catch (err) { game._report && game._report('police', 'bark', err); }
+  }
+  /** A unit whose officers witnessed a crime: switch to the pursuit and act on it in this very frame. */
+  function react(u) {
+    if (u.kind === 'heli' || u.mode === 'armor' || u.mode === 'block' || (u.mode === 'leave' && u.retired)) return false;
+    stats.reactions++;
+    const lvl = level(), acc = ACCURACY[lvl];
+    for (let i = 0; i < u.officers.length; i++) { const n = u.officers[i]; if (typeof n.accuracy === 'number' && n.accuracy < acc) n.accuracy = acc; }
+    if (u.mode === 'leave') { u.leaving = false; u.mode = u.vehicle ? (hasDriver(u) ? 'chase' : 'remount') : 'onfoot'; }
+    u.stance = ''; u.order = ''; u.orderT = 0;
+    if (u.vehicle) siren(u, true);
+    u.thinkT = 0;
+    reacting = true;
+    try { think(u, 0); } finally { reacting = false; }
+    return true;
+  }
+  function onCrime(e) {
+    if (!enabled || held || !e || level() === 0 || !real(game.player)) return;
+    const pp = playerPos();
+    if (!pp) return;
+    const cpos = e.position && Number.isFinite(e.position.x) ? e.position : pp;
+    const loud = e.reason === 'gunfire' || e.reason === 'explosion' || e.reason === 'vehicleDestroyed' || e.reason === 'copKill';
+    const hear = loud ? 40 : 12, h2 = hear * hear, s2 = REACT_SIGHT * REACT_SIGHT;
+    let rays = 0, shout = null;
+    for (let k = 0; k < units.length; k++) {
+      const u = units[k];
+      if (u.kind === 'heli' || !u.officers.length) continue;
+      let saw = null;
+      for (let i = 0; i < u.officers.length && !saw; i++) {
+        const npc = u.officers[i], ch = npc.character;
+        if (npc.alive === false || !ch || ch.alive === false) continue;
+        const cp = ch.vehicle ? ch.vehicle.position : ch.position;
+        const d2 = Math.min(dist2(cp, pp), dist2(cp, cpos));
+        if (d2 > s2) continue;
+        if (ch === e.witness || d2 < h2) saw = ch;
+        else if (rays < REACT_RAYS) { rays++; if (losTo(cp, pp) || (cpos !== pp && losTo(cp, cpos))) saw = ch; }
+      }
+      if (saw && react(u) && !shout && !saw.vehicle) shout = saw;
+    }
+    if (shout) bark(shout, aggressive() ? 'chase' : 'arrest');
+  }
+  /** Non-violent suspect aiming a gun near officers on foot = resisting → violent from now on. */
+  function resistCheck() {
+    const w = game.wanted, p = game.player, pp = playerPos();
+    if (!real(w) || w.violent || held || !pp || p.inVehicle || !p.aiming || level() === 0) return;
+    const inv = p.inventory;
+    if (!inv || !inv.current || inv.current === 'fist') return;
+    for (let i = 0; i < units.length; i++) {
+      const offs2 = units[i].officers;
+      for (let k = 0; k < offs2.length; k++) {
+        if (onFoot(offs2[k]) && dist2(offs2[k].character.position, pp) < 30 * 30) { if (typeof w.markViolent === 'function') w.markViolent(); return; }
+      }
+    }
+  }
+
   function arrestCheck(dt) {
     const lvl = level(), p = game.player, pp = playerPos();
-    if (!pp || held || lvl < 1 || lvl > 2 || p.alive === false || p.busted || p.wasted) { arrestT = 0; return; }
+    if (!pp || held || lvl < 1 || lvl > 2 || p.alive === false || p.busted || p.wasted || (real(game.wanted) && game.wanted.violent)) { arrestT = 0; return; }
     const stopped = !p.inVehicle || Math.abs(num(p.vehicle && p.vehicle.speed)) < 1.5;
     let close = false;
     if (stopped && sinceShot() > ARREST_TIME) {
@@ -956,6 +1073,12 @@ export function createPolice(game) {
           let ok = false;
           for (let k = 0; k < 8 && !ok; k++) ok = trySpawnCar(kind === 'tank' ? 5 : kind === 'swat' ? Math.max(3, lvl) : lvl, kind === 'tank' ? 'tank' : 'chase');
           forcedType = '';
+          return ok;
+        }
+        case 'patrolCar': {                 // a level-0 patrol car cruising in traffic
+          if (!canCars()) return false;
+          let ok = false;
+          for (let k = 0; k < 8 && !ok; k++) ok = trySpawnCar(0, 'ambient');
           return ok;
         }
         case 'roadblock': return canCars() && (tryRoadblock(Math.max(3, lvl), false) || tryRoadblock(Math.max(3, lvl), true));
@@ -1009,6 +1132,7 @@ export function createPolice(game) {
         if (byPlayer && real(game.wanted) && typeof game.wanted.crime === 'function') game.wanted.crime('armorDown', { always: true, position: v.position });
         evArmor.vehicle = v; evArmor.byPlayer = byPlayer; events.emit('police:armorDown', evArmor); evArmor.vehicle = null;
       });
+      on('wanted:crime', onCrime);
       on('player:busted', () => { held = true; });
       on('player:wasted', () => { held = true; });
       on('player:spawned', () => { if (held) clear(); });
@@ -1042,6 +1166,7 @@ export function createPolice(game) {
         lastLevel = lvl;
       }
       arrestCheck(dt);
+      if ((game.time.frame & 7) === 3) resistCheck();
       if (jobs.length) runJob();
       // one unit brain per frame (each unit still thinks every 0.2 s or faster)
       if (units.length) {

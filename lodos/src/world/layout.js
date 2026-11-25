@@ -200,6 +200,7 @@ import { createOccupancy, markCity, fillVacant } from './layoutFill.js';
 import { buildAirports, buildMilitaryBases, createAreaIndex } from './layoutAirbase.js';
 import { BRIDGES } from './layoutSites.js';
 import { buildWalkGraph, buildParking, buildSignals, traceBlocks } from './layoutWalk.js';
+import { createRelief, OFFROAD, TRAILHEAD, FOREST_TRAILS, FOREST_CLEARINGS } from './layoutForest.js';
 
 export { DISTRICTS, SEA_LEVEL };
 
@@ -260,6 +261,7 @@ function finalizeRoads(graph) {
       kind: p.kind, name: p.name, width: p.width, lanes: p.lanes, laneWidth: p.laneWidth, oneWay: p.oneWay, median: p.median, sidewalk: p.sidewalk,
       parking: p.parking, speedLimit: p.speedLimit, district: districtAt((a.x + b.x) * 0.5, (a.z + b.z) * 0.5).id, rank: p.rank, ring: !!g.ring,
     };
+    if (p.unpaved) e.unpaved = true;
     a.edges.push(e.id); b.edges.push(e.id); edges.push(e);
   }
   openTraps(nodes, edges);
@@ -429,18 +431,21 @@ export function generateLayout(seed = WORLD_SEED) {
   const bridges = buildBridges(edges);
   const coastQ = createCoastQueries(decks, bridges);
   const edgeGrid = buildSegmentGrid(edges, 40, (e) => e.width * 0.5 + e.sidewalk + 7);
-  const roadClass = (x, z) => {            // 2 = carriageway, 1 = sidewalk, 0 = neither
+  const relief = createRelief();
+  const heightAt = (x, z) => (relief.inside(x, z) ? relief.heightAt(x, z) : coastQ.heightAt(x, z));
+  const groundAt = (x, z) => (relief.inside(x, z) ? relief.heightAt(x, z) : coastQ.groundAt(x, z));
+  const roadClass = (x, z) => {            // 2 = carriageway, 3 = unpaved carriageway, 1 = sidewalk, 0 = neither
     if (!(x >= edgeGrid.minX && x < edgeGrid.maxX && z >= edgeGrid.minZ && z < edgeGrid.maxZ)) return 0;
     const c = Math.floor((z - edgeGrid.minZ) / edgeGrid.cell) * edgeGrid.nx + Math.floor((x - edgeGrid.minX) / edgeGrid.cell);
     let walk = 0;
     for (let k = edgeGrid.cellStart[c]; k < edgeGrid.cellStart[c + 1]; k++) {
       const e = edges[edgeGrid.cells[k]], d2 = distSqToSeg(x, z, e.ax, e.az, e.bx, e.bz), h = e.width * 0.5;
-      if (d2 <= h * h) return 2;
+      if (d2 <= h * h) return e.unpaved ? 3 : 2;
       if (e.sidewalk > 0 && d2 <= (h + e.sidewalk) * (h + e.sidewalk)) walk = 1;
     }
     return walk;
   };
-  const isRoad = (x, z) => roadClass(x, z) === 2 && !coastQ.isWater(x, z);
+  const isRoad = (x, z) => roadClass(x, z) >= 2 && !coastQ.isWater(x, z);
 
   // ---- city content
   const areas = authorAreas();
@@ -453,6 +458,14 @@ export function generateLayout(seed = WORLD_SEED) {
   const airports = buildAirports({ buildings, edges, landmarks });
   const militaryBases = buildMilitaryBases({ buildings, edges, landmarks });
   const parkingSpots = buildParking({ edges, nodes, areas, rng: rng.fork(3) });
+  // Belgrad Ormanı: the OFF-ROAD PARKURU relief + its trailhead car park (SUVs / pickups ready to take)
+  const T = TRAILHEAD;
+  areas.push({ id: 'offroad_park', type: 'offroad', name: OFFROAD.name, surface: 'dirt', shape: 'rect', x: OFFROAD.cx, z: OFFROAD.cz, w: OFFROAD.x1 - OFFROAD.x0, d: OFFROAD.z1 - OFFROAD.z0, yaw: 0, reserved: true });
+  areas.push({ id: 'trailhead_belgrad', type: 'trailhead', name: 'Off-Road Parkuru Otoparkı', surface: 'dirt', shape: 'rect', x: T.x, z: T.z, w: T.w, d: T.d, yaw: 0, reserved: true });
+  ['suv', 'pickup', 'suv', 'suv', 'pickup', 'suv'].forEach((vehicle, i) => {
+    const row = i % 2, k = i >> 1;                                     // two rows, noses towards the park (west)
+    parkingSpots.push({ id: parkingSpots.length, x: round2(T.x + (row ? 1 : -1) * (T.w / 2 - 5)), z: round2(T.z - 16 + k * 14), yaw: round2(-Math.PI / 2), kind: 'lot', edge: -1, area: 'trailhead_belgrad', vehicle });
+  });
   const signals = buildSignals({ nodes, edges });
   const walkGraph = buildWalkGraph({ nodes, edges, areas, decks, buildings });
   const blocks = traceBlocks({ nodes, edges, districtAt });
@@ -465,6 +478,7 @@ export function generateLayout(seed = WORLD_SEED) {
     if (coastQ.isWater(x, z)) return 'water';
     const rc = roadClass(x, z);
     if (rc === 2) return 'asphalt';
+    if (rc === 3) return 'dirt';
     if (rc === 1 || coastQ.onDeck(x, z)) return 'sidewalk';
     const u = offshore(x, z);
     if (u > -60) {                          // shore strip: promenades, the Moda beach, paved quays, the islet
@@ -473,6 +487,9 @@ export function generateLayout(seed = WORLD_SEED) {
       for (const r of promRuns) if (z >= r.z0 && z <= r.z1 && u > -r.w && (x > 0) === r.an) return 'sidewalk';
       if (u > -14) return 'sidewalk';
     }
+    const rs = relief.surfaceAt(x, z);
+    if (rs) return rs;
+    if (Math.abs(x - T.x) <= T.w / 2 && Math.abs(z - T.z) <= T.d / 2) return 'dirt';
     return areaIndex.surfaceAt(x, z) || DEFAULT_SURFACE[districtAt(x, z).id];
   };
 
@@ -528,9 +545,10 @@ export function generateLayout(seed = WORLD_SEED) {
     bounds: { ...BOUNDS },
     districts: DISTRICT_LIST.map((d) => ({ ...d })),
     nodes, edges, bridges, buildings, blocks, areas, decks, landmarks, coast, boundary, pois, parkingSpots, signals, airports, militaryBases,
+    offroad: relief.meta, forest: { trails: FOREST_TRAILS.map((t) => t.map((p) => p.slice())), clearings: FOREST_CLEARINGS.map((c) => ({ ...c })) },
     walk: { nodes: walkGraph.nodes, edges: walkGraph.edges },
     stats: null, warnings,
-    heightAt: coastQ.heightAt, isWater: coastQ.isWater, waterDepthAt: coastQ.waterDepthAt, groundAt: coastQ.groundAt, isSea: coastQ.isSea,
+    heightAt, isWater: coastQ.isWater, waterDepthAt: coastQ.waterDepthAt, groundAt, isSea: coastQ.isSea,
     surfaceAt, isRoad, districtAt,
     poi: (name) => poiByName.get(name) || null,
     getMinimapData() {
@@ -548,6 +566,8 @@ export function generateLayout(seed = WORLD_SEED) {
       return minimap;
     },
   };
+  // the relief grid + queries (not JSON data: non-enumerable)
+  Object.defineProperty(layout, 'relief', { value: relief, enumerable: false });
   layout.stats = {
     nodes: nodes.length, edges: edges.length, buildings: buildings.length, blocks: blocks.length, parkingSpots: parkingSpots.length,
     signals: signals.length, walkNodes: walkGraph.nodes.length, walkEdges: walkGraph.edges.length, roadLength: Math.round(roadLength),

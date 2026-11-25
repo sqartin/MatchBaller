@@ -1,5 +1,6 @@
 // Wheel generator for the procedural vehicles (entities/vehicleModels.js).
-//   buildWheel(b, def, wheelStyle)       full wheel (tyre with rounded shoulders, rim barrel, spoke pattern by style,
+//   buildWheel(b, def, wheelStyle)       full wheel (types: cap, steel, truck, five, multi, twin, ysplit, lock = centre-lock
+//                                        hub with ws.nut colour) (tyre with rounded shoulders, rim barrel, spoke pattern by style,
 //                                        brake disc, hub) into a detail-layout GeoBuilder; axis = X, outer face = +X.
 //   buildWheelSimple(b, def, wheelStyle) LOD1 wheel (a dozen triangles), honours the builder transform.
 // Build-time only.
@@ -78,6 +79,8 @@ export function buildWheel(b, def, ws) {
           const d = 0.16;
           spoke(b, hubX, face, a - d * 0.5, rHub * 0.85, rOut * 0.055, a - d, rOut, rOut * 0.045, depth);
           spoke(b, hubX, face, a + d * 0.5, rHub * 0.85, rOut * 0.055, a + d, rOut, rOut * 0.045, depth);
+        } else if (ws.type === 'lock') {           // slim straight spokes to a big centre-lock hub
+          spoke(b, hubX, face, a, rHub * 1.0, rOut * 0.06, a, rOut, rOut * 0.042, depth);
         } else {                                   // ysplit
           const rm = rOut * 0.56, d = 0.3;
           spoke(b, hubX, face - 0.004, a, rHub * 0.8, rOut * 0.11, a, rm, rOut * 0.085, depth);
@@ -87,8 +90,16 @@ export function buildWheel(b, def, ws) {
       }
       // hub + centre cap
       b.lathe([[hubX - depth, rHub * 1.25], [hubX + 0.004, rHub * 1.1, 'in'], [hubX + 0.004, rHub * 1.1, 'out'], [hubX + 0.008, 0.001]], 10, { flip: true });
-      setMat(b, dark ? MAT.chrome : MAT.gloss);
-      b.discX(hubX + 0.011, rHub * 0.55, 8, 1);
+      if (ws.type === 'lock') {
+        // centre-lock nut: coloured cone with a bright hex cap
+        setMat(b, [lin(ws.nut || 0xc8202a), 0.6, 0.3]);
+        b.lathe([[hubX + 0.006, rHub * 0.9, 'out'], [hubX + 0.03, rHub * 0.7], [hubX + 0.034, rHub * 0.5]], 12, { flip: true });
+        setMat(b, MAT.chrome);
+        b.discX(hubX + 0.035, rHub * 0.5, 6, 1);
+      } else {
+        setMat(b, dark ? MAT.chrome : MAT.gloss);
+        b.discX(hubX + 0.011, rHub * 0.55, 8, 1);
+      }
     }
   }
 }

@@ -16,6 +16,7 @@
 //   physics bodies only while a cell is within ~260 m of the player (dropped beyond ~330 m). Awake dynamic bodies far
 //   from the player (mission cars, ragdolls …) pull the cells around them in too, so nothing falls through the world.
 //     add({ box: [hx, hy, hz] | cyl: [r, h], x, y, z (centre), yaw?, quaternion?, material?, group?, mask?, entity? })
+//     add({ hf: { data, es, px, pz }, x, y, z (centre), r (radius) })   static heightfield (terrainOffroad.js)
 //     addLazy(x0, z0, x1, z1, fn(add))   descriptors produced on first need (fn is called once, add like above)
 //     stats via streaming.stats.colliders / .bodies
 // API
@@ -29,6 +30,8 @@
 //           teleports, budgetMs }
 // A focus that jumps > 60 m between fixed steps (teleport without ready()) loads the colliders around it at once
 // (before the physics step) and raises the budget for the meshes for a moment.
+import { makeHeightfieldBody } from './terrainOffroad.js';
+
 const CCELL = 64;
 
 export function createStreaming(game, world) {
@@ -193,12 +196,13 @@ export function createStreaming(game, world) {
     return c;
   }
   function grow(c, d) {
-    const r = d.box ? Math.hypot(d.box[0], d.box[2]) : d.cyl[0];
+    const r = d.box ? Math.hypot(d.box[0], d.box[2]) : d.cyl ? d.cyl[0] : d.r;
     if (d.x - r < c.x0) c.x0 = d.x - r; if (d.x + r > c.x1) c.x1 = d.x + r;
     if (d.z - r < c.z0) c.z0 = d.z - r; if (d.z + r > c.z1) c.z1 = d.z + r;
   }
   function makeBody(d) {
     const ph = game.physics;
+    if (d.hf) return makeHeightfieldBody(ph, d);
     if (d.box) {
       const o = { position: [d.x, d.y, d.z], halfExtents: d.box, yaw: d.yaw || 0, quaternion: d.quaternion, material: d.material, group: d.group, mask: d.mask, entity: d.entity };
       return ph.addStaticBox(o);
@@ -223,7 +227,7 @@ export function createStreaming(game, world) {
     if (c.bodies) { for (const b of c.bodies) ph.removeBody(b); stats.bodies -= c.bodies.length; }
     c.bodies = null;
   }
-  const valid = (d) => d && Number.isFinite(d.x) && Number.isFinite(d.y) && Number.isFinite(d.z) && ((d.box && d.box.every((v) => v > 0)) || (d.cyl && d.cyl[0] > 0 && d.cyl[1] > 0));
+  const valid = (d) => d && Number.isFinite(d.x) && Number.isFinite(d.y) && Number.isFinite(d.z) && ((d.box && d.box.every((v) => v > 0)) || (d.cyl && d.cyl[0] > 0 && d.cyl[1] > 0) || (d.hf && d.hf.data && d.hf.data.length > 1 && d.r > 0));
   const colliders = {
     rIn: 260, rOut: 330, layer: null,
     /** Register one static collider (see header). Returns the descriptor. */

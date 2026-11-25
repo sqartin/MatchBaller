@@ -40,6 +40,8 @@
 //   uniforms.cityGlow (Color)        night city-light glow on the haze / low clouds (scene-referred, 0 by day)
 //   sky.atmosphere                   the live skyAtmo.js values (height fog, in-scattering, cloud shadows) — read only
 //   sky.setAtmosphereEnabled(bool)   A/B switch: false = three's plain linear fog and no cloud shadows (debug / comparisons)
+//   sky.cityLights                   fx/cityLights.js: clustered fake street / sign / traffic / headlight lighting for
+//                                    every lit material at night (updated in sky.lateUpdate). See that file's header.
 // Atmosphere (skyAtmo.js): every built-in / onBeforeCompile material gets aerial perspective with a sun-tinted,
 // per-direction horizon colour, height fog with in-scattering, night city glow, drifting cloud shadows and a soft
 // edge on the sun's shadow map. Cloud shadows are off on 'low'.
@@ -54,6 +56,7 @@ import { createWeather, WEATHER_TYPES } from './weather.js';
 import { createRain } from './weatherRain.js';
 import { createSkyPhoto } from './skyPhoto.js';
 import { installAtmosphere, resetAtmosphere, ATMO, ATMO_CLOUD_PERIOD } from './skyAtmo.js';
+import { installCityLights, createCityLights } from '../fx/cityLights.js';
 
 const SUNRISE = 5.8;                 // hours: the sun crosses the horizon due east
 const SUNSET = 19.7;                 // ... and due west, over the sea
@@ -112,6 +115,8 @@ export function createSky(game) {
     cityGlow: { value: new THREE.Color(0, 0, 0) },
   };
   installAtmosphere();
+  installCityLights();
+  const cityLights = createCityLights(game);
   const atmoCloud = [0.37, 0.71];
   let atmoOn = true;       // wrapped cloud-shadow drift (noise cells)
   const weather = createWeather(game, { wind });
@@ -518,6 +523,7 @@ export function createSky(game) {
     envRefreshCount: 0,
     photoActive: false,
     atmosphere: ATMO,
+    cityLights,
 
     async init() {
       cloudTex = createCloudNoise(isLowEnd(game.quality) ? 128 : 256);
@@ -641,7 +647,11 @@ export function createSky(game) {
       updateEnv();
     },
 
+    /** City lights follow the camera of THIS frame (cameraRig moved it in its lateUpdate / the harness placed it). */
+    lateUpdate() { cityLights.update(); },
+
     dispose() {
+      cityLights.dispose();
       for (const off of offs) off();
       offs.length = 0;
       scene.remove(sun, sun.target, hemi);

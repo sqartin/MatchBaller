@@ -28,6 +28,8 @@
 //   prewarmVehicleModels(defs?) build + cache the shared geometry of the given defs (default: all) → build time in ms
 //   vehicleModelStats(def)      { lod0: triangles, lod1: triangles } of the cached geometry
 //   randomPlate(seed?)          fictional plate string (re-exported from vehicleModelAtlas.js)
+//   Active rear spoiler (style spoiler.kind 'active', the 'reargt' body): setLights() estimates the speed from the group
+//   position between calls (s.time) and raises the spoiler through the LIGHT.lift uniform (no extra draw call).
 //   VehicleModel.type           def.id;  VehicleModel.lod  current level
 //   Custom body styles (not lofted, own generator, same interface): 'tank' → ai/armorModel.js buildTankModel, whose model
 //   also exposes turret / gun (Object3D) and muzzle (Vector3, gun space) for the police armour rig.
@@ -57,6 +59,7 @@ const C = {
   white: 0xf1f1ee, pearl: 0xe6e2d8, silver: 0xc3c7cb, steel: 0x8b9198, graphite: 0x3a3e44, black: 0x0c0d0f,
   navy: 0x14284a, azure: 0x2a5f93, teal: 0x0f6f78, burgundy: 0x6e1420, red: 0xa8201c, sand: 0xc2a878,
   forest: 0x254a38, orange: 0xe2601c, yellow: 0xe9b40c, olive: 0x5a5d3c,
+  lime: 0x6cbf2a, chalk: 0xc4c1b6, shark: 0x1f6fd0,
 };
 export const PAINT_COLORS = [C.white, C.pearl, C.silver, C.steel, C.graphite, C.black, C.navy, C.azure, C.teal, C.burgundy, C.sand, C.forest];
 export const PAINT_BY_BODY = {
@@ -69,11 +72,14 @@ export const PAINT_BY_BODY = {
   pickup: [C.white, C.sand, C.forest, C.red, C.steel, C.olive, C.navy],
   van: [C.white, C.pearl, C.silver, C.azure, C.sand],
   truck: [C.white, C.azure, C.red, C.teal, C.graphite],
+  rearcoupe: [C.lime, C.orange, C.white, C.red, C.chalk, C.shark, C.black],
+  reargt: [C.silver, C.graphite, C.chalk, C.black, C.navy, C.white, C.burgundy],
 };
 export const PAINT_NAMES = {
   [C.white]: 'Beyaz', [C.pearl]: 'Sedef', [C.silver]: 'Gümüş', [C.steel]: 'Çelik Grisi', [C.graphite]: 'Grafit', [C.black]: 'Siyah',
   [C.navy]: 'Lacivert', [C.azure]: 'Boğaz Mavisi', [C.teal]: 'Marmara Turkuazı', [C.burgundy]: 'Bordo', [C.red]: 'Kırmızı', [C.sand]: 'Kum Beji',
   [C.forest]: 'Orman Yeşili', [C.orange]: 'Günbatımı Turuncusu', [C.yellow]: 'Sarı', [C.olive]: 'Zeytin',
+  [C.lime]: 'Zehir Yeşili', [C.chalk]: 'Tebeşir Grisi', [C.shark]: 'Köpekbalığı Mavisi',
 };
 
 // ------------------------------------------------------------------------------------------------ shared type cache
@@ -255,6 +261,22 @@ export function buildVehicleModel(def, opts = {}) {
   };
 
   let headOn = false;
+  // active rear spoiler (style spoiler.kind 'active'): lift (m) from the speed seen between setLights calls
+  const activeLift = !!(st.spoiler && st.spoiler.kind === 'active');
+  let liftT = -1, liftX = 0, liftZ = 0, lift = 0, liftTarget = 0;
+  const updateLift = (s, brake) => {
+    const t = num(s.time), p = group.position, dt = t - liftT;
+    if (liftT >= 0 && dt > 1e-3 && dt < 0.5) {
+      const v = Math.hypot(p.x - liftX, p.z - liftZ) / dt;
+      // hysteresis: up at 90 km/h, high above 160 km/h (and as an air brake when braking hard from speed)
+      if (v > 44 || (brake > 0.5 && v > 30)) liftTarget = 0.11;
+      else if (v > 25) liftTarget = liftTarget > 0.1 && v > 38 ? 0.11 : 0.06;
+      else if (v < 19) liftTarget = 0;
+      lift += (liftTarget - lift) * Math.min(1, dt * 2.5);
+    } else if (dt < 0 || dt >= 0.5) lift = liftTarget = 0;
+    liftT = t; liftX = p.x; liftZ = p.z;
+    lights[LIGHT.lift] = lift;
+  };
   const applyGeo = () => {
     for (const [mesh, src] of [[paintMesh, type.paintGeo], [glassMesh, type.glassGeo], [detMesh, type.detGeo]]) {
       if (mesh.geometry !== src) mesh.geometry.dispose();
@@ -289,6 +311,7 @@ export function buildVehicleModel(def, opts = {}) {
         lights[LIGHT.sirenR] = ph < 0.5 ? on * 14 : 0.04;
         lights[LIGHT.sirenB] = ph < 0.5 ? 0.04 : on * 16;
       } else { lights[LIGHT.sirenR] = 0; lights[LIGHT.sirenB] = 0; }
+      if (activeLift) updateLift(s, brake);
       headOn = head > 0.05;
       const showBeam = headOn && lod === 0;
       if (beam.visible !== showBeam) beam.visible = showBeam;

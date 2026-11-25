@@ -76,6 +76,10 @@ const TYPES = {
   sport: { guardAt: 0.46, longRatio: 1.22, t100: 5.0, gears: 6, v1: 72, fF: 1.95, fR: 2.02, zeta: 0.7, up: 0.09, droop: 0.1, comF: 0.1, fw: 0.47, arb: 0.38, arbF: 0.56, rearGrip: 1.0, peak: 7, slide: 0.84, tc: 2.2, shift: 0.12, bias: 0.62, lock: 34, steerIn: 4.6, steerOut: 6.5, allow: 0.9, counter: 0.6, yawI: 0.84, rollC: 0.17, yawDamp: 0.25, down: 0.16, curve: { peak: 0.68, low: 0.62, high: 0.8 } },
   muscle: { guardAt: 0.55, t100: 5.5, gears: 5, v1: 80, fF: 1.5, fR: 1.5, zeta: 0.6, up: 0.11, comF: 0.15, fw: 0.51, longRatio: 1.25, arb: 0.28, arbF: 0.46, rearGrip: 0.95, peak: 9.5, slide: 0.8, tc: 2.1, shift: 0.2, bias: 0.66, counter: 0.7, yawI: 1.02, yawDamp: 0.25, spinGuard: 2.8, down: 0.04, curve: { peak: 0.42, low: 0.86, high: 0.66 } },
   super: { guardAt: 0.36, t100: 3.6, gears: 6, v1: 92, fF: 2.25, fR: 2.3, zeta: 0.72, up: 0.075, droop: 0.085, comF: 0.06, fw: 0.43, arb: 0.45, arbF: 0.56, rearGrip: 1.06, peak: 6.5, slide: 0.9, tc: 1.6, shift: 0.08, bias: 0.6, lock: 32, steerIn: 4.6, steerOut: 6.5, allow: 0.8, counter: 0.5, yawI: 0.9, rollC: 0.19, pitchC: 0.3, yawDamp: 0.4, hiStab: 1.8, down: 0.42, frontShare: 0.34, curve: { peak: 0.64, low: 0.66, high: 0.84 }, yb: 0.27 },
+  // rear-engine pair: ~38 / 62 weight split, low CoM, wide rear tyres. RS = RWD track car (lively rear, sharp turn-in,
+  // big downforce); Turbo = AWD grand tourer (more front torque, heavier, very stable at speed).
+  akbaba_rs: { guardAt: 0.4, longRatio: 1.42, t100: 3.2, gears: 7, v1: 70, fF: 2.3, fR: 2.2, zeta: 0.72, up: 0.075, droop: 0.085, comF: 0.07, fw: 0.39, arb: 0.46, arbF: 0.6, rearGrip: 1.07, peak: 6.5, slide: 0.88, tc: 1.95, shift: 0.07, bias: 0.6, lock: 33, steerIn: 5.0, steerOut: 7, allow: 0.85, counter: 0.6, yawI: 0.86, rollC: 0.19, pitchC: 0.3, yawDamp: 0.32, spinGuard: 2.4, hiStab: 1.5, down: 0.5, curve: { peak: 0.78, low: 0.58, high: 0.86 }, yb: 0.27 },
+  akbaba_turbo: { guardAt: 0.34, longRatio: 1.32, t100: 2.7, gears: 8, v1: 72, fF: 2.05, fR: 2.1, zeta: 0.72, up: 0.08, droop: 0.09, comF: 0.075, fw: 0.39, arb: 0.44, arbF: 0.63, rearGrip: 1.13, peak: 6.8, slide: 0.9, tc: 1.6, shift: 0.06, bias: 0.62, lock: 33, steerIn: 4.4, steerOut: 6.5, allow: 0.75, counter: 0.5, yawI: 0.95, rollC: 0.19, pitchC: 0.3, yawDamp: 0.55, spinGuard: 2.6, hiStab: 2.0, down: 0.3, frontShare: 0.4, curve: { peak: 0.5, low: 0.8, high: 0.76 }, yb: 0.27 },
   suv: { hbTurn: 0.5, t100: 9, v1: 50, fF: 1.32, fR: 1.42, zeta: 0.6, up: 0.17, droop: 0.16, comF: 0.21, fw: 0.55, arb: 0.25, arbF: 0.62, rearGrip: 1.04, peak: 9.5, lock: 34, steerIn: 3.2, yawI: 1.08, rollI: 1.2, rollC: 0.1, offroad: 0.8, frontShare: 0.45, yb: 0.36, curve: { peak: 0.48, low: 0.8, high: 0.7 } },
   pickup: { guardAt: 0.4, hbTurn: 0.6, t100: 10.5, v1: 45, fF: 1.36, fR: 1.66, zeta: 0.58, up: 0.17, droop: 0.16, comF: 0.2, fw: 0.57, arb: 0.23, arbF: 0.56, rearGrip: 0.98, peak: 9.5, slide: 0.83, tc: 2.1, lock: 36, steerIn: 3.2, yawI: 1.1, rollI: 1.2, rollC: 0.1, offroad: 0.7, yb: 0.38, curve: { peak: 0.44, low: 0.84, high: 0.66 } },
   van: { ls: 0.1, hbTurn: 0.8, t100: 13, v1: 42, fF: 1.3, fR: 1.5, zeta: 0.62, up: 0.15, droop: 0.14, comF: 0.24, fw: 0.56, arb: 0.3, arbF: 0.64, rearGrip: 1.05, peak: 10, tc: 1.5, shift: 0.3, lock: 37, steerIn: 2.8, steerOut: 4.5, yawI: 1.15, rollI: 1.15, rollC: 0.14, yawDamp: 0.5, yb: 0.34, curve: { peak: 0.42, low: 0.84, high: 0.64 } },
@@ -116,6 +120,7 @@ function hullShapes(def, yb) {
     case 'coupe': return cab(0.52, 0.2, -0.08);
     case 'muscle': return cab(0.52, 0.2, -0.1);
     case 'super': return cab(0.56, 0.2, -0.02);
+    case 'rearcoupe': case 'reargt': return cab(0.55, 0.23, -0.07);
     case 'suv': return cab(0.52, 0.33, -0.07, 0.43);
     case 'pickup': return cab(0.5, 0.16, 0.07, 0.43);
     case 'van': return cab(0.45, 0.44, -0.03, 0.46);
@@ -131,7 +136,7 @@ function hullShapes(def, yb) {
 
 /** Seat cushion points (model space) — seat 0 is the driver (left-hand drive: +X). */
 function seatLayout(def, yb) {
-  const frontZ = { hatch: 0.02, sedan: 0, coupe: -0.06, muscle: -0.1, super: -0.02, suv: 0, pickup: 0.06, van: 0.2, truck: 0.32 }[def.body] ?? 0;
+  const frontZ = { hatch: 0.02, sedan: 0, coupe: -0.06, muscle: -0.1, super: -0.02, rearcoupe: -0.02, reargt: -0.02, suv: 0, pickup: 0.06, van: 0.2, truck: 0.32 }[def.body] ?? 0;
   const x = def.width * 0.22;
   const y = yb + (def.body === 'truck' ? 0.75 : def.height > 1.7 ? 0.38 : 0.2);
   const zf = def.length * frontZ, zr = zf - def.length * 0.19;

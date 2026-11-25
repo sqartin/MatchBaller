@@ -13,7 +13,7 @@
 //   setDamage(v)   is a level that releases itself: it fades out ~0.3 s after the last call. Call it once for a hit
 //                  flash, or every frame (e.g. with 1 - health / maxHealth) for a sustained pulsing vignette.
 //   setSpeed / setSaturation / setExposure are persistent levels (set them back yourself).
-//   tune({ bloom, bloomThreshold, bloomKnee, bloomRadius, nightBloom, vignette, contrast, tint, grain, saturation })
+//   tune({ bloom, bloomThreshold, bloomWhite (threshold gain for white / desaturated emitters), bloomKnee, bloomRadius, nightBloom, vignette, contrast, tint, grain, saturation })
 //                  look parameters (partial update). Bloom threshold is in EXPOSED scene units: anything a material
 //                  outputs above ~1.3 / exposure on its brightest channel glows (emissiveIntensity ≥ 2 does).
 //   snap()         jump the smoothed values to their targets (hard cuts: respawn, cutscene start)
@@ -53,7 +53,7 @@ const TIERS = {
   ultra: { bloomSize: 432, bloomMips: 5, speedTaps: 9, raysSize: 270, raysTaps: 22, ca: true, sharpen: 0.08, aoTaps: 12 },
 };
 const LOOK_LIMITS = {
-  bloom: [0, 3], bloomThreshold: [0.2, 8], bloomKnee: [0.01, 4], bloomRadius: [0, 1], nightBloom: [0, 2],
+  bloom: [0, 3], bloomThreshold: [0.2, 8], bloomWhite: [0, 4], bloomKnee: [0.01, 4], bloomRadius: [0, 1], nightBloom: [0, 2],
   vignette: [0, 1], contrast: [0, 0.6], tint: [0, 1], grain: [0, 0.08], saturation: [0, 1.5],
   rays: [0, 3], raysThreshold: [0.1, 8], sharpen: [-1, 1.5], ca: [0, 0.02], grade: [0, 1], ao: [0, 1],
 };
@@ -72,7 +72,7 @@ const _sun = new THREE.Vector3();
 
 export function createPostfx(game) {
   const look = {
-    bloom: 0.85, bloomThreshold: 1.3, bloomKnee: 0.4, bloomRadius: 0.2, nightBloom: 0.5,
+    bloom: 0.85, bloomThreshold: 1.3, bloomWhite: 1.2, bloomKnee: 0.4, bloomRadius: 0.2, nightBloom: 0.5,
     vignette: 0.26, contrast: 0.1, tint: 1, grain: 0.009, saturation: 1.05,
     rays: 0.35, raysThreshold: 2.4, sharpen: -1, ca: 0.002, grade: 1, ao: 0.7,
   };
@@ -309,6 +309,7 @@ export function createPostfx(game) {
       bloomPass.enabled = on;
       bloomPass.exposure = exposure;
       bloomPass.threshold = look.bloomThreshold;
+      bloomPass.white = look.bloomWhite;
       bloomPass.knee = look.bloomKnee;
       bloomPass.radius = look.bloomRadius;
       u.uBloom.value = on ? look.bloom * (1 + look.nightBloom * nightFactor()) : 0;

@@ -258,6 +258,9 @@ function authorRoads(rng) {
   R('Suadiye Caddesi', 'street', [[1060, 724], [1060, 960]], { trim1: true, parking: 'right' });
   authorOutskirts(R, rng, { XW, XE, xw, xe });
   authorSquare(R, rng);
+  // (last, so the ids / random streams of everything authored before stay as they were)
+  // Parkur Yolu: unpaved forest track from Bahçeköy Yolu to the OFF-ROAD PARKURU trailhead (layoutForest.js); traffic keeps out
+  R('Parkur Yolu', 'service', [[-2190, -1900], [-2400, -1932], [-2588, -1960]], { end1: 'culdesac', speedLimit: 8.3, unpaved: true });
   return roads;
 }
 
@@ -377,7 +380,7 @@ function resolveProps(road, mx, mz) {
   const lanes = pick('lanes'), laneWidth = pick('laneWidth'), median = pick('median'), oneWay = pick('oneWay'), parking = pick('parking');
   const strips = parking === 'both' ? 2 : parking === 'none' ? 0 : 1;
   const width = (oneWay ? lanes : lanes * 2) * laneWidth + median + strips * PARKING_WIDTH + 2 * d.shoulder;
-  return { name, kind, lanes, laneWidth, median, oneWay, parking, sidewalk: pick('sidewalk'), speedLimit: pick('speedLimit'), width: round2(width), rank: d.rank };
+  return { name, kind, lanes, laneWidth, median, oneWay, parking, sidewalk: pick('sidewalk'), speedLimit: pick('speedLimit'), width: round2(width), rank: d.rank, unpaved: !!road.unpaved };
 }
 
 /**

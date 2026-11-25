@@ -28,7 +28,7 @@ function gm(la, lb) {
 }
 
 export function buildLand(layout, b, col, opts) {
-  const B = layout.bounds, Y = opts.promenadeY;
+  const B = layout.bounds, Y = opts.promenadeY, relief = layout.relief || null;
   const H = (x, z) => groundAt(x, z);                    // ground without decks / bridge
   const DEFAULT = { merkez: L.sidewalk, eski_carsi: L.sidewalk, liman: L.asphalt, sanayi: L.dirt, yamaclar: L.grass, kordon: L.grass };
   const isletD = (x, z) => Math.hypot(x - ISLAND.x, z - ISLAND.z);
@@ -63,6 +63,8 @@ export function buildLand(layout, b, col, opts) {
     for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
       const u = offshore((xs[i] + xs[i + 1]) * 0.5, (zs[j] + zs[j + 1]) * 0.5);
       kind[j * NX + i] = u < -(HD + BEACH_TOP + 1) ? 1 : u > HD + 82 ? 0 : 2;
+      // 3 = the off-road relief (terrainOffroad.js builds its mesh + heightfield colliders): no flat quad, no land slab
+      if (kind[j * NX + i] === 1 && relief && relief.inside((xs[i] + xs[i + 1]) * 0.5, (zs[j] + zs[j + 1]) * 0.5)) kind[j * NX + i] = 3;
     }
     const types = zs.map((z) => xs.map((x) => gType(x, z, -100)));
     for (let j = 0; j < NZ; j++) {
@@ -140,7 +142,7 @@ export function buildLand(layout, b, col, opts) {
     quay: U(L.concrete, tintOf(L.concrete, 134, 132, 127), 0.6), container_yard: U(L.concrete, tintOf(L.concrete, 104, 106, 108), 0.7), truck_park: U(L.asphalt, [1.35, 1.33, 1.28], 0.9),
     parking: U(L.asphalt, [1.05, 1.05, 1.07], 0.9), plaza: U(L.plaza, tintOf(L.plaza, 176, 164, 148), 0.6), stadium: U(L.concrete, tintOf(L.concrete, 166, 164, 158), 0.6),
     beach: U(L.sand, tintOf(L.sand, 216, 194, 152), 0.4),       // rect beaches (Kilyos, Riva); the Moda beach is a poly + analytic slope
-    park: U(L.grass, tintOf(L.grass, 78, 120, 50), 0.3), garden: U(L.grass, tintOf(L.grass, 84, 122, 56), 0.3), scrapyard: U(L.dirt, tintOf(L.dirt, 98, 86, 76), 0.3), tank_farm: U(L.asphalt_worn, tintOf(L.asphalt_worn, 112, 108, 102), 0.5),
+    park: U(L.grass, tintOf(L.grass, 78, 120, 50), 0.3), trailhead: U(L.dirt, tintOf(L.dirt, 122, 102, 80), 0.35), garden: U(L.grass, tintOf(L.grass, 84, 122, 56), 0.3), scrapyard: U(L.dirt, tintOf(L.dirt, 98, 86, 76), 0.3), tank_farm: U(L.asphalt_worn, tintOf(L.asphalt_worn, 112, 108, 102), 0.5),
   };
   const edging = M(L.concrete, { tint: tintOf(L.concrete, 176, 174, 168), wet: 0.5 });
   for (const a of layout.areas) {
@@ -161,7 +163,7 @@ export function buildLand(layout, b, col, opts) {
   {
     const wp = M(L.asphalt, { bias: 0, paint: true, tint: [0.86, 0.86, 0.83], wet: 0.6 });
     for (const s of layout.parkingSpots) {
-      if (s.kind !== 'lot') continue;
+      if (s.kind !== 'lot' || s.vehicle) continue;              // (the off-road trailhead is an unmarked dirt lot)
       const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw), rx = fz, rz = -fx;
       for (const sd of [-1, 1]) {
         const cx = s.x + rx * sd * 1.35, cz = s.z + rz * sd * 1.35;

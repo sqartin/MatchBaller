@@ -22,11 +22,13 @@ const MAT = {
   kerb: M(L.concrete, { wet: 0.5, tint: tintOf(L.concrete, 176, 174, 168) }),
   median: M(L.concrete, { wet: 0.5, tint: tintOf(L.concrete, 150, 148, 143) }),
   grass: M(L.grass, { tint: tintOf(L.grass, 84, 116, 50), wet: 0.3 }),
+  dirt: M(L.dirt, { wet: 0.45, tint: tintOf(L.dirt, 126, 104, 80) }),     // unpaved tracks (edge.unpaved: Parkur Yolu)
 };
 const paint = (layer, tint) => M(layer, { bias: 0, paint: true, tint, wet: 0.6 });
 const WHITE = [0.86, 0.86, 0.83], YELLOW = [0.92, 0.66, 0.1];
 
 function roadLayer(e) {
+  if (e.unpaved) return 'dirt';
   if (e.district === 'eski_carsi' && (e.kind === 'alley' || e.width <= 6.5)) return 'cobble';
   if (e.kind === 'service') return 'worn';
   return 'asphalt';
@@ -263,7 +265,7 @@ export function buildRoads(layout, b, col) {
         col.box({ x: c[0], y: 0.5, z: c[2], hx: 0.28, hy: 0.5, hz: (m1 - m0) * 0.5, yaw: e.yaw });
       }
     }
-    if (cobble || tB - tA < 3) continue;
+    if (cobble || e.unpaved || tB - tA < 3) continue;
 
     // -------------------------------------------------------- markings
     const layer = L.asphalt;

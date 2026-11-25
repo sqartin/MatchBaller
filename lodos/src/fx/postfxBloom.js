@@ -7,7 +7,8 @@
 //   - linear-sampled Gaussian kernels with baked weights (R fetches for a 2R-1 tap kernel), 3..5 mips
 //   - no full-resolution blit: the composite stays in a small target that the final pass samples (`pass.texture`)
 //
-// API: new BloomPass({ size, mips })  ·  threshold, knee, radius (0 tight .. 1 wide), exposure, maxLuma
+// API: new BloomPass({ size, mips })  ·  threshold, knee, radius (0 tight .. 1 wide), exposure, maxLuma, white (threshold
+//      gain for desaturated emitters, wave 3 lighting pass)
 //      texture (composite, already exposed)  ·  width/height/mips  ·  setSize(fullW, fullH)  ·  dispose()
 import * as THREE from 'three';
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
@@ -26,6 +27,7 @@ uniform float uExposure;
 uniform float uThreshold;
 uniform float uKnee;
 uniform float uMaxLuma;
+uniform float uWhite;
 varying vec2 vUv;
 
 vec3 bright(vec2 uv) {
@@ -34,9 +36,12 @@ vec3 bright(vec2 uv) {
   if (isnan(s) || isinf(s)) return vec3(0.0);       // a broken material must not smear through the blur chain
   c = max(c, vec3(0.0)) * uExposure;
   float b = max(c.r, max(c.g, c.b));
-  float soft = clamp(b - uThreshold + uKnee, 0.0, 2.0 * uKnee);
+  // white-ish emitters (sign boards, lit paper, white walls in the sun) need more energy to bloom than coloured light
+  // (sodium / LED lamps, neon, tail lights): the threshold rises with min/max channel ratio
+  float thr = uThreshold * (1.0 + uWhite * min(c.r, min(c.g, c.b)) / max(b, 1.0e-4));
+  float soft = clamp(b - thr + uKnee, 0.0, 2.0 * uKnee);
   soft = soft * soft / (4.0 * uKnee + 1.0e-4);
-  float amount = min(max(soft, b - uThreshold), uMaxLuma);
+  float amount = min(max(soft, b - thr), uMaxLuma);
   return c * (amount / max(b, 1.0e-4));
 }
 
@@ -102,6 +107,7 @@ export class BloomPass extends Pass {
     this.radius = 0.2;
     this.exposure = 1;
     this.maxLuma = 24;
+    this.white = 1.2;         // threshold × (1 + white · min/max channel): white boards bloom less than coloured lights
     this.width = 0;
     this.height = 0;
     this._radiusApplied = -1;
@@ -122,7 +128,7 @@ export class BloomPass extends Pass {
     }
     this._prefilter = makeMaterial('BloomPrefilter', {
       tDiffuse: { value: null }, uOffset: { value: new THREE.Vector2() },
-      uExposure: { value: 1 }, uThreshold: { value: 1 }, uKnee: { value: 0.5 }, uMaxLuma: { value: 24 },
+      uExposure: { value: 1 }, uThreshold: { value: 1 }, uKnee: { value: 0.5 }, uMaxLuma: { value: 24 }, uWhite: { value: 1.2 },
     }, PREFILTER_FRAG);
     const cu = { uWeights: { value: this._weights } };
     for (let i = 0; i < this.mips; i++) cu[`tMip${i}`] = { value: this._v[i].texture };
@@ -177,6 +183,7 @@ export class BloomPass extends Pass {
     pu.uThreshold.value = this.threshold;
     pu.uKnee.value = Math.max(1e-3, Math.min(this.knee, this.threshold));
     pu.uMaxLuma.value = this.maxLuma;
+    pu.uWhite.value = this.white;
     quad.material = this._prefilter;
     renderer.setRenderTarget(this._bright);
     renderer.clear(true, false, false);     // every draw covers the target; the clear only spares tile GPUs a load

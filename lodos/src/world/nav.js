@@ -18,7 +18,10 @@
 //   nextEdges(nodeId, fromEdgeId) → REUSED array of REUSED records { edge, dirSign, node (far node id), turn, angle }
 //       legal exits when arriving at nodeId over fromEdgeId (pass −1 to list every exit). turn: 'straight'|'left'|'right'|'uturn'
 //       ('uturn' = back onto fromEdgeId, only listed for two-way roads); angle = signed turn in radians (+ = right).
+//       Unpaved edges (edge.unpaved: the Parkur Yolu forest track) are never offered as exits (only as the u-turn back),
+//       so traffic / AI cruising never drive in; findPath (GPS) still routes over them.
 //   randomLanePoint(near {x,z}, minDist, maxDist, rng) → { edge, dirSign, lane, t, x, y, z, yaw } | null    REUSED object
+//       (never on an unpaved edge)
 //   randomSidewalkPoint(near {x,z}, minDist, maxDist, rng) → { x, z, yaw, node (nearest walk node id) } | null     REUSED object
 //   walkNodes, walkEdges; nearestWalkNode(x, z) → walk node; walkNeighbors(walkNodeId) → REUSED array of walk node ids;
 //   walkPath(from {x,z}, to {x,z}) → [{ x, z }]       A* over the pedestrian graph (starts / ends at the nearest walk nodes)
@@ -156,6 +159,7 @@ export function createNav(layout) {
     for (let i = 0; i < n.edges.length; i++) {
       const e = edges[n.edges[i]], sign = e.a === nodeId ? 1 : -1;
       if (e.oneWay && sign < 0) continue;
+      if (e.unpaved && e !== from) continue;              // unpaved tracks (Parkur Yolu): no traffic / AI cruising into them
       let rec = exitPool[exits.length]; if (!rec) rec = exitPool[exits.length] = { edge: null, dirSign: 1, node: 0, turn: 'straight', angle: 0 };
       const ox = e.dirX * sign, oz = e.dirZ * sign;
       rec.edge = e; rec.dirSign = sign; rec.node = sign > 0 ? e.b : e.a;
@@ -264,6 +268,7 @@ export function createNav(layout) {
       const ang = rng.next() * Math.PI * 2, r = Math.sqrt(minDist * minDist + (maxDist * maxDist - minDist * minDist) * rng.next());
       const hit = nearestRoad(near.x + Math.cos(ang) * r, near.z + Math.sin(ang) * r, 40);
       if (!hit) continue;
+      if (hit.edge.unpaved) continue;                   // no traffic / police spawns on unpaved tracks
       const e = hit.edge, dirSign = e.oneWay ? 1 : rng.next() < 0.5 ? 1 : -1, lane = Math.floor(rng.next() * e.lanes);
       // stay clear of the junction boxes at both ends
       const m = Math.min(0.5, (nodes[e.a].radius + 6) / e.length);

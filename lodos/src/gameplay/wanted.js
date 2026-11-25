@@ -35,7 +35,16 @@
 //                             moment the floor expires.
 //   holdLevel, holdTime       current floor level (0 = none) and seconds left
 //   dispose()
-// Events: 'wanted:changed' { level, prev }, 'wanted:state' { state }, 'wanted:crime' { reason, points, witnessed: 'cop'|'civilian'|'victim' },
+//   violent                   bool: the police know of a violent crime (shooting, killing, armed assault, running people
+//                             over, attacking the police, explosions) in the current wanted episode (cleared at level 0).
+//                             police.js uses it: violent → officers shoot on sight; otherwise they try to arrest.
+//   timeSinceViolent          seconds since the police learnt of the last violent crime (999 when none)
+//   VIOLENT                   { kind: true } the violent crime kinds; crime() opts.violent (bool) overrides it per call
+//                             (fist fights count as 'assault' but are not violent → arrest, not gunfire)
+//   markViolent()             police / missions: the player resisted (drew a gun on officers…) → violent from now on
+// Events: 'wanted:changed' { level, prev }, 'wanted:state' { state },
+//         'wanted:crime' { reason, points, witnessed: 'cop'|'civilian'|'victim', violent, witness (Character|null: the cop
+//                          who saw it when witnessed === 'cop'), position (Vector3, reused) },
 //         'wanted:report' { state: 'calling'|'reported'|'cancelled', witness, kind } (payload reused),
 //         'wanted:escalated' { level } (time-based step).
 // Audio: 'wanted_up' on a level-up, 'wanted_clear' when the search ends; music 'chase' while pursued at level ≥ 2
@@ -70,6 +79,11 @@ export const CRIME = Object.freeze({
   copAirDown:     { points: 80, radius: 0,  cooldown: 0,    min: 4, cap: 5 },     // police helicopter shot down
   armorDown:      { points: 60, radius: 0,  cooldown: 0,    min: 4, cap: 5 },     // police armour destroyed
 });
+/** Crimes the police answer with gunfire (the rest: chase + arrest unless the player resists). */
+export const VIOLENT = Object.freeze({
+  gunfire: true, assault: true, hitAndRun: true, murder: true, gangKill: true, vehicleDestroyed: true, explosion: true,
+  copAssault: true, copRam: true, copCarShot: true, copKill: true, copAirDown: true, armorDown: true,
+});
 
 const SIGHT_FOOT = 60, SIGHT_VEHICLE = 85, CLOSE = 14;
 const SIGHT_INTERVAL = 0.2, GRACE = 2.5, MAX_RAYS = 3;
@@ -86,12 +100,13 @@ export function createWanted(game) {
   const _rayOpts = { mask: 1 };
   const evChanged = { level: 0, prev: 0 };
   const evState = { state: 'none' };
-  const evCrime = { reason: '', points: 0, witnessed: '' };
+  const evCrime = { reason: '', points: 0, witnessed: '', violent: false, witness: null, position: new THREE.Vector3() };
+  let violent = false, sinceViolent = 999;
   const evReport = { state: '', witness: null, kind: '' };
   const evEsc = { level: 0 };
   const reports = [];                 // live pending calls (pooled objects below)
   const reportPool = [];
-  for (let i = 0; i < MAX_REPORTS; i++) reportPool.push({ witness: null, kind: '', points: 0, min: 0, cap: 5, t: 0, delay: 0, position: new THREE.Vector3() });
+  for (let i = 0; i < MAX_REPORTS; i++) reportPool.push({ witness: null, kind: '', points: 0, min: 0, cap: 5, t: 0, delay: 0, violent: false, position: new THREE.Vector3() });
   let lastWitness = null, pursuitT = 0, notifyT = 0;
 
   let heat = 0, level = 0, state = 'none', maxLevel = 5;
@@ -135,19 +150,29 @@ export function createWanted(game) {
     const list = chars();
     if (!list || !pos) return '';
     const r2 = radius * radius, rc = Math.max(radius, COP_SIGHT), rc2 = rc * rc;
-    let civ = null, rays = 0;
+    // cops first, with their own ray budget (a crowd of pedestrians must not use up the rays before an officer is tested)
+    let rays = 0;
     for (let i = 0; i < list.length; i++) {
       const ch = list[i];
-      if (!ch || ch.alive === false || ch === victim || isPlayer(ch)) continue;
-      const cop = ch.team === 'police';
-      if (!cop && (civ || ch.team !== 'civilian')) continue;
+      if (!ch || ch.team !== 'police' || ch.alive === false || ch === victim || isPlayer(ch)) continue;
       const p = posOf(ch);
       if (!p) continue;
       const dx = p.x - pos.x, dz = p.z - pos.z, d2 = dx * dx + dz * dz;
-      if (d2 > (cop ? rc2 : r2)) continue;
-      // earshot (half the radius) needs no line of sight; beyond that the witness has to see it
+      if (d2 > rc2) continue;
+      // earshot (half the radius, at least 12 m) needs no line of sight; beyond that the officer has to see it
+      if (d2 > Math.max(r2 * 0.25, 144)) { if (rays >= 8) continue; rays++; if (!los(p, pos)) continue; }
+      lastWitness = ch; return 'cop';
+    }
+    let civ = null;
+    rays = 0;
+    for (let i = 0; i < list.length && !civ; i++) {
+      const ch = list[i];
+      if (!ch || ch.team !== 'civilian' || ch.alive === false || ch === victim || isPlayer(ch)) continue;
+      const p = posOf(ch);
+      if (!p) continue;
+      const dx = p.x - pos.x, dz = p.z - pos.z, d2 = dx * dx + dz * dz;
+      if (d2 > r2) continue;
       if (d2 > r2 * 0.25) { if (rays >= 6) continue; rays++; if (!los(p, pos)) continue; }
-      if (cop) { lastWitness = ch; return 'cop'; }
       civ = ch;
     }
     lastWitness = civ;
@@ -160,19 +185,19 @@ export function createWanted(game) {
     events.emit('wanted:report', evReport);
     evReport.witness = null;
   }
-  function queueReport(kind, def, pts, who, position, minLvl) {
+  function queueReport(kind, def, pts, who, position, minLvl, viol) {
     // merge into a call that is already being made (same witness, or nearby)
     for (let i = 0; i < reports.length; i++) {
       const r = reports[i];
       if (r.witness === who || r.position.distanceToSquared(position) < REPORT_MERGE * REPORT_MERGE) {
-        r.points += pts; if (minLvl > r.min) r.min = minLvl; if (def.cap > r.cap) r.cap = def.cap;
+        r.points += pts; if (minLvl > r.min) r.min = minLvl; if (def.cap > r.cap) r.cap = def.cap; if (viol) r.violent = true;
         if (CRIME[kind].points > CRIME[r.kind].points) r.kind = kind;
         return true;
       }
     }
     const r = reportPool.pop();
     if (!r) return false;
-    r.witness = who; r.kind = kind; r.points = pts; r.min = minLvl; r.cap = def.cap; r.t = 0;
+    r.witness = who; r.kind = kind; r.points = pts; r.min = minLvl; r.cap = def.cap; r.t = 0; r.violent = !!viol;
     r.delay = REPORT_DELAY[0] + game.rng.next() * (REPORT_DELAY[1] - REPORT_DELAY[0]);
     r.position.set(position.x, num(position.y), position.z);
     reports.push(r);
@@ -204,7 +229,7 @@ export function createWanted(game) {
       r.t += dt;
       if (r.t < r.delay) continue;
       _opts.position = r.position; _opts.min = r.min; _opts.cap = r.cap; _opts.force = false;
-      add(r.points, r.kind, _opts);
+      if (add(r.points, r.kind, _opts) && r.violent) markViolent();
       _opts.position = null;
       dropReport(i, 'reported');
     }
@@ -246,7 +271,7 @@ export function createWanted(game) {
     level = next;
     pursuitT = 0;
     if (level === 0) {
-      heat = 0; seen = false;
+      heat = 0; seen = false; violent = false;
       setState('none');
     } else {
       if (prev === 0) {
@@ -300,6 +325,7 @@ export function createWanted(game) {
     const pos = (opts && opts.position) || playerPos();
     if (!pos) return false;
     const reporter = opts && opts.reporter && opts.reporter.alive !== false ? opts.reporter : null;
+    const viol = opts && typeof opts.violent === 'boolean' ? opts.violent : !!VIOLENT[kind];
     let who = opts && opts.always ? 'victim' : '';
     let wch = null;
     if (!who || def.radius > 0 || reporter) {
@@ -313,23 +339,29 @@ export function createWanted(game) {
     let ok;
     // a crime the police know about always means at least one star (they come looking), minor mischief excepted
     const minLvl = Math.max(def.min, def.points >= 4 ? 1 : 0);
-    if (who === 'civilian' && wch && !(level > 0 && state === 'pursuit')) ok = queueReport(kind, def, pts, wch, pos, minLvl);
+    if (who === 'civilian' && wch && !(level > 0 && state === 'pursuit')) ok = queueReport(kind, def, pts, wch, pos, minLvl, viol);
     else {
       _opts.position = playerPos(); _opts.min = minLvl; _opts.cap = def.cap; _opts.force = false;
       ok = add(pts, kind, _opts);
+      if (ok && viol && level > 0) markViolent();
     }
-    evCrime.reason = kind; evCrime.points = pts; evCrime.witnessed = who;
+    evCrime.reason = kind; evCrime.points = pts; evCrime.witnessed = who; evCrime.violent = viol;
+    evCrime.witness = who === 'cop' ? wch : null;
+    evCrime.position.set(pos.x, num(pos.y), pos.z);
     events.emit('wanted:crime', evCrime);
+    evCrime.witness = null;
     return ok;
   }
   const _opts = { position: null, min: 0, cap: 5, force: false };
-  const _copts = { position: null, victim: null, always: false, reporter: null };
-  function commit(kind, position, victim, always, reporter) {
+  const _copts = { position: null, victim: null, always: false, reporter: null, violent: undefined };
+  function commit(kind, position, victim, always, reporter, viol) {
     _copts.position = position || null; _copts.victim = victim || null; _copts.always = !!always; _copts.reporter = reporter || null;
+    _copts.violent = typeof viol === 'boolean' ? viol : undefined;
     const r = crime(kind, _copts);
-    _copts.reporter = null; _copts.victim = null;
+    _copts.reporter = null; _copts.victim = null; _copts.violent = undefined;
     return r;
   }
+  function markViolent() { violent = true; sinceViolent = 0; }
 
   // ------------------------------------------------------------------ sight
   function scanSight() {
@@ -359,6 +391,7 @@ export function createWanted(game) {
   function reset() {
     const prev = level;
     heat = 0; seen = false; sinceSeen = 0; sinceShot = 999; downed = false; lastPoliceCar = null; pursuitT = 0;
+    violent = false; sinceViolent = 999;
     holdLvl = 0; holdT = 0;
     while (reports.length) dropReport(reports.length - 1, '');
     for (const k in cooldowns) cooldowns[k] = 0;
@@ -382,7 +415,7 @@ export function createWanted(game) {
     if (isCopEntity(t)) commit('copAssault', t.position, null, true);
     else if (t.team === 'civilian') {
       if (reports.length) cancelReportsBy(t);        // hurting a caller ends the call (they run / drop the phone)
-      commit('assault', t.position, t, false);
+      commit('assault', t.position, t, false, null, e.weapon !== 'fist');      // a fist fight: arrest, not gunfire
     }
   }
   function onKill(e) {
@@ -446,6 +479,10 @@ export function createWanted(game) {
     set suppressed(v) { suppressed = !!v; },
     get seen() { return seen; },
     get timeSinceShot() { return sinceShot; },
+    get violent() { return violent && level > 0; },
+    get timeSinceViolent() { return sinceViolent; },
+    VIOLENT,
+    markViolent() { if (level > 0) markViolent(); },
     lastKnownPosition: lastKnown,
     get searchProgress() { return state === 'search' && searchDur > 0 ? Math.min(1, searchT / searchDur) : 0; },
     get searchTimeLeft() { return state === 'search' ? Math.max(0, searchDur - searchT) : 0; },
@@ -491,6 +528,7 @@ export function createWanted(game) {
       dt = num(dt);
       if (dt <= 0) return;
       sinceShot += dt;
+      if (sinceViolent < 999) sinceViolent += dt;
       if (notifyT > 0) notifyT -= dt;
       for (const k in cooldowns) if (cooldowns[k] > 0) cooldowns[k] -= dt;
       if (reports.length) updateReports(dt);

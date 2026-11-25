@@ -38,6 +38,7 @@
 //   fx = (tile layer + 1000 × (family size − 1), per-building hash seed, lit: ≥ 0 lit-window fraction (+2 on residential
 //         tiles: rolling shutters / TV flicker) | −1 sign glowing at night | −2 always glowing, photographic surface slot or −1).
 import { TILES as T, SIGNS, SLOT_SIZE } from './buildingAtlas.js';
+import { zonePal, genVariant } from './buildingVariety.js';
 
 const C = (hex) => { const n = parseInt(hex.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255].map((v) => { const c = v / 255; return Math.round(255 * (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4))); }); };
 const PAL = {
@@ -71,10 +72,10 @@ export class MeshWriter {
     this.photo = photo; this.cap = cap; this.icap = cap * 2; this.nv = 0; this.ni = 0;
     this.pos = new Float32Array(cap * 3); this.nrm = new Int8Array(cap * 3); this.uv = new Float32Array(cap * 2); this.suv = new Float32Array(cap * 2);
     this.col = new Uint8Array(cap * 3); this.fx = new Float32Array(cap * 4); this.idx = new Uint32Array(this.icap);
-    this.ox = 0; this.oz = 0; this.c = 1; this.s = 0; this.seed = 0; this.su = 0;
+    this.ox = 0; this.oz = 0; this.c = 1; this.s = 0; this.seed = 0; this.su = 0; this.age = 0;
     this.layer = 0; this.rgb = WHITE; this.lit = 0; this.slot = -1; this.own = 1;
   }
-  place(x, z, yaw, seed) { this.ox = x; this.oz = z; this.c = Math.cos(yaw); this.s = Math.sin(yaw); this.seed = (seed >>> 0) % 251; this.su = (seed >>> 0) % 17; }
+  place(x, z, yaw, seed, age = 0) { this.ox = x; this.oz = z; this.c = Math.cos(yaw); this.s = Math.sin(yaw); this.seed = (seed >>> 0) % 251; this.su = (seed >>> 0) % 17; this.age = Math.min(0.45, Math.max(0, age * 0.45)); }
   _grow() {
     const cap = this.cap * 2, g = (a, n, K) => { const b = new K(n); b.set(a); return b; };
     this.pos = g(this.pos, cap * 3, Float32Array); this.nrm = g(this.nrm, cap * 3, Int8Array); this.uv = g(this.uv, cap * 2, Float32Array);
@@ -104,7 +105,7 @@ export class MeshWriter {
     this.nrm[i * 3] = Math.round((nx * c + nz * s) * 127); this.nrm[i * 3 + 1] = Math.round(ny * 127); this.nrm[i * 3 + 2] = Math.round((-nx * s + nz * c) * 127);
     this.uv[i * 2] = u; this.uv[i * 2 + 1] = v; this.suv[i * 2] = su; this.suv[i * 2 + 1] = sv;
     this.col[i * 3] = this.rgb[0]; this.col[i * 3 + 1] = this.rgb[1]; this.col[i * 3 + 2] = this.rgb[2];
-    this.fx[i * 4] = this.layer; this.fx[i * 4 + 1] = this.seed; this.fx[i * 4 + 2] = this.lit; this.fx[i * 4 + 3] = this.slot;
+    this.fx[i * 4] = this.layer; this.fx[i * 4 + 1] = this.seed + this.age; this.fx[i * 4 + 2] = this.lit; this.fx[i * 4 + 3] = this.slot;
     return i;
   }
   /** Quad p0..p3 counter-clockwise seen from outside; uv per corner; pass uv = null to use the surface uv. */
@@ -162,7 +163,7 @@ const WOOD_GW = { layer: T.WOOD_G.layer, bw: 2.8, n: 1 }, WOOD_GD = { layer: T.W
 const NOCTX = { zone: null, adj: 0, water: -1, pal: -1, lay: -1 };
 let CTX = NOCTX;
 /** Palette entry: the neighbour-aware index from ctx when given, else seeded. */
-const palPick = (a) => (CTX.pal >= 0 ? a[CTX.pal % a.length] : pick(a));
+const palPick = (a0) => { const a = zonePal(a0, CTX.zone) || a0; return CTX.pal >= 0 ? a[CTX.pal % a.length] : pick(a); };
 
 /** Face s of a rect (0 front +Z, 1 +X, 2 back, 3 −X): centre p, tangent t (viewer's left → right), outward n, half length hl. */
 const F = { tx: 1, tz: 0, nx: 0, nz: 1, px: 0, pz: 0, hl: 1, s: 0 };
@@ -453,53 +454,92 @@ function genOffice(W, b, det) {
 }
 
 // ---------------------------------------------------------------- Istanbul apartments
-/** Symmetric column pattern for nb bays: W window, L living, D balcony door, S stair (odd centre only). */
-function aptPattern(nb, stairFront) {
+/** Column pattern for nb bays: W window, L living, D balcony door, S small, stair (odd centre only).
+ *  rhythm (CTX.v): 0 symmetric mix (classic) · 1 pairs (W W S …) · 2 wide living windows · 3 doors + living · 4 irregular. */
+function aptPattern(nb, stairFront, rhythm = 0) {
+  if (rhythm === 4) { const k = [T.APT_W, T.APT_L, T.APT_D, T.APT_W, T.APT_S], o = []; for (let i = 0; i < nb; i++) o.push(stairFront && i === (nb >> 1) && (nb & 1) ? T.STAIR : k[(R() * k.length) | 0]); return o; }
   const half = [], kinds = [T.APT_W, T.APT_L, T.APT_D];
   const a = (R() * 3) | 0, c = (R() * 3) | 0;
-  for (let i = 0; i < (nb >> 1); i++) half.push(i === 0 ? kinds[a] : i === 1 ? kinds[c] : kinds[(a + i) % 3]);
+  for (let i = 0; i < (nb >> 1); i++) {
+    if (rhythm === 1) half.push(i % 3 === 2 ? T.APT_S : T.APT_W);
+    else if (rhythm === 2) half.push(i === 0 && nb > 3 ? T.APT_W : T.APT_L);
+    else if (rhythm === 3) half.push(i & 1 ? T.APT_L : T.APT_D);
+    else half.push(i === 0 ? kinds[a] : i === 1 ? kinds[c] : kinds[(a + i) % 3]);
+  }
   const mid = nb & 1 ? [stairFront ? T.STAIR : T.APT_W] : [];
   return half.concat(mid, half.slice().reverse());
 }
+/** Ground-floor column tiles for a ground-floor variant (CTX.v.gf). */
+function groundCols(nb, mid, gf) {
+  const cols = [];
+  for (let i = 0; i < nb; i++) {
+    let t = T.APT_R;
+    if (i === mid) t = gf === 'hall' ? T.HOTEL_G : T.APT_E;
+    else if (gf === 'shops' || gf === 'cafe') t = T.SHOP;
+    else if (gf === 'mixed') t = i < mid ? T.SHOP : T.APT_R;
+    else if (gf === 'glass') t = T.OFF_G;
+    else if (gf === 'garage') t = i === 0 || (i === nb - 1 && nb > 4) ? T.ROLL : T.APT_R;
+    else if (gf === 'hall') t = Math.abs(i - mid) === 1 ? T.OFF_G : T.SHOP;
+    cols.push(t);
+  }
+  return cols;
+}
+const NOV = { age: 0.5, mass: 'rect', roof: '', par: 0, gf: '', rhythm: 0, bay: 0, bal: -1, clad: '', setback: -1 };
 function genApartment(W, b, det) {
   seedR(b.seed);
   if ((b.district === 'sanayi' && b.floors <= 4 && R() < 0.75) || (b.floors <= 2 && R() < 0.5)) { genGecekondu(W, b, det); return; }
   seedR(b.seed ^ 0x2c1b3c6d);
+  const V = CTX.v || NOV, hasV = !!CTX.v;
   const hw = b.w / 2, hd = b.d / 2, H = b.height, fl = Math.max(2, b.floors);
-  const gh = Math.min(4.4, (H / fl) * 1.25), fh = (H - gh) / (fl - 1), rgb = jitter(palPick(PAL.apt)), kind = R() < 0.85 ? 'plaster' : 'conc';
-  const shopP = b.district === 'merkez' || b.district === 'eski_carsi' ? 0.7 : 0.3, shops = !b.poi && R() < shopP;
+  const gh = Math.min(4.4, (H / fl) * 1.25), fh = (H - gh) / (fl - 1), rgb = jitter(palPick(PAL.apt));
+  let kind = R() < 0.85 ? 'plaster' : 'conc';
+  if (V.clad === 'conc' || V.clad === 'brick' || V.clad === 'old' || V.clad === 'block') kind = V.clad;
+  const shopP = b.district === 'merkez' || b.district === 'eski_carsi' ? 0.7 : 0.3, shops0 = !b.poi && R() < shopP;
+  const gf = b.poi ? 'resi' : V.gf || (shops0 ? 'shops' : 'resi'), shops = gf === 'shops' || gf === 'cafe' || gf === 'mixed' || gf === 'hall';
   const lay = CTX.lay >= 0 ? CTX.lay % 4 : (R() * 4) | 0;               // 0 full overhang · 1 centre çıkma · 2 corner cumba · 3 flat + balconies
-  const rec = lay === 0 ? 0.9 + R() * 0.4 : 0, nbF = bays(b.w, 3.3 + R() * 0.3), stairFront = (nbF & 1) === 1 && R() < 0.7;
-  const pent = b.roof !== 'hip' && fl >= 5 && R() < 0.35, roofRgb = palPick(PAL.roof), lit = b.poi === 'safehouse' ? 0.7 : 0.5, flat = pick(PAL.flat);
+  const rec = lay === 0 ? 0.9 + R() * 0.4 : 0, bayW = 3.3 + R() * 0.3, nbF = bays(b.w, V.bay || bayW), stairFront = (nbF & 1) === 1 && R() < 0.7;
+  const pent0 = b.roof !== 'hip' && fl >= 5 && R() < 0.35, roofRgb = palPick(PAL.roof), lit = b.poi === 'safehouse' ? 0.7 : 0.5, flat = pick(PAL.flat);
+  const roofT = V.roof || (b.roof === 'hip' ? 'hip' : 'flat');
+  const pent = hasV ? V.setback > 0 && (roofT === 'flat' || roofT === 'ext') && fl >= 4 : pent0;
+  const nSet = pent ? (hasV ? Math.min(V.setback, fl - 3) : 1) : 0;
   const base = R() < 0.5 ? shade(rgb, 0.86) : jitter(PAL.apt[(CTX.pal + 5 + 16) % PAL.apt.length]);   // two-tone plinth on some
-  const flU = pent ? fl - 1 : fl, Hu = gh + (flU - 1) * fh;                                  // top of the main block
+  const baseKind = V.clad === 'stone' ? 'stone' : kind;
+  const flU = fl - nSet, Hu = gh + (flU - 1) * fh;                                  // top of the main block
   const sideFree = !adj(1) ? 1 : !adj(3) ? 3 : 0, cornerSide = lay === 2 && sideFree ? sideFree : 0;
+  const glassF = V.clad === 'glass', glassRgb = glassF ? palPick(PAL.glass) : null;
   if (!det) {
-    ring(W, 0, 0, hw, hd, 0, H, [T.APT_W, adj(1) ? T.FIRE : T.APT_S, T.APT_D, adj(3) ? T.FIRE : T.APT_S], fl, 0, rgb, lit, kind);
-    if (b.roof === 'hip') pitched(W, 'hip', hw, hd, H, Math.min(hw, hd) * 0.38, 0, 'roof', roofRgb, kind, rgb, false); else flatTop(W, 0, 0, hw, hd, H, 0, ROOFGREY);
+    const tiles = [glassF ? T.CW_A : T.APT_W, adj(1) ? T.FIRE : T.APT_S, T.APT_D, adj(3) ? T.FIRE : T.APT_S];
+    if (!hasV) {
+      ring(W, 0, 0, hw, hd, 0, H, tiles, fl, 0, rgb, lit, kind);
+      if (b.roof === 'hip') pitched(W, 'hip', hw, hd, H, Math.min(hw, hd) * 0.38, 0, 'roof', roofRgb, kind, rgb, false); else flatTop(W, 0, 0, hw, hd, H, 0, ROOFGREY);
+      return;
+    }
+    ring(W, 0, 0, hw, hd, 0, Hu, tiles, flU, 0, rgb, lit, kind);
+    for (let i = 1; i <= nSet; i++) { const back = 2.8 * i, phd = hd - back / 2; ring(W, 0, -back / 2, hw, phd, Hu + (i - 1) * fh, Hu + i * fh, tiles, 1, flU + i - 1, rgb, lit, kind); }
+    aptRoof(W, roofT, hw, hd, Hu, nSet, fh, roofRgb, kind, rgb, flat, lit, false);
     return;
   }
-  // ---- ground floor (shops / entrance / raised flats), recessed under a full-width overhang on lay 0
+  // ---- ground floor (shops / entrance / raised flats / café / glass storefront / garage / hall), recessed on lay 0
   face(0, hw, hd);
   {
-    const cols = [], mid = nbF >> 1;
-    for (let i = 0; i < nbF; i++) cols.push(i === mid ? T.APT_E : shops ? T.SHOP : T.APT_R);
-    columns(W, cols, -hw, hw, 0, gh, 0, 1, -rec, base, kind);
+    const mid = nbF >> 1, cols = groundCols(nbF, mid, gf);
+    columns(W, cols, -hw, hw, 0, gh, 0, 1, -rec, base, baseKind);
     if (rec > 0) {
       W.surf(kind, shade(rgb, 0.8)); W.bottom(-hw, hw, hd - rec, hd, gh);
-      W.surf(kind, base); face(1, hw, hd); fq(W, -hd, -hd + rec, 0, gh, 0); face(3, hw, hd); fq(W, hd - rec, hd, 0, gh, 0);
+      W.surf(baseKind, base); face(1, hw, hd); fq(W, -hd, -hd + rec, 0, gh, 0); face(3, hw, hd); fq(W, hd - rec, hd, 0, gh, 0);
       face(0, hw, hd);
       W.surf('conc', shade(base, 0.9)); for (const u of [-hw + 0.35, hw - 0.35]) fbox(W, u - 0.25, u + 0.25, 0, gh, -rec + 0.1, -0.15);
     }
-    // shop boards on the fascia zone, awnings on some, entrance canopy
+    // shop boards on the fascia zone, awnings on some, entrance canopy; café tables on the pavement
     if (shops && !MID) {
       const bw = (2 * hw) / nbF;
       for (let i = 0; i < nbF; i++) {
-        if (i === mid) continue;
+        if (cols[i] !== T.SHOP) continue;
         const uc = -hw + (i + 0.5) * bw;
         panel(W, shopSign(), uc, gh * 0.865, Math.min(bw * 0.86, 3.0), -rec + 0.05);
-        if (R() < 0.4) awning(W, uc - bw * 0.42, uc + bw * 0.42, gh * 0.74, (R() * 4) | 0);
+        if (R() < (gf === 'cafe' ? 1 : 0.4)) awning(W, uc - bw * 0.42, uc + bw * 0.42, gh * 0.74, (R() * 4) | 0);
       }
+      if (gf === 'cafe') cafeTables(W, -hw + 0.6, -hw + mid * bw - 0.4, 0.3);
     }
     const uc = -hw + (mid + 0.5) * ((2 * hw) / nbF);
     W.surf('conc', LIGHTM); fbox(W, uc - 1.2, uc + 1.2, gh * 0.8, gh * 0.8 + 0.18, -rec, -rec + 1.0, 0);
@@ -507,18 +547,19 @@ function genApartment(W, b, det) {
   for (const s of [1, 2, 3]) {
     face(s, hw, hd);
     const u0 = s === 1 ? -hd + rec : -F.hl, u1 = s === 3 ? hd - rec : F.hl;
-    W.fac(adj(s) ? T.FIRE : T.APT_R, base, undefined, kind); fq(W, u0, u1, 0, gh, 0, s * 40, s * 40 + bays(u1 - u0, 3.4), 0, 1);
+    W.fac(adj(s) ? T.FIRE : T.APT_R, base, undefined, baseKind); fq(W, u0, u1, 0, gh, 0, s * 40, s * 40 + bays(u1 - u0, 3.4), 0, 1);
   }
   // string course between the plinth and the upper floors
   if (!MID) { W.surf(kind, shade(rgb, 1.08)); face(0, hw, hd); fbox(W, -hw, hw, gh - 0.05, gh + 0.18, 0, 0.12, 0); }
   // ---- upper floors
   const nU = flU - 1, yU = gh;
-  const front = aptPattern(nbF, stairFront);
+  const front = aptPattern(nbF, stairFront, V.rhythm);
   let pu0 = 0, pu1 = 0, pd = 0;                                                     // projection on the front (u range, depth)
   if (lay === 1) { const w = Math.max(1, Math.round(nbF * 0.4)); const m0 = (nbF - w) >> 1; pu0 = -hw + (m0 * 2 * hw) / nbF; pu1 = pu0 + (w * 2 * hw) / nbF; pd = 0.8; }
   if (cornerSide) { const w = Math.min(2, nbF - 1); if (cornerSide === 1) { pu1 = hw; pu0 = hw - (w * 2 * hw) / nbF; } else { pu0 = -hw; pu1 = -hw + (w * 2 * hw) / nbF; } pd = 0.75; }
   face(0, hw, hd);
-  columns(W, front, -hw, hw, yU, Hu, 1, nU, 0, rgb, kind, 0, lit);
+  if (glassF) { W.fac(T.CW_A, glassRgb, 0.45, 'conc'); fq(W, -hw, hw, yU, Hu, 0, 0, bays(b.w, 3), 1, 1 + nU); }
+  else columns(W, front, -hw, hw, yU, Hu, 1, nU, 0, rgb, kind, 0, lit);
   if (pd > 0) { // projecting bay (çıkma / corner cumba): front + sides + soffit + cap
     const bw = (2 * hw) / nbF, i0 = Math.round((pu0 + hw) / bw), i1 = Math.round((pu1 + hw) / bw);
     const cols = []; for (let i = i0; i < i1; i++) cols.push(front[i] === T.STAIR ? T.STAIR : T.APT_W);
@@ -539,15 +580,33 @@ function genApartment(W, b, det) {
     for (let i = 0; i < nb; i++) cols.push(s === 2 ? (nb > 2 && i === (nb >> 1) && !stairFront ? T.STAIR : (i & 1) ? T.APT_S : T.APT_D) : (i === (nb >> 1) && nb > 2) ? T.APT_S : T.APT_W);
     columns(W, cols, -F.hl, F.hl, yU, Hu, 1, nU, 0, rgb, kind, 0, lit);
   }
+  // cladding bands (1960s–70s mosaic tiles / ceramic panels) between the window rows
+  if ((V.clad === 'mosaic' || V.clad === 'ceramic') && !MID) {
+    const t = V.clad === 'mosaic' ? T.MOSAIC : T.CERAMIC, crgb = V.clad === 'mosaic' ? WHITE : lighten(rgb);
+    for (const s of [0, 1, 3]) {
+      if (s && adj(s)) continue;
+      face(s, hw, hd); W.surf(t, crgb);
+      for (let f = 1; f <= nU; f++) { const y = yU + (f - 1) * fh; fq(W, -F.hl, F.hl, f === 1 ? y : y - 0.2 * fh, y + 0.25 * fh, 0.03); }
+    }
+  }
   // ---- balconies (front spans outside the projection, back spans), AC units
   if (!MID) {
     const bw = (2 * hw) / nbF, spans = [];
-    if (lay === 1) { spans.push([-hw + 0.3, pu0 - 0.2], [pu1 + 0.2, hw - 0.3]); }
+    const bt = glassF ? 0 : V.bal;
+    if (bt === 1) { if (pd > 0) { if (pu0 + hw > 2) spans.push([-hw + 0.3, pu0 - 0.2]); if (hw - pu1 > 2) spans.push([pu1 + 0.2, hw - 0.3]); } else spans.push([-hw + 0.3, hw - 0.3]); }
+    else if (bt === 2) { for (let i = 0; i < nbF; i++) { const u0 = -hw + i * bw + 0.35, u1 = -hw + (i + 1) * bw - 0.35; if ((i & 1) === 0 && i !== (nbF >> 1) && !(pd > 0 && u1 > pu0 && u0 < pu1)) spans.push([u0, u1, 0.75]); } }
+    else if (bt === 3) { if (!(pd > 0 && pu0 < -hw + bw * 1.5)) spans.push([-hw + 0.05, -hw + bw * 1.2, 1.15, 3]); if (!(pd > 0 && pu1 > hw - bw * 1.5)) spans.push([hw - bw * 1.2, hw - 0.05, 1.15, 1]); }
+    else if (bt === 0) { /* flat facade */ }
+    else if (lay === 1) { spans.push([-hw + 0.3, pu0 - 0.2], [pu1 + 0.2, hw - 0.3]); }
     else if (cornerSide) { if (cornerSide === 1) spans.push([-hw + bw * 0.5, pu0 - 0.3]); else spans.push([pu1 + 0.3, hw - bw * 0.5]); }
     else if (lay === 3) { const g = nbF >= 5 ? 2 : 1; if (g === 2) spans.push([-hw + 0.3, -bw * 0.6], [bw * 0.6, hw - 0.3]); else spans.push([-hw + bw * 0.5, hw - bw * 0.5]); }
     else if (R() < 0.6) spans.push([-hw + 0.4, -hw + bw * 2 - 0.2], [hw - bw * 2 + 0.2, hw - 0.4]);
     face(0, hw, hd);
-    for (const [u0, u1] of spans) if (u1 - u0 > 1.8) for (let f = 1; f <= nU; f++) balcony(W, u0, u1, yU + (f - 1) * fh, 1.15, shade(rgb, 0.96), kind, f, 0);
+    for (const [u0, u1, dep] of spans) if (u1 - u0 > (dep ? 1.2 : 1.8)) for (let f = 1; f <= nU; f++) balcony(W, u0, u1, yU + (f - 1) * fh, dep || 1.15, shade(rgb, 0.96), kind, f, 0);
+    for (const [, , , wrap] of spans) if (wrap && !adj(wrap)) { // corner balconies wrap round onto the free side
+      face(wrap, hw, hd); const a = wrap === 1 ? -hd + 0.05 : hd - Math.min(bw, hd), c = wrap === 1 ? -hd + Math.min(bw, hd) : hd - 0.05;
+      for (let f = 1; f <= nU; f++) balcony(W, a, c, yU + (f - 1) * fh, 1.0, shade(rgb, 0.96), kind, f + 40, 0);
+    }
     if (!adj(2)) { face(2, hw, hd); const w = Math.min(hw * 0.9, 6); for (let f = 1; f <= nU; f++) balcony(W, -w, w, yU + (f - 1) * fh, 1.1, shade(rgb, 0.96), kind, f + 20, 0); }
     const nAc = 2 + ((R() * 3) | 0);
     for (let i = 0; i < nAc; i++) {
@@ -559,27 +618,81 @@ function genApartment(W, b, det) {
   }
   // ---- roof
   seedR(b.seed ^ 0x51ed27);
-  if (b.roof === 'hip') {
+  if (!hasV && b.roof === 'hip') {
     pitched(W, 'hip', hw, hd, Hu, Math.min(hw, hd) * 0.36, 0.45, 'roof', roofRgb, kind, rgb, true);
-    if (!MID) {
-      for (let i = 0; i < 2 + ((R() * 2) | 0); i++) { const x = (R() * 2 - 1) * hw * 0.6, z = (R() * 2 - 1) * hd * 0.3, w = 0.5 + R() * 0.4; W.surf(kind, shade(rgb, 0.85)); W.box(x - w / 2, x + w / 2, Hu, Hu + Math.min(hw, hd) * 0.36 + 1.1, z - 0.25, z + 0.25); }
-      for (let i = 0; i < 1 + ((R() * 3) | 0); i++) dishAt(W, (R() * 2 - 1) * hw * 0.7, Hu + 1.2 + R(), hd * (0.2 + R() * 0.3), 0.4, R() - 0.5);
+    hipExtras(W, hw, hd, Hu, rgb, kind);
+  } else if (pent) { // setback storeys (çatı katı / stepped terraces) set back from the front, terraces with railings and pergolas
+    for (let i = 1; i <= nSet; i++) {
+      const back = 2.8 * i, phd = hd - back / 2, pcz = -back / 2, y0 = Hu + (i - 1) * fh, y1 = Hu + i * fh;
+      for (let s = 0; s < 4; s++) { face(s, hw, phd, 0, pcz); const t = s === 0 ? T.APT_D : adj(s) ? T.FIRE : T.APT_S; W.fac(t, rgb, lit, kind); fq(W, -F.hl, F.hl, y0, y1, 0, s * 40 + 7, s * 40 + 7 + bays(F.hl * 2, 3.4), fl + i - 1, fl + i); }
+      W.surf('conc', flat); W.top(-hw, hw, hd - back, hd - back + 2.8, y0);
+      if (!MID) { face(0, hw, hd - back + 2.8); W.fac(T.BAL, rgb, 0.4, kind); fq(W, -hw, hw, y0, y0 + 1.05, 0, 9, 9 + bays(b.w, 3.2), fl + 3, fl + 4); W.fac(T.DARK, WHITE, 0); fbox(W, -hw + 0.6, -hw + 4.2, y0 + 2.5, y0 + 2.62, -2.7, -0.2, 0); }
     }
+    const back = 2.8 * nSet, phd = hd - back / 2, pcz = -back / 2, Ht = Hu + nSet * fh;
+    if (roofT === 'ext' && !MID) roofExt(W, hw * 0.8, phd, Ht, rgb, kind, pcz);
+    flatTop(W, 0, pcz, hw, phd, Ht, hasV ? V.par || 0.8 : 0.8, flat, kind, rgb, true);
+    roofClutter(W, hw, phd, Ht, rgb, kind, 1 + ((R() * 2) | 0), 2, 1 + ((R() * 2) | 0), 0);
+  } else if (roofT === 'flat' || roofT === 'ext') {
+    flatTop(W, 0, 0, hw, hd, Hu, hasV ? V.par || 0.9 : 0.9, flat, kind, rgb, true);
+    // stair house over the core
+    const sx = stairFront ? 0 : (R() - 0.5) * hw * 0.5, sz = stairFront ? hd - 3.2 : -hd + 2.4;
+    W.surf(kind, shade(rgb, 0.95)); W.box(sx - 1.6, sx + 1.6, Hu, Hu + 2.6, sz - 1.8, sz + 1.8);
+    if (roofT === 'ext' && !MID) roofExt(W, hw, hd, Hu, rgb, kind, 0);
+    roofClutter(W, hw, hd, Hu, rgb, kind, 1 + ((R() * 3) | 0), 2 + ((R() * 3) | 0), 1 + ((R() * 3) | 0), b.district === 'sanayi' || R() < 0.15 ? 1 : 0);
   } else {
-    if (pent) { // penthouse (çatı katı) set back from the front, roof terrace with a railing and pergola
-      const back = 2.8, phd = hd - back / 2, pcz = -back / 2;
-      for (let s = 0; s < 4; s++) { face(s, hw, phd, 0, pcz); const t = s === 0 ? T.APT_D : adj(s) ? T.FIRE : T.APT_S; W.fac(t, rgb, lit, kind); fq(W, -F.hl, F.hl, Hu, H, 0, s * 40 + 7, s * 40 + 7 + bays(F.hl * 2, 3.4), fl, fl + 1); }
-      W.surf('conc', flat); W.top(-hw, hw, hd - back, hd, Hu);
-      flatTop(W, 0, pcz, hw, phd, H, 0.8, flat, kind, rgb, true);
-      if (!MID) { face(0, hw, hd); W.fac(T.BAL, rgb, 0.4, kind); fq(W, -hw, hw, Hu, Hu + 1.05, 0, 9, 9 + bays(b.w, 3.2), fl + 3, fl + 4); W.fac(T.DARK, WHITE, 0); fbox(W, -hw + 0.6, -hw + 4.2, Hu + 2.5, Hu + 2.62, -back + 0.1, -0.2, 0); }
-      roofClutter(W, hw, phd, H, rgb, kind, 1 + ((R() * 2) | 0), 2, 1 + ((R() * 2) | 0), 0);
-    } else {
-      flatTop(W, 0, 0, hw, hd, Hu, 0.9, flat, kind, rgb, true);
-      // stair house over the core
-      const sx = stairFront ? 0 : (R() - 0.5) * hw * 0.5, sz = stairFront ? hd - 3.2 : -hd + 2.4;
-      W.surf(kind, shade(rgb, 0.95)); W.box(sx - 1.6, sx + 1.6, Hu, Hu + 2.6, sz - 1.8, sz + 1.8);
-      roofClutter(W, hw, hd, Hu, rgb, kind, 1 + ((R() * 3) | 0), 2 + ((R() * 3) | 0), 1 + ((R() * 3) | 0), b.district === 'sanayi' || R() < 0.15 ? 1 : 0);
+    aptRoof(W, roofT, hw, hd, Hu, 0, fh, roofRgb, kind, rgb, flat, lit, true);
+    if (roofT === 'hip') hipExtras(W, hw, hd, Hu, rgb, kind);
+  }
+}
+function hipExtras(W, hw, hd, Hu, rgb, kind) {
+  if (MID) return;
+  for (let i = 0; i < 2 + ((R() * 2) | 0); i++) { const x = (R() * 2 - 1) * hw * 0.6, z = (R() * 2 - 1) * hd * 0.3, w = 0.5 + R() * 0.4; W.surf(kind, shade(rgb, 0.85)); W.box(x - w / 2, x + w / 2, Hu, Hu + Math.min(hw, hd) * 0.36 + 1.1, z - 0.25, z + 0.25); }
+  for (let i = 0; i < 1 + ((R() * 3) | 0); i++) dishAt(W, (R() * 2 - 1) * hw * 0.7, Hu + 1.2 + R(), hd * (0.2 + R() * 0.3), 0.4, R() - 0.5);
+}
+/** Roof of an apartment variant (far shells + pitched / mansard near roofs). */
+function aptRoof(W, roofT, hw, hd, Hu, nSet, fh, roofRgb, kind, rgb, flat, lit, det) {
+  const back = 2.8 * nSet, phd = hd - back / 2, pcz = -back / 2, Ht = Hu + nSet * fh;
+  if (roofT === 'hip') pitched(W, 'hip', hw, hd, Hu, Math.min(hw, hd) * 0.36, det ? 0.45 : 0, 'roof', roofRgb, kind, rgb, det);
+  else if (roofT === 'gable') pitched(W, 'gable', hw, hd, Hu, Math.min(hd, 7) * 0.55, det ? 0.5 : 0, 'roof', roofRgb, kind, rgb, det);
+  else if (roofT === 'mansard') mansard(W, hw, hd, Hu, Math.min(3.2, fh * 1.05), 1.3, roofRgb, rgb, kind, lit, det);
+  else flatTop(W, 0, pcz, hw, phd, Ht, 0, ROOFGREY);
+}
+/** Mansard storey: steep zinc / slate slopes on all four sides, flat top, dormer windows (det) on the front and back. */
+function mansard(W, hw, hd, y, h, ins, roofRgb, rgb, kind, lit, det, zinc) {
+  const y1 = y + h, a = hw - ins, c = hd - ins, zc = zinc === undefined ? (CTX.v ? CTX.v.age < 0.5 : false) : zinc;
+  if (zc) W.surf('metal', C('#7c8287')); else W.surf('roof', shade(roofRgb, 0.8));
+  W.quad(-hw, y, hd, hw, y, hd, a, y1, c, -a, y1, c); W.quad(hw, y, -hd, -hw, y, -hd, -a, y1, -c, a, y1, -c);
+  W.quad(hw, y, hd, hw, y, -hd, a, y1, -c, a, y1, c); W.quad(-hw, y, -hd, -hw, y, hd, -a, y1, c, -a, y1, -c);
+  W.surf('conc', ROOFGREY); W.top(-a, a, -c, c, y1);
+  if (!det || MID) return;
+  for (const s of [0, 2]) {
+    face(s, hw, hd); const n = Math.max(1, Math.round(hw * 2 / 4.2)), step = (hw * 2) / n, dy = y + 0.35, dh = Math.min(1.9, h - 0.6);
+    for (let i = 0; i < n; i++) {
+      const u = -hw + (i + 0.5) * step;
+      W.surf(kind, shade(rgb, 1.02)); fbox(W, u - 0.75, u + 0.75, dy, dy + dh + 0.2, -ins * 0.6, -0.1, 1);
+      W.fac(T.APT_W, rgb, lit, kind); fq(W, u - 0.62, u + 0.62, dy, dy + dh, -0.08, s * 40 + 30 + i, s * 40 + 30.6 + i, 1, 1.9);
     }
+  }
+}
+/** Rooftop extension (a later addition in another material: corrugated metal, unrendered block or a painted box) with a shed roof. */
+function roofExt(W, hw, hd, y, rgb, kind, cz) {
+  const w = hw * (0.7 + R() * 0.5), d = hd * (0.6 + R() * 0.6), x = (R() - 0.5) * (hw * 2 - w) * 0.8, z = cz + (R() - 0.5) * (hd * 2 - d) * 0.6 - hd * 0.15, h = 2.6;
+  const m = (R() * 3) | 0, col = m === 0 ? pick(PAL.metal) : m === 1 ? C('#c9c4b8') : jitter(pick(PAL.apt));
+  if (m === 0) W.surf('metal', col); else W.fac(m === 1 ? T.GEC_W : T.APT_W, col, 0.5, m === 1 ? null : kind);
+  if (m === 0) W.box(x - w / 2, x + w / 2, y, y + h, z - d / 2, z + d / 2, 3);
+  else { for (let s = 0; s < 4; s++) { face(s, w / 2, d / 2, x, z); fq(W, -F.hl, F.hl, y, y + h, 0, s * 40, s * 40 + bays(F.hl * 2, 3.2), 0, 1); } }
+  W.surf('metal', shade(pick(PAL.metal), 0.9)); W.quad(x - w / 2 - 0.2, y + h, z + d / 2 + 0.3, x + w / 2 + 0.2, y + h, z + d / 2 + 0.3, x + w / 2 + 0.2, y + h + 0.6, z - d / 2 - 0.2, x - w / 2 - 0.2, y + h + 0.6, z - d / 2 - 0.2);
+}
+/** Café tables + chairs + parasols on the pavement in front of the current face (u0..u1, n = distance out). */
+function cafeTables(W, u0, u1, n) {
+  if (MID || u1 - u0 < 2) return;
+  const k = Math.max(1, Math.min(4, Math.floor((u1 - u0) / 2.2))), step = (u1 - u0) / k, umb = R() < 0.6, uc = pick(PAL.neon);
+  for (let i = 0; i < k; i++) {
+    const u = u0 + (i + 0.5) * step, d = n + 0.9;
+    W.surf('conc', C('#e9e6df')); fbox(W, u - 0.35, u + 0.35, 0.72, 0.76, d - 0.35, d + 0.35, 0);
+    W.fac(T.DARK, WHITE, 0); fbox(W, u - 0.04, u + 0.04, 0, 0.72, d - 0.04, d + 0.04, 3);
+    W.surf('metal', C('#8a6a4a')); fbox(W, u - 0.75, u - 0.45, 0, 0.85, d - 0.2, d + 0.2, 1); fbox(W, u + 0.45, u + 0.75, 0, 0.85, d - 0.2, d + 0.2, 1);
+    if (umb) { W.fac(T.WHITE, shade(uc, 0.55), 0); fquad(W, [u - 1, 2.05, d - 1, u + 1, 2.05, d - 1, u + 1, 2.05, d + 1, u - 1, 2.05, d + 1]); fquad(W, [u - 1, 2.05, d + 1, u + 1, 2.05, d + 1, u + 1, 2.05, d - 1, u - 1, 2.05, d - 1]); }
   }
 }
 
@@ -620,7 +733,7 @@ function genOld(W, b, det) {
 function genWood(W, b, det, yali) {
   seedR(b.seed ^ 0x1f2e3d);
   const hw = b.w / 2, hd = b.d / 2, H = b.height, fl = Math.max(1, b.floors), fh = H / fl, rgb = jitter(palPick(PAL.wood)), roofRgb = palPick(PAL.roof);
-  const type = b.roof === 'gable' ? 'gable' : 'hip', ov = yali ? 1.3 : 0.85 + R() * 0.35, step = fl > 1 ? Math.min(0.55, 1.1 / (fl - 1)) : 0, rh = Math.min(hw, hd) * (yali ? 0.42 : 0.5);
+  const type = CTX.v && (CTX.v.roof === 'gable' || CTX.v.roof === 'hip') ? CTX.v.roof : b.roof === 'gable' ? 'gable' : 'hip', ov = yali ? 1.3 : 0.85 + R() * 0.35, step = fl > 1 ? Math.min(0.55, 1.1 / (fl - 1)) : 0, rh = Math.min(hw, hd) * (yali ? 0.42 : 0.5);
   const stone = C('#e8e1d2'), cumba = fl >= 2 && (yali || R() < 0.7), cf = yali && CTX.water >= 0 ? CTX.water : 0;
   if (!det) {
     ring(W, 0, 0, hw, hd, 0, H, fl > 1 ? T.WOOD_W : WOOD_GW, fl, 0, fl > 1 ? rgb : stone, 0.5, null);
@@ -676,9 +789,13 @@ function genMasonry(W, b, det, shop) {
   const up = brick ? T.BRK_W : T.MAS_W, kind = R() < 0.6 ? 'old' : 'plaster', roofRgb = palPick(PAL.roof), lowHip = b.roof !== 'flat' ? R() < 0.85 : R() < 0.3;
   const cumba = !brick && fl >= 3 && R() < 0.45, bal = fl >= 2 && R() < 0.6, corn = 0.55, flat = palPick(PAL.flat);
   const upRgb = brick ? WHITE : rgb, upKind = brick ? null : kind;
+  const mr = CTX.v && CTX.v.roof ? CTX.v.roof : lowHip ? 'hip' : 'flat';      // variety: mansard / gable / flat with a balustrade
   if (!det) {
     ring(W, 0, 0, hw, hd, 0, H, fl > 1 ? up : T.MAS_G, fl, 0, fl > 1 ? upRgb : rgb, 0.55, fl > 1 ? upKind : 'stone');
-    if (lowHip) pitched(W, 'hip', hw, hd, H, Math.min(hw, hd) * 0.3, 0, 'roof', roofRgb, kind, rgb, false); else flatTop(W, 0, 0, hw, hd, H, 0, ROOFGREY);
+    if (mr === 'hip') pitched(W, 'hip', hw, hd, H, Math.min(hw, hd) * 0.3, 0, 'roof', roofRgb, kind, rgb, false);
+    else if (mr === 'gable') pitched(W, 'gable', hw, hd, H, Math.min(hd, 6) * 0.5, 0, 'roof', roofRgb, kind, rgb, false);
+    else if (mr === 'mansard') mansard(W, hw, hd, H, Math.min(3, fh), 1.2, roofRgb, rgb, kind, 0.55, false);
+    else flatTop(W, 0, 0, hw, hd, H, 0, ROOFGREY);
     return;
   }
   const nbF = bays(b.w, 3.6);
@@ -719,11 +836,14 @@ function genMasonry(W, b, det, shop) {
   if (shop && !b.poi && !MID) for (let i = 0; i < nbF; i++) if (R() < 0.3) awning(W, -hw + i * bw + 0.3, -hw + (i + 1) * bw - 0.3, fh * 0.8, (R() * 4) | 0);
   // roof
   seedR(b.seed ^ 0x51ed27);
-  if (lowHip) pitched(W, 'hip', hw - 0.1, hd - 0.1, H + 0.35, Math.min(hw, hd) * 0.3, 0, 'roof', roofRgb, kind, rgb, true);
+  if (mr === 'hip') pitched(W, 'hip', hw - 0.1, hd - 0.1, H + 0.35, Math.min(hw, hd) * 0.3, 0, 'roof', roofRgb, kind, rgb, true);
+  else if (mr === 'gable') pitched(W, 'gable', hw - 0.1, hd - 0.1, H + 0.35, Math.min(hd, 6) * 0.5, 0, 'roof', roofRgb, kind, rgb, true);
+  else if (mr === 'mansard') mansard(W, hw - 0.1, hd - 0.1, H + 0.35, Math.min(3, fh), 1.2, roofRgb, rgb, kind, 0.55, true);
+  else if (CTX.v && CTX.v.par > 0) flatTop(W, 0, 0, hw - 0.05, hd - 0.05, H + 0.35, CTX.v.par, flat, kind, shade(rgb, 1.04), true);
   else { W.surf('conc', flat); W.top(-hw, hw, -hd, hd, H + 0.35); }
   if (!MID) { // chimney rows on the party walls (Pera's signature), dishes, a tank
     for (const sx of [-1, 1]) { const n = 1 + ((R() * 3) | 0); for (let i = 0; i < n; i++) { const zc = -hd + 1 + ((i + 0.5) * (hd * 2 - 2)) / n; W.surf(kind, shade(rgb, 0.82)); W.box(sx * (hw - 0.5) - 0.35, sx * (hw - 0.5) + 0.35, H, H + 2.2 + R() * 0.6, zc - 0.45, zc + 0.45); } }
-    roofClutter(W, hw, hd, H + 0.35, rgb, kind, lowHip ? 0 : 1, 0, 1 + ((R() * 2) | 0), 0);
+    roofClutter(W, hw, hd, H + 0.35, rgb, kind, mr === 'flat' ? 1 : 0, 0, 1 + ((R() * 2) | 0), 0);
   }
 }
 
@@ -879,16 +999,36 @@ function genCivic(W, b, det) {
 
 const GEN = { tower: genTower, office: genOffice, apartment: genApartment, oldtown: genOld, shop: genOld, hotel: genHotel, villa: genVilla, warehouse: genWarehouse, workshop: genWorkshop, civic: genCivic };
 
-export function genBuilding(W, b, det, ctx) {
-  W.place(b.x, b.z, b.yaw, b.seed);
+/** → null, or (far shells of composite / construction-site variants) collider parts for buildings.js:
+ *    [{ b, v0, v1 }] (a sub-building and its vertex range in W) | [{ lbox: [x0, x1, y0, y1, z0, z1] }] (box in b's frame). */
+export function genBuilding(W, b0, det, ctx) {
+  const cx = ctx || NOCTX, b = cx.eb || b0, V = cx.v || null;
+  W.place(b.x, b.z, b.yaw, b.seed, V ? V.age : 0);
   if (b.roof === 'dome') {
     const hw = b.w / 2, hd = b.d / 2, fl = Math.max(1, b.floors);
     ring(W, 0, 0, hw, hd, 0, b.height, T.CIV_W, fl, 0, STONE, 0.5, 'stone'); dome(W, hw, hd, b.height, C('#9fb0b4'));
-    return;
+    return null;
   }
-  MID = det === 'mid'; CTX = ctx || NOCTX;
-  try { (GEN[b.style] || genOffice)(W, b, !!det); } finally { MID = false; CTX = NOCTX; }
+  MID = det === 'mid'; CTX = cx;
+  try {
+    if (V && V.mass && V.mass !== 'rect') { const parts = genVariant(W, b, !!det, cx); if (parts !== undefined) return parts; }
+    (GEN[b.style] || genOffice)(W, b, !!det);
+  } finally { MID = false; CTX = NOCTX; }
+  return null;
 }
+/** Generate a sub-building (composite variants) with its own context; keeps the caller's MID / CTX. */
+export function genSub(W, sb, det, sctx) {
+  const keep = CTX;
+  W.place(sb.x, sb.z, sb.yaw, sb.seed, sctx && sctx.v ? sctx.v.age : 0);
+  CTX = sctx || NOCTX;
+  try { (GEN[sb.style] || genOffice)(W, sb, det); } finally { CTX = keep; }
+}
+/** Helpers shared with buildingVariety.js (same module state: seeded R, current face F, MID / CTX). */
+export const GH = {
+  R, seedR, pick, C, PAL, T, SIGNS, shade, lighten, jitter, face, F, fq, fbox, fquad, ring, columns, flatTop, pitched, roofClutter, balcony, awning,
+  panel, shopSign, acOn, bays, neon, sign, mansard, cafeTables, palPick, adj,
+  get MID() { return MID; }, get CTX() { return CTX; }, WHITE, ROOFGREY, LIGHTM, DARKC, STONE, RED,
+};
 
 export function colliderHeight(b) {
   if (b.roof === 'gable' || b.roof === 'hip') return b.height + Math.min(b.w, b.d) * 0.1;

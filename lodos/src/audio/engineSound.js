@@ -38,12 +38,16 @@ export const ENGINE_PROFILES = {
   sport: P({ id: 'sport', cyl: 6, idle: 950, red: 7800, half: 0.55, rough: 0.12, tiltLoad: 0.72, tiltCoast: 1.45, drive: 3, cut: [650, 7500], formants: [[280, 2, 4], [1500, 2.2, 7]], vol: 1, turbo: 0.25, pops: 1, shift: 0.07, top: { load: 0.42 } }),
   muscle: P({ id: 'muscle', cyl: 8, idle: 680, red: 6200, half: 0.95, quarter: 0.5, rough: 0.2, sub: 0.8, tiltLoad: 0.95, tiltCoast: 1.5, drive: 3.4, cut: [480, 5200], formants: [[150, 2.2, 7], [620, 1.6, 5]], vol: 1.1, coast: 0.95, jitter: 16, pops: 0.8, shift: 0.12, exhaust: { band: [160, 700], idle: 0.24, load: 0.6, depth: 0.9 } }),
   super: P({ id: 'super', cyl: 10, idle: 1000, red: 8800, half: 0.35, rough: 0.08, tiltLoad: 0.6, tiltCoast: 1.35, drive: 3, cut: [750, 9000], formants: [[420, 2, 4], [1900, 2.4, 8]], vol: 1.05, turbo: 0.3, pops: 1, shift: 0.06, top: { load: 0.5, band: [2200, 5200] } }),
+  // rear-engine pair (vehicleDefs akbaba_*): naturally aspirated, high-revving flat six (smooth even firing, metallic
+  // intake howl near the 9000 rpm limiter) and the twin-turbo flat six (muffled, strong spool whistle / whoosh)
+  akbaba_rs: P({ id: 'akbaba_rs', cyl: 6, idle: 1000, red: 9000, half: 0.3, rough: 0.06, sub: 0.4, tiltLoad: 0.5, tiltCoast: 1.25, drive: 3.2, cut: [800, 9800], formants: [[360, 2.2, 5], [2300, 2.8, 9]], vol: 1.05, pops: 0.9, shift: 0.05, exhaust: { band: [260, 1100], load: 0.55 }, top: { load: 0.62, band: [2600, 6200], q: 1.0 } }),
+  akbaba_turbo: P({ id: 'akbaba_turbo', cyl: 6, idle: 900, red: 7200, half: 0.42, rough: 0.09, tiltLoad: 0.82, tiltCoast: 1.6, drive: 2.6, cut: [600, 6400], formants: [[240, 2, 5], [1300, 1.8, 6]], vol: 1.0, turbo: 1.0, pops: 0.3, shift: 0.05, exhaust: { band: [200, 800], load: 0.5 }, top: { load: 0.48, band: [3000, 6800], q: 0.7, depth: 0.3 } }),
   suv: P({ id: 'suv', cyl: 6, idle: 700, red: 5600, half: 0.5, rough: 0.1, sub: 0.7, tiltLoad: 1.1, drive: 2.2, cut: [440, 4200], formants: [[160, 2, 6], [700, 1.5, 4]], vol: 0.95, exhaust: { band: [170, 700], idle: 0.2, load: 0.5 } }),
   pickup: P({ id: 'pickup', cyl: 8, idle: 650, red: 5200, half: 0.85, quarter: 0.4, rough: 0.16, sub: 0.8, tiltLoad: 1.05, drive: 2.8, cut: [420, 4000], formants: [[140, 2, 7], [560, 1.5, 4]], vol: 1.05, jitter: 13, exhaust: { band: [150, 650], idle: 0.24, load: 0.55, depth: 0.85 } }),
   van: P({ id: 'van', idle: 800, red: 4600, half: 0.5, rough: 0.2, tiltLoad: 1.0, tiltCoast: 1.5, drive: 2.4, cut: [500, 3800], formants: [[190, 2, 5], [1100, 2, 5]], vol: 0.95, jitter: 12, turbo: 0.15, top: { band: [2300, 3400], q: 1.3, idle: 0.5, load: 0.22, depth: 1, wave: 'sawtooth' } }),
   truck: P({ id: 'truck', cyl: 6, idle: 600, red: 3000, half: 0.6, rough: 0.24, sub: 0.9, tiltLoad: 0.95, tiltCoast: 1.4, drive: 3, cut: [460, 3400], formants: [[120, 2.2, 8], [820, 1.8, 5]], vol: 1.2, jitter: 13, turbo: 0.4, shift: 0.16, exhaust: { band: [130, 520], idle: 0.3, load: 0.6, depth: 0.9 }, top: { band: [1900, 3000], q: 1.3, idle: 0.55, load: 0.25, depth: 1, wave: 'sawtooth' } }),
 };
-const BY_BODY = { hatch: 'hatch', sedan: 'sedan', coupe: 'sport', muscle: 'muscle', super: 'super', suv: 'suv', pickup: 'pickup', van: 'van', truck: 'truck' };
+const BY_BODY = { hatch: 'hatch', sedan: 'sedan', coupe: 'sport', muscle: 'muscle', super: 'super', rearcoupe: 'akbaba_rs', reargt: 'akbaba_turbo', suv: 'suv', pickup: 'pickup', van: 'van', truck: 'truck' };
 /** Vehicle def (entities/vehicleDefs.js) → engine profile. Unknown defs sound like the sedan. */
 export function profileFor(def) {
   if (def) {

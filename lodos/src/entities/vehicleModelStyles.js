@@ -23,6 +23,8 @@ const WHEELS = {
   pickup: { type: 'five', spokes: 6, rim: 0.6, color: 0x9a9fa5, dish: 0.6 },
   van: { type: 'cap', spokes: 6, rim: 0.62, color: 0xb4b8bc, dish: 0.15 },
   truck: { type: 'truck', spokes: 10, rim: 0.56, color: 0xc9ccd0, dish: 0.8 },
+  rearcoupe: { type: 'lock', spokes: 10, rim: 0.78, color: 0x24262a, dish: 0.35, nut: 0xc8202a },
+  reargt: { type: 'lock', spokes: 10, rim: 0.78, color: 0x9ea3a8, dish: 0.3, nut: 0x2a2c30 },
 };
 
 /** Shared defaults; each style overrides what gives it character. */
@@ -561,7 +563,83 @@ function truck(def) {
   return s;
 }
 
-const BUILDERS = { hatch, sedan, coupe, muscle, super: superCar, suv, pickup, van, truck };
+
+// --------------------------------------------------------------------------- rear-engine pair (Akbaba RS / Akbaba Turbo)
+// Teardrop roofline that runs from the windshield header in one falling curve over a shallow rear glass and the engine
+// lid to a rounded tail; hood sits lower than the front fenders (round lamps on the fender fronts), wide rear haunches.
+// 'rearcoupe' (RS): splitter, hood + fender-top vents, swan-neck double-element wing, centre exhausts, black diffuser.
+// 'reargt' (Turbo): smooth bumpers, side intakes ahead of the rear wheels, full-width light bar, active spoiler
+// (lift light id: rises with speed, see vehicleModels.js), outboard exhausts.
+function rearEngine(def) {
+  const s = base(def);
+  const { F, R, fa, ra } = s;
+  const H = def.height;
+  const gt = def.body === 'reargt';
+  const cowl = fa - 0.52, header = cowl - 0.74, rearHeader = -0.58, rearBase = ra - 0.28;
+  s.cowl = cowl; s.header = header; s.rearHeader = rearHeader; s.rearBase = rearBase;
+  s.bottom = [[R, 0.34], [R + 0.22, 0.2], [ra - 0.45, 0.14], [fa + 0.45, 0.13], [F - 0.22, gt ? 0.15 : 0.13], [F, gt ? 0.22 : 0.19]];
+  s.belt = [[R, 0.76], [R + 0.18, 0.86], [ra - 0.2, 0.935], [ra + 0.3, 0.915], [ra + 0.85, 0.84], [0, 0.815], [cowl, 0.805], [fa, 0.8], [F - 0.32, 0.735], [F, 0.56]];
+  s.deck = [[R, 0.76], [R + 0.06, 0.83], [R + 0.22, 0.885], [rearBase, 0.975], [ra, 0.96], [0, 0.85], [cowl, 0.845], [fa, 0.725], [F - 0.45, 0.665], [F - 0.12, 0.56], [F, 0.49]];
+  s.roof = [[rearBase, 0.975], [rearBase + 0.3, 1.06], [rearHeader - 0.05, H - 0.07], [rearHeader + 0.25, H - 0.018], [header - 0.3, H], [header - 0.05, H - 0.012], [header + 0.1, H - 0.06], [cowl, 0.845]];
+  s.plan = [[R, 0.9], [R + 0.35, 0.98], [ra, 1], [ra + 0.55, 0.985], [0, 0.93], [fa - 0.3, 0.95], [fa, 0.975], [F - 0.3, 0.93], [F, 0.8]];
+  s.ledge = [[rearBase, 0.22], [ra, 0.2], [ra + 0.5, 0.12], [0, 0.06], [cowl, 0.04]];
+  s.crown = [[rearBase, 0.32], [rearHeader, 0.2], [header, 0.18], [cowl, 0.4]];
+  const qz = -1.0;                                     // rear end of the side glass (lower station)
+  s.upMap = [[cowl, cowl], [qz, -0.56], [qz - 0.2, -0.86], [rearBase, rearBase]];
+  s.stations = [cowl, header, qz, qz - 0.2, rearBase, R + 0.2, (cowl + header) / 2, F - 0.45, cowl + 0.5, -0.4, ra + 0.55, F - 0.2];
+  s.sideGlass = [[cowl - 0.03, qz]];
+  s.topGlass = [[cowl, header], [rearHeader - 0.06, rearBase + 0.03]];
+  s.tumble = 0.56; s.rc = 0.055; s.tuck = 0.085; s.lean = 0.04; s.hr = 0.045; s.wr = 0.1; s.valley0 = 0.3; s.tm = 0.4; s.roofMinW = 0.32;
+  s.archGap = 0.04; s.flare = gt ? 0.03 : 0.036; s.flareW = 0.2;
+  s.nose = { len: 0.55, pow: 2.2, pivot: 0.95, lean: [[0.14, -0.07], [0.3, 0], [0.42, 0], [0.55, -0.06], [0.75, -0.16]] };
+  s.tail = { len: 0.5, pow: 2.3, pivot: 0.95, lean: [[0.2, 0.07], [0.38, 0.01], [0.56, 0], [0.8, 0.09]] };
+  s.bumperF = { top: [[0, 0.36], [35, 0.36], [60, 0.4], [75, 0.44]], paint: true, chin: gt ? 0.035 : 0.05 };
+  s.bumperR = gt ? { top: [[0, 0.5], [45, 0.5], [75, 0.53]], paint: true, chin: 0.03 } : { top: [[0, 0.46], [45, 0.46], [75, 0.5]], paint: false, gloss: true, chin: 0.03 };
+  s.front = [
+    { kind: 'round', a: [44], y: 0.575, r: 0.1, ring: true },
+    { kind: 'intake', center: true, a: gt ? 12 : 15, y0: 0.18, y1: gt ? 0.3 : 0.33, tex: 'mesh', part: 'bumper', frame: 'black' },
+    { kind: 'intake', a0: 22, a1: 46, y0: 0.18, y1: gt ? 0.34 : 0.37, tex: gt ? 'slats' : 'mesh', part: 'bumper', frame: 'black' },
+    { kind: 'fog', a0: 27, a1: 47, y0: 0.385, y1: 0.405, part: 'bumper', amber: true },
+    { kind: 'plate', y: 0.375, part: 'bumper', small: true },
+  ];
+  s.rear = gt ? [
+    { kind: 'tailbar', center: true, a: 62, y0: 0.705, y1: 0.74, tail: true, wrap: true },
+    { kind: 'panel', center: true, a: 22, y0: 0.755, y1: 0.8, tex: 'slats' },
+    { kind: 'plate', y: 0.6 },
+    { kind: 'diffuser', center: true, a: 40, y0: 0.2, y1: 0.4, part: 'bumper', fins: 4 },
+  ] : [
+    { kind: 'tailbar', center: true, a: 63, y0: 0.705, y1: 0.73, tail: true, wrap: true },
+    { kind: 'panel', center: true, a: 26, y0: 0.6, y1: 0.68, tex: 'mesh' },
+    { kind: 'plate', y: 0.56 },
+    { kind: 'diffuser', center: true, a: 50, y0: 0.18, y1: 0.44, part: 'bumper', fins: 6 },
+  ];
+  s.chmsl = { top: true };
+  s.spoiler = gt
+    ? { kind: 'active', z: R + 0.3, h: 0.012, w: 0.7, len: 0.26 }
+    : { kind: 'wing', swan: true, z: R + 0.22, h: 0.3, w: 0.9, chord: 0.3 };
+  if (gt) s.sideIntake = { z0: ra + 0.86, z1: ra + 0.44, y0: 0.6, y1: 0.78 };
+  else {
+    s.splitter = { depth: 0.03, w: 0.64 };
+    s.hoodVents = [
+      { x0: 0.08, x1: 0.3, z0: F - 0.42, z1: F - 0.75 },             // twin hood nostrils
+      { x0: 0.6, x1: 0.78, z0: fa + 0.12, z1: fa - 0.2 },            // fender-top louvres over the front wheels
+    ];
+  }
+  s.seams = [
+    { side: [[cowl + 0.18, 0.2], [cowl + 0.16, 0.76]] },
+    { side: [[qz + 0.12, 0.2], [qz + 0.08, 0.5], [qz + 0.02, 0.8]] },
+    { top: [[cowl - 0.02, 0.0], [cowl + 0.02, 0.44], [cowl + 0.12, 0.66]], mirror: true },
+  ];
+  s.handles = [[qz + 0.22, 0.78]];
+  s.skirt = { paint: false, h: 0.07, gloss: true };
+  s.mirror = { z: cowl - 0.2, y: 0.88, size: 0.85, stalk: 0.08 };
+  s.interior = { seat: gt ? 0x6b4a33 : 0x1d1e21, rows: 1, seatZ: [-0.32], seatX: 0.37, floor: 0.22 };
+  s.exhaust = gt ? { x: [-0.5, -0.38, 0.38, 0.5], y: 0.3, r: 0.042 } : { x: [-0.09, 0.09], y: 0.34, r: 0.05 };
+  s.engine = 'rear'; s.engineZ = R + 0.55;
+  return s;
+}
+
+const BUILDERS = { rearcoupe: rearEngine, reargt: rearEngine, hatch, sedan, coupe, muscle, super: superCar, suv, pickup, van, truck };
 
 /** @returns {object} style spec for a vehicle def (fresh object every call). */
 export function getStyle(def) {

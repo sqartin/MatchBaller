@@ -21,19 +21,24 @@
 //   world.streaming.colliders (built only near the player); the shore gap-filler colliders are even generated lazily.
 //   Without world.streaming (stand-alone harnesses) everything is built up front as before.
 //   terrain.chunks[i].inScene  true while streamed in
+// Belgrad Ormanı (wave 3, terrainOffroad.js): the OFF-ROAD PARKURU relief (layout.relief) is triangulated into the same
+//   chunks (no flat ground / land slabs there), its colliders are cannon Heightfields per 64 m chunk (streamed), the
+//   forest trails are dirt strips, the muddy stream surface + "OFF-ROAD PARKURU" signs are small extra meshes
+//   (terrain.group, distance-culled in update()). stats.reliefTriangles.
 import * as THREE from 'three';
 import { createTerrainMaterial } from './terrainMaterial.js';
 import { createBuilder, createColliders } from './terrainBuild.js';
 import { buildRoads, SIDEWALK_Y } from './terrainRoads.js';
 import { buildLand } from './terrainLand.js';
 import { buildBridge } from './terrainBridge.js';
+import { buildOffroad, buildForestTrails, offroadColliders, makeHeightfieldBody, createOffroadDecor } from './terrainOffroad.js';
 
 const CHUNK = 200;
 
 export function createTerrain(game, data) {
   const layout = data.layout;
   const group = new THREE.Group(); group.name = 'terrain';
-  let chunks = [], bodies = [], mat = null;
+  let chunks = [], bodies = [], mat = null, decor = null;
   const streamer = () => { const w = game.world; return w && !w.isStub && w.streaming && w.streaming.addLayer ? w.streaming : null; };
   const terrain = {
     group, SIDEWALK_Y,
@@ -48,6 +53,13 @@ export function createTerrain(game, data) {
       const lazyCols = [];
       buildLand(layout, b, col, { promenadeY: SIDEWALK_Y, lazyCol: (x0, z0, x1, z1, fn) => lazyCols.push([x0, z0, x1, z1, fn]) });
       buildBridge(layout, b, col);
+      const reliefTris = buildOffroad(layout, b);
+      buildForestTrails(layout, b);
+      try {
+        decor = createOffroadDecor(game, layout);
+        group.add(decor.group);
+        for (const d of decor.colliders) col.box(d);
+      } catch (err) { decor = null; game._report('terrain', 'offroadDecor', err); }
       const tGeo = performance.now() - t0;
       mat = await pending;
       const triangles = b.triangles;
@@ -96,13 +108,18 @@ export function createTerrain(game, data) {
           if (reg) { reg.add(o); continue; }
           bodies.push(physics.addStaticBox({ position: [o.x, o.y, o.z], halfExtents: o.box, yaw: o.yaw, quaternion: o.quaternion }));
         }
+        // the off-road relief: one cannon Heightfield per 64 m chunk (streamed like every other static collider)
+        for (const d of offroadColliders(layout)) {
+          if (reg) { reg.add(d); continue; }
+          bodies.push(makeHeightfieldBody(physics, d));
+        }
         for (const L of lazyCols) {
           if (reg) reg.addLazy(L[0], L[1], L[2], L[3], (add) => L[4]({ box: (d) => add(desc(d)) }));
           else L[4]({ box: (d) => { const o = desc(d); bodies.push(physics.addStaticBox({ position: [o.x, o.y, o.z], halfExtents: o.box, yaw: o.yaw, quaternion: o.quaternion })); } });
         }
       }
       Object.assign(terrain.stats, {
-        chunks: chunks.length, triangles, bodies: bodies.length, colliders: col.list().length, lazyColliderCells: lazyCols.length, photographic: mat.photographic, textureSize: mat.textureSize,
+        chunks: chunks.length, triangles, reliefTriangles: reliefTris, bodies: bodies.length, colliders: col.list().length, lazyColliderCells: lazyCols.length, photographic: mat.photographic, textureSize: mat.textureSize,
         geometryMs: Math.round(tGeo), initMs: Math.round(performance.now() - t0),
       });
       terrain.update();
@@ -110,6 +127,7 @@ export function createTerrain(game, data) {
 
     /** Chunk visibility by game.quality.drawDistance (every frame: ~100 distance tests; frustum culling is three's). */
     update() {
+      if (decor) decor.update(game.camera.position);
       const lod = game.lod;
       if (lod && !lod.isStub && typeof lod.manages === 'function' && lod.manages('terrain')) return;
       const cam = game.camera.position, far = ((game.quality && game.quality.drawDistance) || 480) + 10;   // sky fog is opaque at drawDistance
@@ -136,6 +154,7 @@ export function createTerrain(game, data) {
       if (physics && !physics.isStub) for (const body of bodies) physics.removeBody(body);
       bodies = [];
       if (mat) { mat.dispose(); mat = null; }
+      if (decor) { decor.dispose(); decor = null; }
     },
   };
   return terrain;

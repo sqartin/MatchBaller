@@ -141,17 +141,25 @@ export function buildDetails(sh, sinks, lod) {
         }
         case 'round': {
           // classic twin round lamps (inner = main beam, outer = main + DRL ring)
-          anchor(anchors.headlights, (f.a[0] + f.a[1]) / 2, f.y);
+          // single lamp per side (f.a = [a]) with f.ring: projector lens inside a DRL ring (rear-engine coupes)
+          anchor(anchors.headlights, f.a.reduce((x, y) => x + y, 0) / f.a.length, f.y);
           for (const side of [1, -1]) for (let k = 0; k < f.a.length; k++) {
             const disc = (r0, r1, off, seg) => b.patch(seg, 1, (u, v, out) => {
               const th = u * Math.PI * 2, rr = lerp(r0, r1, v);
               sh.endPoint(end, side * (f.a[k] * RAD + (rr * Math.cos(th)) / pivot), f.y + rr * Math.sin(th), pt);
               out.x = pt.x; out.y = pt.y; out.z = pt.z;
             }, { offset: off, flip: side > 0 });
+            if (f.ring) {
+              if (!far) { setMat(b, LAMP); disc(f.r * 0.9, f.r * 1.12, O3, 14); }
+              setMat(b, LENS, LIGHT.drl); disc(f.r * 0.74, f.r * 0.9, O4, far ? 6 : 14);
+              if (!far) { setMat(b, LAMP); disc(f.r * 0.5, f.r * 0.74, O4, 12); }
+              setMat(b, LENS, LIGHT.head); disc(0.001, f.r * 0.5, O4, far ? 6 : 10);
+              continue;
+            }
             if (!far) { setMat(b, MAT.chrome); disc(f.r * 0.82, f.r * 1.14, O3, 12); }
             setMat(b, LENS, k === 0 ? LIGHT.head : LIGHT.drl); disc(0.001, f.r * 0.86, O4, far ? 6 : 10);
           }
-          if (!far) for (const side of [1, -1]) { setMat(b, AMBER, indId(side)); P(side, f.a[1] + 9, f.a[1] + 15, f.y - 0.05, f.y + 0.05, { offset: O3 }); }
+          if (!far && !f.ring) for (const side of [1, -1]) { setMat(b, AMBER, indId(side)); { const al = f.a[f.a.length - 1]; P(side, al + 9, al + 15, f.y - 0.05, f.y + 0.05, { offset: O3 }); } }
           break;
         }
         case 'fog': {
@@ -282,7 +290,25 @@ export function buildDetails(sh, sinks, lod) {
   if (st.spoiler) {
     const sp = st.spoiler, W = sp.w * def.width;
     const y = sh.topY(sp.z, W * 0.42) - 0.012;
-    if (sp.kind === 'wing') {
+    if (sp.kind === 'wing' && sp.swan) {
+      // swan-neck: the stalks rise behind the wing and hook over it, main plane + gurney-like upper flap, endplates
+      setMat(b, MAT.gloss);
+      const yw = y + sp.h, zs = sp.z + 0.02, xs = W * 0.21;
+      for (const sx of [1, -1]) {
+        b.taperBox(sx * xs, y + (sp.h + 0.05) / 2, zs + 0.04, 0.026, sp.h + 0.05, 0.13, 1, 0.55, 0, -0.05);
+        b.box(sx * xs, yw + 0.045, zs - 0.035, 0.026, 0.03, 0.13);
+      }
+      b.taperBox(0, yw, sp.z - 0.04, W, 0.026, sp.chord, 1, 0.8, 0, -0.012, false);
+      b.taperBox(0, yw + 0.04, sp.z - 0.04 - sp.chord * 0.42, W * 0.97, 0.018, sp.chord * 0.45, 1, 0.7, 0, -0.01, false);
+      if (!far) for (const sx of [1, -1]) b.taperBox(sx * W / 2, yw + 0.015, sp.z - 0.07, 0.012, 0.11, sp.chord * 1.1, 1, 0.8, 0, -0.015, false);
+    } else if (sp.kind === 'active') {
+      // flush deck lid lip + struts; every vertex carries LIGHT.lift so the detail shader raises it with speed
+      setMat(b, MAT.gloss, LIGHT.lift);
+      for (const sx of [1, -1]) b.box(sx * W * 0.28, sh.topY(sp.z, W * 0.28) - 0.06, sp.z, 0.03, 0.11, 0.1);
+      setMat(b, MAT.paint, LIGHT.lift, 1);
+      patchTop(sh, b, -W / 2, W / 2, sp.z + sp.len / 2, sp.z - sp.len / 2, { offset: sp.h, edge: sp.h + 0.004, nu: 4, nv: far ? 2 : 4 });
+      if (!far) { setMat(b, MAT.seam); patchTop(sh, b, -W / 2 - 0.01, W / 2 + 0.01, sp.z + sp.len / 2 + 0.01, sp.z - sp.len / 2 - 0.01, { offset: 0.003, nu: 4, nv: 2 }); }
+    } else if (sp.kind === 'wing') {
       setMat(b, MAT.gloss);
       for (const sx of [1, -1]) b.taperBox(sx * W * 0.3, y + sp.h / 2, sp.z, 0.028, sp.h, 0.14, 1, 0.6, 0, -0.03);
       b.taperBox(0, y + sp.h + 0.012, sp.z - 0.03, W, 0.024, sp.chord, 1, 0.82, 0, -0.012, false);
@@ -315,6 +341,22 @@ export function buildDetails(sh, sinks, lod) {
   if (far) {
     truckBody();
     return { anchors };
+  }
+
+  if (st.hoodVents) {
+    // louvred vents in the hood / fender tops: dark mesh panels with a gloss frame, mirrored
+    for (const v of st.hoodVents) for (const sx of [1, -1]) {
+      const xa = sx > 0 ? v.x0 : -v.x1, xb = sx > 0 ? v.x1 : -v.x0;
+      setMat(b, MAT.gloss);
+      patchTop(sh, b, xa - 0.012, xb + 0.012, v.z0 + 0.012, v.z1 - 0.012, { offset: 0.004, nu: 2, nv: 3 });
+      setMat(b, TEX);
+      patchTop(sh, b, xa, xb, v.z0, v.z1, { offset: 0.007, nu: 2, nv: 3, uv: ATLAS.slats });
+    }
+  }
+  if (st.splitter) {
+    const yb = sh.bottomF(F) + 0.006;
+    setMat(b, MAT.plastic);
+    b.taperBox(0, yb, F - 0.1 + st.splitter.depth / 2, hwFull * 2 * st.splitter.w, 0.016, 0.2 + st.splitter.depth, 0.86, 1, 0, 0, false);
   }
 
   if (st.rails) {
@@ -473,7 +515,7 @@ export function buildDetails(sh, sinks, lod) {
       }
       anchors.exhaust.push(V3(x, e.y, zt - 0.03));
     }
-    const ze = st.engine === 'rear' ? st.ra + 0.1 : st.box ? st.fa + 0.3 : (st.fa + F) / 2 - 0.05;
+    const ze = typeof st.engineZ === 'number' ? st.engineZ : st.engine === 'rear' ? st.ra + 0.1 : st.box ? st.fa + 0.3 : (st.fa + F) / 2 - 0.05;
     anchors.engine = st.box ? V3(0, 1.05, F - 0.05) : V3(0, sh.topY(ze, 0) + 0.03, ze);
   }
   truckBody();

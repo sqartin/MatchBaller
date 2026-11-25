@@ -266,6 +266,8 @@ export async function createTerrainMaterial(game) {
         .replace('#include <common>', '#include <common>\n' + VERT_DECL)
         .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + VERT_BEGIN)
         .replace('#include <project_vertex>', '#include <project_vertex>\n' + VERT_MAIN);
+      // wet-road reflection streaks of the city lights (fx/cityLights.js reads tWet / tPuddle from FRAG_MAP)
+      if (!cheap && !backdrop) shader.fragmentShader = '#define CITY_WET_STREAK\n' + shader.fragmentShader;
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', '#include <common>\n' + FRAG_DECL)
         .replace('#include <map_fragment>', cheap ? FRAG_MAP_CHEAP : FRAG_MAP)

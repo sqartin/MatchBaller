@@ -277,7 +277,7 @@ section('coast and terrain');
     if (u < -2 && w) wrong++;                                                       // inland is never water
     if (u > 2 && !w && layout.heightAt(x, z) < -0.5) wrong++;                     // at sea: water unless islet / deck / bridge
     if (w && Math.abs(depth - (-0.5 - layout.heightAt(x, z))) > 1e-9) wrong++;
-    if (layout.isSea(x, z) !== (layout.groundAt(x, z) < -0.5)) wrong++;
+    if (!layout.relief.inside(x, z) && layout.isSea(x, z) !== (layout.groundAt(x, z) < -0.5)) wrong++;   // (the off-road relief dips are dry land)
   }
   check(wrong === 0, 'isWater / waterDepthAt / surfaceAt / isSea agree with the coastline for 4000 random points');
   const c = layout.coast.coastline, ce = layout.coast.euroCoastline;

@@ -35,7 +35,7 @@ function aerialOver(key, height = 90, back = 140) {
   return true;
 }
 
-const VIEWS = [
+const VIEWS = cfg.views || [
   ['fatih', { turn: 0.25 }], ['beyoglu', { turn: 0.3 }], ['besiktas', { turn: 0.3 }], ['kadikoy', { turn: 0.3 }],
   ['levent', { style: 'tower', ly: 30 }], ['bebek', { turn: 0.3 }], ['beylerbeyi', { turn: 0.4 }], ['hasanpasa', { turn: 0.3 }], ['uskudar', { turn: 0.3 }],
 ];
@@ -45,13 +45,13 @@ if (cfg.streets !== false) for (const [key, o] of VIEWS) {
   if (only && !only.includes(key)) continue;
   if (!streetIn(key, o)) continue;
   if (!nightOnly) out.push(await s.shot(key + '_street_day', 11.5));
-  out.push(await s.shot(key + '_street_night', 21.8));
+  if (!cfg.noNight) out.push(await s.shot(key + '_street_night', 21.8));
 }
 if (cfg.aerial !== false) {
-  for (const key of ['fatih', 'beyoglu', 'levent', 'kadikoy', 'hasanpasa']) {
+  for (const key of cfg.aerials || ['fatih', 'beyoglu', 'levent', 'kadikoy', 'hasanpasa']) {
     if (!aerialOver(key)) continue;
     out.push(await s.shot(key + '_aerial_day', 14));
-    if (key === 'beyoglu' || key === 'levent') out.push(await s.shot(key + '_aerial_night', 22));
+    if (!cfg.noNight && (key === 'beyoglu' || key === 'levent')) out.push(await s.shot(key + '_aerial_night', 22));
   }
 }
 if (cfg.close) {

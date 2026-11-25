@@ -93,6 +93,17 @@ const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vect
 const _c = new THREE.Color(), _v = new THREE.Vector3(), _one = new THREE.Vector3(1, 1, 1), _yAxis = new CANNON.Vec3(0, 1, 0);
 const LENS_ON = [[4.2, 0.35, 0.25], [3.6, 2.1, 0.2], [0.3, 3.4, 0.9]], LENS_OFF = [[0.16, 0.02, 0.02], [0.14, 0.09, 0.01], [0.02, 0.13, 0.05]];
 const STATE_ID = { red: 0, yellow: 1, green: 2 };
+// city-light emitters per owner kind (linear colour, intensity in scene units at the light, radius m, spot cone cosines:
+// lamps point down with a wide soft cone so the pavement / road gets the pool and upper floors only a little)
+const LAMP_LIGHT = {
+  lamp: { r: 1.0, g: 0.78, b: 0.52, i: 9, radius: 17, cosO: -0.4, cosI: 0.35 },          // modern warm-white LED
+  lampOld: { r: 1.0, g: 0.56, b: 0.22, i: 8, radius: 14, cosO: -0.4, cosI: 0.35 },       // sodium
+  lampTall: { r: 1.0, g: 0.64, b: 0.32, i: 11, radius: 22, cosO: -0.3, cosI: 0.4 },      // avenue mast, sodium-ish
+  seclight: { r: 0.82, g: 0.9, b: 1.0, i: 6, radius: 11, cosO: -0.2, cosI: 0.4 },        // wall floodlight, cool
+  poster: { r: 0.78, g: 0.84, b: 1.0, i: 1.6, radius: 6, y: 1.3, out: 0.5, reach: 70 },
+  billboard: { r: 0.9, g: 0.9, b: 1.0, i: 3.5, radius: 15, y: 5.5, out: 1.5, reach: 140 },
+};
+const LIT_KINDS = ['poster', 'billboard'];
 
 export function createProps(game, data) {
   const { layout, nav } = data;
@@ -103,6 +114,7 @@ export function createProps(game, data) {
   const stats = { visible: 0, near: 0, nearTriangles: 0, live: 0, colliders: 0, meshes: 0 };
   const uniforms = { time: { value: 0 }, wind: { value: new THREE.Vector3(2.5, 0, 1.2) }, night: { value: 0 } };
   const found = { index: -1, x: 0, y: 0, z: 0 };
+  const poolNear = { value: 0 };
   const knockEvent = { kind: '', position: new THREE.Vector3(), by: null, speed: 0 };
   const last = { x: 1e9, z: 1e9, cx: 1e9, cz: 1e9 };
   let ownClock = true, dirty = true, colDirty = true, stamp = 1, signalT = 0, radiusFar = 300, radiusNear = 130, nearBudget = 42000;
@@ -142,6 +154,16 @@ export function createProps(game, data) {
     };
     glowMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
     poolMat = new THREE.MeshBasicMaterial({ map: radial, color: 0xffc98a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, fog: false });
+    // the painted pools hand over to the real city lights (fx/cityLights.js) near the camera: they stay as the cheap
+    // distant look only (uPoolNear = 0 → everywhere, as before, when the clustered lights are off)
+    poolMat.onBeforeCompile = (sh) => {
+      sh.uniforms.uPoolNear = poolNear;
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vPoolD;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvPoolD = -mvPosition.z;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vPoolD;\nuniform float uPoolNear;')
+        .replace('#include <alphamap_fragment>', '#include <alphamap_fragment>\ndiffuseColor.a *= smoothstep( uPoolNear * 0.8, uPoolNear, vPoolD );');
+    };
+    poolMat.customProgramCacheKey = () => 'lodos-prop-pool';
     const shadow = new THREE.MeshBasicMaterial({ map: radial, color: 0x000000, transparent: true, opacity: 0.42, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
     const mats = { solid, veg, atlas: atlasMat, glow: glowMat, pool: poolMat, shadow };
     for (const k in mats) disposables.push(mats[k]);
@@ -302,6 +324,7 @@ export function createProps(game, data) {
     offs.push(game.events.on('quality:changed', () => { applyRadii(); dirty = true; }));
     offs.push(game.events.on('lod:changed', () => { applyRadii(); dirty = true; }));
     allocCull();
+    { const cl = game.sky && !game.sky.isStub && game.sky.cityLights; if (cl && cl.addProvider) offs.push(cl.addProvider(collectLights)); }
     ready = true;
     props.initMs = Math.round(performance.now() - t0);
     update(0);
@@ -709,6 +732,65 @@ export function createProps(game, data) {
     stats.live = live.length;
   }
 
+  // ------------------------------------------------------------------------------------------- city lights (fx/cityLights.js)
+  /** Light sources around (fx, fz) for the clustered fake lights: lamp heads, lit posters / billboards, traffic lights. */
+  function collectLights(cl, fx, fz, R) {
+    if (!ready) return;
+    const lv = cl.level;
+    const g = kinds.glow;
+    if (g && lv > 0.004) {
+      const cx0 = clamp(Math.floor((fx - R - b.minX) / CELL), 0, nx - 1), cx1 = clamp(Math.floor((fx + R - b.minX) / CELL), 0, nx - 1);
+      const cz0 = clamp(Math.floor((fz - R - b.minZ) / CELL), 0, nz - 1), cz1 = clamp(Math.floor((fz + R - b.minZ) / CELL), 0, nz - 1);
+      const R2 = R * R;
+      for (let cz = cz0; cz <= cz1; cz++) {
+        const i0 = g.cellStart[cz * nx + cx0], i1 = g.cellStart[cz * nx + cx1 + 1];
+        for (let i = i0; i < i1; i++) {
+          if (g.state[i] !== ALIVE) continue;
+          const x = g.px[i], z = g.pz[i], dx = x - fx, dz = z - fz;
+          if (dx * dx + dz * dz > R2) continue;
+          const ok = g.ownK ? g.ownK[i] : null;
+          if (ok && ok.state[g.ownI[i]] !== ALIVE) continue;            // knocked-over lamp: dark
+          const L = LAMP_LIGHT[ok ? ok.name : 'lamp'] || LAMP_LIGHT.lamp;
+          const k = lv * L.i * (0.9 + 0.2 * (((i * 2654435761) >>> 0) / 4294967296));   // ±10 % per lamp
+          cl.spot(x, g.py[i] - 0.12, z, L.r * k, L.g * k, L.b * k, L.radius, 0, -1, 0, L.cosO, L.cosI);
+        }
+      }
+    }
+    // lit posters (bus stops, kiosks) and billboards spill cool light on the pavement
+    for (const name of LIT_KINDS) {
+      const kd = kinds[name]; if (!kd || !kd.lit || lv <= 0.004) continue;
+      const S = LAMP_LIGHT[name], RR = Math.min(R, S.reach);
+      const cx0 = clamp(Math.floor((fx - RR - b.minX) / CELL), 0, nx - 1), cx1 = clamp(Math.floor((fx + RR - b.minX) / CELL), 0, nx - 1);
+      const cz0 = clamp(Math.floor((fz - RR - b.minZ) / CELL), 0, nz - 1), cz1 = clamp(Math.floor((fz + RR - b.minZ) / CELL), 0, nz - 1);
+      for (let cz = cz0; cz <= cz1; cz++) {
+        const i0 = kd.cellStart[cz * nx + cx0], i1 = kd.cellStart[cz * nx + cx1 + 1];
+        for (let i = i0; i < i1; i++) {
+          if (kd.state[i] !== ALIVE || !(kd.lit[i] > 0)) continue;
+          const x = kd.px[i], z = kd.pz[i], dx = x - fx, dz = z - fz;
+          if (dx * dx + dz * dz > RR * RR) continue;
+          const k = lv * S.i * kd.lit[i], sy = kd.mats[i * 16 + 5];
+          const ux = Math.sin(kd.yaw[i]) * S.out, uz = Math.cos(kd.yaw[i]) * S.out;
+          cl.point(x + ux, kd.py[i] + S.y * sy, z + uz, S.r * k, S.g * k, S.b * k, S.radius * Math.max(0.7, Math.min(1.6, sy)));
+        }
+      }
+    }
+    // traffic-light glow: the lit lens of every pole in the instance window
+    if (lens && nVisPoles) {
+      const tl = kinds.tlPole, RT = Math.min(R, 80);
+      for (let v = 0; v < nVisPoles; v++) {
+        const i = visPoles[v], s = lensState[i];
+        if (s < 0) continue;
+        const dx = tl.px[i] - fx, dz = tl.pz[i] - fz;
+        if (dx * dx + dz * dz > RT * RT) continue;
+        const c = LENS_ON[s], ux = Math.sin(tl.yaw[i]) * 0.45, uz = Math.cos(tl.yaw[i]) * 0.45;
+        for (let h = 0; h < 2; h++) {
+          const o = (i * 6 + h * 3 + s) * 16;
+          cl.point(lensMats[o + 12] + ux, lensMats[o + 13], lensMats[o + 14] + uz, c[0] * 0.55, c[1] * 0.55, c[2] * 0.55, 6.5);
+        }
+      }
+    }
+  }
+
   // ------------------------------------------------------------------------------------------- frame
   function update(dt) {
     if (!ready) return;
@@ -724,6 +806,7 @@ export function createProps(game, data) {
     const on = smoothstep(0.3, 0.62, uniforms.night.value);
     glowMat.color.setRGB(0.82 + on * 3.6, 0.8 + on * 2.5, 0.72 + on * 1.0);
     poolMat.opacity = on * 0.5;
+    { const cl = game.sky && !game.sky.isStub && game.sky.cityLights; poolNear.value = cl && cl.stats && cl.stats.lights > 0 && cl.level > 0.004 ? (game.quality.cityLightRange || 120) * 0.75 : 0; }
     const pool = meshes.pool; if (pool) pool.im.visible = on > 0.01 && pool.shown > 0;
   }
 

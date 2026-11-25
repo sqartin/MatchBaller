@@ -5,7 +5,7 @@
 //                                               px = metres per device pixel (keeps thin roads visible)
 //   buildChart(data, decks, scale) → { canvas, scale, x0, z0, w, h }      pre-rendered once (world metres → chart px)
 //   sprite(kind, color) → 48 px canvas (cached)   kinds: BLIP types, 'poi:<glyph>', 'north', 'player'
-//   BLIP_TYPES, POI_STYLE (poi.type → { glyph, color key, label }), POI_ORDER (legend order)
+//   BLIP_TYPES, POI_STYLE / POI_ORDER (legacy square POI glyphs; the maps now use minimapIcons.js badges)
 export const SPRITE = 48;
 
 export const PAL = {

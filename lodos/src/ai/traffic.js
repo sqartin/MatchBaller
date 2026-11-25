@@ -2,7 +2,8 @@
 // Moving cars run on cheap kinematic rails (trafficRail.js): lane centres, speed limits, car following, signals,
 // junction reservation / yielding, Bezier turn arcs. They are spawned out of sight in a ring around the player
 // (never close inside the camera frustum), recycled beyond it (a pristine car is simply moved to its next spawn
-// point), and parked cars fill layout.parkingSpots nearby (deterministic per spot). Budget = quality.trafficMax /
+// point), and parked cars fill layout.parkingSpots nearby (deterministic per spot; a spot with `vehicle` — the SUVs /
+// pickups at the Belgrad off-road trailhead — always holds that type). Budget = quality.trafficMax /
 // parkedMax × density.
 //
 // Drivers: vehicle.driver of a moving car is a lightweight placeholder { kind: 'ped', team: 'civilian',
@@ -378,7 +379,7 @@ export function createTraffic(game) {
       let best = null, bd = Infinity;
       for (let i = 0; i < spots.length; i++) {
         const s = spots[i];
-        if (hash2(s.id, 77, 3) > 0.5) continue;                       // deterministic occupancy: the same streets look the same
+        if (!s.vehicle && hash2(s.id, 77, 3) > 0.5) continue;         // deterministic occupancy: the same streets look the same (reserved spots: always taken)
         const cd = camDist(s.x, s.z);
         if (cd >= bd || cd > PARK_R + 20) continue;
         if (freshT <= 0 && cd < (inView(s.x, s.z) ? 75 : 22)) continue;
@@ -387,7 +388,7 @@ export function createTraffic(game) {
       }
       if (!best) return;
       const e = best.edge >= 0 ? layout.edges[best.edge] : null;
-      const def = pickType(PARK_TYPES, e ? e.district : (layout.districtAt(best.x, best.z) || {}).id, hash2(best.id, 91, 5), false);
+      const def = (best.vehicle && VEHICLE_DEFS[best.vehicle]) || pickType(PARK_TYPES, e ? e.district : (layout.districtAt(best.x, best.z) || {}).id, hash2(best.id, 91, 5), false);
       let x = best.x, z = best.z;
       if (e && (e.parking === 'right' || e.parking === 'left')) {      // hug the kerb on narrow one-sided strips
         const lat = (x - e.ax) * -e.dirZ + (z - e.az) * e.dirX, want = e.width * 0.5 - 0.1 - def.width * 0.5;

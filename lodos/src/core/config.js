@@ -39,6 +39,9 @@ export const TEAMS = Object.freeze({ PLAYER: 'player', CIVILIAN: 'civilian', POL
  *   textureSize   max texture edge for photographic surfaces and prop textures (assets.js picks the mobile variant)
  *   maxPixels     hard cap on the drawing-buffer pixel count (tablets / 3x phones), applied after renderScale
  *   maxSubsteps   fixed 60 Hz physics steps per frame before the backlog is dropped (slow motion, no spiral)
+ *   cityLights    max fake street / sign / headlight lights around the camera (fx/cityLights.js), cityLightSlots = lights
+ *                 evaluated per pixel (4 | 8, one 8 m grid cell's best), cityStreaks = wet-road reflection streaks
+ *                 (terrain, nearest N lights, 0 = off), cityLightRange = gather radius (m)
  *   audio         { tier: 'low'|'high' } audio cost tier (audio/audio.js): low = delay-based reverb instead of the
  *                 convolver, fewer one-shot / AI-engine voices, 32 kHz music renders. settings.audioQuality overrides.
  */
@@ -52,6 +55,7 @@ export const QUALITY = Object.freeze({
     dynamicLights: 0, envMapSize: 32, envMapUpdate: false,
     cloudLayers: 1, oceanDetail: 0, rainDrops: 220, vegetation: 0.3, propDensity: 0.3, windowLights: true,
     godRays: false, ssao: false, lensFx: false,
+    cityLights: 16, cityLightSlots: 4, cityStreaks: 0, cityLightRange: 90,
     textureSize: 256, maxSubsteps: 2,
     audio: { tier: 'low' },
   },
@@ -64,6 +68,7 @@ export const QUALITY = Object.freeze({
     dynamicLights: 1, envMapSize: 64, envMapUpdate: false,
     cloudLayers: 1, oceanDetail: 0, rainDrops: 350, vegetation: 0.5, propDensity: 0.5, windowLights: true,
     godRays: false, ssao: false, lensFx: false,
+    cityLights: 24, cityLightSlots: 4, cityStreaks: 6, cityLightRange: 100,
     textureSize: 512, maxSubsteps: 2,
     audio: { tier: 'low' },
   },
@@ -76,6 +81,7 @@ export const QUALITY = Object.freeze({
     dynamicLights: 3, envMapSize: 128, envMapUpdate: true,
     cloudLayers: 1, oceanDetail: 1, rainDrops: 900, vegetation: 0.8, propDensity: 0.8, windowLights: true,
     godRays: true, ssao: false, lensFx: false,
+    cityLights: 32, cityLightSlots: 4, cityStreaks: 10, cityLightRange: 120,
     textureSize: 1024, maxSubsteps: 3,
     audio: { tier: 'high' },
   },
@@ -88,6 +94,7 @@ export const QUALITY = Object.freeze({
     dynamicLights: 5, envMapSize: 256, envMapUpdate: true,
     cloudLayers: 2, oceanDetail: 2, rainDrops: 1800, vegetation: 1, propDensity: 1, windowLights: true,
     godRays: true, ssao: true, lensFx: true,
+    cityLights: 64, cityLightSlots: 8, cityStreaks: 16, cityLightRange: 150,
     textureSize: 1024, maxSubsteps: 3,
     audio: { tier: 'high' },
   },
@@ -100,6 +107,7 @@ export const QUALITY = Object.freeze({
     dynamicLights: 8, envMapSize: 256, envMapUpdate: true,
     cloudLayers: 2, oceanDetail: 2, rainDrops: 3000, vegetation: 1, propDensity: 1, windowLights: true,
     godRays: true, ssao: true, lensFx: true,
+    cityLights: 64, cityLightSlots: 8, cityStreaks: 16, cityLightRange: 150,
     textureSize: 1024, maxSubsteps: 3,
     audio: { tier: 'high' },
   },
