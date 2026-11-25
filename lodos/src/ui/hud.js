@@ -269,7 +269,7 @@ export function createHud(game, layer) {
     }
 
     // vehicle instruments
-    const v = p && p.inVehicle === true && p.vehicle && typeof p.vehicle === 'object' ? p.vehicle : null;
+    const v = p && p.inVehicle === true && p.vehicle && typeof p.vehicle === 'object' && !p.vehicle.isAircraft ? p.vehicle : null; // aircraft have their own HUD
     const inVeh = !!v;
     if (inVeh !== st.inVeh) { st.inVeh = inVeh; setClass(speedoEl, 'on', inVeh); }
     if (!v) return;

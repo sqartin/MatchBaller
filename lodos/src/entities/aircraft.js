@@ -27,7 +27,8 @@
 //   'aircraft:crashed' { plane, reason }, 'vehicle:destroyed' { vehicle: plane, info } (crash: type 'explosion';
 //   ditching: type 'water' — the player swims), 'aircraft:ditched' { plane }.
 // World edge: within EDGE_SOFT m of the map bounds the HUD warns and an autopilot turns the plane back to the centre;
-// it can never leave bounds + EDGE_HARD. Ceiling CEILING m (thrust fades, climb stops).
+// it can never leave bounds + EDGE_HARD (the invisible boundary walls are not crashed into). Ceiling CEILING m (thrust
+// fades, climb stops).
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { GROUPS } from '../core/config.js';
@@ -40,7 +41,7 @@ import { createFlightHud } from './aircraftHud.js';
 export { AIRCRAFT_DEFS };
 const G = 9.81;
 const CEILING = 600;
-const EDGE_SOFT = 160, EDGE_HARD = 260;
+const EDGE_SOFT = 320, EDGE_HARD = 30;
 const EXIT_SPEED = 20 / 3.6;
 const WRECK_TIME = 30, SINK_TIME = 9;
 const real = (s) => !!s && s.isStub !== true;
@@ -272,15 +273,21 @@ export function createAircraft(game) {
   function guide(pl) {
     const b = bounds(), p = pl.position;
     const depth = Math.max(b.minX + EDGE_SOFT - p.x, p.x - (b.maxX - EDGE_SOFT), b.minZ + EDGE_SOFT - p.z, p.z - (b.maxZ - EDGE_SOFT));
-    guideOut.active = 0;
+    guideOut.active = 0; pl.guideW = 0;
     if (depth <= 0) return guideOut;
     const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
     const want = Math.atan2(cx - p.x, cz - p.z);
     const err = angleDelta(pl.heading, want);
-    guideOut.active = smoothstep(0, EDGE_SOFT * 0.6, depth) * (Math.abs(err) > 0.25 ? 1 : 0.4);
+    // heading back inwards already: leave the pilot alone (approaches from the edge stay possible)
+    guideOut.active = Math.abs(err) < 1.0 ? 0 : smoothstep(0, EDGE_SOFT * 0.35, depth) * smoothstep(1.0, 1.4, Math.abs(err));
     // turn left (heading grows) = roll left (negative)
-    guideOut.roll = clamp(-err * 1.6, -0.85, 0.85);
-    guideOut.pitch = pl.position.y < 60 ? 0.5 : 0.15;
+    // never a steep bank close to the ground: climb first, then turn
+    const agl = p.y - Math.max(groundY(p.x, p.z, p.y), 0);
+    const rmax = clamp((agl - 12) / 50, 0, 0.85);
+    const bankT = clamp(-err * 1.6, -rmax, rmax);            // a bank target, flown with a roll command
+    guideOut.roll = clamp((bankT - pl.bank) * 2.2 - pl.rollRate * 0.3, -1, 1);
+    pl.guideW = guideOut.active;
+    guideOut.pitch = agl < 60 ? 0.35 : 0.1 + Math.abs(Math.sin(pl.bank)) * 0.25;
     return guideOut;
   }
   const env = { G, ceiling: CEILING, surface, guide };
@@ -383,10 +390,14 @@ export function createAircraft(game) {
     rayOpts.ignoreBody = null;
     if (!hit) return false;
     const n = hit.normal, b = hit.body;
+    { const bb = bounds(), q = hit.point; if (q.x < bb.minX + 4 || q.x > bb.maxX - 4 || q.z < bb.minZ + 4 || q.z > bb.maxZ - 4) return false; }   // map boundary walls
     if (n && n.y > 0.75) return false;                         // ground / deck top: the surface model handles it
     const sh = b && b.shapes && b.shapes.length === 1 ? b.shapes[0] : null;
     if (sh && sh.halfExtents && Math.min(sh.halfExtents.x, sh.halfExtents.z) < 0.4 && n && Math.abs(n.y) < 0.5) return false;   // poles
     if (sh && typeof sh.radiusTop === 'number' && Math.max(sh.radiusTop, sh.radiusBottom || 0) < 0.4) return false;
+    pl.lastHit = { x: Math.round(hit.point.x * 10) / 10, y: Math.round(hit.point.y * 10) / 10, z: Math.round(hit.point.z * 10) / 10,
+      n: n ? [+n.x.toFixed(2), +n.y.toFixed(2), +n.z.toFixed(2)] : null, he: sh && sh.halfExtents ? [sh.halfExtents.x, sh.halfExtents.y, sh.halfExtents.z].map((v) => +v.toFixed(2)) : null,
+      bp: b ? [Math.round(b.position.x), +b.position.y.toFixed(1), Math.round(b.position.z)] : null, ent: hit.entity ? hit.entity.kind || 'entity' : null };
     if (V > 9) { crash(pl, 'obstacle'); return true; }
     // a slow bump: stop
     pl.position.set(prevX, prevY, prevZ);
@@ -396,6 +407,18 @@ export function createAircraft(game) {
   }
 
   // ------------------------------------------------------------------ runway finder
+  /** Metres of flat, building-free-ish air beyond (x, z) along (dx, dz) before the map edge margin (≤ 1500). */
+  function roomAhead(x, z, dx, dz) {
+    const b = bounds();
+    let d = 0;
+    while (d < 1500) {
+      const qx = x + dx * d, qz = z + dz * d;
+      if (qx < b.minX + 150 || qx > b.maxX - 150 || qz < b.minZ + 150 || qz > b.maxZ - 150) break;
+      if (d < 500 && groundY(qx, qz, 0) > 6) break;              // a bridge ramp / deck right ahead
+      d += 25;
+    }
+    return d;
+  }
   function findRunway(near, maxDist = 1600) {
     const w = world();
     const L = real(w) && w.layout;
@@ -440,17 +463,19 @@ export function createAircraft(game) {
       const mx = e0.ax + dx * (lo + hi) / 2, mz = e0.az + dz * (lo + hi) / 2;
       const dist = Math.hypot(mx - px, mz - pz);
       if (dist > maxDist + len / 2) continue;
-      const score = Math.min(len, 700) * (e0.kind === 'expressway' ? 1.25 : 1) - dist * 0.35;
+      // direction: the one with more open air beyond the far end (climb-out away from the map edge)
+      const sx0 = e0.ax + dx * lo, sz0 = e0.az + dz * lo, sx1 = e0.ax + dx * hi, sz1 = e0.az + dz * hi;
+      const ahead0 = roomAhead(sx1, sz1, dx, dz), ahead1 = roomAhead(sx0, sz0, -dx, -dz);
+      const fromLo = ahead0 === ahead1 ? Math.hypot(sx0 - px, sz0 - pz) <= Math.hypot(sx1 - px, sz1 - pz) : ahead0 > ahead1;
+      const ahead = Math.max(ahead0, ahead1);
+      const score = Math.min(len, 700) * (e0.kind === 'expressway' ? 1.25 : 1) - dist * 0.35 + Math.min(ahead, 900) * 0.3 + (e0.width >= 14 ? 60 : 0);
       if (score > bestScore) {
         bestScore = score;
-        // start at the end nearer to the player, facing along the run
-        const sx0 = e0.ax + dx * lo, sz0 = e0.az + dz * lo, sx1 = e0.ax + dx * hi, sz1 = e0.az + dz * hi;
-        const fromLo = Math.hypot(sx0 - px, sz0 - pz) <= Math.hypot(sx1 - px, sz1 - pz);
         const ux = fromLo ? dx : -dx, uz = fromLo ? dz : -dz;
         const sx = fromLo ? sx0 : sx1, sz = fromLo ? sz0 : sz1;
         // stay on the right-hand carriageway when the road has a median
         const off = e0.median > 0 ? (e0.median / 2 + (e0.width - e0.median) / 4) : 0;
-        best = { x: sx + ux * 35 - uz * off, z: sz + uz * 35 + ux * off, yaw: Math.atan2(ux, uz), length: len, name: e0.name || '', width: e0.width };
+        best = { x: sx + ux * 35 - uz * off, z: sz + uz * 35 + ux * off, yaw: Math.atan2(ux, uz), length: len, name: e0.name || '', width: e0.width, ahead: Math.round(ahead) };
       }
     }
     return best;
@@ -459,6 +484,7 @@ export function createAircraft(game) {
   // ------------------------------------------------------------------ system
   const sys = {
     name: 'aircraft',
+    game,
     list,
     root,
     groundY,
@@ -544,6 +570,11 @@ export function createAircraft(game) {
         const p = pl.position;
         if (p.x < b.minX - EDGE_HARD || p.x > b.maxX + EDGE_HARD || p.z < b.minZ - EDGE_HARD || p.z > b.maxZ + EDGE_HARD) {
           p.x = clamp(p.x, b.minX - EDGE_HARD, b.maxX + EDGE_HARD); p.z = clamp(p.z, b.minZ - EDGE_HARD, b.maxZ + EDGE_HARD);
+          // slide along the edge: drop the outward velocity component
+          if (p.x <= b.minX - EDGE_HARD && pl.velocity.x < 0) pl.velocity.x = 0;
+          if (p.x >= b.maxX + EDGE_HARD && pl.velocity.x > 0) pl.velocity.x = 0;
+          if (p.z <= b.minZ - EDGE_HARD && pl.velocity.z < 0) pl.velocity.z = 0;
+          if (p.z >= b.maxZ + EDGE_HARD && pl.velocity.z > 0) pl.velocity.z = 0;
         }
         if (!(p.x === p.x && p.y === p.y && p.z === p.z) || !(pl.velocity.x === pl.velocity.x)) {
           // never let a NaN escape: put it back where it was, stopped
@@ -615,7 +646,7 @@ export function createAircraft(game) {
         if (pv) {
           warnT += dt;
           const b = bounds(), q = pv.position;
-          const edge = Math.max(b.minX + EDGE_SOFT - q.x, q.x - (b.maxX - EDGE_SOFT), b.minZ + EDGE_SOFT - q.z, q.z - (b.maxZ - EDGE_SOFT)) > -40;
+          const edge = Math.max(b.minX + EDGE_SOFT - q.x, q.x - (b.maxX - EDGE_SOFT), b.minZ + EDGE_SOFT - q.z, q.z - (b.maxZ - EDGE_SOFT)) > -60;
           if (!pv.alive || pv.sinking) hud.setWarning(null);
           else if (pv.stall && !pv.onGround) hud.setWarning(TXT.stall);
           else if (edge && !pv.onGround) hud.setWarning(TXT.edge);

@@ -7,7 +7,7 @@
 import { injectTheme, injectCSS } from '../ui/theme.js';
 
 const CSS = `
-#flight-hud { position: absolute; z-index: 11; left: 50%; bottom: calc(var(--safe-b, 0px) + 92px); transform: translateX(-50%);
+#flight-hud { position: absolute; z-index: 11; left: 50%; top: calc(var(--safe-t, 0px) + 58px); transform: translateX(-50%);
   display: none; align-items: center; gap: 12px; padding: 7px 14px 7px 8px; border-radius: 14px; pointer-events: none;
   background: rgba(7, 19, 31, 0.55); border: 1px solid rgba(150, 215, 230, 0.28); color: #eaf6f7;
   font-family: var(--font-display, sans-serif); font-style: italic; box-shadow: 0 2px 12px rgba(0,0,0,.3); }
@@ -29,12 +29,12 @@ const CSS = `
 #flight-hud .fh-thr i { position: absolute; left: 0; right: 0; bottom: 0; height: 100%; background: linear-gradient(#ffb23e, #ff7a2e);
   transform-origin: bottom; will-change: transform; }
 #flight-hud .fh-tl { font-size: 10px; letter-spacing: .1em; color: rgba(234,246,247,.66); writing-mode: vertical-rl; transform: rotate(180deg); font-style: normal; }
-#flight-hud .fh-warn { position: absolute; left: 50%; bottom: 100%; transform: translate(-50%, -8px); white-space: nowrap;
+#flight-hud .fh-warn { position: absolute; left: 50%; top: 100%; transform: translate(-50%, 8px); white-space: nowrap;
   padding: 4px 12px; border-radius: 999px; font-size: 13px; font-weight: 800; letter-spacing: .12em; display: none;
   background: #d0242e; color: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.35); }
 #flight-hud .fh-warn.on { display: block; }
 #flight-hud .fh-warn.soft { background: #ffb23e; color: #0b0d10; }
-@media (max-height: 430px) { #flight-hud { bottom: calc(var(--safe-b, 0px) + 74px); padding: 5px 10px 5px 6px; gap: 9px; }
+@media (max-height: 430px) { #flight-hud { top: calc(var(--safe-t, 0px) + 46px); padding: 5px 10px 5px 6px; gap: 9px; }
   #flight-hud .fh-att { width: 48px; height: 48px; } #flight-hud .fh-v { font-size: 21px; } #flight-hud .fh-thr { height: 46px; } }
 `;
 

@@ -73,7 +73,9 @@ export function stepFlight(pl, h, env) {
   _ld.copy(_u).addScaledVector(_vh, -_u.dot(_vh));
   const ll = _ld.length();
   if (ll > 1e-4) _ld.multiplyScalar(1 / ll); else _ld.copy(_u);
-  const drag = (F.cd0 + F.ki * CL * CL) * qd;
+  // a windmilling propeller / spooled-down engine at idle adds drag (lets the plane slow down on an approach)
+  const idleDrag = (F.vProp > 0 ? 1.6 : 0.9) * clamp((0.45 - pl.rpm) / 0.23, 0, 1) * Math.min(1, V / 20);
+  const drag = (F.cd0 + F.ki * CL * CL) * qd + idleDrag;
   _acc.set(0, -G, 0)
     .addScaledVector(_f, thrust)
     .addScaledVector(_ld, lift)
@@ -191,7 +193,14 @@ export function stepFlight(pl, h, env) {
   const half = def.span * 0.5;
   const tipL = pos.y - _r.y * half + _u.y * 0.9, tipR = pos.y + _r.y * half + _u.y * 0.9;
   const tail = pos.y - _f.y * def.tail + _u.y * 0.2, nose = pos.y + _f.y * def.nose - _u.y * 0.2;
-  const low = Math.min(tipL, tipR, tail, nose) - surf2.y;
+  // a tail scrape on rotation / a soft flare is forgiven: the airframe is pushed back up (no crash)
+  if (tail - surf2.y < 0.05 && vel.y > -4 && tail <= Math.min(tipL, tipR, nose)) {
+    pos.y += 0.05 - (tail - surf2.y);
+    if (vel.y < 0) vel.y = 0;
+    if (pl.pitchRate > 0) pl.pitchRate = 0;
+    pl.scrape = (pl.scrape || 0) + 1;
+  }
+  const low = Math.min(tipL, tipR, pos.y - _f.y * def.tail + _u.y * 0.2 + (tail - surf2.y < 0.05 && vel.y >= -4 ? 1 : 0), nose) - surf2.y;
   const wheels = pos.y - def.gearH * Math.max(0.3, _u.y) - surf2.y;
   if (surf2.water && (wheels <= 0 || low <= 0)) {
     pl.crashInfo = 'water';

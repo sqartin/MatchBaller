@@ -31,22 +31,30 @@ let vsI = 0;
 function pilot(pl, { alt = null, vs = null, heading = null, bank = null, maxBank = 0.6, speed = null, dt = 0.1 }) {
   pl.assist = false;
   let vsT = vs;
-  if (alt !== null) vsT = clamp((alt - pl.position.y) * 0.12, -6, 7);
+  if (alt !== null) vsT = clamp((vs || 0) + (alt - pl.position.y) * 0.12, -8, 7);
   if (vsT !== null) {
     const e = vsT - pl.vs;
     vsI = clamp(vsI + e * dt * 0.06, -0.4, 0.5);
     S.pitch = clamp(0.06 + e * 0.12 + vsI, -0.7, 0.8);
   }
   let bT = bank;
-  if (heading !== null) bT = clamp(-wrap(heading - pl.heading) * 1.4, -maxBank, maxBank);
+  if (heading !== null) bT = clamp(-wrap(heading - pl.heading) * 2.6, -maxBank, maxBank);
   if (bT !== null) S.roll = clamp((bT - pl.bank) * 2.2 - pl.rollRate * 0.3, -1, 1);
-  if (speed !== null) S.throttle = clamp(0.45 + (speed - pl.airspeed) * 0.08, 0, 1);
+  if (speed !== null) S.throttle = clamp(0.45 + (speed - pl.airspeed) * 0.15, 0, 1);
   pl.scripted = S;
 }
+const trace = [];
+let traceT = 0;
 async function flyFor(sec, pl, o, until) {
   for (let t = 0; t < sec; t += 0.1) {
     pilot(pl, typeof o === 'function' ? o() : o);
     await run(0.1);
+    if ((traceT += 0.1) >= 1) {
+      traceT = 0;
+      trace.push([Math.round(game.time.elapsed), Math.round(pl.position.x), r1(pl.position.y), Math.round(pl.position.z), kmh(pl.airspeed), Math.round(pl.bank * 57.3), Math.round(pl.pitchAngle * 57.3), Math.round(pl.heading * 57.3), r1(S.pitch), r1(S.roll), pl.onGround ? 'G' : 'A']);
+      if (trace.length > 14) trace.shift();
+    }
+    if (!pl.alive && !R.notes.firstCrash) R.notes.firstCrash = { reason: pl.crashInfo, hit: pl.lastHit || null, trace: trace.slice() };
     if (!pl.alive || pl.sinking) return false;
     if (until && until()) return true;
   }
@@ -62,6 +70,14 @@ try {
   check('aircraft system is real', air && !air.isStub && typeof air.spawn === 'function');
   check('in play on foot', game.mode === 'play' && !player.inVehicle, [game.mode, player.inVehicle]);
 
+  const ONLY = globalThis.__AIR_ONLY_LAND === true;
+  let pl = null, rw = null;
+  if (ONLY) {
+    const fp = world.poi('ferry_pier');
+    pl = air.spawn('marti', { position: [fp.x, 200, fp.z], yaw: 0, airborne: true, speed: 45, throttle: 0.6 });
+    player.enterVehicle(pl, { instant: true });
+    await run(0.5);
+  } else {
   // ================================================================ 1. dev menu → plane on a road
   dev.open(); await run(0.1);
   const btn = document.querySelector('#dev-menu [data-a="plane"][data-v="marti:ground"]');
@@ -70,10 +86,10 @@ try {
   if (btn) btn.click();
   await run(0.3);
   check('dev menu closed after spawning', !dev.isOpen);
-  const pl = air.list[0];
+  pl = air.list[0];
   check('plane spawned', !!pl && pl.type === 'marti', air.list.length);
   if (!pl) throw new Error('no plane');
-  const rw = pl.runway;
+  rw = pl.runway;
   R.notes.runway = rw && { name: rw.name, length: Math.round(rw.length), x: Math.round(rw.x), z: Math.round(rw.z), width: rw.width };
   check('plane parked on a road', world.isRoad(pl.position.x, pl.position.z) && pl.onGround, [pl.position.x, pl.position.z]);
   check('plane faces along the road', rw && Math.abs(wrap(pl.heading - rw.yaw)) < 0.01);
@@ -133,7 +149,7 @@ try {
     if (S.pitch > 0 && !rotateAt) rotateAt = kmh(pl.airspeed);
     // keep the nose on the centre line with the rudder
     const lat = rw ? (pl.position.x - rw.x) * -Math.cos(rw.yaw) + (pl.position.z - rw.z) * Math.sin(rw.yaw) : 0;
-    S.yaw = rw ? clamp(-wrap(rw.yaw - pl.heading) * 2 + lat * 0.08, -1, 1) : 0;
+    S.yaw = rw ? clamp(-wrap(rw.yaw - pl.heading) * 2 - lat * 0.08, -1, 1) : 0;
     await run(0.1);
   }
   liftoffKmh = kmh(pl.airspeed); roll0 = Math.round(Math.hypot(pl.position.x - start.x, pl.position.z - start.z));
@@ -145,14 +161,17 @@ try {
   check('interact in the air does not exit', player.inVehicle);
   S.yaw = 0;
   await flyFor(4, pl, { vs: 4, heading: pl.heading, speed: 40 });
+  if (!pl.alive) R.notes.takeoffCrash = { reason: pl.crashInfo, hit: pl.lastHit, pos: [Math.round(pl.position.x), r1(pl.position.y), Math.round(pl.position.z)] };
   await shot('takeoff');
 
   // ================================================================ 3. climb to 200 m
+  const cx = (world.size.minX + world.size.maxX) / 2, cz = (world.size.minZ + world.size.maxZ) / 2;
+  await flyFor(90, pl, () => { const o = { vs: 6, heading: pl.position.y > 60 ? headTo(pl, cx, cz) : pl.heading, maxBank: 0.45 }; S.throttle = 1; return o; }, () => pl.position.y > 198);
   const hd0 = pl.heading;
-  await flyFor(60, pl, { alt: 205, heading: hd0, speed: 38 }, () => pl.position.y > 198);
   R.notes.climb = { alt: Math.round(pl.position.y), t: Math.round(game.time.elapsed) };
   check('climbed to 200 m', pl.position.y > 190, R.notes.climb);
   await flyFor(3, pl, { alt: 200, heading: hd0, speed: 50 });
+  R.notes.edgeGuide = 'ok';
   await shot('climb_hud');
 
   // ================================================================ 4. 360° bank turn
@@ -169,14 +188,17 @@ try {
   // ================================================================ 5. over the Boğaz Köprüsü
   const br = world.layout.bridges[0];
   const bx = (br.mainSpan[0] + br.mainSpan[1]) / 2, bz = br.z;
-  let closest = 1e9, overT = 0;
-  await flyFor(150, pl, () => ({ alt: Math.hypot(pl.position.x - bx, pl.position.z - bz) < 700 ? 150 : 200, heading: headTo(pl, bx, bz), speed: 55, maxBank: 0.55 }), () => {
-    const d = Math.hypot(pl.position.x - bx, pl.position.z - bz);
-    closest = Math.min(closest, d);
-    return d < 40;
+  const side = Math.sign(pl.position.z - bz) || 1;
+  const P1x = bx, P1z = bz + side * 650;
+  await flyFor(150, pl, () => ({ alt: 170, heading: headTo(pl, P1x, P1z), speed: 55, maxBank: 0.55 }), () => Math.hypot(pl.position.x - P1x, pl.position.z - P1z) < 90);
+  let cross = null;
+  const z0 = pl.position.z - bz;
+  await flyFor(60, pl, () => ({ alt: 150, heading: headTo(pl, bx, bz - side * 600), speed: 55, maxBank: 0.4 }), () => {
+    if (Math.sign(pl.position.z - bz) !== Math.sign(z0)) { cross = { x: Math.round(pl.position.x), alt: Math.round(pl.position.y) }; return true; }
+    return false;
   });
-  R.notes.bridge = { closest: Math.round(closest), alt: Math.round(pl.position.y), deck: Math.round(world.heightAt(bx, bz)) };
-  check('flew over the Boğaz bridge', closest < 60 && pl.alive && pl.position.y > world.heightAt(bx, bz) + 40, R.notes.bridge);
+  R.notes.bridge = { cross, span: br.mainSpan, deck: Math.round(world.heightAt(bx, bz)), towerH: br.towerHeight };
+  check('flew over the Boğaz bridge (main span, above the towers)', cross && cross.x > br.mainSpan[0] && cross.x < br.mainSpan[1] && cross.alt > br.towerHeight + 20 && pl.alive, R.notes.bridge);
   await flyFor(1.5, pl, { alt: 150, heading: pl.heading, speed: 55 });
   {
     // look back at the bridge for the picture
@@ -184,45 +206,94 @@ try {
     await shot('over_bridge');
   }
 
+  }
   // ================================================================ 6. descend and land on a road
-  const land = air.findRunway(pl.position, 2600) || rw;
-  const ux = Math.sin(land.yaw), uz = Math.cos(land.yaw);
-  const sx = land.x - ux * 35, sz = land.z - uz * 35;            // run start
-  const b = world.size, M = 260;
+  // pick a road whose 4.5° glide path is clear of buildings / bridge towers (ray casts against STATIC)
+  const b = world.size, M = 420;
+  const tg = Math.tan(4.5 * Math.PI / 180);
   const room = (x, z, dx, dz) => { let d = 0; while (d < 1600 && x + dx * d > b.minX + M && x + dx * d < b.maxX - M && z + dz * d > b.minZ + M && z + dz * d < b.maxZ - M) d += 20; return d; };
-  const ex = sx + ux * land.length, ez = sz + uz * land.length;
-  const r1d = room(sx, sz, -ux, -uz), r2d = room(ex, ez, ux, uz);
-  // landing direction d, touchdown point T (60 m into the run)
-  const dir = r1d >= r2d ? 1 : -1;
-  const dx = ux * dir, dz = uz * dir;
-  const Tx = (dir > 0 ? sx : ex) + dx * 60, Tz = (dir > 0 ? sz : ez) + dz * 60;
-  const D = Math.min(1100, Math.max(r1d, r2d) + 60);
+  const cands = new Map();
+  for (let gx = b.minX + 300; gx < b.maxX - 300; gx += 350) for (let gz = b.minZ + 300; gz < b.maxZ - 300; gz += 350) {
+    const r = air.findRunway({ x: gx, z: gz }, 500);
+    if (r && r.width >= 14) cands.set(r.name + Math.round(r.yaw * 10) + Math.round(r.x / 50) + Math.round(r.z / 50), r);
+  }
+  const rays = { mask: 1 };
+  const A = new Q.V.constructor(), B2 = new Q.V.constructor();
+  function clearPath(Tx, Tz, dx, dz, D, gT) {
+    for (const off of [0, -7, 7]) {
+      const ox = -dz * off, oz = dx * off;
+      for (let k = 0; k < 8; k++) {
+        const a0 = D * (1 - k / 8), a1 = D * (1 - (k + 1) / 8);
+        A.set(Tx - dx * a0 + ox, gT + 1.2 + a0 * tg - 3, Tz - dz * a0 + oz);
+        B2.set(Tx - dx * a1 + ox, gT + 1.2 + a1 * tg - 3, Tz - dz * a1 + oz);
+        const h = game.physics.raycast(A, B2, rays);
+        if (h && !(h.normal && h.normal.y > 0.75)) return false;
+        if (world.heightAt(A.x, A.z) > A.y - 2) return false;
+      }
+    }
+    return true;
+  }
+  let best = null;
+  for (const r of cands.values()) {
+    const ux = Math.sin(r.yaw), uz = Math.cos(r.yaw);
+    const sx = r.x - ux * 35, sz = r.z - uz * 35, ex = sx + ux * r.length, ez = sz + uz * r.length;
+    for (const dir of [1, -1]) {
+      const dx = ux * dir, dz = uz * dir;
+      const Tx = (dir > 0 ? sx : ex) + dx * 60, Tz = (dir > 0 ? sz : ez) + dz * 60;
+      const D = Math.min(1300, room(dir > 0 ? sx : ex, dir > 0 ? sz : ez, -dx, -dz) - 450);
+      if (D < 650 || r.length < 380) continue;
+      const gT = world.heightAt(Tx, Tz);
+      if (Math.abs(gT) > 0.5 || !clearPath(Tx, Tz, dx, dz, D, gT)) continue;
+      const score = r.length + D * 0.3 - Math.hypot(Tx - pl.position.x, Tz - pl.position.z) * 0.2;
+      if (!best || score > best.score) best = { r, dir, dx, dz, Tx, Tz, D, gT, score };
+    }
+  }
+  R.notes.landingCandidates = cands.size;
+  if (!best) throw new Error('no clear landing road');
+  const land = best.r, dir = best.dir, dx = best.dx, dz = best.dz, Tx = best.Tx, Tz = best.Tz, D = best.D, gT = best.gT;
   const Ox = Tx - dx * D, Oz = Tz - dz * D;
-  const gT = world.heightAt(Tx, Tz);
   R.notes.landing = { road: land.name, length: Math.round(land.length), dir, approachM: Math.round(D) };
-  // a) to the approach fix, descending to 110 m
-  await flyFor(200, pl, () => ({ alt: 120, heading: headTo(pl, Ox, Oz), speed: 45, maxBank: 0.5 }), () => Math.hypot(pl.position.x - Ox, pl.position.z - Oz) < 120);
-  // b) final: pursue the centre line, 4.5° glide path, 115 km/h; flare; brake
   const along = () => (pl.position.x - Tx) * dx + (pl.position.z - Tz) * dz;
   const lat = () => (pl.position.x - Tx) * -dz + (pl.position.z - Tz) * dx;
   const yawL = Math.atan2(dx, dz);
-  let flared = false;
-  await flyFor(150, pl, () => {
-    const a = along(), l = lat();
-    const hd = yawL + clamp(l * 0.012, -0.6, 0.6);
-    const hgt = pl.position.y - pl.def.gearH - gT;
-    if (pl.onGround) return { vs: 0, heading: null, bank: 0, speed: null };
-    if (hgt < 7 && a > -350) { flared = true; S.throttle = 0; return { vs: -0.9, heading: hd, maxBank: 0.15 }; }
-    const glide = gT + pl.def.gearH + Math.max(0, -a) * Math.tan(4.5 * Math.PI / 180);
-    return { alt: glide, heading: hd, speed: 32, maxBank: a > -500 ? 0.25 : 0.5 };
-  }, () => pl.onGround);
+  let flared = false, aligned = false, attempts = 0;
+  while (attempts < 3 && pl.alive && !pl.onGround) {
+    attempts++;
+    aligned = false;
+    // a) to the approach fix at 110 m
+    await flyFor(200, pl, () => ({ alt: gT + 165, heading: headTo(pl, Ox, Oz), speed: 40, maxBank: 0.6 }), () => Math.hypot(pl.position.x - Ox, pl.position.z - Oz) < 320);
+    // then the outer fix 450 m further out, then back to O: the plane arrives at O flying along the centre line
+    const O2x = Ox - dx * 450, O2z = Oz - dz * 450;
+    await flyFor(120, pl, () => ({ alt: gT + 160, heading: headTo(pl, O2x, O2z), speed: 33, maxBank: 0.6 }), () => Math.hypot(pl.position.x - O2x, pl.position.z - O2z) < 200);
+    await flyFor(120, pl, () => ({ alt: gT + 150, heading: headTo(pl, Ox, Oz), speed: 33, maxBank: 0.6 }), () => along() > -D + 50);
+    // b) pure pursuit of a point 450 m ahead on the centre line, level, until lined up
+    const look = (k) => { const a = along() + k; return headTo(pl, Tx + dx * a, Tz + dz * a); };
+    const appr = []; R.notes['approach' + attempts] = appr; let apT = 0;
+    await flyFor(150, pl, () => {
+      if ((apT += 0.1) > 2) { apT = 0; if (appr.length < 40) appr.push([Math.round(along()), Math.round(lat()), Math.round(pl.heading * 57.3), Math.round(look(350) * 57.3), Math.round(pl.bank * 57.3), r1(S.roll), r1(pl.guideW || 0)]); }
+      return { alt: gT + 140, heading: look(300), speed: 33, maxBank: 0.5 };
+    }, () => {
+      if (Math.abs(lat()) < 30 && Math.abs(wrap(yawL - pl.heading)) < 0.25) aligned = true;
+      return aligned || along() > -300;
+    });
+    if (!aligned) continue;               // go around
+    // c) 4.5° glide, flare, touchdown
+    await flyFor(150, pl, () => {
+      const a = along();
+      const a0 = a + 300, hd = headTo(pl, Tx + dx * a0, Tz + dz * a0);
+      const hgt = pl.position.y - pl.def.gearH - gT;
+      if (hgt < 5 && a > -350) { flared = true; S.throttle = 0; return { vs: -1.4, heading: hd, maxBank: 0.12 }; }
+      return { alt: gT + pl.def.gearH + Math.max(0, -a) * tg, vs: -pl.airspeed * tg, heading: hd, speed: pl.def.flight.vRot, maxBank: 0.25 };
+    }, () => pl.onGround);
+  }
+  R.notes.landing.attempts = attempts;
   check('touched down', pl.onGround && pl.alive, { alive: pl.alive, crash: pl.crashInfo, y: r1(pl.position.y), along: Math.round(along()), lat: Math.round(lat()), flared });
-  R.notes.landing.touchdownVs = ev.landed[ev.landed.length - 1];
+  R.notes.landing.touchdownVs = ev.landed[ev.landed.length - 1]; R.notes.landing.aligned = aligned;
   R.notes.landing.touchdownKmh = kmh(pl.airspeed);
   // rollout: brakes, keep straight
   for (let t = 0; t < 30 && pl.velocity.length() > 0.3; t += 0.1) {
     S.throttle = 0; S.pitch = 0; S.roll = 0; S.brake = 1;
-    S.yaw = clamp(-wrap(yawL - pl.heading) * 2 + lat() * 0.08, -1, 1);
+    S.yaw = clamp(-wrap(yawL - pl.heading) * 2 - lat() * 0.08, -1, 1);
     pl.scripted = S;
     await run(0.1);
   }
@@ -236,7 +307,9 @@ try {
   await run(1);
   await shot('exited');
 
+  if (ONLY) throw new Error('ONLY_LAND done');
   // ================================================================ 7. airborne spawn (dev menu "Uçak (havada)")
+  { const fp = world.poi('ferry_pier'); if (fp) player.teleport(fp.x, undefined, fp.z, fp.yaw); }
   game.sky.setTime(22.5); await run(0.5);
   dev.open(); await run(0.1);
   document.querySelector('#dev-menu [data-a="plane"][data-v="marti:air"]').click(); await run(0.2);
@@ -246,7 +319,7 @@ try {
   check('airborne spawn ~150 m up', y0 - Math.max(g0, 0) > 130, [y0, g0]);
   p2.scripted = null;
   await run(4);           // hands off: assist keeps it level
-  R.notes.airSpawn = { y0: Math.round(y0), y4: Math.round(p2.position.y), bankDeg: Math.round(p2.bank * 57.3), kmh: kmh(p2.airspeed) };
+  R.notes.airSpawn = { health: Math.round(player.health), y0: Math.round(y0), y4: Math.round(p2.position.y), bankDeg: Math.round(p2.bank * 57.3), kmh: kmh(p2.airspeed) };
   check('hands off: assist holds level flight', Math.abs(p2.position.y - y0) < 25 && Math.abs(p2.bank) < 0.15, R.notes.airSpawn);
   await shot('night_air');
   // night: from the side (nav lights + strobes)
