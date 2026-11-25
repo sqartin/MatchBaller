@@ -42,9 +42,9 @@ function shell(R, wallLow, wallHigh, floorA, floorB, tile, stripe) {
   boxes.push({ x: hw + T / 2, y: H / 2, z: 0, hx: T / 2, hy: H / 2, hz: hd + 0.6 });
   boxes.push({ x: -hw - T / 2, y: H / 2, z: 0, hx: T / 2, hy: H / 2, hz: hd + 0.6 });
   // exit door: frame, lit glass, green exit light, floor ring
-  B.color(0x2a2b2e).box(-0.9, 0.9, 0, 2.5, -hd, -hd + 0.1);
-  G.color(0xe8f4ff, 0.9).quad(-0.7, 0.7, 0.02, 2.3, -hd + 0.11, SIGN.door);
-  G.color(0x22e07a, 1.6).box(-0.35, 0.35, 2.62, 2.86, -hd, -hd + 0.12);
+  B.color(0x2a2b2e).quad(-0.9, 0.9, 0, 2.5, -hd + 0.01, null, 1);
+  G.color(0xe8f4ff, 0.9).quad(-0.7, 0.7, 0.02, 2.3, -hd + 0.02, SIGN.door);
+  G.color(0x22e07a, 1.3).box(-0.2, 0.2, 2.56, 2.68, -hd, -hd + 0.04);
   const seg = 16, zc = -hd + 0.95;
   G.color(0xffd23f, 1.2);
   for (let k = 0; k < seg; k++) {
@@ -55,7 +55,7 @@ function shell(R, wallLow, wallHigh, floorA, floorB, tile, stripe) {
   G.color(0xfff7e6, 1.25);
   for (let x = -hw + 2.5; x < hw - 1; x += 4) for (let z = -hd + 2.5; z < hd - 1; z += 4) G.ceil(x - 0.6, x + 0.6, z - 0.3, z + 0.3, H - 0.02, SIGN.white);
   R.exit = { x: 0, z: -hd + 0.95, r: 0.75 };
-  R.spawn = { x: 0, z: -hd + 2.3, yaw: 0 };
+  R.spawn = { x: 0, z: -hd + 3.0, yaw: 0 };
   R.lights.push({ x: 0, y: H - 0.4, z: 0, color: 0xfff1de, intensity: 1, distance: Math.max(W, D) * 1.4 });
 }
 const box = (R, x0, x1, y0, y1, z0, z1, solid = true) => { R.body.box(x0, x1, y0, y1, z0, z1); if (solid) R.boxes.push({ x: (x0 + x1) / 2, y: (y0 + y1) / 2, z: (z0 + z1) / 2, hx: (x1 - x0) / 2, hy: (y1 - y0) / 2, hz: (z1 - z0) / 2 }); };
@@ -170,7 +170,7 @@ function food(R) {
 
 function gun(R, weapons) {
   R.W = 13; R.D = 11;
-  shell(R, 0x4a3626, 0x5d6b4a, 0x5a5c5e, 0x515355, 1, 0xff9f1c);
+  shell(R, 0x6a4a30, 0x8a9670, 0x8a8c8e, 0x7c7e80, 1, 0xff9f1c);
   const { body: B, glow: G } = R, hd = R.D / 2, hw = R.W / 2;
   const cz = hd - 3.2;
   B.color(0x2a2b2e); box(R, -3.6, 3.6, 0, 0.95, cz, cz + 0.8);
@@ -183,7 +183,7 @@ function gun(R, weapons) {
   ids.forEach((id, i) => {
     const col = i % 2, row = (i / 2) | 0;
     const x = (col ? 1 : -1) * (1.4 + row * 1.5), y = 1.6 + (row % 2) * 0.9;
-    R.weapons.push({ id, x, y, z: hd - 0.22, yaw: col ? Math.PI / 2 : -Math.PI / 2, scale: 1.25 });
+    R.weapons.push({ id, x, y, z: hd - 0.22, yaw: col ? Math.PI / 2 : -Math.PI / 2, scale: 1.5 });
   });
   ids.slice(0, 2).forEach((id, i) => R.weapons.push({ id, x: -2.2 + i * 1.4, y: 0.99, z: cz + 0.4, yaw: Math.PI / 2, scale: 1, flat: true }));
   // ammo crates

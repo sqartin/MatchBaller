@@ -14,7 +14,8 @@ const shot = async (label) => { for (let i = 0; i < 4; i++) { game.tick(0, true)
 const R = { fails: [], n: {}, stubs: Object.keys(game).filter((k) => game[k] && game[k].isStub === true) };
 const check = (name, ok, info) => { if (!ok) { R.fails.push(name + ' → ' + JSON.stringify(info === undefined ? null : info)); console.error('[FAIL] ' + name, JSON.stringify(info === undefined ? null : info)); } };
 const zone = (id) => act.zones.find((z) => z.kind === 'shop' && z.id === id);
-const enterZone = async (z) => { const y = game.world.surfaceY ? game.world.surfaceY(z.x, z.z) : 0; player.teleport(z.x, y, z.z, z.yaw + Math.PI / 2); await run(0.6); };
+// wave 3: shops are entered through their interiors (interior_city.js); here the panel is opened at the door directly
+const enterZone = async (z) => { const n = z.door ? [z.door.nx, z.door.nz] : [0, 0], x = z.x + n[0] * 1.4, zz = z.z + n[1] * 1.4; const y = game.world.surfaceY ? game.world.surfaceY(x, zz) : 0; player.teleport(x, y, zz, z.yaw + Math.PI); await run(0.4); act.shop.openAt(z.id); await run(0.3); };
 try {
   flow.startup({}); await run(1); flow.newGame(); await run(5.5);
   game.missions.abort(); await run(0.5); if (ui.menus.isOpen) ui.menus.hide();

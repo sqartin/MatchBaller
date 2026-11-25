@@ -154,7 +154,8 @@ export function createDevMenu(game) {
     giveAllWeapons() {
       const p = player(), W = weapons();
       if (!p || !p.inventory || !W) return false;
-      for (const id in W) if (!W[id].melee) p.inventory.give(id, num(W[id].reserveMax, 300));
+      const AMMO = { sniper: 30, rocket: 5 };
+      for (const id in W) if (!W[id].melee) p.inventory.give(id, AMMO[id] !== undefined ? Math.max(AMMO[id], num(W[id].reserveMax, AMMO[id])) : num(W[id].reserveMax, 300));
       cheats.fullAmmo();
       notify('Tüm silahlar verildi');
       return true;

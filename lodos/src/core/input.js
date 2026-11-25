@@ -38,6 +38,7 @@
 //     turns both off.
 //   - touch look stick / gamepad right stick: rate-based with dead zone + curve; holding a stick at the rim ramps a
 //     turn boost up to ×1.55 over ~0.4 s.
+//   - zoom: while cameraRig.zoomFov is set (sniper scope) the look rate is also scaled by zoomFov / cameraRig.baseFov.
 //   - sensitivity: settings.lookSensitivity × context multiplier (settings.lookSensAim while the player aims, default 0.75;
 //     settings.lookSensVehicle in a vehicle, default 1). invertY flips only the vertical axis.
 //   Settings that may be absent from game.settings fall back to defaults: touchStick, touchLook (ui/touch.js),
@@ -598,6 +599,10 @@ export function createInput(game) {
           const p = game.player;
           if (p && !p.isStub && p.aiming === true) sens *= clamp(finite(+opt('lookSensAim', 0.75), 0.75), 0.2, 3);
         }
+        // zoomed (sniper scope, camera setZoom): slower look in proportion to the narrower FOV
+        const rig = game.cameraRig;
+        const zf = rig && !rig.isStub ? rig.zoomFov : null;
+        if (typeof zf === 'number' && zf > 0) { const bf = finite(+rig.baseFov, 60); sens *= clamp(zf / (bf > 1 ? bf : 60), 0.08, 1); }
         // touch drag: speed curve, then distance-preserving smoothing
         let tdx = ts.lookDX, tdy = ts.lookDY;
         if (opt('lookSmoothing', true) !== false && dt > 0) {

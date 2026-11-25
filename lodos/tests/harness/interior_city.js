@@ -83,7 +83,8 @@ try {
         await talk(id); const m = player.money;
         check('hospital: heal', act.shop.buy('fullheal') === true && player.health === player.maxHealth && player.money < m, [player.health, player.money - m]);
       } else if (k === 'food') {
-        player.takeDamage(40, { type: 'fall' }); await run(0.2);
+        act.shop.close(); await run(0.4); player.takeDamage(40, { type: 'fall' }); await run(0.2);
+        await talk(id);
         const ok = act.shop.buy('burger'); await run(0.6);
         check('food: eats seated', ok && player.character.state === 'pose', player.character.state);
         await shot(id + '_eating');

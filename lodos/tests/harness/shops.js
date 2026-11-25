@@ -8,7 +8,9 @@ const { activities: act, player, flow, ui, input } = game;
 const evs = {};
 for (const n of ['activity:bought', 'activity:ate', 'activity:outfit', 'activity:shop', 'health:low', 'health:regen']) game.events.on(n, () => { evs[n] = (evs[n] || 0) + 1; });
 const zoneOf = (kind) => act.zones.find((z) => z.kind === 'shop' && z.shop === kind);
-const enter = async (kind) => { const z = zoneOf(kind); player.teleport(z.x, 0, z.z, z.yaw + Math.PI); await run(0.4); return z; };
+// wave 3: the street ring became a door marker that walks into the interior (interior_city.js covers that); the panel
+// itself is opened here directly at the door with shop.openAt (walk = true: step onto the door marker instead)
+const enter = async (kind, walk) => { const z = zoneOf(kind), n = z.door ? [z.door.nx, z.door.nz] : [0, 0]; if (walk) { z.armed = true; player.teleport(z.x, 0, z.z, z.yaw + Math.PI); await run(0.4); return z; } player.teleport(z.x + n[0] * 1.4, 0, z.z + n[1] * 1.4, z.yaw + Math.PI); await run(0.3); act.shop.openAt(z.id); await run(0.2); return z; };
 const leave = async (kind) => { const z = zoneOf(kind); player.teleport(z.x + 12, 0, z.z + 12, 0); await run(0.4); };
 const panel = () => document.querySelector('#shop-layer .sh-root:not(.sh-out)');
 const look = () => player.character.look;
@@ -22,7 +24,7 @@ try {
   const added = act.rescanShops();
   const shops = act.zones.filter((z) => z.kind === 'shop');
   R.n.shopZones = shops.map((z) => z.id + ':' + z.shop);
-  check('every shop kind has a zone', ['gun', 'food', 'hospital', 'clothes'].every((k) => !!zoneOf(k)) && added >= 2, R.n.shopZones);
+  check('every shop kind has a zone', ['gun', 'food', 'hospital', 'clothes'].every((k) => !!zoneOf(k)) && added >= 0, R.n.shopZones);   // the map has every shop kind now: fakes may add nothing
   const shopBlips = ui.blips.list.filter((b) => b.tag === 'activity' && b.type === 'shop');
   check('shop blips (all shops + respray)', shopBlips.length === shops.length + 1, shopBlips.map((b) => b.label));
   check('second rescan adds nothing', act.rescanShops() === 0, null);
@@ -31,7 +33,7 @@ try {
   player.addMoney(10000 - player.money);
   await enter('gun');
   check('gun shop opens on foot', act.shop.open && act.shop.kind === 'gun' && !!panel() && input.context === 'menu' && player.frozen === true, [act.shop.open, input.context, player.frozen]);
-  check('cards rendered', panel() && panel().querySelectorAll('.sh-card').length === 9, null);
+  check('cards rendered', panel() && panel().querySelectorAll('.sh-card').length === act.shop.items.length && act.shop.items.length >= 13, act.shop.items.length);
   await shot('gun_shop');
   let m = player.money;
   check('buy pistol', act.shop.buy('pistol') === true && player.inventory.has('pistol') && player.money === m - 450, [player.money - m, player.inventory.list()]);
@@ -47,7 +49,7 @@ try {
   await shot('gun_shop_poor');
   const i0 = act.shop.index;
   await __key('ArrowRight', 'down'); await __key('ArrowRight', 'up'); await run(0.1);
-  check('keyboard moves the selection', act.shop.index === i0 + 1 || (i0 === 8 && act.shop.index === 0), [i0, act.shop.index]);
+  check('keyboard moves the selection', act.shop.index === i0 + 1 || (i0 === act.shop.items.length - 1 && act.shop.index === 0), [i0, act.shop.index]);
   R.n.bought = evs['activity:bought'];
   await leave('gun');
   check('leaving closes + restores', !act.shop.open && input.context === 'foot' && player.frozen === false, [act.shop.open, input.context, player.frozen]);
@@ -108,7 +110,7 @@ try {
 
   // ---------------------------------------------------------------- pursuit closes the door
   game.wanted.setLevel(2);
-  if (game.wanted.state === 'pursuit') { await enter('gun'); check('no shopping in pursuit', !act.shop.open, null); await leave('gun'); }
+  if (game.wanted.state === 'pursuit') { await enter('gun', true); await run(1); check('no shopping in pursuit', !act.shop.open && act.interiors.phase === 'street', act.interiors.phase); await leave('gun'); }
   game.wanted.clear(); await run(0.3);
 
   // ---------------------------------------------------------------- regeneration numbers

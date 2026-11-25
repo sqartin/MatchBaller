@@ -10,7 +10,7 @@
 // Shops get a GTA-style yellow arrow bobbing over a glowing floor ring in front of the door (the walk-in point).
 // Mobile: everything is merged into TWO meshes for the whole city (vertex-coloured Lambert body + unlit atlas glow,
 // one shared material each) plus ONE InstancedMesh for the door arrows — 3 draw calls, ~15k triangles in total.
-// Signs brighten at night (glow colour × (1 + 1.4 · sky night)) so the bloom picks them up.
+// Signs brighten at night (glow colour × (1 + 0.55 · sky night)) so the bloom picks them up.
 //
 // API
 //   shopDoor(world, poi) → { x, y, z, nx, nz, yaw (outward), kerb (m from facade to the POI), building|null, hw }
@@ -268,7 +268,7 @@ export function createShopfronts(game, entries) {
       t += num(dt);
       const sky = game.sky, nu = sky && sky.uniforms && sky.uniforms.night;
       const night = nu ? clamp(num(nu.value), 0, 1) : 0;
-      if (Math.abs(night - lastNight) > 0.01) { lastNight = night; glowMat.color.setScalar(1 + 1.4 * night); }
+      if (Math.abs(night - lastNight) > 0.01) { lastNight = night; glowMat.color.setScalar(1 + 0.55 * night); }
       if (!arrowMesh) return;
       for (let i = 0; i < arrows.length; i++) {
         const a = arrows[i];

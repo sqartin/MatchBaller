@@ -26,6 +26,8 @@
 //   setZoom(fov|null)            override the target FOV (degrees, 5..120, before the aspect correction) while set;
 //                                eases in/out (~0.15 s) from whatever FOV the active source wants; null restores the
 //                                normal behaviour (sniper scope, binoculars). Survives source changes; zoomFov reads it.
+//                                baseFov = the FOV the active source wants (before the zoom); core/input.js scales the
+//                                look sensitivity by zoomFov / baseFov while zoomed.
 //   follow(plane, 'aircraft')    chase camera for entities/aircraft.js: behind and above along the nose (pitch included),
 //                                rolls with the plane (smoothed, ~45 % of the bank), FOV widens with airspeed, free
 //                                look (drag / right stick) that springs back, lookBack, collision probe near the ground.
@@ -370,6 +372,7 @@ export function createCameraRig(game) {
     get speedFactor() { return speedSm; },
     get isCinematic() { return cine.on; },
     get zoomFov() { return zoomFov; },
+    get baseFov() { return out.fov; },
 
     setZoom(fov) {
       if (fov === null || fov === undefined || fov === false) { zoomFov = null; return; }

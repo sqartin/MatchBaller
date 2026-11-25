@@ -91,10 +91,10 @@ export function createInteriors(game, hooks = {}) {
     group.position.set(ax, ay, az);
     if (d.body) group.add(new THREE.Mesh(d.body, bodyMat));
     if (d.glow) group.add(new THREE.Mesh(d.glow, glowMat));
-    const hemi = new THREE.HemisphereLight(0xfff4e6, 0x6b5a48, lowEnd ? 2.4 : 2.1);
+    const hemi = new THREE.HemisphereLight(0xfff4e6, 0x8a7a66, lowEnd ? 3.4 : 3.0);
     group.add(hemi);
     for (const l of spec.lights) {
-      const pl = new THREE.PointLight(l.color, 30 * num(l.intensity, 1), num(l.distance, 20), 1.2);
+      const pl = new THREE.PointLight(l.color, 26 * num(l.intensity, 1), num(l.distance, 20), 0.9);
       pl.position.set(l.x, l.y, l.z);
       group.add(pl);
     }
