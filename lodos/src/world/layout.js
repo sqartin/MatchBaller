@@ -289,7 +289,7 @@ function traceWater() {
   const anat = anatolianWaterline(b);
   const water = [...euro, [b.minX, b.maxZ], [b.maxX, b.maxZ], ...anat.slice().reverse()].map(([x, z]) => [round2(x), round2(z)]);
   // the Adalar loops follow the European line (land on the right of travel, like the European bank)
-  const loops = ADALAR.map((a) => { const pts = []; for (let i = 0; i <= 28; i++) { const g = (i / 28) * Math.PI * 2; pts.push([a.x + Math.cos(g) * a.r, a.z + Math.sin(g) * a.r]); } return pts; });
+  const loops = ADALAR.map((a) => [...a.pts, a.pts[0]]);
   const r = (p) => p.map(([x, z]) => [round2(x), round2(z)]);
   return { water, euro: r([...euro, ...loops.flat()]), anat: r(anat), adalar: loops.map((l) => r(l.slice(0, -1))) };
 }

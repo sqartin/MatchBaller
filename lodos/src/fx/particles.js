@@ -178,7 +178,7 @@ export function createFx(game) {
   // ------------------------------------------------------------------ light flashes
   const lights = [];                   // { light, t, dur, peak }
   function buildLights() {
-    const want = Math.max(1, game.quality.dynamicLights | 0);
+    const want = Math.max(0, game.quality.dynamicLights | 0); // potato: 0 = no point lights at all (the flare sprite still shows)
     while (lights.length > want) {
       const s = lights.pop();
       scene.remove(s.light);

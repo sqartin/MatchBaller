@@ -18,7 +18,12 @@ export const SETTINGS_TABS = [
   ] },
   { id: 'controls', label: 'Kontroller', icon: 'pad', rows: [
     { key: 'lookSensitivity', label: 'Bakış hassasiyeti', type: 'slider', min: 0.3, max: 2.5, step: 0.1, format: 'factor' },
+    { key: 'lookSensAim', label: 'Nişan hassasiyeti', type: 'slider', min: 0.3, max: 1.5, step: 0.05, format: 'factor', def: 0.7 },
+    { key: 'lookSensVehicle', label: 'Araç bakış hassasiyeti', type: 'slider', min: 0.3, max: 2, step: 0.1, format: 'factor', def: 1 },
+    { key: 'lookSmoothing', label: 'Bakış yumuşatma', type: 'toggle', def: true },
     { key: 'invertY', label: 'Dikey ekseni ters çevir', type: 'toggle' },
+    { key: 'touchLook', label: 'Dokunmatik bakış', hint: 'Ekranı sürükleyerek ya da sağ joystick ile etrafa bak.', type: 'seg', options: [['drag', 'Sürükle'], ['joystick', 'Joystick']], def: 'drag' },
+    { key: 'touchStick', label: 'Sol çubuk', hint: 'Serbest: parmağını koyduğun yerde belirir. Sabit: hep aynı yerde durur.', type: 'seg', options: [['floating', 'Serbest'], ['fixed', 'Sabit']], def: 'floating' },
     { key: 'steerMode', label: 'Dokunmatik direksiyon', hint: 'Aracı joystick ya da sol / sağ düğmeleriyle yönlendir.', type: 'seg', options: [['joystick', 'Joystick'], ['buttons', 'Düğmeler']] },
     { key: 'autoAim', label: 'Otomatik nişan', type: 'toggle' },
     { key: 'vibration', label: 'Titreşim', type: 'toggle' },

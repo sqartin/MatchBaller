@@ -25,6 +25,7 @@ body {
 #boot-screen { position: absolute; inset: 0; z-index: 50; background: var(--boot-ink); overflow: hidden; transition: opacity .9s ease; pointer-events: none;
   --bx: max(20px, env(safe-area-inset-left, 0px), 5vw); --bxr: max(20px, env(safe-area-inset-right, 0px), 5vw); }
 #boot-screen.done { opacity: 0; }
+#boot-screen.done #boot-studio { visibility: hidden; }
 #boot-studio { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; color: var(--boot-text);
   animation: boot-studio 2.5s ease both; }
 #boot-studio .st-mark { width: clamp(52px, 11vmin, 84px); height: auto; display: block; }

@@ -57,11 +57,20 @@ const anatolX = spline([[-1460, 318], [-1360, 284], [-1260, 232], [-1180, 198], 
   [480, 352], [530, 396], [580, 380], [640, 334], [700, 360], [760, 430], [830, 520], [900, 540], [970, 528], [1040, 520]]);
 /** Anatolian Marmara coast (land NORTH of it) east of the Fenerbahçe point, x → z (Caddebostan / Bostancı). */
 export const anMarmaraZ = spline([[420, 1075], [520, 1062], [600, 1030], [680, 985], [780, 958], [920, 962], [1080, 975], [1240, 968], [1420, 960], [1600, 958]]);
-/** Adalar (Princes' Islands-like) — scenery islands in the Marmara, not reachable by road: circles { x, z, r, name }. */
+/**
+ * Adalar (Princes' Islands-like) — scenery islands in the Marmara, not reachable by road. Each is a convex polygon
+ * `pts` (vertices ≥ 30 m apart, so the terrain's shore slabs follow its edges exactly) around { x, z } with nominal
+ * radius r.
+ */
+const islandPoly = (x, z, r, jit) => {
+  const n = Math.max(8, Math.floor((2 * Math.PI * r) / 34)), pts = [];
+  for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2, k = r * (1 + jit[i % jit.length]); pts.push(Object.freeze([Math.round((x + Math.cos(a) * k) * 100) / 100, Math.round((z + Math.sin(a) * k) * 100) / 100])); }
+  return Object.freeze(pts);
+};
 export const ADALAR = Object.freeze([
-  Object.freeze({ id: 'kinali', name: 'Kınalıada', x: -1130, z: 930, r: 62 }),
-  Object.freeze({ id: 'burgaz', name: 'Burgazada', x: -780, z: 955, r: 84 }),
-  Object.freeze({ id: 'heybeli', name: 'Heybeliada', x: -380, z: 1000, r: 70 }),
+  Object.freeze({ id: 'kinali', name: 'Kınalıada', x: -1130, z: 930, r: 62, pts: islandPoly(-1130, 930, 62, [0.04, -0.03, 0.06, 0, -0.05, 0.03, 0.05, -0.02, 0.01, -0.04, 0.02]) }),
+  Object.freeze({ id: 'burgaz', name: 'Burgazada', x: -780, z: 955, r: 84, pts: islandPoly(-780, 955, 84, [0.05, 0, -0.04, 0.06, 0.02, -0.05, 0.03, 0.06, -0.03, 0.01, 0.05, -0.02, 0.04, -0.04, 0.02]) }),
+  Object.freeze({ id: 'heybeli', name: 'Heybeliada', x: -380, z: 1000, r: 70, pts: islandPoly(-380, 1000, 70, [-0.03, 0.05, 0.02, -0.04, 0.06, 0, -0.02, 0.04, 0.03, -0.05, 0.05, 0.01]) }),
 ]);
 /** Anatolian waterline x (sea to the WEST of it) for a given z. The port quay is straight between PORT_Z0 and PORT_Z1. */
 export function coastX(z) {
@@ -94,11 +103,24 @@ const marmaraOff = (x, z) => (z - marmaraZ(x)) / slopeN(marmaraZ, x);
 /** Distance to the Anatolian bank (+ west of it, i.e. in the strait). */
 export const anatolOff = (x, z) => (coastX(z) - x) / slopeN(coastX, z);
 const anMarOff = (x, z) => (z - anMarmaraZ(x)) / slopeN(anMarmaraZ, x);
-/** Signed distance to the nearest Adalar island (− on the island), or 1e9 far from them. */
+/** Signed distance to the nearest Adalar island polygon (− on the island), or 1e9 far from them. Allocation-free. */
 export function adalarSdf(x, z) {
   if (z < 780 || x > 0) return 1e9;
   let best = 1e9;
-  for (let i = 0; i < ADALAR.length; i++) { const a = ADALAR[i], d = Math.sqrt((x - a.x) * (x - a.x) + (z - a.z) * (z - a.z)) - a.r; if (d < best) best = d; }
+  for (let i = 0; i < ADALAR.length; i++) {
+    const a = ADALAR[i], dc = Math.sqrt((x - a.x) * (x - a.x) + (z - a.z) * (z - a.z)) - a.r * 1.1;
+    if (dc > best) continue;                                         // lower bound of this island's distance
+    const P = a.pts, n = P.length;
+    let d2 = Infinity, inside = true;
+    for (let k = 0; k < n; k++) {
+      const p = P[k], q = P[(k + 1) % n], ex = q[0] - p[0], ez = q[1] - p[1], px = x - p[0], pz = z - p[1];
+      if (ex * pz - ez * px < 0) inside = false;                    // counter-clockwise in (x, z): interior on the left
+      let t = (px * ex + pz * ez) / (ex * ex + ez * ez); t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const dx = px - ex * t, dz = pz - ez * t, dd = dx * dx + dz * dz; if (dd < d2) d2 = dd;
+    }
+    const d = inside ? -Math.sqrt(d2) : Math.sqrt(d2);
+    if (d < best) best = d;
+  }
   return best;
 }
 

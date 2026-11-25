@@ -75,7 +75,7 @@ try {
   const tx = pier.x + vx * along, tz = pier.z + vz * along;
   R.notes.pierTarget = [r2(ex), r2(ez)];
   let climbed = false, sawClimb = false;
-  climbed = await goTo(tx, tz, 30, () => { if (ch().climbing) sawClimb = true; if (Math.round(game.time.elapsed * 10) % 50 === 0) console.log("swim", pos(), ch().state, ch()._push.toFixed(2)); return !ch().swimming && ch().onGround; });
+  climbed = await goTo(tx, tz, 80, () => { if (ch().climbing) sawClimb = true; return !ch().swimming && ch().onGround; });
   {
     const c = ch(), cs = game.characters, b = c.body, p = b.position, sea = cs.seaLevel;
     const f = Math.atan2(tx - p.x, tz - p.z), dx = Math.sin(f), dz = Math.cos(f);

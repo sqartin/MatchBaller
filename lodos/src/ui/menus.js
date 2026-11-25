@@ -414,7 +414,7 @@ export function createMenus(game, layer, deps) {
         ['Harita', () => open('map')],
         ['Görevler', () => open('missions')],
         ['Ayarlar', () => open('settings')],
-        dev && ['Geliştirici', () => { hide(); try { game.devmenu.open(); } catch (err) { console.error('[ui] devmenu failed', err); } }, 'dev'],
+        dev && ['Geliştirici', () => { hide(); try { game.setPaused(false); game.devmenu.open(); } catch (err) { console.error('[ui] devmenu failed', err); } }, 'dev'],
         ['Ana Menüye Dön', () => confirm({
           title: 'Ana menüye dön', text: 'Oyun kaydedilir, süren görev iptal olur.', confirmLabel: 'Ana Menü', danger: true, onConfirm: quitToMenu,
         }), 'quiet'],

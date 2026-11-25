@@ -53,6 +53,7 @@ export const HUD_CSS = `
 /* ---------- top-right: wanted stars, money, weapon ---------- */
 .lh-tr { position: absolute; top: var(--edge-t); right: var(--edge-r); display: flex; flex-direction: column; align-items: flex-end; gap: .1em; text-shadow: var(--tshadow); }
 #ui-root.is-touch .lh-tr { right: calc(var(--edge-r) + 60px); }
+#ui-root.has-dev:not(.is-touch) .lh-tr { right: calc(var(--safe-r) + 72px); }
 .lh-wanted { display: flex; gap: .16em; height: 1.45em; margin-bottom: .2em; visibility: hidden; }
 .lh-wanted.show { visibility: visible; }
 .lh-wanted i { width: 1.45em; height: 1.45em; color: rgba(236, 229, 216, 0.2); filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.9)); transition: color .2s; }
@@ -157,6 +158,7 @@ export const HUD_CSS = `
   animation: lf-slide .7s var(--ease) both; }
 .lf-banner.title .lf-k { order: 0; color: var(--accent); font-size: .95em; letter-spacing: .2em; }
 .lf-banner.title .lf-h { font-size: clamp(32px, 10vmin, 96px); text-shadow: 0 4px 30px rgba(0, 0, 0, 0.6); }
+.lf-banner.title .lf-s { font-size: 1.15em; color: var(--text); opacity: .8; }
 
 /* result bands: passed / failed / wasted / busted */
 .lf-banner.passed, .lf-banner.failed, .lf-banner.busted, .lf-banner.wasted { animation: lf-fadein .35s ease both; }
@@ -170,7 +172,7 @@ export const HUD_CSS = `
 .lf-banner.passed .lf-rule, .lf-banner.failed .lf-rule, .lf-banner.busted .lf-rule, .lf-banner.wasted .lf-rule {
   display: block; width: min(40vw, 16em); height: 2px; background: currentColor; animation: lf-rule .7s var(--ease) .1s both; }
 .lf-banner.passed .lf-h, .lf-banner.passed .lf-rule { color: var(--accent); }
-.lf-banner.passed .lf-k, .lf-banner.failed .lf-k { color: var(--text); }
+.lf-banner.passed .lf-k, .lf-banner.failed .lf-k { color: var(--text); font-size: 1.3em; }
 .lf-banner.failed .lf-h, .lf-banner.failed .lf-rule { color: var(--coral); }
 .lf-banner.wasted .lf-h { color: var(--coral); letter-spacing: .12em; margin-right: -.12em; animation: lf-dim 2s ease both; }
 .lf-banner.wasted .lf-rule { color: var(--coral); opacity: .6; }

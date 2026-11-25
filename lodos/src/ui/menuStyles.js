@@ -1,7 +1,7 @@
 // CSS for #menu-layer: title screen, pause, panel screens (settings, controls, about, map, missions), dialogs, widgets.
 // One grid: content starts at --col-x from the left edge on full-screen menus; panels are solid, sharp, hairline-ruled.
 export const MENU_CSS = `
-#ui-root { --col-x: calc(var(--safe-l) + clamp(22px, 7vw, 112px)); }
+#ui-root { --col-x: calc(var(--safe-l) + clamp(22px, 7vw, 112px)); --ix: clamp(12px, 2.4vmin, 18px); }
 .lm-screen { position: absolute; inset: 0; pointer-events: auto; display: flex; animation: lm-in .3s ease both; touch-action: none; }
 .lm-scrim { position: absolute; inset: 0; }
 .lm-dip { position: absolute; inset: 0; background: #000; display: none; pointer-events: none; }
@@ -14,22 +14,22 @@ export const MENU_CSS = `
 .lm-col { position: relative; display: flex; flex-direction: column; justify-content: center; min-height: 0; height: 100%; width: min(100%, 600px);
   padding: calc(var(--safe-t) + clamp(16px, 6vmin, 64px)) 16px calc(var(--safe-b) + clamp(44px, 11vmin, 96px)) var(--col-x); }
 .lm-logo { flex: none; width: clamp(210px, 33vw, 460px); max-width: 100%; color: var(--text); filter: drop-shadow(0 8px 28px rgba(0, 0, 0, 0.5)); margin-bottom: clamp(14px, 5.5vmin, 54px); }
-.lm-logo svg { width: 100%; height: auto; }
+#ui-root .lm-logo svg { width: 100%; height: auto; }
 .lm-list { display: flex; flex-direction: column; align-items: flex-start; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; scrollbar-width: none;
-  padding: 2px 0; margin-left: -.9em; }
+  padding: 2px 0; margin-left: calc(-1 * var(--ix)); }
 .lm-list::-webkit-scrollbar { display: none; }
 .lm-item { position: relative; flex: none; display: block; appearance: none; border: 0; background: none; cursor: pointer; text-align: left; outline: none; max-width: 100%;
   color: rgba(236, 229, 216, 0.7); font-family: var(--font-display); font-weight: 600; font-size: clamp(18px, 4.4vmin, 30px); line-height: 1.12; letter-spacing: .08em; text-transform: uppercase;
-  padding: .26em .8em .28em .9em; transition: color .18s ease, transform .22s var(--ease); }
+  padding: .26em .8em .28em var(--ix); transition: color .18s ease, transform .22s var(--ease); }
 .lm-item::before { content: ''; position: absolute; left: 0; top: .32em; bottom: .32em; width: 3px; background: var(--accent); transform: scaleY(0); transition: transform .22s var(--ease); }
 .lm-item:hover, .lm-kb .lm-item:focus, .lm-item:focus-visible { color: #fff; transform: translateX(.3em); }
 .lm-item:hover::before, .lm-kb .lm-item:focus::before, .lm-item:focus-visible::before { transform: none; }
 .lm-item:active { color: var(--accent); }
 .lm-item.quiet, .lm-item.dev { font-size: clamp(15px, 3.3vmin, 22px); color: var(--muted); }
 .lm-item.quiet { margin-top: .5em; }
-.lm-title.intro .lm-logo { animation: lm-logo 1.1s var(--ease) .15s both; }
-.lm-title.intro .lm-item { animation: lm-rise .6s var(--ease) backwards; animation-delay: calc(.55s + var(--i, 0) * .07s); }
-.lm-title.intro .lm-foot { animation: lm-in .8s ease 1s both; }
+.lm-title.intro .lm-logo { animation: lm-logo .9s var(--ease) .1s both; }
+.lm-title.intro .lm-item { animation: lm-rise .6s var(--ease) backwards; animation-delay: calc(.35s + var(--i, 0) * .06s); }
+.lm-title.intro .lm-foot { animation: lm-in .8s ease .7s both; }
 .lm-foot { position: absolute; left: var(--col-x); right: calc(var(--safe-r) + clamp(16px, 4vw, 56px)); bottom: calc(var(--safe-b) + clamp(12px, 3.4vmin, 30px));
   display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: .5em 2em; color: var(--muted); font-size: .8em; letter-spacing: .04em; pointer-events: none; }
 .lm-credit b { color: var(--text); font-weight: 600; margin-right: 1em; }
@@ -134,11 +134,11 @@ export const MENU_CSS = `
 .lm-tips li::before { content: ''; position: absolute; left: .15em; top: 1em; width: .38em; height: .38em; transform: rotate(45deg); background: var(--accent); }
 .lm-about { display: flex; align-items: center; gap: clamp(14px, 4vmin, 34px); padding: clamp(10px, 2.6vmin, 22px) 0 .4em; flex-wrap: wrap; }
 .lm-about-logo { width: clamp(150px, 26vmin, 230px); color: var(--text); flex: none; }
-.lm-about-logo svg { width: 100%; height: auto; }
+#ui-root .lm-about-logo svg { width: 100%; height: auto; }
 .lm-about p { flex: 1 1 16em; margin: 0; color: var(--muted); line-height: 1.5; }
 .lm-credits td:first-child { width: 42%; }
 .lm-studio { display: flex; align-items: center; gap: .8em; padding: 1.4em 0 .6em; color: var(--muted); font-size: .9em; }
-.lm-studio svg { width: 1.8em; height: 1.8em; color: var(--text); flex: none; }
+#ui-root .lm-studio svg { width: 1.8em; height: 1.8em; color: var(--text); flex: none; }
 
 /* map */
 .lm-map-body { display: flex; flex-direction: column; overflow: hidden; padding-top: clamp(8px, 2vmin, 18px); }

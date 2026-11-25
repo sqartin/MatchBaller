@@ -116,6 +116,7 @@ export function createUI(game) {
     game.events.on('input:scheme', (e) => applyScheme(e && e.scheme)),
     game.events.on('resize', () => hud.resize()),
     game.events.on('app:back', () => {
+      if (game.devmenu && game.devmenu.isStub !== true && game.devmenu.isOpen === true) { try { game.devmenu.close(); } catch (e) { /* optional */ } return; }
       if (menus.back()) return;
       if (game.mode === 'play') menus.showPause();
     }),
@@ -128,7 +129,10 @@ export function createUI(game) {
   function frameUpdate(realDt) {
     const input = game.input;
     if (input && !input.isStub && typeof input.pressed === 'function') {
-      if (input.pressed('pause') === true) menus.togglePause();
+      if (input.pressed('pause') === true) {
+        const dm = game.devmenu;
+        if (dm && dm.isStub !== true && dm.isOpen === true) { try { dm.close(); } catch (e) { /* optional */ } } else menus.togglePause();
+      }
       if (input.pressed('skip') === true && !menus.isOpen) dialogue.skip();
       if (input.pressed('map') === true && !menus.isOpen && game.mode === 'play') menus.showMap();
     }
@@ -149,12 +153,16 @@ export function createUI(game) {
     menus.dispose(); dialogue.dispose(); overlays.dispose(); healthBars.dispose(); hud.dispose();
     blipList.length = 0;
     hudLayer.remove(); fxLayer.remove(); menuLayer.remove();
-    root.classList.remove('is-touch');
+    root.classList.remove('is-touch', 'has-dev');
   }
 
   return {
     hud, menus, blips, dialogue, overlays, healthBars,
-    init() { hud.initMinimap(); },
+    init() {
+      hud.initMinimap();
+      // the dev menu owns a DEV button + "HİLE AÇIK" tag in the top-right corner: keep the HUD column clear of it
+      if (game.devmenu && game.devmenu.isStub !== true) root.classList.add('has-dev');
+    },
     frameUpdate,
     lateUpdate(dt) { healthBars.update(dt); },
     subtitle: (who, text, seconds) => dialogue.subtitle(who, text, seconds),

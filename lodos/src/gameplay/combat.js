@@ -779,7 +779,7 @@ export function createCombat(game) {
   };
 
   function applyQuality() {
-    const low = game.quality && game.quality.name === 'low';
+    const low = !!(game.quality && (game.quality.name === 'low' || game.quality.name === 'potato' || game.quality.lowEnd));
     TUNING.raysPerFrame = low ? 24 : 32;
     TUNING.decalsPerFrame = low ? 2 : 4;
   }
