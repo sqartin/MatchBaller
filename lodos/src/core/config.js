@@ -115,6 +115,11 @@ export const DEFAULT_SETTINGS = Object.freeze({
   invertY: false,
   vibration: true,
   steerMode: 'joystick',    // touch steering: 'joystick' | 'buttons'
+  touchStick: 'floating',   // touch move stick: 'floating' | 'fixed' (input engineer)
+  touchLook: 'drag',        // touch camera look mode
+  lookSmoothing: true,
+  lookSensAim: 0.75,        // look sensitivity multiplier while aiming
+  lookSensVehicle: 1.0,     // look sensitivity multiplier in vehicles
   autoAim: true,
   showFps: false,
   subtitles: true,
