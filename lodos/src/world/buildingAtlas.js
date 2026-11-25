@@ -8,7 +8,8 @@
 // (APT_W / APT_D / APT_L / APT_S / APT_R / STAIR / APT_E), ground-floor shops (SHOP, incl. rolled kepenk shutters),
 // balcony fronts (BAL), Pera masonry (MAS_W / MAS_G / BRK_W / CORNICE), Ottoman timber (WOOD_W / WOOD_G / CUMBA / CLAP),
 // gecekondu (GEC_W), party walls (FIRE), roof clutter (TANK / ACU / DISH), industry (FACT / SAW / WS …), offices, curtain
-// walls, hotels, villas, civic. Sign strips carry original Turkish shop names (bakkal, eczane, kuaför, emlak, büfe …).
+// walls, hotels, villas, civic. Variety pass: CERAMIC (facade panels), MOSAIC (tile bands), HOARD (site hoarding with
+// Turkish boards), NET (scaffold netting), LATTICE (crane steel), SKEL (concrete skeleton, far shells). Sign strips carry original Turkish shop names (bakkal, eczane, kuaför, emlak, büfe …).
 // API: TILES.<NAME> = { layer, bw, n }   bw = nominal bay width (facade tiles) or tile size in metres (surface tiles),
 //      n = family size (layers layer … layer + n − 1)
 //      SIGNS.shop[i] | .work[i] | .roof[i] | .poi[name] = { layer, v0, v1, aspect }   (u spans 0..1)

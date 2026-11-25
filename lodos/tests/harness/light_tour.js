@@ -91,7 +91,7 @@ try {
     for (const [name, hour, weather] of SCENES) {
       if (onlyS && !onlyS.includes(name)) continue;
       game.sky.setWeather(weather, 0); game.sky.setTime(hour);
-      if (weather === 'rain') { await run(4); } else await run(0.6);
+      if (weather === 'rain') { await run(12); } else await run(0.6);
       view = s;
       if (window.__ltAB && cl()) { cl().setEnabled(false); await shot(`${sname}_${name}_off`); cl().setEnabled(true); }
       await shot(`${sname}_${name}`);
@@ -109,7 +109,9 @@ try {
       await run(1.5);
       if (window.__ltAB && cl()) { cl().setEnabled(false); await shot(`${sname}_car_off`); cl().setEnabled(true); }
       await shot(`${sname}_car`);
-      game.sky.setWeather('rain', 0); await run(3);
+      if (cl()) R.carLights = cl().describe().filter((l) => l.kind);
+      R.carPos = car ? [car.position.x, car.position.y, car.position.z, car.forward && car.forward.toArray()] : null;
+      game.sky.setWeather('rain', 0); await run(12);
       await shot(`${sname}_car_rain`);
       if (car) { game.vehicles.despawn(car); car = null; }
     }

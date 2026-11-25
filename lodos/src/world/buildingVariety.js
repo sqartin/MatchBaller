@@ -218,7 +218,8 @@ export function genVariant(W, b, det, ctx) {
   const v = ctx.v;
   if (v.mass === 'site') return genSite(W, b, det);
   if (v.mass === 'corner') { genCorner(W, b, det, v); return null; }
-  if (v.mass !== 'L' && v.mass !== 'split' && v.mass !== 'court') return undefined;
+  if (v.mass === 'court') return genCourt(W, b, det);
+  if (v.mass !== 'L' && v.mass !== 'split') return undefined;
   if (!ctx.subs) ctx.subs = planComposite(b, ctx);
   if (!ctx.subs.length) return undefined;
   const parts = [];
@@ -288,13 +289,50 @@ function genCorner(W, b, det, v) {
   W.surf(kind, shade(rgb, 1.04));
   for (let i = 0; i < n; i++) { const a = P[i], q = P[(i + 1) % n], F = edge(a[0], a[1], q[0], q[1], i); fq(W, -F.hl, F.hl, H, H + par, 0); if (!GH.MID) fq(W, F.hl, -F.hl, H, H + par, -0.25); }
   if (round) {
-    const sx = v.cside === 1 ? 1 : -1, ox = sx * (hw - c), oz = hd - c, r0 = c * 0.95, yt = H + par, ap = yt + c * 1.4, k = 8;
-    W.surf('metal', GH.C('#6f7a80'));
+    const sx = v.cside === 1 ? 1 : -1, ox = sx * (hw - c), oz = hd - c, r0 = c * 0.8, yt = H + par, ap = yt + c * 0.95, k = 8;
+    W.surf('metal', GH.C('#9aa3a8'));
     for (let i = 0; i < k; i++) { const a0 = (i / k) * 6.2832, a1 = ((i + 1) / k) * 6.2832; W.tri(ox + Math.sin(a0) * r0, yt, oz + Math.cos(a0) * r0, ox + Math.sin(a1) * r0, yt, oz + Math.cos(a1) * r0, ox, ap, oz); }
   }
   seedR(b.seed ^ 0x51ed27);
   if (!GH.MID) { W.surf(kind, shade(rgb, 0.95)); W.box(-1.6, 1.6, H, H + 2.6, -hd + 0.6, -hd + 4.2); }
   roofClutter(W, hw * 0.7, hd * 0.6, H, rgb, kind, 1 + ((R() * 2) | 0), 1 + ((R() * 2) | 0), 1 + ((R() * 2) | 0), 0);
+}
+
+// ---------------------------------------------------------------- courtyard block (large office lots)
+/** Four office wings round an open courtyard, written as one shell: outer + inner facades, a ring roof with parapets. */
+function genCourt(W, b, det) {
+  const { R, seedR, T, PAL, palPick, jitter, shade, pick, ring, face, F, fq, fbox, neon, bays, ROOFGREY, LIGHTM } = GH;
+  seedR(b.seed ^ 0xc0c0);
+  const hw = b.w / 2, hd = b.d / 2, H = b.height, fl = Math.max(2, b.floors), fh = H / fl, dw = 8 + R() * 1.5, ihw = hw - dw, ihd = hd - dw;
+  const rgb = jitter(palPick(PAL.office)), up = [T.OFF_BAND, T.OFF_GRID, T.CW_C][(R() * 3) | 0], kind = ['plaster', 'conc', 'block'][(R() * 3) | 0];
+  const tint = up === T.CW_C ? palPick(PAL.glass) : rgb, neonC = pick(PAL.led);
+  if (det) { ring(W, 0, 0, hw, hd, 0, fh, T.OFF_G, 1, 0, rgb, undefined, kind); ring(W, 0, 0, hw, hd, fh, H, up, fl - 1, 1, tint, 0.4, kind); }
+  else ring(W, 0, 0, hw, hd, 0, H, up, fl, 0, tint, 0.4, kind);
+  // courtyard facades (facing in)
+  for (let s = 0; s < 4; s++) {
+    face(s, ihw, ihd); const nb = bays(F.hl * 2, 3.6);
+    if (det) { W.fac(T.OFF_G, rgb, undefined, kind); fq(W, F.hl, -F.hl, 0, fh, 0, s * 40 + 20, s * 40 + 20 + nb, 0, 1); }
+    W.fac(up, tint, 0.4, kind); fq(W, F.hl, -F.hl, det ? fh : 0, H, 0, s * 40 + 20, s * 40 + 20 + bays(F.hl * 2, up.bw), det ? 1 : 0, fl);
+  }
+  // ring roof
+  W.surf('conc', ROOFGREY);
+  W.top(-hw, hw, ihd, hd, H); W.top(-hw, hw, -hd, -ihd, H); W.top(ihw, hw, -ihd, ihd, H); W.top(-hw, -ihw, -ihd, ihd, H);
+  if (!det) return courtParts(hw, hd, ihw, ihd, H);
+  W.surf(kind, shade(rgb, 1.04));
+  for (let s = 0; s < 4; s++) { face(s, hw, hd); fq(W, -F.hl, F.hl, H, H + 1, 0); face(s, ihw, ihd); fq(W, F.hl, -F.hl, H, H + 1, 0); }
+  if (!GH.MID) {
+    face(0, hw, hd);
+    W.fac(T.DARK, LIGHTM, 0); fbox(W, -3.2, 3.2, fh - 0.5, fh - 0.2, 0, 2.4, 0); neon(W, -3.2, 3.2, fh - 0.45, fh - 0.25, 2.42, neonC);
+    W.fac(T.MECH, LIGHTM, 0);
+    for (let i = 0; i < 2 + ((R() * 2) | 0); i++) { const x = (R() * 2 - 1) * (hw - 3), z = R() < 0.5 ? (hd + ihd) / 2 : -(hd + ihd) / 2, w = 1.6 + R() * 2; W.box(x - w / 2, x + w / 2, H, H + 1.2 + R(), z - 1.4, z + 1.4); }
+    // a few trees' worth of courtyard: a planted bed
+    W.surf('conc', C2('#7d8f5a')); W.top(-ihw + 1.5, ihw - 1.5, -ihd + 1.5, ihd - 1.5, 0.25);
+  }
+  return courtParts(hw, hd, ihw, ihd, H);
+}
+const C2 = (h) => GH.C(h);
+function courtParts(hw, hd, ihw, ihd, H) {
+  return [{ lbox: [-hw, hw, 0, H, ihd, hd] }, { lbox: [-hw, hw, 0, H, -hd, -ihd] }, { lbox: [ihw, hw, 0, H, -ihd, ihd] }, { lbox: [-hw, -ihw, 0, H, -ihd, ihd] }];
 }
 
 // ---------------------------------------------------------------- construction sites

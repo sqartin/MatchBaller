@@ -57,7 +57,7 @@ try {
       const p = player.position; dist += Math.hypot(p.x - lastX, p.z - lastZ); lastX = p.x; lastZ = p.z;
       if ((chk += 0.1) >= 1.5) {
         const moved = Math.hypot(p.x - cx, p.z - cz);
-        if (moved < 1.2) { stuck++; heading = wrap(heading + (turns % 2 ? -1 : 1) * 1.1); turns++; }
+        if (moved < 1.2) { stuck++; heading = wrap(heading + 1.2 + (turns % 3) * 0.3); turns++; }     // head-on into a trunk: turn away (like a player would)
         chk = 0; cx = p.x; cz = p.z;
       }
     }
@@ -127,7 +127,7 @@ try {
     S.minClear = Math.min(S.minClear, p.y - g);
     if (p.y < g - 0.5) S.below++;
     S.maxY = Math.max(S.maxY, g); S.minY = Math.min(S.minY, g);
-    if (sp < 0.8) { S.stuckT += 0.1; if (S.stuckT > 4) { drive({ throttle: -1, steer: 0.6 }); await run(1.4); S.stuckT = 0; } } else S.stuckT = 0;
+    if (sp < 0.8) { S.stuckT += 0.1; if (S.stuckT > 3) { S.stuckN = (S.stuckN || 0) + 1; S.stuckAt = [r2(p.x), r2(p.z)]; drive({ throttle: 0, brake: 1, steer: 0.7 }); await run(1.6); S.stuckT = 0; } } else S.stuckT = 0;
     if (S.samples % 20 === 0) trace.push([r2(p.x), r2(p.z), r2(p.y - g), Math.round(sp * 3.6), car.wheelsOnGround]);
     if ((S.samples === 180 || S.samples === 420 || S.samples === 700) && shotN < 3) { game.render(0.1); await shot('offroad_drive_' + shotN++); }
   }

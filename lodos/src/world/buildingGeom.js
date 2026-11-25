@@ -13,6 +13,11 @@
 //                                      touch a neighbour (bit s = face s, 0 front, 1 +X, 2 back, 3 −X), water: face that
 //                                      looks onto the sea or −1, pal / lay: small ints picked so that neighbours differ
 //                                      (palette index / facade layout variant) }
+//                                  → null | collider parts of composite / site variants (see buildingVariety.js)
+//                                  ctx.v / ctx.eb (variety plan, extra floors) and ctx.hide (far: party walls covered by a
+//                                  taller neighbour) come from buildings.js buildingContexts.
+//      genSub(W, sb, det, sctx)    a sub-building of a composite variant;  GH = helpers shared with buildingVariety.js
+//      MeshWriter.place(x, z, yaw, seed, age = 0)   age 0..1 → fx.y = seed + age·0.45 (weathering in the shader)
 //      colliderHeight(b)           height of the static box that represents the building
 //
 // Architecture (wave 3 redesign — "Istanbul, built by an art team"):
@@ -34,6 +39,12 @@
 //   tower       Levent / Maslak: podium with retail + tower (setback tiers), curtain walls, varied crowns (spire,
 //               slanted top, lit fin crown, helipad, stepped).
 //   office, hotel, warehouse (gable or brick sawtooth factory), workshop, civic.
+// Variety (CTX.v, buildingVariety.js): district palettes (palPick), apartments with window rhythms, ground floors (shops,
+//   café with pavement tables + parasols, glass storefront, garages, lobby hall, flats), balcony types (classic, full
+//   bands, French balconies, corner balconies wrapping round), cladding (photo plaster / concrete / brick / stone plinth,
+//   mosaic-tile or ceramic-panel spandrel bands, glazed fronts), 1–2 stepped setback storeys, roofs (flat with varied
+//   parapets, rooftop extensions, mansards with dormers, gables, hips); Pera blocks with mansard / gable / balustraded
+//   flat roofs; timber houses hip ↔ gable. Without ctx.v every generator behaves as before.
 // Vertex attributes: uv = facade cell coordinates (bay, floor) or tile uv; suv = surface uv in tile repeats (real scale);
 //   fx = (tile layer + 1000 × (family size − 1), per-building hash seed, lit: ≥ 0 lit-window fraction (+2 on residential
 //         tiles: rolling shutters / TV flicker) | −1 sign glowing at night | −2 always glowing, photographic surface slot or −1).

@@ -111,8 +111,11 @@ export function createCulling(game) {
     oN = 0;
     ox = new Float32Array(list.length); oz = new Float32Array(list.length); ohx = new Float32Array(list.length); ohz = new Float32Array(list.length);
     oc = new Float32Array(list.length); os = new Float32Array(list.length); oh = new Float32Array(list.length);
+    const bplan = w.buildings && typeof w.buildings.plan === 'function' ? w.buildings.plan : null;
     for (const b of list) {
       if (!(b.w > 4 && b.d > 4 && b.height > 4)) continue;
+      // variety massing that does not fill the full rect/height (split lots, sites, L, courtyard) must not occlude
+      if (bplan) { let m = null; try { const pl = bplan(b); m = pl && pl.v && pl.v.mass; } catch (e) { m = null; } if (m === 'site' || m === 'split' || m === 'L' || m === 'court') continue; }
       const tower = b.style === 'tower';
       const k = tower ? 0.66 : 1;
       const hx = b.w / 2 * k - Math.max(0.6, b.w * 0.05), hz = b.d / 2 * k - Math.max(0.6, b.d * 0.05);

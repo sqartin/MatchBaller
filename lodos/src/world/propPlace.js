@@ -459,6 +459,7 @@ export function placeProps(data, opts = {}) {
       if (relief && relief.inside(x, z)) {
         inRelief = true;
         const m = relief.meta, dEdge = Math.min(x - m.x0, m.x1 - x, z - m.z0, m.z1 - z);
+        if (relief.trackDist(x, z) < 10) continue;                       // the track runs out through the margin to the trailhead
         if (dEdge > 30) {
           if (relief.trackDist(x, z) < 16 || relief.streamDist(x, z) < 12 || relief.slopeAt(x, z) > 0.3) continue;
           dens *= 0.22;

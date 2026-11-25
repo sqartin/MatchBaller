@@ -31,7 +31,7 @@
 //     cl.addStaticGroup(Float32Array [x, y, z, r, g, b, radius] × n) → handle   static emitters (neon, shop windows,
 //                                               floodlights) indexed in 64 m buckets; cl.removeStaticGroup(handle)
 //     cl.level                                   0..1 how "on" the street lighting is (dusk → night, darker in rain)
-//     cl.setEnabled(bool)                        A/B switch (false = nothing evaluated)
+//     cl.setEnabled(bool)                        A/B switch (false = nothing evaluated);  cl.describe() debug list
 //     cl.stats { lights, candidates, statics, rebins, cellsUsed, maxPerCell }
 //     cl.dispose()
 //   Shader side (for hand-written ShaderMaterials only — built-in materials get everything automatically):
@@ -149,7 +149,7 @@ if ( cityGrid.w > 0.5 ) {
 		vec3 clVw = normalize( cameraPosition - clW );
 		vec3 clRm = vec3( - clVw.x, clVw.y, - clVw.z );
 		vec2 clRh = clRm.xz * inversesqrt( max( dot( clRm.xz, clRm.xz ), 1e-6 ) );
-		float clSharp = mix( 260.0, 1400.0, tPuddle );
+		float clSharp = mix( 700.0, 2400.0, tPuddle );
 		vec3 clSum = vec3( 0.0 );
 		for ( int i = 0; i < 16; i ++ ) {
 			if ( float( i ) >= cityParams.y ) break;
@@ -158,11 +158,13 @@ if ( cityGrid.w > 0.5 ) {
 			float clD = length( clL );
 			vec3 clLd = clL / max( clD, 1e-3 );
 			vec2 clLh = clLd.xz * inversesqrt( max( dot( clLd.xz, clLd.xz ), 1e-6 ) );
-			float clAz = dot( clLh, clRh );
-			if ( clAz < 0.98 ) continue;
+			float clAw = 1.0 - dot( clLh, clRh );
+			if ( clAw > 0.006 ) continue;
 			float clDy = clLd.y - clRm.y;
-			float clLobe = exp2( ( clAz - 1.0 ) * clSharp - clDy * clDy * 40.0 );
+			// azimuth lobe windowed to exactly 0 at the cut-off (no hard edge), long in elevation = vertical streak
+			float clLobe = exp2( - clAw * clSharp - clDy * clDy * 40.0 ) * ( 1.0 - clAw / 0.006 );
 			vec4 clCo = texelFetch( cityLightTex, ivec2( i, 1 ), 0 );
+			clCo.rgb *= min( 1.0, 12.0 / max( max( clCo.r, clCo.g ), 1e-3 ) );
 			if ( clCo.w > -1.5 ) {
 				vec4 clSp = texelFetch( cityLightTex, ivec2( i, 2 ), 0 );
 				clLobe *= smoothstep( clCo.w, clSp.w, dot( -clLd, clSp.xyz ) );
@@ -196,7 +198,7 @@ export function installCityLights() {
 }
 
 // ------------------------------------------------------------------------------------------------ CPU side
-const HEAD = { r: 1.0, g: 0.9, b: 0.74, i: 40, radius: 34, cosO: Math.cos(33 * Math.PI / 180), cosI: Math.cos(10 * Math.PI / 180) };
+const HEAD = { r: 1.0, g: 0.9, b: 0.74, i: 55, radius: 34, cosO: Math.cos(33 * Math.PI / 180), cosI: Math.cos(10 * Math.PI / 180) };
 
 export function createCityLights(game) {
   // candidate pool (struct of arrays)
@@ -260,6 +262,12 @@ export function createCityLights(game) {
       for (const k of g.buckets) { const list = statics.get(k); if (!list) continue; const i = list.indexOf(g); if (i >= 0) list.splice(i, 1); if (!list.length) statics.delete(k); }
       groups.delete(g); cl.stats.statics -= g.data.length / 7 | 0; lastBin = -99;
     },
+    /** Debug (allocates): the selected lights { x, y, z, r, g, b, radius, kind (0 static, 1 headlight, 2 tail, 9 player car) }. */
+    describe() {
+      const L = lightTex.image.data, out = [];
+      for (let s = 0; s < nSel; s++) out.push({ x: +L[s * 4].toFixed(1), y: +L[s * 4 + 1].toFixed(1), z: +L[s * 4 + 2].toFixed(1), r: +L[(MAXL + s) * 4].toFixed(2), g: +L[(MAXL + s) * 4 + 1].toFixed(2), b: +L[(MAXL + s) * 4 + 2].toFixed(2), radius: +(1 / Math.sqrt(L[s * 4 + 3])).toFixed(1), kind: selKind[s] });
+      return out;
+    },
     setEnabled(on) { enabled = !!on; lastBin = -99; if (!enabled) CITY.grid.w = 0; },
     update,
     dispose() { providers.length = 0; statics.clear(); groups.clear(); CITY.grid.w = 0; },
@@ -311,7 +319,7 @@ export function createCityLights(game) {
       S[o] = 0; S[o + 1] = -1; S[o + 2] = 0; S[o + 3] = 1;
     } else {
       P[o] = p.x + f.x * (half - 0.1); P[o + 1] = p.y + 0.72; P[o + 2] = p.z + f.z * (half - 0.1);
-      let dx = f.x, dy = f.y - 0.07, dz = f.z; const l = Math.hypot(dx, dy, dz) || 1; dx /= l; dy /= l; dz /= l;
+      let dx = f.x, dy = f.y - 0.12, dz = f.z; const l = Math.hypot(dx, dy, dz) || 1; dx /= l; dy /= l; dz /= l;
       C[o] = HEAD.r * HEAD.i; C[o + 1] = HEAD.g * HEAD.i; C[o + 2] = HEAD.b * HEAD.i; C[o + 3] = HEAD.cosO;
       S[o] = dx; S[o + 1] = dy; S[o + 2] = dz; S[o + 3] = HEAD.cosI;
     }

@@ -180,7 +180,7 @@
 //   BELGRAD ORMANI (wave 3, layoutForest.js): offroad = the OFF-ROAD PARKURU record { name, x0, z0, x1, z1 (620 × 620 m rect
 //       in woods_belgrad_3), step 4, nx, nz, minY, maxY, track / cross (driving lines [[x, z]]), stream (muddy stream centre
 //       line), ramps [{ x, z, yaw, height }], trailhead { x, z, w, d, yaw, entry }, signs [{ x, z, yaw, main? }] }.
-//       Inside the rect heightAt / groundAt return the RELIEF (hills up to ~15 m, dips to −3, never water) — the exact
+//       Inside the rect heightAt / groundAt return the RELIEF (hills up to ~17 m, bowls and a stream channel, never below y = 0, never water) — the exact
 //       triangles of the terrain mesh and of the physics heightfields; it blends to y = 0 at the rect border.
 //       layout.relief (non-enumerable, not JSON): { meta, heights, surf, inside(x, z), heightAt, surfaceAt, trackDist,
 //       streamDist, slopeAt } (see layoutForest.js). areas 'offroad_park' (type 'offroad') and 'trailhead_belgrad' (type

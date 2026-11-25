@@ -444,7 +444,7 @@ section('Belgrad Ormanı: off-road park (relief heightfield), Parkur Yolu, trail
 {
   const nav = createNav(layout), M = layout.offroad, Rl = layout.relief, { edges, buildings } = layout;
   check(!!M && !!Rl && M.nx * M.nz === Rl.heights.length && (M.x1 - M.x0) / M.step === M.nx - 1 && layout.districtAt(M.x0 + 300, M.z0 + 300).key === 'belgrad', `relief record ${M && (M.x1 - M.x0)} × ${M && (M.z1 - M.z0)} m, ${M && M.step} m grid, in Belgrad Ormanı`);
-  check(M.minY > -3.5 && M.maxY > 8 && M.maxY < 25, `relief from ${M.minY} to ${M.maxY} m (above the sea-bed floor at −4, real hills)`);
+  check(M.minY >= 0 && M.maxY > 8 && M.maxY < 25, `relief from ${M.minY} to ${M.maxY} m (never below y = 0: no sea plane in the dips; real hills)`);
   // continuity at the rect border (flat land outside is y = 0), steepness (characters climb ≤ 42°, cars ≤ ~30°)
   let edgeMax = 0, slopeMax = 0, nonFinite = 0;
   for (let t = 0; t <= 1; t += 0.01) for (const [x, z] of [[M.x0 + 0.01, M.z0 + t * (M.z1 - M.z0)], [M.x1 - 0.01, M.z0 + t * (M.z1 - M.z0)], [M.x0 + t * (M.x1 - M.x0), M.z0 + 0.01], [M.x0 + t * (M.x1 - M.x0), M.z1 - 0.01]]) edgeMax = Math.max(edgeMax, Math.abs(layout.heightAt(x, z)));

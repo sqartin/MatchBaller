@@ -85,8 +85,10 @@ export function createRelief() {
   let minY = Infinity, maxY = -Infinity;
   for (let j = 0; j < O.nz; j++) for (let i = 0; i < N; i++) {
     const x = O.x0 + i * S, z = O.z0 + j * S;
-    let r = rawHeight(x - O.cx, z - O.cz) + 1.4;                       // lifted a little: dips stay well above the sea-bed floor (y = −4)
-    if (r < -2) r = -2 - (-2 - r) * 0.35;
+    // lifted, with a soft floor above y = 0: the city's sea plane (y = −0.5) must never show through a dip, and the
+    // sea-bed collider floor (y = −4) stays far below
+    let r = rawHeight(x - O.cx, z - O.cz) + 2.6;
+    if (r < 0.6) r = 0.6 * Math.exp((r - 0.6) / 0.6);
     const h = Math.round(r * blend(x, z) * 1000) / 1000;
     heights[j * N + i] = h; if (h < minY) minY = h; if (h > maxY) maxY = h;
   }

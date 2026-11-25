@@ -33,7 +33,18 @@
 //   the district key (data.districtAt), party-wall faces (a neighbour abuts → blank firewall), the face onto the sea
 //   (data.isWater → yalı) and neighbour-aware palette / facade-layout indices (no two neighbours of a style group share
 //   a colour or layout). Passed to genBuilding(W, b, detail, ctx) for the far, near and mid writers alike.
-// Beyond the contract: stats { buildings, chunks, colliders, triangles, midTriangles, midMs (mid LOD generation), farTriangles, initMs, ctxMs, photo, layers },
+// Variety pass (wave 3, buildingVariety.js): buildingContexts also plans per building a variety record ctx.v (massing
+//   L / split infill / courtyard / chamfered or rounded corner / construction site, roof, parapet, ground floor, window
+//   rhythm, balconies, cladding, setbacks, weathering age) and ctx.eb (effective building with extra floors → mixed
+//   heights), neighbour-aware; budgetVariety() then keeps every 200 m chunk within +20 % of its plain triangle count
+//   (near / mid exact via a counting writer; far exact with a +40 triangle allowance for chunks of a few buildings) by
+//   falling back to plainer plans. Colliders: partColliders() (composite wings / site boxes, else colliderBoxes).
+//   Weathering: age rides in fx.y (seed + age·0.45); the shader scales rain streaks and adds a dirt film with it.
+//   Night: facades receive street / shop light through fx/cityLights.js (it patches lights_fragment_end, so this
+//   onBeforeCompile material gets it as is); shop / café / lobby fronts add a static spill-light group to
+//   sky.cityLights (attached lazily from update(), stats.spillLights).
+// Beyond the contract: stats { buildings, chunks, colliders, triangles, midTriangles, midMs (mid LOD generation), farTriangles, initMs, ctxMs, photo, layers, varietyPlain
+//   (plans simplified by the budget), variety { mass → count }, spillLights }, plan(b) → { v, eb, zone, adj } (tools),
 //   chunks (array, read-only: { near, mid, far, minX, maxX, minZ, maxZ, state }), material, farMaterial,
 //   setNight(v | null) (override the night uniform for tools; null = follow the sky), legacyLod() (re-run the built-in
 //   near / far selection now).
@@ -581,6 +592,8 @@ export function createBuildings(game, data) {
     get material() { return material; },
     get farMaterial() { return farMaterial || material; },
     setNight(v) { nightOverride = v; },
+    /** Variety plan of a layout building (read-only, tools): { v, eb, zone, adj } | null — see buildingVariety.js. */
+    plan(b) { const cx = ctxs.get(b); return cx ? { v: cx.v, eb: cx.eb, zone: cx.zone, adj: cx.adj } : null; },
 
     async init() {
       if (built) return;

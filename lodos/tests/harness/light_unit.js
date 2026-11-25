@@ -22,6 +22,8 @@ try {
   const cl = game.sky.cityLights;
   cl.addStaticGroup(new Float32Array(lamps));
   cl.addStaticGroup(new Float32Array([-8.2, 3, -4, 0.5, 0.1, 2.2, 7, 8.2, 3, -20, 2.4, 0.2, 0.6, 7]));
+  // a headlight-like spot from the car towards −z
+  cl.addProvider((c) => c.spot(2.5, 0.72, -0.3, 70, 63, 52, 34, 0, -0.1, -0.995, Math.cos(33 * Math.PI / 180), Math.cos(10 * Math.PI / 180)));
   // marker spheres at the lamps
   const glow = new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 3, 1.5) });
   for (let i = 0; i < lamps.length; i += 7) { const m = new THREE.Mesh(new THREE.SphereGeometry(0.25), glow); m.position.set(lamps[i], lamps[i + 1], lamps[i + 2]); S.add(m); }
@@ -29,6 +31,8 @@ try {
   game.sky.setTime(23);
   game.advance(0.5);
   R.stats = { ...cl.stats };
+  R.lights = cl.describe().slice(0, 3).concat(cl.describe().filter((l) => l.r > 30));
+  { const d = game.sky.cityLights; R.grid = { ...(await import('../../src/fx/cityLights.js')).CITY.grid }; }
   await window.__shot('night');
   cl.setEnabled(false); game.advance(0.1); await window.__shot('night_off'); cl.setEnabled(true);
   game.sky.setWeather('rain', 0); game.advance(3);
