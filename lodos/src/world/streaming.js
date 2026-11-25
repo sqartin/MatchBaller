@@ -21,7 +21,7 @@
 // API
 //   ready(x, z, { radius?, timeout?=6 }) → Promise<bool>   resolves once colliders, terrain and nearby buildings at (x, z)
 //                                     are built (work runs at a raised budget meanwhile, also while paused); the spot
-//                                     stays pinned for 20 s so it does not stream out before the player arrives.
+//                                     stays pinned for 12 s (wall clock) so it does not stream out before the player arrives.
 //                                     Teleport callers: fade out → await world.streaming.ready(x, z) → teleport → fade in.
 //   pin(x, z, seconds) / loadNow(x, z, radius)      keep a spot loaded / build a spot synchronously (all layers)
 //   enabled, setEnabled(bool)        false = load everything once and stop streaming (tools / A-B tests)
@@ -35,7 +35,7 @@ export function createStreaming(game, world) {
   const layers = [];
   const pins = [];                // { x, z, until }
   const requests = [];            // { x, z, r, resolve, until }
-  const foci = new Float64Array(16 * 2);
+  const foci = new Float64Array(64 * 2);
   let nView = 0, nBody = 0;       // foci[0..nView) view foci, then body foci appended (body foci are a subset)
   const bodyF = new Float64Array(64 * 3);   // x, z, radius for body (collider) foci
   let nBodyF = 0;
@@ -61,13 +61,13 @@ export function createStreaming(game, world) {
     let n = 0;
     foci[n++] = cam.x; foci[n++] = cam.z;
     if (pl) { foci[n++] = pl.x; foci[n++] = pl.z; }
-    const now = game.time.realElapsed || 0;
+    const now = performance.now() / 1000;
+    for (let i = 0; i < requests.length && n < foci.length; i++) { foci[n++] = requests[i].x; foci[n++] = requests[i].z; }   // requests first
     for (let i = pins.length - 1; i >= 0; i--) {
       const p = pins[i];
       if (p.until < now) { pins.splice(i, 1); continue; }
       if (n < foci.length) { foci[n++] = p.x; foci[n++] = p.z; }
     }
-    for (let i = 0; i < requests.length && n < foci.length; i++) { foci[n++] = requests[i].x; foci[n++] = requests[i].z; }
     nView = n;
     // body foci: the player (or the camera without a player), pins / requests, far awake dynamic bodies (small radius)
     nBodyF = 0;
@@ -265,7 +265,7 @@ export function createStreaming(game, world) {
   }
   function satisfied(q) {
     for (const L of layers) {
-      const r = Math.min(q.r || Infinity, L.need !== undefined ? num(L.need) : Math.min(num(L.rIn), 200));
+      const r = Math.min(q.r || Infinity, num(L.rIn) - 1, L.need !== undefined ? num(L.need) : 200);
       for (let i = 0; i < L.items.length; i++) { const it = L.items[i]; if (it.st !== 2 && rectDist(it, q.x, q.z) < r) return false; }
     }
     return true;
@@ -288,12 +288,12 @@ export function createStreaming(game, world) {
     if (burst > 0) burst--;
     // ready() requests
     if (requests.length) {
-      const now = game.time.realElapsed || 0;
+      const now = performance.now() / 1000;          // wall clock: also runs out while the game loop is stopped
       for (let i = requests.length - 1; i >= 0; i--) {
         const q = requests[i];
         let ok = satisfied(q);
         if (!ok && now > q.until) { loadNow(q.x, q.z, 140); ok = true; }
-        if (ok) { requests.splice(i, 1); pin(q.x, q.z, 20); try { q.resolve(true); } catch (e) { /* none */ } }
+        if (ok) { requests.splice(i, 1); pin(q.x, q.z, 12); try { q.resolve(true); } catch (e) { /* none */ } }
       }
     }
     frameMs = performance.now() - t0;
@@ -314,7 +314,7 @@ export function createStreaming(game, world) {
     }
     lastPx = pl.x; lastPz = pl.z;
   }
-  function pin(x, z, seconds = 20) { pins.push({ x, z, until: (game.time.realElapsed || 0) + seconds }); scanT = 0; }
+  function pin(x, z, seconds = 12) { if (pins.length > 24) pins.shift(); pins.push({ x, z, until: performance.now() / 1000 + seconds }); scanT = 0; }
 
   const api = {
     name: 'streaming', stats, colliders, enabled: true,
@@ -323,8 +323,8 @@ export function createStreaming(game, world) {
     ready(x, z, o = {}) {
       if (!Number.isFinite(x) || !Number.isFinite(z)) return Promise.resolve(false);
       return new Promise((resolve) => {
-        const q = { x, z, r: o.radius || 0, resolve, until: (game.time.realElapsed || 0) + (o.timeout || 6) };
-        if (!layers.length || satisfied(q)) { pin(x, z, 20); resolve(true); return; }
+        const q = { x, z, r: o.radius || 0, resolve, until: performance.now() / 1000 + (o.timeout || 6) };
+        if (!layers.length || satisfied(q)) { pin(x, z, 12); resolve(true); return; }
         requests.push(q); scanT = 0;
         // also make progress while nothing calls frame() (game not started / harness between advances)
         const kick = () => { if (requests.indexOf(q) < 0) return; frame(); setTimeout(kick, 30); };

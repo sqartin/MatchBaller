@@ -176,7 +176,7 @@ const FRAG_NORMAL = `
 /**
  * Collider boxes that follow a building's far shell (vertices [v0, v1) of writer W, world space): the shell is cut at its
  * distinct heights; each band gets the footprint of everything at / above its top (towers: one box per setback tier;
- * a short top band — pitched roof, dome — is a full-footprint box up to half its height). ≤ 4 boxes.
+ * a pitched roof / dome top band becomes two slabs narrowing towards the ridge). ≤ 4 boxes.
  * → [{ box: [hx, hy, hz], x, y, z, yaw }]
  */
 export function colliderBoxes(W, v0, v1, b) {
@@ -203,7 +203,13 @@ export function colliderBoxes(W, v0, v1, b) {
   for (let li = 0; li + 1 < levels.length; li++) {
     const ya = levels[li], yb = levels[li + 1], top = fp.get(yb), bot = fp.get(ya);
     // a short top band is a pitched roof / dome: full footprint up to half its height (neither phantom eaves nor holes)
-    if (yb - ya < 3.5 && li + 2 === levels.length) { bands.push({ ya, yb: ya + (yb - ya) * 0.5, f: bot.slice() }); continue; }
+    const ar = (f) => Math.max(0, f[1] - f[0]) * Math.max(0, f[3] - f[2]);
+    if (li + 2 === levels.length && (yb - ya < 3.5 || ar(top) < ar(bot) * 0.35) && ar(bot) > 4) {
+      // pitched roof / dome: two slabs whose footprints follow the slope (eaves → ridge)
+      const lerp = (k) => [0, 1, 2, 3].map((j) => bot[j] + (top[j] - bot[j]) * k), t = yb - ya;
+      bands.push({ ya, yb: ya + t * 0.5, f: lerp(0.25), roof: true }, { ya: ya + t * 0.5, yb: ya + t * 0.85, f: lerp(0.7), roof: true });
+      continue;
+    }
     const f = yb - ya < 1.2 ? [(top[0] + bot[0]) / 2, (top[1] + bot[1]) / 2, (top[2] + bot[2]) / 2, (top[3] + bot[3]) / 2] : top.slice();
     bands.push({ ya, yb, f });
   }
@@ -212,7 +218,7 @@ export function colliderBoxes(W, v0, v1, b) {
   const join = (a, q) => ({ ya: a.ya, yb: q.yb, f: [Math.min(a.f[0], q.f[0]), Math.max(a.f[1], q.f[1]), Math.min(a.f[2], q.f[2]), Math.max(a.f[3], q.f[3])] });
   for (let i = 0; i + 1 < bands.length;) {
     const a = bands[i], q = bands[i + 1], A = area(a.f), Bq = area(q.f), J = area(join(a, q).f);
-    if (J <= Math.max(A, Bq) * 1.1 + 0.5) bands.splice(i, 2, join(a, q)); else i++;
+    if (J <= Math.min(A, Bq) * 1.1 + 0.5) bands.splice(i, 2, join(a, q)); else i++;   // only near-identical footprints
   }
   while (bands.length > 4) {
     let bi = 0, bh = Infinity;

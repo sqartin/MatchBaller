@@ -21,10 +21,20 @@ R.boot = {
 };
 console.log('BOOT', JSON.stringify(R.boot));
 const samples = [];
+/** Scene geometries per top-level object (name or type) — finds whoever keeps adding geometry. */
+function geoGroups() {
+  const m = {}, seen = new Set();
+  for (const top of game.scene.children) {
+    const k = top.name || top.type; let n = 0;
+    top.traverse((o) => { if (o.geometry && !seen.has(o.geometry)) { seen.add(o.geometry); n++; } });
+    if (n) m[k] = (m[k] || 0) + n;
+  }
+  return m;
+}
 function sample(label) {
   const c = census(), s = S();
   const row = { label, t: c.t, x: Math.round(player.position.x), z: Math.round(player.position.z), geos: c.geos, tex: c.tex, objs: c.objs, bodies: bodies(), heap: c.heap, calls: c.calls,
-    st: s ? { ...s.stats, cells: undefined } : null };
+    st: s ? { ...s.stats, cells: undefined } : null, byGroup: geoGroups() };
   samples.push(row); console.log('SAMPLE', JSON.stringify(row));
 }
 try {

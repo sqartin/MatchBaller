@@ -233,7 +233,13 @@ export function createSky(game) {
     const fl = Math.hypot(fx, fz);
     if (fl > 0.05) _fwd.set(fx / fl, 0, fz / fl);
     if (usePhoto) photo.horizon(_fwd.x, _fwd.z, fog.color);
-    else evalHorizon(_fwd.x, _fwd.z, fog.color);
+    else {
+      evalHorizon(_fwd.x, _fwd.z, fog.color);
+      // the procedural horizon is a saturated sky blue; real haze over a city is greyer — desaturate it so the
+      // far shore / skyline fades into a believable haze instead of flat blue cut-outs (low-end sky path)
+      const fc = fog.color, lum = fc.r * 0.2126 + fc.g * 0.7152 + fc.b * 0.0722, k = 0.45;
+      fc.r += (lum - fc.r) * k; fc.g += (lum - fc.g) * k; fc.b += (lum - fc.b) * k;
+    }
     fog.color.add(uniforms.cityGlow.value);
     const dd = Math.max(60, game.quality.drawDistance || 480);
     const far = wp.haze > 1e-6 ? Math.min(dd, 1 / wp.haze) : dd;

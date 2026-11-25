@@ -277,13 +277,14 @@ export function createLandmarks(game, data) {
   function controlTower(l) {
     const y = ground(l.x, l.z);
     objects.controlTower = add(mesh(buildControlTower(l.size), l.x, y, l.z, l.yaw));
-    box(l, 0, 0, 9, 4.5, 6, y); cyl(l.x, l.z, 3.6, l.size);
+    const h = l.size || 48;
+    box(l, 0, 0, 9, 4.5, 6, y); cyl(l.x, l.z, 3.4, h - 10, y); cyl(l.x, l.z, 6.8, 7.4, y + h - 10);   // base, shaft, cab
   }
   function watchtowers() {
     const list = lmOf('watchtower'); if (!list.length) return;
     const g = buildWatchtower(list[0].size); disposables.push(g);
     const im = new THREE.InstancedMesh(g, siteMat, list.length);
-    list.forEach((l, i) => { _m.compose(_p.set(l.x, ground(l.x, l.z), l.z), _q.setFromEuler(_e.set(0, l.yaw, 0)), _s.set(1, 1, 1)); im.setMatrixAt(i, _m); cyl(l.x, l.z, 2.4, l.size - 3.6); });
+    list.forEach((l, i) => { const gy = ground(l.x, l.z); _m.compose(_p.set(l.x, gy, l.z), _q.setFromEuler(_e.set(0, l.yaw, 0)), _s.set(1, 1, 1)); im.setMatrixAt(i, _m); cyl(l.x, l.z, 2.4, l.size - 3.6, gy); cyl(l.x, l.z, 2.4, 3.6, gy + l.size - 3.6); });   // legs + cabin
     im.castShadow = !!game.quality.shadows; im.receiveShadow = true; im.computeBoundingSphere();
     objects.watchtowers = add(im);
   }
@@ -292,7 +293,7 @@ export function createLandmarks(game, data) {
     if (!physicsOk()) return;
     for (const f of runs) {
       const len = Math.hypot(f.bx - f.ax, f.bz - f.az); if (len < 0.5) continue;
-      bodies.push(game.physics.addStaticBox({ position: [(f.ax + f.bx) / 2, height / 2, (f.az + f.bz) / 2], halfExtents: [0.2, height / 2, len / 2], yaw: Math.atan2(f.bx - f.ax, f.bz - f.az) })); stats.colliders++;
+      bodies.push(staticBox({ position: [(f.ax + f.bx) / 2, height / 2, (f.az + f.bz) / 2], halfExtents: [0.2, height / 2, len / 2], yaw: Math.atan2(f.bx - f.ax, f.bz - f.az) })); stats.colliders++;
     }
   }
   function siteMesh(geometry, cast = false) { const m = mesh(geometry, 0, 0, 0, 0, siteMat, cast); return add(m); }
@@ -308,7 +309,7 @@ export function createLandmarks(game, data) {
     for (const mb of layout.militaryBases || []) {
       objects.military.push(siteMesh(buildMilitaryGround(mb)), siteMesh(buildFence(mb.fenceRuns, { height: 3.2, post: 6, wires: 5, razor: true, color: 0x7d8466 }), true));
       fenceColliders(mb.fenceRuns, 3.6);
-      const r = mb.range; if (physicsOk()) { bodies.push(game.physics.addStaticBox({ position: [r.x + r.w / 2 + 3, 3, r.z], halfExtents: [5, 3, r.d / 2 + 4] })); stats.colliders++; }
+      const r = mb.range; if (physicsOk()) { bodies.push(staticBox({ position: [r.x + r.w / 2 + 3, 3, r.z], halfExtents: [5, 3, r.d / 2 + 4] })); stats.colliders++; }
       const posts = new Geo();
       for (const sg of mb.signs) {                   // "ASKERİ BÖLGE — GİRİLMEZ" plates on the outside of the fence
         const fx = Math.sin(sg.yaw), fz = Math.cos(sg.yaw);
@@ -394,14 +395,14 @@ export function createLandmarks(game, data) {
     objects.tv = add(mesh(buildTvTower(l.size), l.x, y, l.z, l.yaw, mat, false));
     // base, shaft and the two pods (was: no collider at all)
     const h = l.size || 220, shaft = h * 0.72;
-    cyl(l.x, l.z, 13, 10, y); cyl(l.x, l.z, 7.5, shaft, y);
+    cyl(l.x, l.z, 11, 10, y); cyl(l.x, l.z, 7.5, shaft, y);
     cyl(l.x, l.z, 11, 15, y + shaft * 0.62 - 3); cyl(l.x, l.z, 13, 20, y + shaft - 7); cyl(l.x, l.z, 2.4, h - shaft, y + shaft + 13);
     blink.box(2.4, 2.4, 2.4, l.x, y + l.size + 1, l.z, 0xffffff).box(1.6, 1.6, 1.6, l.x + 5, y + l.size * 0.55, l.z, 0xffffff);
   }
   function bazaar(l) {
     const y = ground(l.x, l.z);
     objects.bazaar = add(mesh(buildBazaar(l.w, l.d), l.x, y, l.z, l.yaw));
-    box(l, 0, 0, l.w / 2, 4, l.d / 2, y); box(l, 0, 0, l.w / 2 - 1.5, 1.4, l.d / 2 - 1.5, y + 8);   // + the dome field
+    box(l, 0, 0, l.w / 2, 4, l.d / 2, y); box(l, 0, 0, l.w / 2 - 1.5, 1.0, l.d / 2 - 1.5, y + 8);   // + the dome field
   }
   /** Ferries shuttling between pier heads: dock point = head centre + head axis · (d/2 + 6.5). */
   function ferries() {

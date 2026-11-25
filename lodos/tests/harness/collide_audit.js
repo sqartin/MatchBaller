@@ -151,6 +151,17 @@ try {
     }
     if (pi++ % 8 === 0) console.log('probe', pi, p.label, JSON.stringify({ classes: classes.size, bodies: physics.world.bodies.length }));
   }
+  // targeted: perimeter fences (airport / military base): a horizontal ray across the middle of each run at 1.2 m
+  const fences = { runs: 0, hit: 0, miss: [] };
+  for (const site of [...(L.airports || []), ...(L.militaryBases || [])]) for (const f of site.fenceRuns || []) {
+    const len = Math.hypot(f.bx - f.ax, f.bz - f.az); if (len < 2) continue;
+    const mx = (f.ax + f.bx) / 2, mz = (f.az + f.bz) / 2, nx = -(f.bz - f.az) / len, nz = (f.bx - f.ax) / len;
+    await goTo(mx, mz);
+    const gy = world.heightAt(mx, mz);
+    const h = physics.raycast(A.set(mx - nx * 3, gy + 1.2, mz - nz * 3), B.set(mx + nx * 3, gy + 1.2, mz + nz * 3), { mask: MASK });
+    fences.runs++; if (h && h.distance < 3.6) fences.hit++; else if (fences.miss.length < 6) fences.miss.push([Math.round(mx), Math.round(mz)]);
+  }
+  R.fences = fences;
   const rows = [...classes].map(([k, c]) => ({ cls: k, n: c.n, noHitPct: +(100 * c.noHit / c.n).toFixed(1), phantomPct: +(100 * c.phantom / c.n).toFixed(1), ex: c.ex }));
   rows.sort((a, b) => b.noHitPct - a.noHitPct);
   R.classes = rows;

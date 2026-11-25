@@ -167,6 +167,31 @@ export function mergeGeometries(parts, names) {
   return out;
 }
 
+/** Fog-factor cap of the skyline materials (HLOD proxies, landmark far meshes): beyond the fog far plane they keep this
+ *  much of their own colour instead of turning into flat fog-coloured cut-outs (the far shore read as saturated blue
+ *  boxes on potato / low, whose fog ends at a few hundred metres). Identical to the source material below the cap. */
+export const SKYLINE_FOG_CAP = 0.8;
+const skyMats = new WeakMap();
+/** A copy of `base` whose (atmosphere / legacy) fog factors are capped at SKYLINE_FOG_CAP; cached per base material. */
+export function skylineMaterial(base, tag) {
+  if (!base) return base;
+  let m = skyMats.get(base);
+  if (m) return m;
+  m = base.clone();
+  if (base.defines) m.defines = { ...base.defines };
+  const inner = base.onBeforeCompile, key = base.customProgramCacheKey ? base.customProgramCacheKey.bind(base) : null;
+  m.onBeforeCompile = (sh, r) => {
+    if (inner) inner.call(m, sh, r);
+    let chunk = THREE.ShaderChunk.fog_fragment, n = 0;
+    chunk = chunk.replace(/float fogFactor = ([^;]+);/g, (a, e) => { n++; return 'float fogFactor = min( ' + e + ', ' + SKYLINE_FOG_CAP.toFixed(3) + ' );'; });
+    chunk = chunk.replace(/float aHf = ([^;]+);/, (a, e) => { n++; return 'float aHf = min( ' + e + ', ' + SKYLINE_FOG_CAP.toFixed(3) + ' );'; });
+    if (n) sh.fragmentShader = sh.fragmentShader.replace('#include <fog_fragment>', chunk);
+  };
+  m.customProgramCacheKey = () => (key ? key() : base.type + (inner ? inner.toString().length : 0)) + '-skyline-' + tag;
+  skyMats.set(base, m);
+  return m;
+}
+
 const triCount = (g) => (g ? (g.index ? g.index.count : g.attributes.position.count) / 3 : 0);
 
 
@@ -218,7 +243,7 @@ export function createLod(game) {
       group = new THREE.Group(); group.name = 'hlod'; group.matrixAutoUpdate = false;
       game.scene.add(group);
       if (bld && bld.chunks && bld.chunks.length && 'mid' in bld.chunks[0]) {
-        mats.bld = bld.farMaterial || bld.material;
+        mats.bld = skylineMaterial(bld.farMaterial || bld.material, 'bld');
         for (const c of bld.chunks) {
           const cell = nodeAt(0, (c.minX + c.maxX) / 2, (c.minZ + c.maxZ) / 2);
           const it = { chunk: c, cell, level: -1, ver: -1 };
@@ -257,7 +282,7 @@ export function createLod(game) {
     });
     if (lms && typeof lms.lodMeshes === 'function') {
       list.push(() => {
-        mats.lm = lms.material || null;
+        mats.lm = skylineMaterial(lms.material || null, 'lm');
         for (const m of lms.lodMeshes()) {
           m.updateWorldMatrix(true, false);
           const g = m.geometry; if (!g.boundingSphere) g.computeBoundingSphere();
@@ -269,7 +294,7 @@ export function createLod(game) {
           stats.lmNearTris += triCount(g);
           list.push(() => {
             const fg = simplifyCluster(g, Math.min(3, Math.max(0.5, s.radius / 22)));
-            const fm = new THREE.Mesh(fg, m.material);
+            const fm = new THREE.Mesh(fg, skylineMaterial(m.material, 'lm'));
             fm.name = 'lm-far'; fm.matrixAutoUpdate = false; fm.matrix.copy(m.matrix); fm.matrixWorld.copy(m.matrixWorld);
             fm.castShadow = false; fm.receiveShadow = true; fm.visible = false;
             m.parent.add(fm);
