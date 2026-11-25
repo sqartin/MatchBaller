@@ -148,6 +148,7 @@ export class MeshWriter {
 const _P = new Float32Array(12), _U = new Array(8);
 const _l = [0, 0, 0];
 let MID = false;                   // genBuilding(…, 'mid'): skip the small details below
+let HIDE = 0;                      // far shells: faces (bit s) fully covered by a taller neighbour (ctx.hide) are not written
 function lighten(c) { _l[0] = 255 - (255 - c[0]) * 0.25; _l[1] = 255 - (255 - c[1]) * 0.25; _l[2] = 255 - (255 - c[2]) * 0.25; return [_l[0] | 0, _l[1] | 0, _l[2] | 0]; }
 function shade(c, k) { return [Math.min(255, c[0] * k) | 0, Math.min(255, c[1] * k) | 0, Math.min(255, c[2] * k) | 0]; }
 /** Small per-building colour jitter (linear rgb) so two buildings of one palette entry never match exactly. */
@@ -195,6 +196,7 @@ function fquad(W, a, U) {
 /** Four facade walls of a rect prism; tiles = one tile or [front, right, back, left]; nv floors starting at cell row v0. */
 function ring(W, cx, cz, hw, hd, y0, y1, tiles, nv, v0, rgb, lit, kind) {
   for (let s = 0; s < 4; s++) {
+    if (HIDE & (1 << s) && !cx && !cz && !y0) continue;
     face(s, hw, hd, cx, cz);
     const t = tiles.length ? tiles[s] : tiles, nb = bays(F.hl * 2, t.bw);
     W.fac(t, rgb, lit, kind); fq(W, -F.hl, F.hl, y0, y1, 0, s * 40, s * 40 + nb, v0, v0 + nv);
@@ -1017,19 +1019,19 @@ export function genBuilding(W, b0, det, ctx) {
     ring(W, 0, 0, hw, hd, 0, b.height, T.CIV_W, fl, 0, STONE, 0.5, 'stone'); dome(W, hw, hd, b.height, C('#9fb0b4'));
     return null;
   }
-  MID = det === 'mid'; CTX = cx;
+  MID = det === 'mid'; CTX = cx; HIDE = det ? 0 : cx.hide | 0;
   try {
     if (V && V.mass && V.mass !== 'rect') { const parts = genVariant(W, b, !!det, cx); if (parts !== undefined) return parts; }
     (GEN[b.style] || genOffice)(W, b, !!det);
-  } finally { MID = false; CTX = NOCTX; }
+  } finally { MID = false; CTX = NOCTX; HIDE = 0; }
   return null;
 }
 /** Generate a sub-building (composite variants) with its own context; keeps the caller's MID / CTX. */
 export function genSub(W, sb, det, sctx) {
-  const keep = CTX;
+  const keep = CTX, kh = HIDE;
   W.place(sb.x, sb.z, sb.yaw, sb.seed, sctx && sctx.v ? sctx.v.age : 0);
-  CTX = sctx || NOCTX;
-  try { (GEN[sb.style] || genOffice)(W, sb, det); } finally { CTX = keep; }
+  CTX = sctx || NOCTX; HIDE = 0;
+  try { (GEN[sb.style] || genOffice)(W, sb, det); } finally { CTX = keep; HIDE = kh; }
 }
 /** Helpers shared with buildingVariety.js (same module state: seeded R, current face F, MID / CTX). */
 export const GH = {

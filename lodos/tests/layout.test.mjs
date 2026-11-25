@@ -439,5 +439,52 @@ section('square map: northern Boğaz, Black Sea, Büyükada, Pendik / Tuzla, out
   check(badShops.length === 0, `${Object.keys(SHOPS).length} outskirts shops (burger, clothes, gun, hospital, police) face their street with a clear door${badShops.length ? ': ' + badShops.join(', ') : ''}`);
 }
 
+// ---------------------------------------------------------------- Belgrad Ormanı: OFF-ROAD PARKURU, Parkur Yolu, trails
+section('Belgrad Ormanı: off-road park (relief heightfield), Parkur Yolu, trailhead, forest trails');
+{
+  const nav = createNav(layout), M = layout.offroad, Rl = layout.relief, { edges, buildings } = layout;
+  check(!!M && !!Rl && M.nx * M.nz === Rl.heights.length && (M.x1 - M.x0) / M.step === M.nx - 1 && layout.districtAt(M.x0 + 300, M.z0 + 300).key === 'belgrad', `relief record ${M && (M.x1 - M.x0)} × ${M && (M.z1 - M.z0)} m, ${M && M.step} m grid, in Belgrad Ormanı`);
+  check(M.minY > -3.5 && M.maxY > 8 && M.maxY < 25, `relief from ${M.minY} to ${M.maxY} m (above the sea-bed floor at −4, real hills)`);
+  // continuity at the rect border (flat land outside is y = 0), steepness (characters climb ≤ 42°, cars ≤ ~30°)
+  let edgeMax = 0, slopeMax = 0, nonFinite = 0;
+  for (let t = 0; t <= 1; t += 0.01) for (const [x, z] of [[M.x0 + 0.01, M.z0 + t * (M.z1 - M.z0)], [M.x1 - 0.01, M.z0 + t * (M.z1 - M.z0)], [M.x0 + t * (M.x1 - M.x0), M.z0 + 0.01], [M.x0 + t * (M.x1 - M.x0), M.z1 - 0.01]]) edgeMax = Math.max(edgeMax, Math.abs(layout.heightAt(x, z)));
+  for (let x = M.x0 + 1; x < M.x1 - 1; x += 3.3) for (let z = M.z0 + 1; z < M.z1 - 1; z += 3.7) { const h = layout.heightAt(x, z); if (!Number.isFinite(h)) nonFinite++; slopeMax = Math.max(slopeMax, Rl.slopeAt(x, z)); }
+  check(edgeMax < 0.02 && nonFinite === 0, `relief meets the flat forest floor at its border (max |y| ${edgeMax.toFixed(3)} m)`);
+  check(slopeMax < 0.62, `relief max slope ${(Math.atan(slopeMax) * 180 / Math.PI).toFixed(1)}° (walkable, drivable)`);
+  // heightAt = the two triangles of each grid cell (same as the mesh / cannon heightfield): linear along the diagonal
+  let triErr = 0;
+  for (let k = 0; k < 400; k++) {
+    const i = 1 + (k * 37) % (M.nx - 3), j = 1 + (k * 53) % (M.nz - 3), x = M.x0 + i * M.step, z = M.z0 + j * M.step, f = (k % 9 + 0.5) / 10;
+    const h0 = Rl.heights[j * M.nx + i], h1 = Rl.heights[(j + 1) * M.nx + i + 1];
+    triErr = Math.max(triErr, Math.abs(layout.heightAt(x + f * M.step, z + f * M.step) - (h0 + (h1 - h0) * f)), Math.abs(layout.heightAt(x, z) - h0));
+  }
+  check(triErr < 1e-4, `heightAt interpolates the grid triangles (diagonal error ${triErr.toExponential(1)})`);
+  check(buildings.every((b) => !Rl.inside(b.x, b.z)) && layout.surfaceAt(M.x0 + 300, M.z0 + 300) !== 'water' && !layout.isWater(M.x0 + 300, M.z0 + 300), 'no buildings / water in the off-road park');
+  // Parkur Yolu: unpaved, joined to the network, never offered to traffic
+  const track = edges.filter((e) => e.unpaved);
+  const mid = track.length ? track[0] : null;
+  check(track.length >= 1 && track.every((e) => e.kind === 'service' && e.name === 'Parkur Yolu') && mid && layout.surfaceAt((mid.ax + mid.bx) / 2, (mid.az + mid.bz) / 2) === 'dirt' && layout.isRoad((mid.ax + mid.bx) / 2, (mid.az + mid.bz) / 2),
+    `Parkur Yolu: ${track.length} unpaved service edge(s), surface dirt, isRoad`);
+  let offered = 0;
+  for (const n of layout.nodes) for (const id of [-1, ...n.edges]) for (const x of nav.nextEdges(n.id, id)) if (x.edge.unpaved && x.edge.id !== id) offered++;
+  let lanes = 0; const rr = new RNG(5);
+  for (let i = 0; i < 400; i++) { const p = nav.randomLanePoint({ x: -2400, z: -1930 }, 0, 260, rr); if (p && p.edge.unpaved) lanes++; }
+  check(offered === 0 && lanes === 0, `traffic never routes / spawns onto the unpaved track (${offered} exits, ${lanes} lane points)`);
+  const th = M.trailhead, toPark = nav.findPath(layout.poi('ferry_pier'), { x: th.x + th.w / 2 + 2, z: th.z });
+  const end = toPark[toPark.length - 1];
+  check(toPark.length > 1 && Math.hypot(end.x - (th.x + th.w / 2), end.z - th.z) < 15, `GPS route ferry_pier → trailhead over Parkur Yolu (${Math.round(nav.pathLength(toPark))} m)`);
+  const spots = layout.parkingSpots.filter((s) => s.vehicle);
+  check(spots.length >= 4 && spots.every((s) => (s.vehicle === 'suv' || s.vehicle === 'pickup') && layout.heightAt(s.x, s.z) === 0 && !layout.isRoad(s.x, s.z) && layout.surfaceAt(s.x, s.z) === 'dirt' && Math.abs(s.x - th.x) < th.w / 2 && Math.abs(s.z - th.z) < th.d / 2),
+    `trailhead car park: ${spots.length} reserved SUV / pickup spots on flat dirt`);
+  check(M.signs.length >= 2 && M.signs.every((s) => !layout.isRoad(s.x, s.z) && nav.nearestRoad(s.x, s.z, 60) && nav.nearestRoad(s.x, s.z, 60).dist < 60), `${M.signs.length} "OFF-ROAD PARKURU" signs beside the track`);
+  // walking trails stay dry, off buildings
+  let tBad = 0, tLen = 0;
+  for (const pts of layout.forest.trails) for (let i = 0; i + 1 < pts.length; i++) {
+    const [ax, az] = pts[i], [bx, bz] = pts[i + 1]; tLen += Math.hypot(bx - ax, bz - az);
+    for (let k = 0; k <= 10; k++) { const x = ax + (bx - ax) * k / 10, z = az + (bz - az) * k / 10; if (layout.isWater(x, z) || buildings.some((b) => pointInRect(x, z, b, 1))) tBad++; }
+  }
+  check(tBad === 0 && tLen > 3000, `${layout.forest.trails.length} forest trails, ${Math.round(tLen)} m, dry and clear of buildings (${tBad})`);
+}
+
 console.log(failed ? `\n${failed} CHECK(S) FAILED` : '\nall checks passed');
 process.exit(failed ? 1 : 0);

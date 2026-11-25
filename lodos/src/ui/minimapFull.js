@@ -57,9 +57,10 @@ export const FULLMAP_CSS = `
 .mm-ov .mm-ctl button { width: 44px; height: 44px; background: rgba(11, 13, 17, 0.8); }
 .mm-ov .mm-ctl button.mm-x { color: var(--sun); border-color: rgba(226, 166, 64, 0.6); font-size: 24px; }
 .mm-ov .mm-ctl button.lost { color: var(--sun); border-color: var(--sun); }
-.mm-ov .mm-info { left: 210px; top: 15px; font-size: 13px; background: rgba(11, 13, 17, 0.72); max-width: calc(100% - 314px); }
-.mm-ov .mm-leg-btn { left: auto; right: 8px; top: 8px; bottom: auto; height: 44px; background: rgba(11, 13, 17, 0.8); }
-.mm-ov .mm-legend { left: auto; right: 8px; top: 60px; bottom: auto; }
+.mm-ov .mm-info { left: 292px; top: 15px; font-size: 13px; background: rgba(11, 13, 17, 0.72); max-width: calc(100% - 300px); }
+.mm-ov .mm-ctl .mm-leg-btn { position: static; width: auto; height: 44px; padding: 0 10px; font-size: 15px; }
+.mm-ov .mm-legend { left: 8px; top: 60px; bottom: auto; }
+@media (orientation: portrait) { .mm-ov .mm-info { left: 8px; top: 60px; max-width: calc(100% - 16px); } .mm-ov .mm-legend { top: 96px; } }
 .mm-hint { position: absolute; right: 8px; bottom: 8px; padding: 3px 8px; border-radius: 2px; background: rgba(11, 13, 17, 0.72); color: var(--muted);
   font: 600 12px/1.2 var(--font-display); letter-spacing: .06em; pointer-events: none; }
 `;
@@ -585,8 +586,9 @@ export function createFullMap(core, opts) {
     root.innerHTML = OV ? `<canvas></canvas><canvas></canvas><div class="mm-info"></div>
 <div class="mm-ctl"><button type="button" class="mm-x" data-a="close" aria-label="Haritayı küçült">✕</button>
 <button type="button" data-a="me" aria-label="Konumuma odaklan"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg></button>
-<button type="button" data-a="in" aria-label="Yakınlaştır">+</button><button type="button" data-a="out" aria-label="Uzaklaştır">−</button></div>
-<div class="mm-legend" aria-label="Yerler"></div><button type="button" class="mm-leg-btn" data-a="legend">Yerler</button>${game.isTouch ? '' : '<div class="mm-hint">N · küçült</div>'}`
+<button type="button" data-a="in" aria-label="Yakınlaştır">+</button><button type="button" data-a="out" aria-label="Uzaklaştır">−</button>
+<button type="button" class="mm-leg-btn" data-a="legend">Yerler</button></div>
+<div class="mm-legend" aria-label="Yerler"></div>${game.isTouch ? '' : '<div class="mm-hint">N · küçült</div>'}`
       : `<canvas></canvas><canvas></canvas><div class="mm-info"></div>
 <div class="mm-ctl"><button type="button" data-a="in" aria-label="Yakınlaştır">+</button><button type="button" data-a="out" aria-label="Uzaklaştır">−</button>
 <button type="button" data-a="me" aria-label="Konumuma git"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg></button></div>

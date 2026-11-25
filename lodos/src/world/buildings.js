@@ -256,7 +256,7 @@ const GROUP = { apartment: 'a', oldtown: 'o', shop: 'o', villa: 'v' };
  * that no two neighbours of one style group share a colour or a layout. Deterministic (layout order + seeds).
  * → Map(building → { zone, adj, water, pal, lay })
  */
-export function buildingContexts(list, data, variety = true) {
+export function buildingContexts(list, data, variety = true, chunkOf = null, budget = null) {
   const G = 48, grid = new Map(), out = new Map(), EMPTY = [];
   const cell = (x, z) => Math.floor(x / G) * 65536 + Math.floor(z / G);
   const ok = list.filter((b) => b && b.w > 0 && b.d > 0 && b.height > 0);
@@ -314,7 +314,97 @@ export function buildingContexts(list, data, variety = true) {
     }
     try { const p = planVariety(b, me, near); if (p) { me.v = p.v; me.eb = p.eb; } } catch (e) { me.v = null; me.eb = null; }
   }
+  if (variety && chunkOf) { const r = budgetVariety(ok, out, chunkOf); if (budget) budget.plain = r; }
+  // far shells: party walls fully covered by a neighbour at least as tall are not drawn (hide bits, see buildingGeom ring())
+  const solidH = (o) => {
+    const oc = out.get(o); if (!oc || o.style === 'tower' || o.roof === 'dome' || (oc.v && oc.v.mass !== 'rect')) return 0;
+    const e = oc.eb || o; return o.style === 'apartment' && (o.district === 'sanayi' || o.floors <= 2) ? Math.min(e.height, e.floors * 2.9) : e.height;
+  };
+  for (const b of ok) {
+    const me = out.get(b); me.hide = 0;
+    if (!me.adj || (me.v && me.v.mass !== 'rect')) continue;
+    const c = Math.cos(b.yaw || 0), s = Math.sin(b.yaw || 0), H = (me.eb || b).height;
+    for (let f = 0; f < 4; f++) {
+      if (!((me.adj >> f) & 1)) continue;
+      const [nx, nz] = FACE_N[f], hl = f & 1 ? b.d / 2 : b.w / 2, off = (f & 1 ? b.w / 2 : b.d / 2);
+      let ok2 = true;
+      for (const k of [-0.97, -0.5, 0, 0.5, 0.97]) {
+        const lx = nx * (off + 0.5) + nz * k * hl, lz = nz * (off + 0.5) + nx * k * hl, x = b.x + lx * c + lz * s, z = b.z - lx * s + lz * c;
+        let hit = null;
+        for (const o of grid.get(cell(x, z)) || EMPTY) if (o !== b && inside(o, x, z, 0.1)) { hit = o; break; }
+        if (!hit || solidH(hit) < H - 0.2) { ok2 = false; break; }
+      }
+      if (ok2) me.hide |= 1 << f;
+    }
+  }
   return out;
+}
+
+// ---------------------------------------------------------------- per-chunk triangle budget for the variety plan
+const NEAR_BASE = { apartment: 370, shop: 158, oldtown: 139, villa: 98, workshop: 63, warehouse: 67, tower: 190, civic: 208, office: 105, hotel: 388 };
+const MID_BASE = { apartment: 89, shop: 38, oldtown: 43, villa: 63, workshop: 30, warehouse: 64, tower: 166, civic: 134, office: 43, hotel: 68 };
+/** Estimated near / mid triangle factor of a variety plan against the plain building (calibrated on the whole city). */
+function costFactor(b, v, out) {
+  const apt = b.style === 'apartment', m = v.mass;
+  if (m === 'L') { out[0] = 2.25; out[1] = 1.85; }
+  else if (m === 'split') { out[0] = 1.55; out[1] = 1.4; }
+  else if (m === 'court') { out[0] = 4.4; out[1] = 4.1; }
+  else if (m === 'site') { out[0] = 0.8; out[1] = 2.2; }
+  else if (m === 'corner') { out[0] = apt ? 0.85 : 1.1; out[1] = apt ? 0.95 : 1.3; }
+  else if (apt) {
+    out[0] = 1 + (v.bal === 1 || v.bal === 3 ? 0.1 : v.bal === 2 ? 0.06 : 0) + (v.roof === 'mansard' ? 0.12 : v.roof === 'ext' ? 0.07 : 0.02) + (v.clad === 'mosaic' || v.clad === 'ceramic' ? 0.06 : 0) + Math.max(0, v.setback) * 0.08 + (v.gf === 'cafe' ? 0.06 : 0);
+    out[1] = 1 + (v.roof === 'mansard' ? 0.1 : 0.02) + Math.max(0, v.setback) * 0.06;
+  } else if (b.style === 'shop' || b.style === 'oldtown') { out[0] = 1.12; out[1] = 1.08; }
+  else { out[0] = 1.02; out[1] = 1.01; }
+  return out;
+}
+/** Plain variant: keeps colours, weathering, extra floors, ground floor and rhythm; drops the costly massing / roofs / balconies. */
+function plainVariety(b, v, cx, level) {
+  if (level >= 2) { cx.eb = null; v.rhythm = 0; v.bay = 0; v.gf = ''; v.clad = ''; v.roof = ''; return; }
+  v.mass = 'rect'; v.bal = -1; v.setback = 0; v.roof = b.style === 'apartment' ? (b.roof === 'hip' ? 'hip' : 'flat') : '';
+  if (v.clad === 'mosaic' || v.clad === 'ceramic') v.clad = 'plaster';
+  if (v.gf === 'cafe') v.gf = 'shops';
+}
+/**
+ * Keep every chunk within `limit` × its plain triangle count for the far (exact) and near / mid (estimated) LODs:
+ * the most expensive plans of an over-budget chunk fall back to plainVariety() until it fits. Deterministic.
+ */
+export function budgetVariety(list, ctxs, chunkOf, limit = 1.2, exact = true) {
+  const W = new MeshWriter(false, 2048), chunks = new Map(), tmp = [0, 0];
+  const tris = (b, cx, det) => { W.nv = 0; W.ni = 0; genBuilding(W, b, det, cx); return W.ni / 3; };
+  for (const b of list) {
+    const cx = ctxs.get(b); if (!cx) continue;
+    const k = chunkOf(b); let c = chunks.get(k); if (!c) chunks.set(k, (c = []));
+    const base = { zone: cx.zone, adj: cx.adj, water: cx.water, pal: cx.pal, lay: cx.lay, v: null, eb: null, hide: cx.hide };
+    const e = { b, cx, f0: tris(b, base, false), f1: 0, n0: 0, m0: 0, n1: 0, m1: 0, plain: 0 };
+    if (exact) { e.n0 = tris(b, base, true); e.m0 = tris(b, base, 'mid'); } else { e.n0 = NEAR_BASE[b.style] || 100; e.m0 = MID_BASE[b.style] || 50; }
+    e.est = () => {
+      if (!cx.v) { e.f1 = e.f0; e.n1 = e.n0; e.m1 = e.m0; return; }
+      cx.subs = null; e.f1 = tris(b, cx, false);
+      if (exact) { e.n1 = tris(b, cx, true); e.m1 = tris(b, cx, 'mid'); } else { costFactor(b, cx.v, tmp); e.n1 = e.n0 * tmp[0]; e.m1 = e.m0 * tmp[1]; }
+    };
+    e.est(); c.push(e);
+  }
+  let down = 0;
+  for (const c of chunks.values()) {
+    for (let guard = 0; guard < c.length * 2 + 2; guard++) {
+      let F0 = 0, F1 = 0, N0 = 0, N1 = 0, M0 = 0, M1 = 0;
+      for (const e of c) { F0 += e.f0; F1 += e.f1; N0 += e.n0; N1 += e.n1; M0 += e.m0; M1 += e.m1; }
+      // far shells: a small absolute allowance for chunks of a few buildings (≈ 14 triangles each)
+      const m = exact ? limit : 1 + (limit - 1) * 0.5;
+      const of = F1 - Math.max(F0 * limit, F0 + 40), on = N1 - N0 * m, om = M1 - M0 * m;
+      if (of <= 0 && on <= 0 && om <= 0) break;
+      let best = null, bs = 0;
+      for (const e of c) {
+        if (!e.cx.v || e.plain >= 2) continue;
+        const sc = (of > 0 ? (e.f1 - e.f0) / Math.max(1, F0) : 0) + (on > 0 ? (e.n1 - e.n0) / Math.max(1, N0) : 0) + (om > 0 ? (e.m1 - e.m0) / Math.max(1, M0) : 0);
+        if (sc > bs) { bs = sc; best = e; }
+      }
+      if (!best) break;
+      best.plain++; plainVariety(best.b, best.cx.v, best.cx, best.plain); best.est(); down++;
+    }
+  }
+  return down;
 }
 
 export function createBuildings(game, data) {
@@ -480,7 +570,9 @@ export function createBuildings(game, data) {
       const physics = game.physics && !game.physics.isStub ? game.physics : null;
       const st = streamer(), reg = st ? st.colliders : null;
       const tc = performance.now();
-      ctxs = buildingContexts(list, data);
+      const bud = { plain: 0 };
+      ctxs = buildingContexts(list, data, true, (b) => Math.floor((b.x - b0.minX) / CHUNK) + 1000 * Math.floor((b.z - b0.minZ) / CHUNK), bud);
+      stats.varietyPlain = bud.plain;
       stats.ctxMs = Math.round(performance.now() - tc);
       for (let i = 0; i < list.length; i++) {
         const b = list[i];

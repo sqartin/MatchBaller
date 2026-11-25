@@ -177,6 +177,17 @@
 //       Nothing walkable passes under the elevated bridge / ramps.
 //   stats { nodes, edges, buildings, parkingSpots, signals, walkNodes, walkEdges, roadLength, areas, fillAreas, landmarks, generationMs }, warnings [string]
 //       (self-validation; empty when the layout is sound)
+//   BELGRAD ORMANI (wave 3, layoutForest.js): offroad = the OFF-ROAD PARKURU record { name, x0, z0, x1, z1 (620 × 620 m rect
+//       in woods_belgrad_3), step 4, nx, nz, minY, maxY, track / cross (driving lines [[x, z]]), stream (muddy stream centre
+//       line), ramps [{ x, z, yaw, height }], trailhead { x, z, w, d, yaw, entry }, signs [{ x, z, yaw, main? }] }.
+//       Inside the rect heightAt / groundAt return the RELIEF (hills up to ~15 m, dips to −3, never water) — the exact
+//       triangles of the terrain mesh and of the physics heightfields; it blends to y = 0 at the rect border.
+//       layout.relief (non-enumerable, not JSON): { meta, heights, surf, inside(x, z), heightAt, surfaceAt, trackDist,
+//       streamDist, slopeAt } (see layoutForest.js). areas 'offroad_park' (type 'offroad') and 'trailhead_belgrad' (type
+//       'trailhead', dirt lot) are appended last; parkingSpots with a `vehicle` ('suv' | 'pickup') are the trailhead bays
+//       (traffic always parks that type there). forest { trails: [[[x, z]...]], clearings: [{ x, z, r }] } walking trails
+//       (terrain draws dirt strips; props keep the trees clear). Edge field `unpaved: true` (only on the 'Parkur Yolu'
+//       service track, trailhead → Bahçeköy Yolu): surfaceAt 'dirt', isRoad true, nav never offers it to traffic.
 //   FUNCTIONS (pure, allocation-free unless noted)
 //   heightAt(x, z)       ground / deck height: 0 inland, quay walls down to the sea bed −4, Moda beach slopes, decks 0,
 //                        and the DECK height on both suspension bridges and their ramps (whole corridor, incl. over water)

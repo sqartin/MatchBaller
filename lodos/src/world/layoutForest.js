@@ -94,13 +94,13 @@ export function createRelief() {
   for (let j = 0; j < O.nz; j++) for (let i = 0; i < N; i++) {
     const x = O.x0 + i * S, z = O.z0 + j * S, u = x - O.cx, v = z - O.cz;
     const gx = (H(i + 1, j) - H(i - 1, j)) / (2 * S), gz = (H(i, j + 1) - H(i, j - 1)) / (2 * S), slope = Math.hypot(gx, gz);
-    const sd = streamD(u, v), td = Math.sqrt(Math.min(polyDist2(u, v, TRACK), polyDist2(u, v, CROSS)));
+    const sd = streamD(u, v);
     const patch = Math.sin(u * 0.09 + Math.sin(v * 0.05) * 2) * Math.sin(v * 0.083 + 1.7) > 0.55;
     const inner = Math.min(x - O.x0, O.x1 - x, z - O.z0, O.z1 - z) > 14;
     let t = SURF.grass;
     if (inner && sd < 6.5 && Math.abs(v) < 280) t = SURF.mud;
     else if (slope > 0.29) t = SURF.rock;
-    else if (td < 7 || (inner && patch)) t = SURF.dirt;
+    else if ((inner && patch) || Math.min(polyDist2(u, v, TRACK), polyDist2(u, v, CROSS)) < 49) t = SURF.dirt;
     surf[j * N + i] = t;
   }
   const inside = (x, z) => x > O.x0 && x < O.x1 && z > O.z0 && z < O.z1;
