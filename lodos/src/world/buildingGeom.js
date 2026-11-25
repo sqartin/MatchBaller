@@ -343,6 +343,13 @@ function balcony(W, u0, u1, y, dep, rgb, kind, vrow, uo) {
   fquad(W, [u0, y0, 0, u1, y0, 0, u1, y0, dep, u0, y0, dep]);
   W.surf('conc', ROOFGREY); fquad(W, [u0, y, dep, u1, y, dep, u1, y, 0, u0, y, 0]);
 }
+/** French balcony (4 triangles): a shallow railing front + its floor slab on the current face. */
+function frenchBal(W, u0, u1, y, rgb, kind, vrow) {
+  if (MID) return;
+  const nb = Math.max(1, Math.round((u1 - u0) / 3.2));
+  W.fac(T.BAL, rgb, undefined, kind); fq(W, u0, u1, y - 0.12, y + 1.0, 0.4, F.s * 40, F.s * 40 + nb, vrow, vrow + 1);
+  W.surf('conc', ROOFGREY); fquad(W, [u0, y, 0.4, u1, y, 0.4, u1, y, 0, u0, y, 0]);
+}
 /** Striped awning over [u0, u1] at height ya on the current face (6 triangles). */
 function awning(W, u0, u1, ya, k) {
   if (MID) return;
@@ -514,9 +521,8 @@ function genApartment(W, b, det) {
       if (b.roof === 'hip') pitched(W, 'hip', hw, hd, H, Math.min(hw, hd) * 0.38, 0, 'roof', roofRgb, kind, rgb, false); else flatTop(W, 0, 0, hw, hd, H, 0, ROOFGREY);
       return;
     }
-    ring(W, 0, 0, hw, hd, 0, Hu, tiles, flU, 0, rgb, lit, kind);
-    for (let i = 1; i <= nSet; i++) { const back = 2.8 * i, phd = hd - back / 2; ring(W, 0, -back / 2, hw, phd, Hu + (i - 1) * fh, Hu + i * fh, tiles, 1, flU + i - 1, rgb, lit, kind); }
-    aptRoof(W, roofT, hw, hd, Hu, nSet, fh, roofRgb, kind, rgb, flat, lit, false);
+    ring(W, 0, 0, hw, hd, 0, H, tiles, fl, 0, rgb, lit, kind);                     // setbacks read as one block from afar
+    aptRoof(W, roofT, hw, hd, H, 0, fh, roofRgb, kind, rgb, flat, lit, false);
     return;
   }
   // ---- ground floor (shops / entrance / raised flats / café / glass storefront / garage / hall), recessed on lay 0
@@ -602,7 +608,9 @@ function genApartment(W, b, det) {
     else if (lay === 3) { const g = nbF >= 5 ? 2 : 1; if (g === 2) spans.push([-hw + 0.3, -bw * 0.6], [bw * 0.6, hw - 0.3]); else spans.push([-hw + bw * 0.5, hw - bw * 0.5]); }
     else if (R() < 0.6) spans.push([-hw + 0.4, -hw + bw * 2 - 0.2], [hw - bw * 2 + 0.2, hw - 0.4]);
     face(0, hw, hd);
-    for (const [u0, u1, dep] of spans) if (u1 - u0 > (dep ? 1.2 : 1.8)) for (let f = 1; f <= nU; f++) balcony(W, u0, u1, yU + (f - 1) * fh, dep || 1.15, shade(rgb, 0.96), kind, f, 0);
+    for (const [u0, u1, dep] of spans) if (u1 - u0 > (dep ? 1.2 : 1.8)) for (let f = 1; f <= nU; f++) {
+      if (bt === 2) frenchBal(W, u0, u1, yU + (f - 1) * fh, shade(rgb, 0.96), kind, f); else balcony(W, u0, u1, yU + (f - 1) * fh, dep || 1.15, shade(rgb, 0.96), kind, f, 0);
+    }
     for (const [, , , wrap] of spans) if (wrap && !adj(wrap)) { // corner balconies wrap round onto the free side
       face(wrap, hw, hd); const a = wrap === 1 ? -hd + 0.05 : hd - Math.min(bw, hd), c = wrap === 1 ? -hd + Math.min(bw, hd) : hd - 0.05;
       for (let f = 1; f <= nU; f++) balcony(W, a, c, yU + (f - 1) * fh, 1.0, shade(rgb, 0.96), kind, f + 40, 0);

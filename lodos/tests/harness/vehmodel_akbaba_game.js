@@ -26,14 +26,14 @@ for (const t of ['akbaba_rs', 'akbaba_turbo']) {
   const v = game.vehicles.list[game.vehicles.list.length - 1];
   check('spawned ' + t, game.vehicles.list.length === n0 + 1 && v.type === t, v && v.type);
   got[t] = v;
-  if (t === 'akbaba_rs') { game.vehicles.despawn(v); }
+  if (t === 'akbaba_rs') { game.vehicles.despawn(v); got[t] = null; }
 }
 dev.close(); frames(2);
 await run(1); await shot('spawned_turbo');
 const results = {};
 for (const t of ['akbaba_turbo', 'akbaba_rs']) {
   let v = got[t];
-  if (!v || !v.alive || v.type !== t) { dev.open(); frames(1); panel.querySelector(`[data-a="veh"][data-v="${t}"]`).click(); frames(1); dev.close(); v = game.vehicles.list[game.vehicles.list.length - 1]; }
+  if (!v) { dev.open(); frames(1); panel.querySelector(`[data-a="veh"][data-v="${t}"]`).click(); frames(1); dev.close(); v = game.vehicles.list[game.vehicles.list.length - 1]; }
   player.enterVehicle(v, { instant: true }); await run(0.5);
   check('player in ' + t, player.vehicle === v, player.vehicle && player.vehicle.type);
   drive({ throttle: 1, steer: 0 });

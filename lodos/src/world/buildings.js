@@ -49,6 +49,7 @@ import * as THREE from 'three';
 import { isLowEnd } from '../core/config.js';
 import { createFacadeTexture, createSurfaceArrays, SLOTS, LAYER_COUNT } from './buildingAtlas.js';
 import { MeshWriter, genBuilding, colliderHeight } from './buildingGeom.js';
+import { planVariety } from './buildingVariety.js';
 
 const CHUNK = 200;
 
@@ -235,6 +236,18 @@ export function colliderBoxes(W, v0, v1, b) {
   return out.length ? out : single();
 }
 
+/** Colliders of one building: its far shell (colliderBoxes) or the parts a variant generator returned. */
+export function partColliders(W, v0, v1, b, parts) {
+  if (!parts || !parts.length) return colliderBoxes(W, v0, v1, b);
+  const out = [], yaw = b.yaw || 0, c = Math.cos(yaw), s = Math.sin(yaw);
+  for (const p of parts) {
+    if (p.b) { for (const d of colliderBoxes(W, p.v0, p.v1, p.b)) out.push(d); continue; }
+    const [x0, x1, y0, y1, z0, z1] = p.lbox, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+    out.push({ box: [(x1 - x0) / 2, (y1 - y0) / 2, (z1 - z0) / 2], x: b.x + cx * c + cz * s, y: (y0 + y1) / 2, z: b.z - cx * s + cz * c, yaw });
+  }
+  return out.length ? out : colliderBoxes(W, v0, v1, b);
+}
+
 const FACE_N = [[0, 1], [1, 0], [0, -1], [-1, 0]];
 const GROUP = { apartment: 'a', oldtown: 'o', shop: 'o', villa: 'v' };
 /**
@@ -243,7 +256,7 @@ const GROUP = { apartment: 'a', oldtown: 'o', shop: 'o', villa: 'v' };
  * that no two neighbours of one style group share a colour or a layout. Deterministic (layout order + seeds).
  * → Map(building → { zone, adj, water, pal, lay })
  */
-export function buildingContexts(list, data) {
+export function buildingContexts(list, data, variety = true) {
   const G = 48, grid = new Map(), out = new Map(), EMPTY = [];
   const cell = (x, z) => Math.floor(x / G) * 65536 + Math.floor(z / G);
   const ok = list.filter((b) => b && b.w > 0 && b.d > 0 && b.height > 0);
@@ -272,7 +285,7 @@ export function buildingContexts(list, data) {
     }
     let zone = null;
     try { const d = zoneAt ? zoneAt(b.x, b.z) : null; zone = d && d.key ? d.key : null; } catch (e) { zone = null; }
-    out.set(b, { zone, adj, water, pal: -1, lay: -1 });
+    out.set(b, { zone, adj, water, pal: -1, lay: -1, v: null, eb: null });
   }
   // greedy colouring: palette (12 / 16 entries) and facade layout (4) differ from every assigned neighbour within 36 m
   for (const b of ok) {
@@ -286,6 +299,20 @@ export function buildingContexts(list, data) {
     const N = g === 'a' ? 16 : 12, s0 = (b.seed >>> 0) % N, l0 = ((b.seed >>> 5) >>> 0) % 4;
     me.pal = s0; for (let k = 0; k < N; k++) { const p = (s0 + k * 5) % N; if (!usedP.has(p)) { me.pal = p; break; } }
     me.lay = l0; for (let k = 0; k < 4; k++) { const p = (l0 + k) % 4; if (!usedL.has(p)) { me.lay = p; break; } }
+  }
+  // variety plan (buildingVariety.js): massing, roof, ground floor, rhythm, cladding, extra floors — touching neighbours differ
+  if (variety) for (const b of ok) {
+    const me = out.get(b), near = [];
+    for (let i = Math.floor((b.x - 30) / G); i <= Math.floor((b.x + 30) / G); i++) for (let j = Math.floor((b.z - 30) / G); j <= Math.floor((b.z + 30) / G); j++) {
+      for (const o of grid.get(i * 65536 + j) || EMPTY) {
+        if (o === b) continue;
+        const oc = out.get(o); if (!oc || !oc.v || near.some((n) => n.b === o)) continue;
+        const d = Math.hypot(o.x - b.x, o.z - b.z);
+        if (d > 30 + Math.max(o.w, o.d) / 2) continue;
+        near.push({ b: o, ctx: oc, touch: d < (Math.max(b.w, b.d) + Math.max(o.w, o.d)) / 2 + 1.5 });
+      }
+    }
+    try { const p = planVariety(b, me, near); if (p) { me.v = p.v; me.eb = p.eb; } } catch (e) { me.v = null; me.eb = null; }
   }
   return out;
 }
@@ -462,11 +489,11 @@ export function createBuildings(game, data) {
         let c = map.get(key);
         if (!c) { c = { list: [], far: new MeshWriter(photo, 256) }; map.set(key, c); }
         c.list.push(b);
-        const v0 = c.far.nv;
-        genBuilding(c.far, b, false, ctxs.get(b));
+        const v0 = c.far.nv, cx = ctxs.get(b), eb = (cx && cx.eb) || b;
+        const parts = genBuilding(c.far, b, false, cx);
         stats.buildings++;
         if (physics) {
-          for (const d of colliderBoxes(c.far, v0, c.far.nv, b)) {
+          for (const d of partColliders(c.far, v0, c.far.nv, eb, parts)) {
             if (reg) reg.add(d);
             else bodies.push(physics.addStaticBox({ position: [d.x, d.y, d.z], halfExtents: d.box, yaw: d.yaw }));
             stats.colliders++;

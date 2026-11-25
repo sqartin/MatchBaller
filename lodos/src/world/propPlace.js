@@ -61,6 +61,23 @@ export function placeProps(data, opts = {}) {
   const gy = (x, z) => (typeof layout.surfaceY === 'function' ? layout.surfaceY(x, z) : layout.heightAt(x, z));
   const offRoad = (x, z) => dry(x, z) && !layout.isRoad(x, z);
 
+  // ---- Belgrad Ormanı (wave 3): dense forests, walking trails, clearings, the off-road park (layoutForest.js)
+  const FOREST_DENSITY = { woods_belgrad: 1, woods_belgrad_2: 1, woods_belgrad_3: 1, woods_belgrad_4: 1, woods_polonezkoy: 0.7, woods_emirgan: 0.75, woods_maslak: 0.6,
+    woods_kemerburgaz: 0.5, woods_alemdag: 0.5, woods_beykoz: 0.5, woods_beykoz_2: 0.5, woods_kandilli: 0.55, woods_camlica: 0.55 };
+  const MIN_GAP = 3.1, TC = 3.2, trunks = new Map();
+  const relief = layout.relief || null, forest = layout.forest || { trails: [], clearings: [] };
+  const th = layout.offroad ? layout.offroad.trailhead : null, signs = layout.offroad ? layout.offroad.signs : [];
+  const smooth01 = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
+  const trailSegs = [], TG = 64, tgrid = new Map();
+  for (const pts of forest.trails) for (let i = 0; i + 1 < pts.length; i++) trailSegs.push([pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]]);
+  trailSegs.forEach((sg, i) => {
+    for (let cx = Math.floor((Math.min(sg[0], sg[2]) - 4) / TG); cx <= Math.floor((Math.max(sg[0], sg[2]) + 4) / TG); cx++) for (let cz = Math.floor((Math.min(sg[1], sg[3]) - 4) / TG); cz <= Math.floor((Math.max(sg[1], sg[3]) + 4) / TG); cz++) {
+      const k = cx * 4096 + cz; let l = tgrid.get(k); if (!l) tgrid.set(k, l = []); l.push(i);
+    }
+  });
+  const nearTrail = (x, z, d) => { const l = tgrid.get(Math.floor(x / TG) * 4096 + Math.floor(z / TG)); if (l) for (const i of l) { const sg = trailSegs[i]; if (distSqToSeg(x, z, sg[0], sg[1], sg[2], sg[3]) < d * d) return true; } return false; };
+  const inClearing = (x, z) => { for (const c of forest.clearings) if ((x - c.x) * (x - c.x) + (z - c.z) * (z - c.z) < c.r * c.r) return true; return false; };
+
   // ---- emit
   function put(kind, x, z, yaw = 0, s = 1, extra) {
     const list = items[kind] || (items[kind] = []);
@@ -318,6 +335,7 @@ export function placeProps(data, opts = {}) {
     const rng = root.fork(700 + ai);
     if (a.fill) { fillProps(a, rng); return; }
     const lm = landmarks.find((l) => !l.w && inArea(a, l.x, l.z));
+    if (a.type === 'woods' && FOREST_DENSITY[a.id]) { denseForest(a, rng, FOREST_DENSITY[a.id]); return; }
     if (a.type === 'woods') {
       // scenery forest (Belgrad Ormanı, Emirgan / Kandilli / Çamlıca korusu, the Adalar): sparse jittered grid of
       // pines, planes and cypresses, value-noise clearings, no paths or furniture (cheap on phones)
@@ -418,6 +436,60 @@ export function placeProps(data, opts = {}) {
       }
     }
   });
+  /**
+   * Dense walkable forest (Belgrad Ormanı, Polonezköy, Emirgan …, wave 3): a jittered 5.5 m candidate lattice thinned by
+   * value-noise stands and clearings; trunks keep ≥ MIN_GAP between centres (walkable gaps ≥ 2.5 m — tree colliders are
+   * 0.2–0.34 m half-width boxes), clear of the walking trails, roads, the trailhead, signs and the off-road track /
+   * stream (inside the relief only sparse trees off the driving lines, the full forest on its 30 m margin). Stands:
+   * pine / cypress groups and broadleaf (plane) groups; undergrowth shrubs fill some of the rejected candidates.
+   * Forest density = 0.25 + 0.75 · quality.vegetation (the forest stays a forest on potato, at about half the trees).
+   */
+  function denseForest(a, rng, D) {
+    const STEP = 5.5, hw = a.w / 2, hd = a.d / 2, fv = 0.25 + 0.75 * Math.min(1, vegDensity);
+    for (let lx = -hw + 3; lx < hw - 2; lx += STEP) for (let lz = -hd + 3; lz < hd - 2; lz += STEP) {
+      const [x, z] = local(a.x, a.z, a.yaw, lx + rng.range(-2.1, 2.1), lz + rng.range(-2.1, 2.1));
+      const r0 = rng.next(), r1 = rng.next(), r2 = rng.next();
+      const n = valueNoise2(x / 85, z / 85, 31);
+      let dens = D * smooth01((n - 0.2) / 0.2);
+      let inRelief = false;
+      if (relief && relief.inside(x, z)) {
+        inRelief = true;
+        const m = relief.meta, dEdge = Math.min(x - m.x0, m.x1 - x, z - m.z0, m.z1 - z);
+        if (dEdge > 30) {
+          if (relief.trackDist(x, z) < 16 || relief.streamDist(x, z) < 12 || relief.slopeAt(x, z) > 0.3) continue;
+          dens *= 0.22;
+        }
+      }
+      if (r0 > dens * 0.62 * fv) {
+        if (!inRelief && r1 < 0.11 * D * fv && forestFree(x, z, 1.2) && clearOfTrunks(x, z, 1.4)) put('shrub', x, z, r2 * TAU, 0.8 + r1 * 4, { sy: 0.7 + r2 * 0.6, tint: LEAF_TINTS[(r1 * 50 | 0) % LEAF_TINTS.length] });
+        continue;
+      }
+      if (!forestFree(x, z, 2.4) || !clearOfTrunks(x, z, MIN_GAP)) continue;
+      const st = valueNoise2(x / 150, z / 150, 47);
+      const kind = st > 0.6 ? (r1 < 0.8 ? 'pine' : 'cypress') : st < 0.34 ? (r1 < 0.88 ? 'plane' : 'olive') : r1 < 0.5 ? 'plane' : r1 < 0.85 ? 'pine' : 'cypress';
+      const sc = (0.92 + r2 * 0.45) * (kind === 'cypress' ? 0.9 : 1);
+      put(kind, x, z, r1 * 997 % TAU, sc, { sy: sc * (0.95 + r0 * 0.2), tint: LEAF_TINTS[(r2 * 50 | 0) % LEAF_TINTS.length] });
+      if (!inRelief && r2 < 0.5) put('shadow', x + 0.4, z + 0.3, 0, (kind === 'cypress' ? 2.6 : kind === 'olive' ? 5 : 7.5) * sc, { y: gy(x, z) + 0.04 });
+      addTrunk(x, z);
+    }
+  }
+  /** Spot free for a forest tree / shrub: dry grass or relief ground, off roads, trails, buildings, landmarks, signs, the trailhead and the clearings. */
+  function forestFree(x, z, trailPad) {
+    if (nearTrail(x, z, trailPad) || inClearing(x, z)) return false;
+    if (th && Math.abs(x - th.x) < th.w / 2 + 4 && Math.abs(z - th.z) < th.d / 2 + 4) return false;
+    for (const sg of signs) if ((x - sg.x) * (x - sg.x) + (z - sg.z) * (z - sg.z) < 16) return false;
+    if (!roadClear(x, z, 2.5) || (!(relief && relief.inside(x, z)) && layout.isWater(x, z))) return false;   // (woods areas are reserved grass)
+    return !inBuilding(x, z, 3) && !nearLandmark(x, z, 3);
+  }
+  function clearOfTrunks(x, z, gap) {
+    const cx = Math.floor(x / TC), cz = Math.floor(z / TC);
+    for (let i = cx - 1; i <= cx + 1; i++) for (let k = cz - 1; k <= cz + 1; k++) {
+      const l = trunks.get(i * 65536 + k); if (!l) continue;
+      for (let q = 0; q < l.length; q += 2) { const dx = l[q] - x, dz = l[q + 1] - z; if (dx * dx + dz * dz < gap * gap) return false; }
+    }
+    return true;
+  }
+  function addTrunk(x, z) { const k = Math.floor(x / TC) * 65536 + Math.floor(z / TC); let l = trunks.get(k); if (!l) trunks.set(k, l = []); l.push(x, z); }
   /** Vacant-lot fill areas (layoutFill.js): a light, budget-friendly dressing scaled by size. */
   function fillProps(a, rng) {
     const n = Math.max(1, Math.round((a.w * a.d) / 900));
@@ -487,6 +559,33 @@ export function placeProps(data, opts = {}) {
       if (layout.surfaceAt(x, z) === 'sidewalk' || layout.surfaceAt(x, z) === 'asphalt') continue;
       tree(rng.pick(SP[d.id] || ['shrub']), x, z, rng, 1);
     }
+  }
+
+  // Belgrad Ormanı: picnic sets in the clearings, tyre walls along the off-road track, barrels at the trailhead
+  {
+    const rng = root.fork(8202);
+    for (const c of forest.clearings) {
+      if (!offRoad(c.x, c.z)) continue;
+      const yaw = rng.range(0, TAU);
+      put('table', c.x, c.z, yaw);
+      for (const sd of [-1, 1]) { const [bx, bz] = local(c.x, c.z, yaw, 0, sd * 1.6); put('bench', bx, bz, yaw + (sd > 0 ? Math.PI : 0), 1.45); }
+      const [nx2, nz2] = local(c.x, c.z, yaw, 3.2, 0); put('bin', nx2, nz2, yaw);
+      const [tx, tz] = local(c.x, c.z, yaw, -4.5, 2.5); if (offRoad(tx, tz)) put('wbarrel', tx, tz, rng.range(0, TAU));
+    }
+    if (relief && layout.offroad) {
+      const pts = layout.offroad.track;
+      for (let i = 0; i + 1 < pts.length; i++) {
+        const [ax, az] = pts[i], [bx, bz] = pts[i + 1], len = Math.hypot(bx - ax, bz - az), dx = (bx - ax) / len, dz = (bz - az) / len;
+        for (let d = 8; d < len - 8; d += 26) {
+          if (rng.next() < 0.35) continue;
+          const sd = rng.chance(0.5) ? 1 : -1, x = ax + dx * d - dz * sd * 9, z = az + dz * d + dx * sd * 9;
+          if (!relief.inside(x, z) || relief.slopeAt(x, z) > 0.18 || relief.streamDist(x, z) < 9 || relief.trackDist(x, z) < 7.5) continue;
+          const yaw = rng.range(0, TAU), n = rng.int(2, 3);
+          for (let k = 0; k < 3; k++) { const ox = x + Math.cos(yaw) * (k - 1) * 0.95, oz = z + Math.sin(yaw) * (k - 1) * 0.95; for (let q = 0; q < n; q++) put('tyre', ox, oz, yaw + q, 1.25, { y: gy(ox, oz) + q * 0.21 }); }
+        }
+      }
+    }
+    if (th) for (const [sx, sz] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) { const x = th.x + sx * (th.w / 2 - 1.2), z = th.z + sz * (th.d / 2 - 1.2); if (offRoad(x, z)) put(sx < 0 ? 'barrelA' : 'barrelB', x, z, rng.range(0, TAU)); }
   }
 
   // billboards listed as landmarks

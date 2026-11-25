@@ -46,7 +46,7 @@ const MAXL = 64;                      // light texture width
 const MAX_CAND = 768;
 const BUCKET = 64;                    // static-group bucket size (m)
 const REBIN_FRAMES = 4;
-const FALLOFF = 0.07;                 // 1 / (1 + d² · FALLOFF) inverse-square-ish core, windowed to 0 at the radius
+const FALLOFF = 18;                   // 1 / (1 + FALLOFF · d² / r²): inverse-square-ish core scaled to the radius, windowed to 0 at r
 
 /** DataTexture whose clone() is itself: three clones texture uniforms per program, this keeps ONE shared texture. */
 class SharedTexture extends THREE.DataTexture {
@@ -99,7 +99,7 @@ vec3 cityLightsDiffuse( vec3 wp, vec3 wn ) {
 			if ( x >= 1.0 ) continue;
 			vec4 C = texelFetch( cityLightTex, ivec2( li, 1 ), 0 );
 			vec3 ld = L * inversesqrt( d2 );
-			float a = ( 1.0 - x ); a *= a; a /= 1.0 + d2 * CITY_FALLOFF;
+			float a = ( 1.0 - x ); a *= a; a /= 1.0 + d2 * P.w * CITY_FALLOFF;
 			if ( C.w > -1.5 ) { vec4 S = texelFetch( cityLightTex, ivec2( li, 2 ), 0 ); a *= smoothstep( C.w, S.w, dot( -ld, S.xyz ) ); }
 			acc += C.rgb * ( a * max( dot( wn, ld ), 0.0 ) );
 		}
@@ -131,7 +131,7 @@ if ( cityGrid.w > 0.5 ) {
 				if ( clX >= 1.0 ) continue;
 				vec4 clCo = texelFetch( cityLightTex, ivec2( clI, 1 ), 0 );
 				vec3 clDir = clL * inversesqrt( clD2 );
-				float clA = 1.0 - clX; clA *= clA; clA /= 1.0 + clD2 * CITY_FALLOFF;
+				float clA = 1.0 - clX; clA *= clA; clA /= 1.0 + clD2 * clP.w * CITY_FALLOFF;
 				if ( clCo.w > -1.5 ) {
 					vec4 clSp = texelFetch( cityLightTex, ivec2( clI, 2 ), 0 );
 					clA *= smoothstep( clCo.w, clSp.w, dot( -clDir, clSp.xyz ) );
@@ -196,7 +196,7 @@ export function installCityLights() {
 }
 
 // ------------------------------------------------------------------------------------------------ CPU side
-const HEAD = { r: 1.0, g: 0.9, b: 0.74, i: 15, radius: 34, cosO: Math.cos(33 * Math.PI / 180), cosI: Math.cos(10 * Math.PI / 180) };
+const HEAD = { r: 1.0, g: 0.9, b: 0.74, i: 40, radius: 34, cosO: Math.cos(33 * Math.PI / 180), cosI: Math.cos(10 * Math.PI / 180) };
 
 export function createCityLights(game) {
   // candidate pool (struct of arrays)
@@ -366,7 +366,7 @@ export function createCityLights(game) {
           const d2 = ddx * ddx + ddz * ddz + 9;           // ~3 m below the light: the nearest ground point
           if (d2 >= r2) continue;
           const win = 1 - d2 / r2;
-          const w = lum * win * win / (1 + d2 * FALLOFF) + (selKind[s] === 9 ? 100 : 0);
+          const w = lum * win * win / (1 + d2 / r2 * FALLOFF) + (selKind[s] === 9 ? 100 : 0);
           insertCell(cz * CITY_GRID + cx, s, w, slots);
         }
       }

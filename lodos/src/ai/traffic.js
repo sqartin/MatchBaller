@@ -43,8 +43,8 @@ const PARK_TYPES = TYPES.filter((d) => d.length <= 5.25 && d.width <= 2.0);
 const DISTRICT_BIAS = {
   sanayi: { truck: 3, van: 2.4, pickup: 2.4, sport: 0.4, super: 0.2 },
   liman: { truck: 3.2, van: 2.2, pickup: 2, sport: 0.4, super: 0.2, taxi: 0.6 },
-  yamaclar: { sport: 2.6, super: 3, suv: 2, muscle: 1.6, truck: 0.15, van: 0.5 },
-  merkez: { taxi: 2, sedan: 1.3, truck: 0.4 },
+  yamaclar: { sport: 2.6, super: 3, suv: 2, muscle: 1.6, truck: 0.15, van: 0.5, akbaba_rs: 3, akbaba_turbo: 3 },
+  merkez: { taxi: 2, sedan: 1.3, truck: 0.4, akbaba_rs: 2, akbaba_turbo: 2.5 },
   kordon: { taxi: 1.6, sport: 1.6, muscle: 1.4, truck: 0.3 },
   eski_carsi: { hatch: 1.6, taxi: 1.4, truck: 0.15, suv: 0.7 },
 };

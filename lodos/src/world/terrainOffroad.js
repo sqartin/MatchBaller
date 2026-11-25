@@ -87,12 +87,17 @@ export function offroadColliders(layout) {
   const R = layout.relief; if (!R) return [];
   const m = R.meta, N = m.nx, S = m.step, out = [];
   for (let j0 = 0; j0 < m.nz - 1; j0 += CH) for (let i0 = 0; i0 < N - 1; i0 += CH) {
-    const i1 = Math.min(i0 + CH, N - 1), j1 = Math.min(j0 + CH, m.nz - 1);
+    // always CH × CH cells: cannon-es' Ray._intersectHeightfield clamps BOTH indices to data.length (square fields
+    // only) — the chunks past the relief edge are padded with the flat ground (y = 0) instead
+    const i1 = i0 + CH, j1 = j0 + CH;
     const data = [];
     let lo = Infinity, hi = -Infinity;
-    for (let xi = 0; xi <= i1 - i0; xi++) {
+    for (let xi = 0; xi <= CH; xi++) {
       const col = [];
-      for (let yi = 0; yi <= j1 - j0; yi++) { const v = R.heights[(j1 - yi) * N + i0 + xi]; col.push(v); if (v < lo) lo = v; if (v > hi) hi = v; }
+      for (let yi = 0; yi <= CH; yi++) {
+        const i = i0 + xi, j = j1 - yi, v = i < N && j < m.nz ? R.heights[j * N + i] : 0;
+        col.push(v); if (v < lo) lo = v; if (v > hi) hi = v;
+      }
       data.push(col);
     }
     const px = m.x0 + i0 * S, pz = m.z0 + j1 * S, wx = (i1 - i0) * S, wz = (j1 - j0) * S;

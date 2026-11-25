@@ -96,8 +96,8 @@ const STATE_ID = { red: 0, yellow: 1, green: 2 };
 // city-light emitters per owner kind (linear colour, intensity in scene units at the light, radius m, spot cone cosines:
 // lamps point down with a wide soft cone so the pavement / road gets the pool and upper floors only a little)
 const LAMP_LIGHT = {
-  lamp: { r: 1.0, g: 0.78, b: 0.52, i: 9, radius: 17, cosO: -0.4, cosI: 0.35 },          // modern warm-white LED
-  lampOld: { r: 1.0, g: 0.56, b: 0.22, i: 8, radius: 14, cosO: -0.4, cosI: 0.35 },       // sodium
+  lamp: { r: 1.0, g: 0.78, b: 0.52, i: 9, radius: 17, cosO: -0.25, cosI: 0.5 },          // modern warm-white LED
+  lampOld: { r: 1.0, g: 0.56, b: 0.22, i: 8, radius: 14, cosO: -0.25, cosI: 0.5 },       // sodium
   lampTall: { r: 1.0, g: 0.64, b: 0.32, i: 11, radius: 22, cosO: -0.3, cosI: 0.4 },      // avenue mast, sodium-ish
   seclight: { r: 0.82, g: 0.9, b: 1.0, i: 6, radius: 11, cosO: -0.2, cosI: 0.4 },        // wall floodlight, cool
   poster: { r: 0.78, g: 0.84, b: 1.0, i: 1.6, radius: 6, y: 1.3, out: 0.5, reach: 70 },

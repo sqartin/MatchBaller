@@ -31,7 +31,7 @@ const dbg = (u) => u.officers.map((n) => ({ b: n.behavior, tg: n.target === play
   d: r2(n.character.position.distanceTo(player.position)), w: n.inventory && n.inventory.current, seat: !!n.character.vehicle, st: n.character.state,
   react: r2((n.reactAt || 0) - game.time.elapsed), acc: r2(n.accuracy) }));
 const shots = (u) => u.officers.reduce((s, n) => s + (n.stats ? n.stats.shots : 0), 0);
-function look(x, z) { game.cameraRig.yaw = Math.atan2(player.position.x - x, player.position.z - z); game.cameraRig.pitch = -0.15; }
+function look(x, z) { game.cameraRig.yaw = Math.atan2(x - player.position.x, z - player.position.z); game.cameraRig.pitch = -0.1; }
 /** Put the player `dist` m from (x, z) somewhere with a clear line to it (and the road around). */
 function placeNear(x, z, dist) {
   for (let k = 0; k < 16; k++) {
@@ -70,6 +70,7 @@ try {
 
   // ------------------------------------------------------------- A. gunfire murder in front of a foot patrol
   let u = await freshPatrol();
+  player.character.invulnerable = true;
   check('A: foot patrol spawned', !!u, police.units.length);
   if (u) {
     const lp = u.officers[0].character.position;
@@ -80,7 +81,7 @@ try {
     look(lp.x, lp.z);
     const t0 = game.time.elapsed;
     let firstShot = -1, n = 0;
-    while (civ.alive && n < 12) { shootChar(civ); n++; await run(0.1); }
+    while (civ.alive && n < 6 && firstShot < 0) { shootChar(civ); n++; for (let s = 0; s < 4 && firstShot < 0; s++) { game.advance(0.05); if (shots(u) > 0) firstShot = game.time.elapsed - t0; } }
     for (let s = 0; s < 40 && firstShot < 0; s++) { game.advance(0.05); if (shots(u) > 0) firstShot = game.time.elapsed - t0; }
     R.notes.A = { placed, dist: r2(lp.distanceTo(player.position)), civDead: !civ.alive, level: wanted.level, violent: wanted.violent, mode: u.mode, stance: u.stance,
       officers: dbg(u), firstShot: r2(firstShot), crimes: crimes.slice(-3) };
@@ -92,6 +93,7 @@ try {
     R.notes.A.shots3s = shots(u);
     characters.remove(civ);
   }
+  player.character.invulnerable = false;
   if (!player.alive || player.wasted) { await run(12, () => player.alive && !player.wasted && flow.state === 'play'); }
 
   // ------------------------------------------------------------- B. fist fight → arrest
@@ -166,6 +168,7 @@ try {
   // ------------------------------------------------------------- D. kill a cop: everybody nearby engages
   police.clear(); wanted.reset(); await run(0.3);
   u = await freshPatrol();
+  player.character.invulnerable = true;      // keep the player standing so the whole response can be watched
   let pc = null;
   if (u) {
     const lp = u.officers[0].character.position;
@@ -199,6 +202,8 @@ try {
     }
     await shot('D_copkill');
   }
+  player.character.invulnerable = false;
+  R.notes.wastedOrBusted = { busted, wasted: player.wasted };
   // ------------------------------------------------------------- E. level clears → nobody re-engages
   player.health = player.maxHealth;
   wanted.clear(); await run(4);
