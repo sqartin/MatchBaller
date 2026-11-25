@@ -1,9 +1,16 @@
-// Minimap helper: the full map shown inside the pause menu. createFullMap(core) → { open(el), close(), resize(), isOpen }
+// Minimap helper: the full map shown inside the pause menu. createFullMap(core[, opts]) → { open(el), close(), resize(), isOpen, … }
 // North-up, drag to pan, pinch / wheel / buttons to zoom, tap to set or clear the custom waypoint (tapping a place icon
 // routes to that place). Two stacked canvases: the base (city; redrawn only when the view changes — blitted from the
 // chart at low zoom, drawn as vectors when zoomed in) and the overlay (labels, icons, route, blips, player; ~12 Hz).
 // Runs its own requestAnimationFrame loop while open because the HUD does not update the minimap behind a menu; it
 // stops and removes every listener on close() or as soon as its host element leaves the document.
+// Overlay mode (createFullMap(core, { overlay: true, onClose })) is the in-game ENLARGED map that minimap.js shows over
+// the running game: no rAF loop of its own (minimap.js calls tick(dt), redraws are capped at 30 Hz), a translucent
+// base, the city always blitted from the pre-rendered chart (zoom is capped near the chart's resolution), auto-follows
+// the player until the user pans (the recenter button resumes following), ✕ calls onClose, no legend. Extra API for
+// routing touches that arrive through the touch layer (ui/touch.js addZone):
+//   tick(dt) · pointer.down/move/up(id, clientX, clientY[, cancelled]) · buttonAt(clientX, clientY) → button | null ·
+//   press(button) · contains(clientX, clientY) · follow (bool) · surface (the root element, null when closed)
 import { FONT_DISPLAY, FONT_BODY } from './theme.js';
 import { drawCity, sprite, BLIP_COLOR, BLIP_RANK, POI_STYLE, POI_ORDER } from './minimapChart.js';
 import { resolveTarget } from './minimapRoute.js';
@@ -27,9 +34,27 @@ export const FULLMAP_CSS = `
 .mm-info { position: absolute; left: 8px; top: 8px; max-width: calc(100% - 64px); padding: 5px 10px; border: 1px solid var(--line); border-radius: 2px; background: rgba(11, 13, 17, 0.86);
   font: 600 14px/1.25 var(--font-display); letter-spacing: .06em; color: var(--muted); pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mm-info b { color: var(--sun); font-weight: 600; }
+.mm-big { position: absolute; display: none; z-index: 0; pointer-events: none; overflow: hidden; border-radius: var(--radius, 2px);
+  top: var(--edge-t); bottom: var(--edge-b); left: calc(var(--edge-l) + var(--map) + 12px); right: calc(var(--edge-r) + var(--map) + 12px);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55), 0 0 0 2px rgba(236, 229, 216, 0.16), 0 10px 40px rgba(0, 0, 0, 0.45);
+  transform-origin: 0 0; transition: transform .26s cubic-bezier(.2, .8, .2, 1), opacity .22s ease; }
+.mm-big.on { display: block; }
+@media (orientation: portrait) {
+  .mm-big { left: var(--edge-l); right: var(--edge-r); top: calc(var(--edge-t) + var(--map) + 12px); bottom: var(--edge-b); }
+}
+@media (prefers-reduced-motion: reduce) { .mm-big { transition: opacity .12s linear; } }
+.mm-full.mm-ov { cursor: crosshair; }
+.mm-full.mm-ov.drag { cursor: grabbing; }
+.mm-ov .mm-ctl { left: 8px; right: auto; flex-direction: row; }
+.mm-ov .mm-ctl button { width: 44px; height: 44px; background: rgba(11, 13, 17, 0.8); }
+.mm-ov .mm-ctl button.mm-x { color: var(--sun); border-color: rgba(226, 166, 64, 0.6); font-size: 24px; }
+.mm-ov .mm-ctl button.lost { color: var(--sun); border-color: var(--sun); }
+.mm-ov .mm-info { left: 210px; top: 15px; font-size: 13px; background: rgba(11, 13, 17, 0.72); max-width: calc(100% - 218px); }
+.mm-hint { position: absolute; left: 8px; bottom: 8px; padding: 3px 8px; border-radius: 2px; background: rgba(11, 13, 17, 0.72); color: var(--muted);
+  font: 600 12px/1.2 var(--font-display); letter-spacing: .06em; pointer-events: none; }
 `;
 
-const TAP_MOVE = 9, TAP_MS = 450, ZOOM_MAX = 3.2, OVERLAY_DT = 1 / 12;
+const TAP_MOVE = 9, TAP_MS = 450, ZOOM_MAX = 3.2, OVERLAY_DT = 1 / 12, OV_DT = 1 / 30, SEARCH_R = 75;
 
 function formatDistance(m) {
   if (!(m >= 0)) return '';
@@ -37,8 +62,11 @@ function formatDistance(m) {
   return (m / 1000).toFixed(1).replace('.', ',') + ' km';
 }
 
-export function createFullMap(core) {
+export function createFullMap(core, opts) {
   const { game, colors, routes } = core;
+  const OV = !!(opts && opts.overlay);
+  const onCloseReq = opts && typeof opts.onClose === 'function' ? opts.onClose : null;
+  let follow = true, ovAcc = 0, sizeDirty = false, meBtn = null, lostShown = false;
   const tp = { x: 0, z: 0 };
   const order = [];
   const pointers = new Map();
@@ -48,18 +76,21 @@ export function createFullMap(core) {
 
   // ------------------------------------------------------------------ view
   function bounds() { return core.data ? core.data.bounds : null; }
+  /** Overlay: never zoom far past the chart's own resolution (it is always blitted, never re-drawn as vectors). */
+  function zMax() { return OV && core.chart ? Math.max(kFit * 2, (core.chart.scale * 1.8) / dpr) : ZOOM_MAX; }
   function clampView() {
     const b = bounds();
     if (!b) return;
-    k = Math.max(kFit * 0.92, Math.min(ZOOM_MAX, k));
+    k = Math.max(kFit * 0.92, Math.min(zMax(), k));
     const hw = W / (2 * k), hh = H / (2 * k), mx = (b.minX + b.maxX) / 2, mz = (b.minZ + b.maxZ) / 2;
     cx = b.maxX - b.minX <= hw * 2 ? mx : Math.max(b.minX + hw, Math.min(b.maxX - hw, cx));
     cz = b.maxZ - b.minZ <= hh * 2 ? mz : Math.max(b.minZ + hh, Math.min(b.maxZ - hh, cz));
     baseDirty = true; overT = 0;
   }
   function zoomAt(f, sx, sy) {
+    if (OV && follow) { sx = W / 2; sy = H / 2; }
     const wx = cx + (sx - W / 2) / k, wz = cz + (sy - H / 2) / k;
-    k = Math.max(kFit * 0.92, Math.min(ZOOM_MAX, k * f));
+    k = Math.max(kFit * 0.92, Math.min(zMax(), k * f));
     cx = wx - (sx - W / 2) / k; cz = wz - (sy - H / 2) / k;
     clampView();
   }
@@ -80,7 +111,8 @@ export function createFullMap(core) {
     const b = bounds();
     if (b) {
       kFit = Math.min(W / (b.maxX - b.minX), H / (b.maxZ - b.minZ));
-      if (first) { k = Math.max(kFit, Math.min(0.55, Math.max(kFit * 2.2, W / (b.maxX - b.minX), H / (b.maxZ - b.minZ)))); centreOnPlayer(); }
+      if (first && OV) { k = Math.max(kFit, Math.min(zMax(), Math.max(W, H) / 1100)); centreOnPlayer(); }
+      else if (first) { k = Math.max(kFit, Math.min(0.55, Math.max(kFit * 2.2, W / (b.maxX - b.minX), H / (b.maxZ - b.minZ)))); centreOnPlayer(); }
     }
     clampView();
   }
@@ -93,12 +125,21 @@ export function createFullMap(core) {
     const data = core.data;
     if (!data) return;
     const s = k * dpr, chart = core.chart;
-    bctx.fillStyle = '#0b0e12';
+    bctx.fillStyle = OV ? 'rgba(8, 11, 15, 0.45)' : '#0b0e12';
     bctx.fillRect(0, 0, base.width, base.height);
     bctx.setTransform(s, 0, 0, s, base.width / 2 - cx * s, base.height / 2 - cz * s);
-    if (chart && s <= chart.scale * 1.2) {
-      bctx.imageSmoothingQuality = 'high';
-      bctx.drawImage(chart.canvas, chart.x0, chart.z0, chart.w / chart.scale, chart.h / chart.scale);
+    if (chart && (OV || s <= chart.scale * 1.2)) {
+      // blit only the visible part of the chart
+      const cs = chart.scale, hw = base.width / (2 * s), hh = base.height / (2 * s);
+      let sx = Math.floor((cx - hw - chart.x0) * cs), sy = Math.floor((cz - hh - chart.z0) * cs);
+      let ex = Math.ceil((cx + hw - chart.x0) * cs), ey = Math.ceil((cz + hh - chart.z0) * cs);
+      if (sx < 0) sx = 0; if (sy < 0) sy = 0; if (ex > chart.w) ex = chart.w; if (ey > chart.h) ey = chart.h;
+      if (ex > sx && ey > sy) {
+        bctx.imageSmoothingQuality = OV ? 'low' : 'high';
+        if (OV) bctx.globalAlpha = 0.84;
+        bctx.drawImage(chart.canvas, sx, sy, ex - sx, ey - sy, chart.x0 + sx / cs, chart.z0 + sy / cs, (ex - sx) / cs, (ey - sy) / cs);
+        bctx.globalAlpha = 1;
+      }
     } else {
       const b = data.bounds;
       bctx.save();
@@ -181,6 +222,15 @@ export function createFullMap(core) {
     const wanted = game.wanted, level = wanted && typeof wanted.level === 'number' ? wanted.level : 0;
     const flip = ((t * 3.2) | 0) & 1;
     const pol = game.police, units = pol && !pol.isStub && Array.isArray(pol.units) ? pol.units : null;
+    const lk = level > 0 && wanted.state === 'search' ? wanted.lastKnownPosition : null;
+    if (lk && typeof lk.x === 'number' && lk.x === lk.x && typeof lk.z === 'number') {
+      const x = lk.x * s + ox, y = lk.z * s + oz, r = Math.max(14 * dpr, SEARCH_R * s);
+      c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2);
+      c.fillStyle = 'rgba(77, 141, 255, 0.16)'; c.fill();
+      c.globalAlpha = 0.55 + 0.35 * Math.sin(t * 5);
+      c.setLineDash([7 * dpr, 5 * dpr]); c.strokeStyle = colors.police; c.lineWidth = 2 * dpr; c.stroke(); c.setLineDash([]);
+      c.globalAlpha = 1;
+    }
     if (units) {
       const spr = sprite('police', level > 0 && flip ? colors.coral : colors.police);
       for (let i = 0; i < units.length; i++) {
@@ -251,26 +301,31 @@ export function createFullMap(core) {
   }
 
   // ------------------------------------------------------------------ input
-  function local(e, out) { const r = root.getBoundingClientRect(); out.x = e.clientX - r.left; out.y = e.clientY - r.top; return out; }
+  // Pointer logic works on (id, clientX, clientY) so the same code serves DOM events and touches routed by ui/touch.js.
+  function local(x, y, out) { const r = root.getBoundingClientRect(); out.x = x - r.left; out.y = y - r.top; return out; }
   const lp = { x: 0, y: 0 };
-  function onDown(e) {
-    if (e.target !== over) return;
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    local(e, lp);
-    pointers.set(e.pointerId, { x: lp.x, y: lp.y });
-    try { over.setPointerCapture(e.pointerId); } catch (err) { /* synthetic pointers */ }
-    if (pointers.size === 1) { tapId = e.pointerId; tapX = lp.x; tapY = lp.y; tapT = performance.now(); tapOk = true; root.classList.add('drag'); }
-    else { tapOk = false; pinchD = 0; }
-    e.preventDefault();
+  let pinchMx = 0, pinchMy = 0;
+  function setFollow(v) {
+    follow = !!v;
+    if (meBtn && lostShown !== !follow) { lostShown = !follow; meBtn.classList.toggle('lost', lostShown); }
   }
-  function onMove(e) {
-    const p = pointers.get(e.pointerId);
-    if (!p) return;
-    local(e, lp);
+  function pDown(id, x, y) {
+    if (!root) return;
+    local(x, y, lp);
+    pointers.set(id, { x: lp.x, y: lp.y });
+    if (pointers.size === 1) { tapId = id; tapX = lp.x; tapY = lp.y; tapT = performance.now(); tapOk = true; root.classList.add('drag'); }
+    else { tapOk = false; pinchD = 0; }
+  }
+  function pMove(id, x, y) {
+    const p = pointers.get(id);
+    if (!p || !root) return;
+    local(x, y, lp);
     if (pointers.size === 1) {
+      if (Math.abs(lp.x - tapX) + Math.abs(lp.y - tapY) > TAP_MOVE) tapOk = false;
+      if (OV && tapOk) return;                  // a resting finger does not break auto-follow
+      if (OV) setFollow(false);
       cx -= (lp.x - p.x) / k; cz -= (lp.y - p.y) / k;
       p.x = lp.x; p.y = lp.y;
-      if (Math.abs(lp.x - tapX) + Math.abs(lp.y - tapY) > TAP_MOVE) tapOk = false;
       clampView();
     } else {
       p.x = lp.x; p.y = lp.y;
@@ -279,23 +334,39 @@ export function createFullMap(core) {
       const d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
       if (pinchD > 0 && d > 4) {
         const wx = cx + (pinchMx - W / 2) / k, wz = cz + (pinchMy - H / 2) / k;   // world point under the previous midpoint
-        k = Math.max(kFit * 0.92, Math.min(ZOOM_MAX, pinchK * (d / pinchD)));
+        k = Math.max(kFit * 0.92, Math.min(zMax(), pinchK * (d / pinchD)));
+        if (OV) setFollow(false);
         cx = wx - (mx - W / 2) / k; cz = wz - (my - H / 2) / k;
         clampView();
       } else if (d > 4) { pinchD = d; pinchK = k; }
       pinchMx = mx; pinchMy = my;
     }
+  }
+  function pUp(id, cancelled) {
+    if (!pointers.has(id)) return;
+    pointers.delete(id);
+    pinchD = 0;
+    if (pointers.size === 0 && root) root.classList.remove('drag');
+    if (!cancelled && tapOk && id === tapId && performance.now() - tapT < TAP_MS) tap(tapX, tapY);
+    tapOk = false;
+  }
+  function onDown(e) {
+    if (e.target !== over) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    try { over.setPointerCapture(e.pointerId); } catch (err) { /* synthetic pointers */ }
+    pDown(e.pointerId, e.clientX, e.clientY);
+    e.preventDefault();
+    if (OV) e.stopPropagation();
+  }
+  function onMove(e) {
+    if (!pointers.has(e.pointerId)) return;
+    pMove(e.pointerId, e.clientX, e.clientY);
     e.preventDefault();
   }
-  let pinchMx = 0, pinchMy = 0;
   function onUp(e) {
     if (!pointers.has(e.pointerId)) return;
-    pointers.delete(e.pointerId);
     try { over.releasePointerCapture(e.pointerId); } catch (err) { /* already released */ }
-    pinchD = 0;
-    if (pointers.size === 0) root.classList.remove('drag');
-    if (e.type === 'pointerup' && tapOk && e.pointerId === tapId && performance.now() - tapT < TAP_MS) tap(tapX, tapY);
-    tapOk = false;
+    pUp(e.pointerId, e.type !== 'pointerup');
   }
   function sound(name) { try { const a = game.audio; if (a && typeof a.play === 'function') a.play(name); } catch (err) { /* optional */ } }
   function tap(sx, sy) {
@@ -311,21 +382,64 @@ export function createFullMap(core) {
     overT = 0;
   }
   function onWheel(e) {
-    local(e, lp);
+    local(e.clientX, e.clientY, lp);
     zoomAt(Math.exp(-Math.max(-120, Math.min(120, e.deltaY)) * 0.0022), lp.x, lp.y);
     e.preventDefault();
   }
-  function onClick(e) {
-    const btn = e.target && e.target.closest ? e.target.closest('button') : null;
-    if (!btn) return;
+  function press(btn) {
+    if (!btn || !root) return;
     const a = btn.getAttribute('data-a');
+    if (a === 'close') { sound('ui_back'); if (onCloseReq) onCloseReq(); return; }
     if (a === 'in') zoomAt(1.5, W / 2, H / 2);
     else if (a === 'out') zoomAt(1 / 1.5, W / 2, H / 2);
-    else if (a === 'me') centreOnPlayer();
+    else if (a === 'me') { setFollow(true); centreOnPlayer(); }
     else if (a === 'legend') { const on = !legend.classList.contains('on'); legend.classList.toggle('on', on); legBtn.classList.toggle('on', on); }
+    ovAcc = OV_DT;
     sound('ui_click');
   }
-  const onResize = () => { if (root) resize(); };
+  function onClick(e) {
+    const btn = e.target && e.target.closest ? e.target.closest('button') : null;
+    if (btn) { press(btn); if (OV) e.stopPropagation(); }
+  }
+  function stop(e) { e.stopPropagation(); }
+  /** The control button under a client point (touches routed by ui/touch.js), with a few px of slack. */
+  function buttonAt(x, y) {
+    if (!root) return null;
+    const list = root.querySelectorAll('button');
+    for (let i = 0; i < list.length; i++) {
+      const b = list[i];
+      if (b.offsetParent === null) continue;
+      const r = b.getBoundingClientRect();
+      if (x >= r.left - 6 && x <= r.right + 6 && y >= r.top - 6 && y <= r.bottom + 6) return b;
+    }
+    return null;
+  }
+  function contains(x, y) {
+    if (!root) return false;
+    const r = root.getBoundingClientRect();
+    return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+  }
+  /** Overlay mode: called by minimap.js every game frame; redraws at most at 30 Hz. */
+  function tick(dt) {
+    if (!root || !OV) return;
+    if (!host || !host.isConnected) { close(); return; }
+    const step = dt > 0 && dt < 0.5 ? dt : 1 / 60;
+    t += step; ovAcc += step;
+    if (ovAcc < OV_DT) return;
+    const el = ovAcc > 0.25 ? 0.25 : ovAcc;
+    ovAcc = 0;
+    if (sizeDirty) { sizeDirty = false; resize(); }
+    if (!W || !H || !core.data) return;
+    const p = core.readPlayer();
+    if (follow && p.ok && (Math.abs(p.x - cx) > 0.02 || Math.abs(p.z - cz) > 0.02)) { cx = p.x; cz = p.z; clampView(); }
+    overT -= el;
+    if (baseDirty || overT <= 0) {
+      if (baseDirty) drawBase();
+      overT = OVERLAY_DT;
+      drawOverlay();
+    }
+  }
+  const onResize = () => { if (root) { if (OV) sizeDirty = true; else resize(); } };
 
   // ------------------------------------------------------------------ lifecycle
   function open(el) {
@@ -333,18 +447,24 @@ export function createFullMap(core) {
     if (!el) return;
     host = el;
     root = document.createElement('div');
-    root.className = 'mm-full';
-    root.innerHTML = `<canvas></canvas><canvas></canvas><div class="mm-info"></div>
+    root.className = OV ? 'mm-full mm-ov' : 'mm-full';
+    root.innerHTML = OV ? `<canvas></canvas><canvas></canvas><div class="mm-info"></div>
+<div class="mm-ctl"><button type="button" class="mm-x" data-a="close" aria-label="Haritayı küçült">✕</button>
+<button type="button" data-a="me" aria-label="Konumuma odaklan"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg></button>
+<button type="button" data-a="in" aria-label="Yakınlaştır">+</button><button type="button" data-a="out" aria-label="Uzaklaştır">−</button></div>
+<div class="mm-legend"></div><button type="button" class="mm-leg-btn" data-a="legend" hidden>Yerler</button>${game.isTouch ? '' : '<div class="mm-hint">N · küçült</div>'}`
+      : `<canvas></canvas><canvas></canvas><div class="mm-info"></div>
 <div class="mm-ctl"><button type="button" data-a="in" aria-label="Yakınlaştır">+</button><button type="button" data-a="out" aria-label="Uzaklaştır">−</button>
 <button type="button" data-a="me" aria-label="Konumuma git"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg></button></div>
 <div class="mm-legend"></div><button type="button" class="mm-leg-btn" data-a="legend">Yerler</button>`;
     [base, over] = root.querySelectorAll('canvas');
-    bctx = base.getContext('2d', { alpha: false }); octx = over.getContext('2d');
+    bctx = base.getContext('2d', { alpha: OV }); octx = over.getContext('2d');
+    meBtn = root.querySelector('[data-a="me"]'); lostShown = false; follow = true; ovAcc = OV_DT; sizeDirty = false;
     info = root.querySelector('.mm-info'); legend = root.querySelector('.mm-legend'); legBtn = root.querySelector('.mm-leg-btn');
     infoText = null;
     core.ensureWorld();
     if (!core.data) { base.style.display = 'none'; root.querySelector('.mm-ctl').style.display = 'none'; legBtn.style.display = 'none'; info.style.display = 'none'; }
-    for (const type of POI_ORDER) {
+    for (const type of OV ? [] : POI_ORDER) {
       const st = POI_STYLE[type];
       if (!core.pois.some((p) => p.type === type)) continue;
       const span = document.createElement('span'), img = document.createElement('img');
@@ -360,10 +480,12 @@ export function createFullMap(core) {
     over.addEventListener('pointercancel', onUp);
     root.addEventListener('wheel', onWheel, { passive: false });
     root.addEventListener('click', onClick);
+    if (OV) { root.addEventListener('pointerdown', stop); root.addEventListener('pointerup', stop); }
     window.addEventListener('resize', onResize);
     W = 0; H = 0; t = 0; overT = 0; baseDirty = true;
     resize();
     if (W > 620 && H > 300 && legend.childElementCount) { legend.classList.add('on'); legBtn.classList.add('on'); }
+    if (OV) return;
     last = performance.now();
     raf = requestAnimationFrame(frame);
   }
@@ -378,13 +500,22 @@ export function createFullMap(core) {
     over.removeEventListener('pointercancel', onUp);
     root.removeEventListener('wheel', onWheel);
     root.removeEventListener('click', onClick);
+    root.removeEventListener('pointerdown', stop); root.removeEventListener('pointerup', stop);
     window.removeEventListener('resize', onResize);
     pointers.clear();
     root.remove();
     base.width = base.height = over.width = over.height = 0;   // release the backing stores right away
-    root = host = base = over = bctx = octx = info = legend = legBtn = null;
+    root = host = base = over = bctx = octx = info = legend = legBtn = meBtn = null;
     W = H = 0;
   }
 
-  return { open, close, resize, get isOpen() { return !!root; } };
+  return {
+    open, close, tick, press, buttonAt, contains,
+    resize() { if (root) { sizeDirty = true; if (!OV) resize(); } },
+    pointer: { down: pDown, move: pMove, up(id, x, y, cancelled) { pUp(id, !!cancelled); } },
+    get isOpen() { return !!root; },
+    get follow() { return follow; },
+    get surface() { return root; },
+    get zoom() { return k; },
+  };
 }

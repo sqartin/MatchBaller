@@ -10,6 +10,12 @@
 //   waypoint                       the custom waypoint blip or null;  setWaypoint(x, z, label?) → blip,  clearWaypoint()
 //                                  (a ui blip { type: 'objective', route: true, tag: 'waypoint' }; removed on arrival within 14 m)
 //   range                          current radar range in metres (player → top edge); widens with speed
+//   expandMap(bool?) / toggleMap()  the in-game ENLARGED map (minimapFull.js overlay mode) over the running game; it does
+//   mapExpanded (bool)             not pause. Opened by tapping / clicking the radar or the N key; closed the same way or
+//                                  by its ✕ button. Lives in #hud-layer under the touch layer: touches reach it through
+//                                  game.input.touch.addZone (radar + overlay buttons before the on-screen controls; the
+//                                  map surface after the move-stick zone, so the stick keeps working), mouse directly.
+//   bigMap                         the overlay's full-map instance (harness / tests)
 import { injectCSS } from './theme.js';
 import { isLowEnd } from '../core/config.js';
 import { readColors, buildChart, sprite, BLIP_COLOR, BLIP_RANK, POI_STYLE } from './minimapChart.js';
@@ -17,7 +23,9 @@ import { createRoutes, resolveTarget } from './minimapRoute.js';
 import { createFullMap, FULLMAP_CSS } from './minimapFull.js';
 
 const REDRAW = 1 / 31, RANGE_MIN = 92, RANGE_MAX = 235, ANCHOR_Y = 0.66, WAYPOINT_TAG = 'waypoint', ARRIVE = 14;
-const CSS = `.mm-radar { display: block; pointer-events: none; }` + FULLMAP_CSS;
+const CSS = `.mm-radar { display: block; pointer-events: none; }
+.mm-radar-host { pointer-events: auto; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }` + FULLMAP_CSS;
+const TAP_SLOP = 16, TAP_MAX_MS = 600, RADAR_PAD = 14, REDRAW_BEHIND = 1 / 10, ANIM_MS = 280;
 
 export function createMinimap(game, container) {
   injectCSS('lodos-minimap', CSS);
@@ -25,6 +33,9 @@ export function createMinimap(game, container) {
   const canvas = document.createElement('canvas');
   canvas.className = 'mm-radar';
   container.appendChild(canvas);
+  container.classList.add('mm-radar-host');
+  container.setAttribute('role', 'button');
+  container.setAttribute('aria-label', 'Haritayı büyüt');
   const ctx = canvas.getContext('2d');
   const routes = createRoutes(game);
   const tp = { x: 0, z: 0 };
@@ -131,6 +142,7 @@ export function createMinimap(game, container) {
     }
     acc = 1;
     full.resize();
+    big.resize();
   }
 
   /** Static glass overlay: edge vignette + faint range ring around the player. */
@@ -293,7 +305,9 @@ export function createMinimap(game, container) {
     const step = dt > 0 && dt < 0.5 ? dt : 1 / 60;
     core.time += step;
     acc += step;
-    if (!visible || acc < REDRAW) return;
+    if (visible && big.isOpen) big.tick(dt);
+    if (!touchHooked) hookTouch(step);
+    if (!visible || acc < (expanded ? REDRAW_BEHIND : REDRAW)) return;
     const el = acc > 0.25 ? 0.25 : acc;
     acc = 0;
     sizeT -= el;
@@ -313,13 +327,143 @@ export function createMinimap(game, container) {
   }
 
   const full = createFullMap(core);
-  const offResize = game.events && typeof game.events.on === 'function' ? game.events.on('resize', () => { sizeT = 0; }) : null;
+  const offResize = game.events && typeof game.events.on === 'function' ? game.events.on('resize', () => { sizeT = 0; big.resize(); }) : null;
+
+  // ------------------------------------------------------------------ enlarged in-game map
+  const hudLayer = (container.closest && container.closest('#hud-layer')) || game.uiRoot || container.parentElement;
+  const bigEl = document.createElement('div');
+  bigEl.className = 'mm-big';
+  hudLayer.insertBefore(bigEl, hudLayer.firstChild);
+  const big = createFullMap(core, { overlay: true, onClose: () => expandMap(false) });
+  let expanded = false, closeTimer = 0, touchHooked = false, touchT = 0, offZones = null;
+  const reduceMQ = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+
+  function rectIn(el) {   // layout box (ignores the running transform), client coordinates
+    const L = hudLayer.getBoundingClientRect();
+    return { left: L.left + el.offsetLeft, top: L.top + el.offsetTop, width: el.offsetWidth, height: el.offsetHeight };
+  }
+  function radarTransform() {
+    const r = container.getBoundingClientRect(), o = rectIn(bigEl);
+    if (!r.width || !o.width || !o.height) return '';
+    return `translate(${(r.left - o.left).toFixed(1)}px, ${(r.top - o.top).toFixed(1)}px) scale(${(r.width / o.width).toFixed(4)}, ${(r.height / o.height).toFixed(4)})`;
+  }
+  function finishClose() {
+    closeTimer = 0;
+    if (expanded) return;
+    big.close();
+    bigEl.classList.remove('on');
+    bigEl.style.transform = ''; bigEl.style.opacity = '';
+  }
+  function expandMap(v) {
+    const want = v === undefined ? !expanded : !!v;
+    if (want === expanded) return expanded;
+    expanded = want;
+    const reduce = !!(reduceMQ && reduceMQ.matches);
+    container.setAttribute('aria-label', want ? 'Haritayı küçült' : 'Haritayı büyüt');
+    if (want) {
+      if (closeTimer) { clearTimeout(closeTimer); closeTimer = 0; }
+      const wasOpen = big.isOpen;
+      bigEl.classList.add('on');
+      if (!wasOpen) {
+        bigEl.style.transition = 'none';
+        bigEl.style.transform = reduce ? '' : radarTransform();
+        bigEl.style.opacity = reduce ? '0' : '0.35';
+        big.open(bigEl);
+        void bigEl.offsetWidth;          // commit the start state
+        bigEl.style.transition = '';
+      }
+      bigEl.style.transform = ''; bigEl.style.opacity = '';
+      sound('ui_click');
+    } else {
+      if (!big.isOpen) { finishClose(); return expanded; }
+      bigEl.style.transform = reduce ? '' : radarTransform();
+      bigEl.style.opacity = '0';
+      closeTimer = setTimeout(finishClose, reduce ? 140 : ANIM_MS);
+      sound('ui_back');
+    }
+    acc = 1;
+    return expanded;
+  }
+  function sound(name) { try { const au = game.audio; if (au && typeof au.play === 'function') au.play(name); } catch (err) { /* optional */ } }
+
+  // radar tap: mouse and touches that reach it directly (the touch layer is hidden) …
+  const tapD = { id: -1, x: 0, y: 0, t: 0, kind: 0, btn: null };
+  function radarDown(e) {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    tapD.id = e.pointerId; tapD.x = e.clientX; tapD.y = e.clientY; tapD.t = performance.now(); tapD.kind = 1;
+    try { container.setPointerCapture(e.pointerId); } catch (err) { /* synthetic */ }
+    e.stopPropagation();
+    if (e.cancelable) e.preventDefault();
+  }
+  function radarUp(e) {
+    e.stopPropagation();
+    if (e.pointerId !== tapD.id) return;
+    tapD.id = -1;
+    if (e.type === 'pointerup' && isTap(e.clientX, e.clientY)) expandMap();
+  }
+  function isTap(x, y) { return Math.abs(x - tapD.x) + Math.abs(y - tapD.y) < TAP_SLOP && performance.now() - tapD.t < TAP_MAX_MS; }
+  container.addEventListener('pointerdown', radarDown);
+  container.addEventListener('pointerup', radarUp);
+  container.addEventListener('pointercancel', radarUp);
+
+  // … and touches routed by the touch layer, which sits above the HUD
+  function radarHit(x, y) {
+    const r = container.getBoundingClientRect();
+    return r.width > 0 && x >= r.left - RADAR_PAD && x <= r.right + RADAR_PAD && y >= r.top - RADAR_PAD && y <= r.bottom + RADAR_PAD;
+  }
+  const zoneTop = {
+    high: true,
+    hit(x, y) { return visible && ((expanded && big.isOpen && !!big.buttonAt(x, y)) || radarHit(x, y)); },
+    down(id, x, y) {
+      tapD.id = id; tapD.x = x; tapD.y = y; tapD.t = performance.now();
+      tapD.btn = expanded && big.isOpen ? big.buttonAt(x, y) : null; tapD.kind = tapD.btn ? 2 : 1;
+    },
+    move() {},
+    up(id, x, y, cancelled) {
+      if (id !== tapD.id) return;
+      tapD.id = -1;
+      if (cancelled) return;
+      if (tapD.kind === 2) { if (tapD.btn && big.buttonAt(x, y) === tapD.btn) big.press(tapD.btn); }
+      else if (isTap(x, y)) expandMap();
+      tapD.btn = null;
+    },
+  };
+  const zoneMap = {
+    high: false,
+    hit(x, y) { return visible && expanded && big.isOpen && big.contains(x, y); },
+    down(id, x, y) { big.pointer.down(id, x, y); },
+    move(id, x, y) { big.pointer.move(id, x, y); },
+    up(id, x, y, cancelled) { big.pointer.up(id, x, y, cancelled); },
+  };
+  function hookTouch(step) {
+    touchT -= step;
+    if (touchT > 0) return;
+    touchT = 1;
+    const inp = game.input, t = inp && !inp.isStub ? inp.touch : null;
+    if (!t || typeof t.addZone !== 'function') return;
+    touchHooked = true;
+    const a = t.addZone(zoneTop), b = t.addZone(zoneMap);
+    offZones = () => { if (typeof a === 'function') a(); if (typeof b === 'function') b(); };
+  }
+
+  function onKey(e) {
+    if (e.code !== 'KeyN' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    const tg = e.target, tag = tg && tg.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (tg && tg.isContentEditable)) return;
+    if (!visible || game.mode !== 'play' || game.paused) return;
+    expandMap();
+  }
+  window.addEventListener('keydown', onKey);
+
   ensureWorld();
   resize();
 
   return {
     update, resize,
-    setVisible(v) { visible = !!v; if (visible) acc = 1; },
+    setVisible(v) { visible = !!v; if (visible) acc = 1; bigEl.style.visibility = visible ? '' : 'hidden'; },
+    expandMap, toggleMap() { return expandMap(); },
+    get mapExpanded() { return expanded; },
+    get bigMap() { return big; },
     openFullMap(el) { full.open(el); },
     closeFullMap() { full.close(); },
     get fullMapOpen() { return full.isOpen; },
@@ -329,6 +473,15 @@ export function createMinimap(game, container) {
     setWaypoint, clearWaypoint,
     dispose() {
       full.close();
+      expanded = false;
+      if (closeTimer) clearTimeout(closeTimer);
+      big.close(); bigEl.remove();
+      if (offZones) offZones();
+      window.removeEventListener('keydown', onKey);
+      container.removeEventListener('pointerdown', radarDown);
+      container.removeEventListener('pointerup', radarUp);
+      container.removeEventListener('pointercancel', radarUp);
+      container.classList.remove('mm-radar-host');
       if (typeof offResize === 'function') offResize();
       routes.clear();
       canvas.remove();

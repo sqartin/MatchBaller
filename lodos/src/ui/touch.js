@@ -32,6 +32,12 @@
 //   setArmed(bool|null)           force the "player is armed" state (reload / drive-by FIRE buttons); null = follow game.player.inventory
 //   refresh()                     re-layout now (after changing safe-area variables, fonts, …)
 //   sync(), update(dt), setPrompt(action, text), releaseAll(), adopt(pointerEvent), dispose()      used by core/input.js
+//   addZone(zone) → remove()      let another HUD element under this layer receive touches (ui/minimap.js: radar tap,
+//                                 enlarged map pan / pinch / buttons). zone = { high: bool, hit(clientX, clientY) → bool,
+//                                 down(id, cx, cy), move(id, cx, cy), up(id, cx, cy, cancelled) }. Only in foot / vehicle /
+//                                 air layouts. 'high' zones are tested before the on-screen controls; the others after the
+//                                 controls and the move-stick zone (so the stick always keeps working) and before drag-look.
+//                                 A pointer owned by a zone never counts as look input.
 import { injectTheme, injectCSS } from './theme.js';
 
 const CSS = `
@@ -173,7 +179,7 @@ const DEFS = [
   ['rudR', 'rudR', 'axis', 's', 'right', ''],
 ];
 
-const ROLE_NONE = 0, ROLE_BTN = 1, ROLE_STICK = 2, ROLE_LOOK = 3, ROLE_PAD = 4, ROLE_LSTICK = 5;
+const ROLE_NONE = 0, ROLE_BTN = 1, ROLE_STICK = 2, ROLE_LOOK = 3, ROLE_PAD = 4, ROLE_LSTICK = 5, ROLE_ZONE = 6;
 const MAX_POINTERS = 10;
 const STICK_DEAD = 0.12, STICK_EXPO = 1.5, STEER_EXPO = 1.35;
 const LOOK_DEAD = 0.1, LOOK_EXPO = 1.6;
@@ -232,7 +238,22 @@ export function createTouchControls(game, bridge) {
   mkCap(byId.exit, 'side');
 
   const slots = [];
-  for (let i = 0; i < MAX_POINTERS; i++) slots.push({ id: -1, role: ROLE_NONE, ctl: null, x: 0, y: 0, sx: 0, sy: 0, looking: false });
+  for (let i = 0; i < MAX_POINTERS; i++) slots.push({ id: -1, role: ROLE_NONE, ctl: null, zone: null, x: 0, y: 0, sx: 0, sy: 0, looking: false });
+  const zones = [];
+  function zoneAt(high, cx, cy) {
+    for (let i = 0; i < zones.length; i++) {
+      const z = zones[i];
+      if (!!z.high !== high) continue;
+      let ok = false;
+      try { ok = !!z.hit(cx, cy); } catch (err) { ok = false; }
+      if (ok) return z;
+    }
+    return null;
+  }
+  function zoneCall(z, fn, id, cx, cy, cancel) {
+    if (!z || typeof z[fn] !== 'function') return;
+    try { z[fn](id, cx, cy, cancel); } catch (err) { console.error('[touch] zone handler failed', err); }
+  }
 
   const layout = {
     width: 0, height: 0, portrait: false, unit: 60, mode: 'off',
@@ -577,11 +598,12 @@ export function createTouchControls(game, bridge) {
     if (s.role === ROLE_BTN && s.ctl) releaseControl(s.ctl);
     else if (s.role === ROLE_STICK) stickRelease();
     else if (s.role === ROLE_LSTICK) lookRelease();
+    else if (s.role === ROLE_ZONE) zoneCall(s.zone, 'up', s.id, s.x + ox, s.y + oy, true);
     else if (s.role === ROLE_PAD) {
       ts.steer = 0; ts.steerHeld = false;
       byId.steerL.el.classList.remove('on'); byId.steerR.el.classList.remove('on');
     }
-    s.id = -1; s.role = ROLE_NONE; s.ctl = null; s.looking = false;
+    s.id = -1; s.role = ROLE_NONE; s.ctl = null; s.zone = null; s.looking = false;
   }
 
   function findSlot(id) {
@@ -597,7 +619,12 @@ export function createTouchControls(game, bridge) {
     else s = findSlot(-1);
     if (!s) return;
     const x = e.clientX - ox, y = e.clientY - oy;
-    s.id = e.pointerId; s.x = s.sx = x; s.y = s.sy = y; s.looking = false; s.role = ROLE_NONE; s.ctl = null;
+    s.id = e.pointerId; s.x = s.sx = x; s.y = s.sy = y; s.looking = false; s.role = ROLE_NONE; s.ctl = null; s.zone = null;
+    const playing = mode === 'foot' || mode === 'vehicle' || mode === 'air';
+    if (playing && zones.length) {
+      const zh = zoneAt(true, e.clientX, e.clientY);
+      if (zh) { s.role = ROLE_ZONE; s.zone = zh; zoneCall(zh, 'down', e.pointerId, e.clientX, e.clientY); return; }
+    }
     const c = hit(x, y, 0);
     if (c) { pressControl(s, c); return; }
     if (mode !== 'foot' && mode !== 'vehicle' && mode !== 'air') return;
@@ -622,7 +649,11 @@ export function createTouchControls(game, bridge) {
       stickMove(x, y);
     } else if (inZone && !stick.vis && mode === 'vehicle' && byId.steerL.vis) {
       s.role = ROLE_PAD; setPad(x);
-    } else s.role = ROLE_LOOK;
+    } else {
+      const zl = zones.length ? zoneAt(false, e.clientX, e.clientY) : null;
+      if (zl) { s.role = ROLE_ZONE; s.zone = zl; zoneCall(zl, 'down', e.pointerId, e.clientX, e.clientY); }
+      else s.role = ROLE_LOOK;
+    }
   }
 
   function onMove(e) {
@@ -634,6 +665,7 @@ export function createTouchControls(game, bridge) {
     if (s.role === ROLE_LOOK) { ts.lookDX += dx; ts.lookDY += dy; }
     else if (s.role === ROLE_STICK) stickMove(x, y);
     else if (s.role === ROLE_LSTICK) lookMove(x, y);
+    else if (s.role === ROLE_ZONE) zoneCall(s.zone, 'move', s.id, e.clientX, e.clientY);
     else if (s.role === ROLE_PAD) setPad(x);
     else if (s.role === ROLE_BTN && s.ctl) {
       const c = s.ctl;
@@ -649,7 +681,13 @@ export function createTouchControls(game, bridge) {
 
   function onUp(e) {
     const s = findSlot(e.pointerId);
-    if (s) freeSlot(s);
+    if (!s) return;
+    if (s.role === ROLE_ZONE) {
+      const z = s.zone;
+      s.role = ROLE_NONE; s.zone = null;
+      zoneCall(z, 'up', e.pointerId, e.clientX, e.clientY, e.type !== 'pointerup');
+    }
+    freeSlot(s);
   }
 
   const block = (e) => { if (e.cancelable) e.preventDefault(); };
@@ -727,6 +765,16 @@ export function createTouchControls(game, bridge) {
     refresh,
     sync,
     releaseAll,
+
+    addZone(zone) {
+      if (!zone || typeof zone.hit !== 'function') return () => {};
+      zones.push(zone);
+      return () => {
+        for (let i = 0; i < slots.length; i++) if (slots[i].role === ROLE_ZONE && slots[i].zone === zone) freeSlot(slots[i]);
+        const i = zones.indexOf(zone);
+        if (i >= 0) zones.splice(i, 1);
+      };
+    },
 
     rect(id) {
       if (id === 'stick') return { x: stick.x - stick.r, y: stick.y - stick.r, w: stick.r * 2, h: stick.r * 2, cx: stick.x, cy: stick.y, visible: stick.vis && mode !== 'off' };
