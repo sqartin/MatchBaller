@@ -138,7 +138,8 @@
 //       yaw }] } · range { x, z, w, d, targets } · parade · towers [{ x, z, height }] (watchtower landmarks) · crate { x, z }
 //       (weapons crate spot) · buildings [ids inside] · fenceRuns · signs [{ x, z, yaw (facing out) }] "ASKERİ BÖLGE — GİRİLMEZ".
 //   decks [{ id, type: 'bridge'|'pier'|'jetty', name, x, z, w, d, yaw }]   flat platforms at y = 0 above the water
-//       (galata_bridge, causeway, buyukada_bridge, ferry_pier / ferry_head (Üsküdar), kadikoy_*, besiktas_*, eminonu_*, jetty_*)
+//       (galata_bridge, causeway, buyukada_bridge, ferry_pier / ferry_head (Üsküdar), kadikoy_*, besiktas_*, eminonu_*, jetty_*,
+//       jetty_kizkulesi = the Kız Kulesi landing jetty)
 //   landmarks [{ id, type, name, x, z, yaw, size, radius, w?, d?, y?, minarets?, dome? }]   type: 'mosque' (dome radius,
 //       minaret count, court [w, d] local; w / d = world-aligned courtyard extent) | 'galata_tower' | 'maiden_tower' |
 //       'bridge_tower' | 'bridge_anchor' (cable anchorages, clearance only; both carry bridge: 'bogaz' | 'fsm') | 'tv_tower'
@@ -164,7 +165,8 @@
 //       (type 'clothes'), respray, marina_workshop, baron_villa, port_gate, warehouse_13, container_yard, lighthouse
 //       (Kız Kulesi), clock_square, scrapyard, stadium_or_terminal, beach_club, viewpoint, expressway_start,
 //       expressway_end, package_1..12 (type 'package'), race_1..6 (type 'race'); added with the enlarged map: hospital_3
-//       (Sarıyer), police_station_2 (Kandilli), viewpoint_2 (Rumeli Hisarı terrace), viewpoint_3 (Fenerbahçe point);
+//       (Sarıyer), police_station_2 (Kandilli), viewpoint_2 (Rumeli Hisarı terrace), viewpoint_3 (Fenerbahçe point),
+//       viewpoint_kiz_kulesi ('point' on the Kız Kulesi islet: map badge of the tower café / top terrace);
 //       3rd enlargement: airport_terminal (kerb of Terminal Caddesi, owns the terminal), airport_runway_start ('point', yaw
 //       along the runway), airport_hangar ('point' at the hangar door, owns it), military_gate ('lane' on Askeri Bölge Yolu
 //       heading into the base, ~50 m before the gate).

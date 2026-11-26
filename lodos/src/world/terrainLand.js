@@ -457,6 +457,24 @@ export function buildLand(layout, b, col, opts) {
       col.box({ x: ISLAND.x, y: -1, z: ISLAND.z + zc, hx, hy: 1, hz: rz / bands + 0.2 });
       col.box({ x: ISLAND.x, y: -1.45, z: ISLAND.z + zc * 1.15, hx: hx * 1.15 + 1, hy: 1, hz: (rz * 1.15) / bands + 0.2 });
     }
+    // its underwater slope (layoutCoast islandHeight: 0 at r ≤ rx − 4, down to the sea bed at rx + 16) as a ring of
+    // sloped planks whose tops follow the drawn ground, so a swimmer / wader reaching the islet finds the slope where
+    // surfaceY says it is (the sea-bed slab alone lay up to 3.5 m lower: waders sank, swimmers hit the skirt's side)
+    {
+      const N = 20, rs = [ISLAND.rx - 4.5, ISLAND.rx + 1, ISLAND.rx + 5, ISLAND.rx + 9, ISLAND.rx + 13, ISLAND.rx + 16.5], th = 0.8;
+      const prof = (r) => groundAt(ISLAND.x, ISLAND.z + r);
+      for (let k = 0; k < N; k++) {
+        const a = (k / N) * Math.PI * 2, ox = Math.sin(a), oz = Math.cos(a), tx = oz, tz = -ox;
+        for (let s = 0; s < rs.length - 1; s++) {
+          const r0 = rs[s], r1 = rs[s + 1], h0 = prof(r0), h1 = prof(r1), dr = r1 - r0, dh = h1 - h0, ln = Math.hypot(dr, dh);
+          const ex = [(ox * dr) / ln, dh / ln, (oz * dr) / ln], ez = [tx, 0, tz];
+          const ey = [ez[1] * ex[2] - ez[2] * ex[1], ez[2] * ex[0] - ez[0] * ex[2], ez[0] * ex[1] - ez[1] * ex[0]];
+          if (ey[1] < 0) { ey[0] = -ey[0]; ey[1] = -ey[1]; ey[2] = -ey[2]; ez[0] = -ez[0]; ez[2] = -ez[2]; }
+          const rm = (r0 + r1) * 0.5, hm = (h0 + h1) * 0.5, half = Math.tan(Math.PI / N) * r1 + 0.3;
+          col.box({ x: ISLAND.x + ox * rm - ey[0] * th, y: hm - ey[1] * th, z: ISLAND.z + oz * rm - ey[2] * th, hx: ln * 0.5 + 0.15, hy: th, hz: half, basis: [ex, ey, ez] });
+        }
+      }
+    }
     const T = 10, HW = 60, mx = (B.minX + B.maxX) * 0.5, mz = (B.minZ + B.maxZ) * 0.5, hx = (B.maxX - B.minX) * 0.5 + T, hz = (B.maxZ - B.minZ) * 0.5 + T;
     col.box({ x: B.minX - T, y: HW - 10, z: mz, hx: T, hy: HW, hz });
     col.box({ x: B.maxX + T, y: HW - 10, z: mz, hx: T, hy: HW, hz });

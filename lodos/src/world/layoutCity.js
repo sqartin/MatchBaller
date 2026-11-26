@@ -158,6 +158,8 @@ export function authorDecks() {
   out.push(D('buyukada_bridge', 'bridge', 'Büyükada Köprüsü', { x: BUYUKADA.x, z: (k0 + k1) / 2, w: 22, d: k1 - k0 + 24, yaw: 0 }));
   const [c0, c1] = waterSpanX(CAUSEWAY_Z, ISLAND.x + 4, coastX(CAUSEWAY_Z) + 20);
   out.push(D('causeway', 'bridge', 'Kız Kulesi Yolu', { x: (c0 + c1) / 2, z: CAUSEWAY_Z, w: c1 - c0 + 10, d: 15, yaw: 0 }));
+  // Kız Kulesi landing jetty (north side of the islet: boats moor here, the Üsküdar shuttle launch lands at its head)
+  out.push(D('jetty_kizkulesi', 'jetty', 'Kız Kulesi İskelesi', { x: ISLAND.x, z: ISLAND.z - 29, w: 4, d: 26, yaw: 0 }));
   for (const [key, p] of Object.entries(PIERS)) {
     const s0 = p.inland - 18, id = key === 'uskudar' ? 'ferry' : key;
     out.push(D(`${id}_pier`, 'pier', p.name, axisRect(p.base, p.n, s0, p.inland + 118, key === 'uskudar' ? 18 : 12)));
@@ -676,6 +678,7 @@ export function resolvePois(ctx) {
     ['warehouse_13', '13 Numaralı Depo', 'warehouse', ...P('warehouse_13'), 'kerb', { road: 'Konteyner Yolu' }],
     ['container_yard', 'Konteyner Sahası', 'yard', 470, 380, 'kerb', { road: 'Konteyner Yolu' }],
     ['lighthouse', 'Kız Kulesi', 'landmark', ISLAND.x + 40, CAUSEWAY_Z + 2, 'kerb', { road: 'Kız Kulesi Yolu' }],
+    ['viewpoint_kiz_kulesi', 'Kız Kulesi', 'landmark', ISLAND.x + 4, ISLAND.z - 6, 'point'],      // map badge: the tower's café + top terrace
     ['clock_square', 'Dolmabahçe Meydanı', 'landmark', CLOCK_SQUARE.x + 20, CLOCK_SQUARE.z, 'kerb', { road: 'Dolmabahçe Caddesi' }],
     ['scrapyard', 'Hurdalık', 'yard', 1048, 302, 'kerb', {}],
     ['stadium_or_terminal', 'Kadıköy Stadyumu', 'landmark', 860, 600, 'kerb', {}],
@@ -710,7 +713,7 @@ export function resolvePois(ctx) {
     ['expressway_start', 'Çevre Yolu Anadolu Girişi', 'road', 1000, BRIDGE.z, 'lane', { road: 'Çevre Yolu', reverse: true }],
     ['expressway_end', 'Çevre Yolu Avrupa Çıkışı', 'road', -1030, BRIDGE.z, 'lane', { road: 'Çevre Yolu', reverse: true }],
     // hidden packages
-    ['package_1', 'Gizli Paket', 'package', ISLAND.x - 12, ISLAND.z + 11, 'point'],
+    ['package_1', 'Gizli Paket', 'package', ISLAND.x - 9, ISLAND.z + 10, 'point'],          // inside the islet parapet
     ['package_2', 'Gizli Paket', 'package', head.x + Math.cos(head.yaw) * 16, head.z - Math.sin(head.yaw) * 16, 'point'],
     ['package_3', 'Gizli Paket', 'package', RUMELI_HISARI.x - 6, RUMELI_HISARI.z + RUMELI_HISARI.d / 2 + 14, 'point'],
     ['package_4', 'Gizli Paket', 'package', ANADOLU_HISARI.x, ANADOLU_HISARI.z - ANADOLU_HISARI.d / 2 - 8, 'point'],

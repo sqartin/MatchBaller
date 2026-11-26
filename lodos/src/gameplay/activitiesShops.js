@@ -1,9 +1,11 @@
 // Shop catalogue + shop-zone discovery for gameplay/activities.js (pure data and helpers, no state).
-//   SHOP_KINDS        { gun, food, hospital, clothes } → { title, sub, brand (sign name), staff (role), talk (prompt), color (hex),
-//                     accent (css), blipLabel, match(poi) }
+//   SHOP_KINDS        { gun, food, hospital, cafe, clothes } → { title, sub, brand (sign name), staff (role), talk (prompt),
+//                     color (hex), accent (css), blipLabel, match(poi) }   (cafe = the Kız Kulesi café: never matched by a
+//                     POI, its zone is added by gameplay/kizKulesi.js)
 //   GUN_ITEMS         weapons, ammo packs per weapon, armor vest (prices balanced against mission rewards 250 … 20.000 ₺);
 //                     built by buildGunItems(WEAPONS): every weapon with a price (or a default) is sold — rocket, sniper …
 //   FOOD_ITEMS        burger shop menu: heal amount, price; EAT_COOLDOWN seconds between meals
+//   CAFE_ITEMS        Kız Kulesi café menu (same rules as the burger menu)
 //   HOSPITAL_ITEMS    paid full heal (+ a cheaper first aid)
 //   OUTFITS           wardrobe: id, name, desc, price, look fields for characterModel.setOutfit (first = Deniz's own clothes)
 //   findShopPois(world) → [{ kind, poi }]     every POI that is a shop: by name prefix (gun_shop, gun_shop_2, hospital,
@@ -19,6 +21,7 @@ export const SHOP_KINDS = Object.freeze({
   gun: { title: 'Silahçı', sub: 'Avcı Silah', brand: 'Avcı Silah', staff: 'Tezgâhtar', talk: 'Tezgâhtarla konuş', color: 0xffb23e, accent: 'var(--sun)', blipLabel: 'Silahçı', match: byName(/^gun_shop(_\d+)?$/, ['gun_shop', 'gunshop', 'weapons']) },
   food: { title: 'Burgerci', sub: 'Boğaz Burger', brand: 'Boğaz Burger', staff: 'Kasiyer', talk: 'Sipariş ver', color: 0xff8a3d, accent: '#ff8a3d', blipLabel: 'Burgerci', match: byName(/^burger_shop(_\d+)?$/, ['burger_shop', 'burger', 'food']) },
   hospital: { title: 'Hastane', sub: 'Acil Servis', brand: 'Hastane', staff: 'Hemşire', talk: 'Hemşireyle konuş', color: 0xff5a5f, accent: 'var(--coral)', blipLabel: 'Hastane', match: byName(/^hospital(_\d+)?$/, ['hospital']) },
+  cafe: { title: 'Kız Kulesi', sub: 'Kafe & Restoran', brand: 'Kız Kulesi Kafe', staff: 'Garson', talk: 'Garsona sipariş ver', color: 0x3aa0c8, accent: '#4fb3d9', blipLabel: 'Kız Kulesi', match: () => false },
   clothes: { title: 'Kıyafetçi', sub: 'Moda Butik', brand: 'Moda Butik', staff: 'Satış danışmanı', talk: 'Kıyafetlere bak', color: 0x9b7bff, accent: '#b39bff', blipLabel: 'Kıyafetçi', match: byName(/^clothing_store(_\d+)?$/, ['clothing_store', 'clothes', 'clothing']) },
 });
 
@@ -65,6 +68,14 @@ export const FOOD_ITEMS = Object.freeze([
   { id: 'kofte', kind: 'food', name: 'Köfte ekmek', desc: '+25 sağlık', price: 40, heal: 25 },
   { id: 'burger', kind: 'food', name: 'Boğaz Burger', desc: '+50 sağlık · patatesli', price: 85, heal: 50 },
   { id: 'menu', kind: 'food', name: 'Çifte Katlı Menü', desc: '+100 sağlık · ayran dahil', price: 160, heal: 100 },
+]);
+
+/** Kız Kulesi café (ground floor of the tower): eaten seated like the burger menu. */
+export const CAFE_ITEMS = Object.freeze([
+  { id: 'cay', kind: 'food', icon: 'drink', name: 'Tavşan kanı çay', desc: '+10 sağlık · ince belli bardakta', price: 10, heal: 10 },
+  { id: 'kahve', kind: 'food', icon: 'drink', name: 'Türk kahvesi', desc: '+15 sağlık · lokumuyla', price: 35, heal: 15 },
+  { id: 'simit', kind: 'food', icon: 'burger', name: 'Simit ve beyaz peynir', desc: '+30 sağlık', price: 45, heal: 30 },
+  { id: 'levrek', kind: 'food', icon: 'burger', name: 'Izgara levrek', desc: '+100 sağlık · Boğaz manzarasıyla', price: 220, heal: 100 },
 ]);
 
 export const HOSPITAL_ITEMS = Object.freeze([

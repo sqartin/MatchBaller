@@ -423,19 +423,210 @@ export function buildGalataTower() {
   return g.build();
 }
 
-/** Kız Kulesi: rocky fortified islet base, a pavilion and the tower with an octagonal top and a lit lantern. */
-export function buildMaidenTower() {
+// ------------------------------------------------------------------------------------------------ Kız Kulesi
+/**
+ * Kız Kulesi site, in the ISLET frame (origin = islet centre on the paving, local +Z = west to the open strait,
+ * local +X = south, local −Z = east to Üsküdar / the causeway, local −X = north to the landing jetty). Angles a are
+ * measured like the Galata code: a point at angle a lies at (sin a, cos a) · r (a = 0 west, π east, −π/2 north).
+ * Shared with world/landmarks.js (mesh + colliders + world-space site) and the gameplay side (door, top terrace).
+ */
+export const MAIDEN = Object.freeze({
+  R: 15.9,                                                       // quay edge (paving radius ≈ R − 0.2)
+  paveY: 0.045,
+  bld: Object.freeze({ x0: -6.5, x1: 6.5, z0: -3.5, z1: 6, h: 5.6 }),
+  tower: Object.freeze({ x: 0, z: 2.6, half: 3.2, top: 17 }),
+  balcony: Object.freeze({ half: 4.6, y: 17.5 }),
+  oct: Object.freeze({ r: 2.6, y1: 21.2 }),
+  door: Object.freeze({ x: 0, z: -3.5 }),                         // ground-floor door (east façade), opens to local −Z
+  hatch: Object.freeze({ x: 0, z: -0.65, r: 1.25 }),              // lantern-room door on the balcony ("Aşağı in")
+  arrive: Object.freeze({ x: 1.5, z: -1.4, yaw: Math.PI }),       // where "Kuleye çık" puts Deniz (facing Üsküdar)
+  gaps: Object.freeze([[Math.PI, 0.52], [-Math.PI / 2, 0.18], [0, 0.15]]),   // parapet openings: causeway, jetty, sea steps
+  tables: Object.freeze([[10.4, -5.6], [11.6, -1.6], [10.6, 2.6]]),
+  stop: Object.freeze({ x: -40.6, z: 0 }),                       // shuttle stop on the jetty head (local)
+  boat: Object.freeze({ x: -46.0, z: 0, yaw: -Math.PI / 2 }),     // the moored shuttle launch, bow out (north)
+});
+const KK = { PAVE: 0xc4bdab, QUAY: 0x8f887a, PARA: 0xdad3c0, COPE: 0xe8e2d2, BLD: 0xe4dcc8, TOW: 0xebe4d3, TRIM: 0xf2ede0, PLINTH: 0xa99f8b,
+  WIN: 0x1d2226, LIT: 0x6e5a3a, DOOR: 0x4a3424, LEADC: 0x56626b, ROCK: 0x6e695f, IRON: 0x24272a, CLOTH: 0xf3eee2, CANOPY: 0xb8322a };
+
+/** Arched opening on a wall: rect w × h centred at (x, y, z) + half-disc top, facing angle a (normal (sin a, cos a)). */
+function arch(g, x, y, z, a, w, h, color, aux, t = 0.16) {
+  const nx = Math.sin(a), nz = Math.cos(a);
+  g.box(w, h, t, x, y, z, color, { ry: a, aux });
+  g.cyl(w / 2, w / 2, t, 8, x - nx * t / 2, y + h / 2, z - nz * t / 2, color, { rx: Math.PI / 2, ry: a, aux });
+}
+/** Window with a light stone surround and a sill. */
+function archWin(g, x, y, z, a, w, h, glass, glow, S) {
+  arch(g, x, y, z, a, w + 0.36, h + 0.18, KK.TRIM, S, 0.1);
+  arch(g, x + Math.sin(a) * 0.02, y, z + Math.cos(a) * 0.02, a, w, h, glass, glow, 0.14);
+  g.box(w + 0.5, 0.12, 0.3, x + Math.sin(a) * 0.08, y - h / 2 - 0.12, z + Math.cos(a) * 0.08, KK.TRIM, { ry: a, aux: S });
+}
+
+/** Small passenger launch (≈ 7.6 m), bow toward local +Z, waterline at y = 0 of its frame; parts placed by `put`. */
+function launch(g, x, y, z, ry) {
+  const c = Math.cos(ry), s = Math.sin(ry);
+  const P = (bx, by, bz) => [x + bx * c + bz * s, y + by, z - bx * s + bz * c];
+  const box = (w, h, d, bx, by, bz, col, aux = 0) => { const p = P(bx, by, bz); g.box(w, h, d, p[0], p[1], p[2], col, { ry, aux }); };
+  const cyl = (rt, rb, h, bx, by, bz, col, aux = 0) => { const p = P(bx, by, bz); g.cyl(rt, rb, h, 6, p[0], p[1], p[2], col, { ry, aux }); };
+  { const p = P(0, -0.75, 0); g.hull(7.6, 2.5, 1.15, p[0], p[1], p[2], 0xf2f0ea, { ry }); }
+  { const p = P(0, 0.12, 0.05); g.hull(7.7, 2.58, 0.2, p[0], p[1], p[2], 0x1f4f8a, { ry }); }
+  box(2.1, 0.06, 6.0, 0, 0.36, -0.35, 0x9a7650);
+  box(1.9, 0.85, 1.0, 0, 0.8, 1.55, 0xf2f0ea); box(1.7, 0.4, 0.06, 0, 1.4, 1.1, 0x2a3a48, 0.3);
+  for (const [bx, bz] of [[-0.95, -2.6], [0.95, -2.6], [-0.95, 0.9], [0.95, 0.9]]) cyl(0.04, 0.04, 1.65, bx, 0.39, bz, 0xd9d9d6);
+  box(2.4, 0.09, 3.9, 0, 2.06, -0.85, 0x1f4f8a); box(2.42, 0.18, 0.06, 0, 1.97, 1.1, 0xf2f0ea);
+  for (const sx of [-0.78, 0.78]) box(0.42, 0.4, 3.0, sx, 0.58, -0.9, 0x2e5f8f);
+  box(0.25, 0.2, 0.25, 0, 2.2, -0.85, 0xffe2a6, 1);                                   // cabin lamp
+  cyl(0.03, 0.03, 0.9, 0, 0.4, -3.55, 0xd9d9d6); box(0.5, 0.33, 0.02, 0.26, 1.12, -3.55, KK.CANOPY);   // stern flag
+}
+
+/** Stop sign face: white panel with a little blue tower-on-the-waves pictogram, both sides (plane ⟂ local X after ry). */
+function stopSign(g, x, y, z, ry) {
+  const c = Math.cos(ry), s = Math.sin(ry);
+  g.box(0.78, 0.5, 0.07, x, y, z, 0xf2f0ea, { ry, aux: 0.4 });
+  for (const f of [1, -1]) {
+    const P = (bx, by) => [x + bx * c + f * 0.045 * s, y + by, z - bx * s + f * 0.045 * c];
+    const b = (w, h, bx, by, col) => { const p = P(bx, by); g.box(w, h, 0.012, p[0], p[1], p[2], col, { ry, aux: 0.3 }); };
+    b(0.1, 0.22, -0.12, 0.0, 0x1f4f8a); b(0.07, 0.06, -0.12, 0.14, 0x1f4f8a); b(0.3, 0.04, -0.07, -0.13, 0x1f4f8a);
+    b(0.06, 0.04, 0.12, 0.04, 0xd61f26); b(0.2, 0.03, 0.12, -0.04, 0x1f4f8a); b(0.24, 0.03, 0.1, -0.13, 0x3aa0c8);
+  }
+}
+
+/** The moored launch + a small stop sign post and lamp (Üsküdar side of the Kız Kulesi shuttle). Local origin = stop. */
+export function buildShuttleStop(boatX = 4.2, boatZ = 0, boatYaw = 0) {
   const g = new Geo();
-  g.cyl(17.5, 19.5, 2.2, 14, 0, -1.6, 0, 0x9a9282).cyl(16.4, 16.8, 1.0, 14, 0, 0.6, 0, 0xc9c1ad);
-  g.box(15, 5.4, 9, -2, 2.7, 5, 0xf1eee6, { aux: 0.25 }).box(15.6, 0.4, 9.6, -2, 5.6, 5, 0x8a8f93);
-  for (let i = -2; i <= 2; i++) g.box(1.2, 1.8, 0.2, -2 + i * 2.8, 3, 9.55, 0x1c2630, { aux: 0.8 });
-  g.box(7, 14, 7, 1, 7, -4, 0xf1eee6, { aux: 0.3 });
-  for (const y of [4, 8, 12]) for (const [x, z, ry] of [[1, -0.45, 0], [4.55, -4, Math.PI / 2], [1, -7.55, 0], [-2.55, -4, Math.PI / 2]]) g.box(0.9, 1.6, 0.2, x, y, z, 0x1c2630, { ry, aux: 0.7 });
-  g.box(7.6, 0.6, 7.6, 1, 14.3, -4, 0xc9c1ad);
-  g.cyl(3.0, 3.3, 5.2, 8, 1, 14.6, -4, 0xf1eee6, { aux: 0.4 });
-  for (let i = 0; i < 8; i++) { const a = (i / 8) * TAU + Math.PI / 8; g.box(1.0, 2.4, 0.2, 1 + Math.sin(a) * 3.15, 17.4, -4 + Math.cos(a) * 3.15, GLASS, { ry: a, aux: 1 }); }
-  g.cyl(3.4, 3.4, 0.4, 8, 1, 19.8, -4, 0xc9c1ad).cyl(0.2, 3.3, 4.6, 8, 1, 20.2, -4, LEAD);
-  g.cyl(0.9, 0.9, 1.4, 8, 1, 24.6, -4, GLASS, { aux: 1 }).cyl(0.1, 1.0, 1.2, 8, 1, 26, -4, LEAD).cyl(0.04, 0.06, 1.4, 4, 1, 27.1, -4, GOLD);
+  launch(g, boatX, -0.5, boatZ, boatYaw);
+  g.cyl(0.05, 0.06, 2.6, 6, -0.9, 0, 0, KK.IRON).box(0.9, 0.62, 0.06, -0.9, 2.3, 0, 0x1f4f8a);
+  stopSign(g, -0.9, 2.3, 0, 0);
+  g.cyl(0.05, 0.07, 3.1, 6, 1.2, 0, -1.4, KK.IRON).box(0.3, 0.38, 0.3, 1.2, 3.2, -1.4, 0xffe2a6, { aux: 1 });
+  for (const bz of [-2.4, 2.4]) g.cyl(0.14, 0.17, 0.5, 8, 1.9, 0, bz, KK.IRON);
+  return g.build();
+}
+
+/**
+ * Kız Kulesi on its islet (islet frame, see MAIDEN): battered stone quay wall with a coping, paved top with a low
+ * parapet (openings for the causeway, the landing jetty and the sea steps), rocks at the waterline, the two-storey
+ * stone base building (arched windows, arched door, cornice, roof terrace), the square stone tower with quoins,
+ * string courses and arched windows, a corbelled viewing balcony with an iron railing, the octagonal glazed lantern
+ * room, the lead dome with its lit lantern, finial and flag, café tables with parasols, jetty bollards / lamps and
+ * the moored shuttle launch. Masonry: STONE_AUX (floodlit at night); windows glow.
+ */
+export function buildMaidenTower() {
+  const g = new Geo(), M = MAIDEN, B = M.bld, T = M.tower, tz = T.z;
+  const S = STONE_AUX(0.05), ST = STONE_AUX(0.09), SQ = STONE_AUX(0.02);
+  const inGap = (a) => M.gaps.some(([c, h]) => Math.abs(Math.atan2(Math.sin(a - c), Math.cos(a - c))) < h);
+  // ---- islet: quay wall, coping ring, paving, parapet, sea steps, rocks
+  g.cyl(M.R + 0.05, M.R + 0.75, 1.8, 44, 0, -1.75, 0, KK.QUAY, { open: true, aux: SQ });
+  { const r = new THREE.RingGeometry(M.R - 0.35, M.R + 0.12, 44, 1); r.rotateX(-Math.PI / 2); g.add(r, 0, 0.07, 0, KK.COPE, { aux: S }); }
+  { const c = new THREE.CircleGeometry(M.R - 0.3, 44); c.rotateX(-Math.PI / 2); g.add(c, 0, M.paveY, 0, KK.PAVE); }
+  { const r = new THREE.RingGeometry(8.9, 9.35, 36, 1); r.rotateX(-Math.PI / 2); g.add(r, 0, M.paveY + 0.008, 0, 0x9d9584); }
+  const pr = M.R - 0.2, n = 44, chord = 2 * pr * Math.sin(Math.PI / n) + 0.04;
+  for (let i = 0; i < n; i++) {
+    const a = ((i + 0.5) / n) * TAU;
+    if (inGap(a)) continue;
+    const x = Math.sin(a) * pr, z = Math.cos(a) * pr;
+    g.box(chord, 0.78, 0.38, x, 0.46, z, KK.PARA, { ry: a + Math.PI / 2, aux: S });
+    g.box(chord + 0.02, 0.1, 0.5, x, 0.9, z, KK.COPE, { ry: a + Math.PI / 2, aux: S });
+  }
+  for (const [c, h] of M.gaps) {                                   // gate piers at every opening
+    for (const s of [-1, 1]) { const a = c + s * (h + 0.02); g.box(0.6, 1.3, 0.6, Math.sin(a) * pr, 0.7, Math.cos(a) * pr, KK.TRIM, { ry: a, aux: S }); }
+  }
+  for (let k = 0; k < 4; k++) g.box(4.0, 0.3, 0.7, 0, -0.08 - k * 0.2, M.R + 0.25 + k * 0.6, KK.COPE, { aux: SQ });   // sea steps (west)
+  for (let i = 0; i < 18; i++) {
+    const a = (i / 18) * TAU + 0.11 * Math.sin(i * 7.1);
+    if (inGap(a) || Math.abs(Math.atan2(Math.sin(a - 0), Math.cos(a))) < 0.3) continue;
+    const r = M.R + 1.4 + 0.9 * Math.abs(Math.sin(i * 3.7)), s = 0.75 + 0.55 * Math.abs(Math.sin(i * 5.3));
+    g.blob(s, Math.sin(a) * r, -0.55 + 0.15 * Math.sin(i), Math.cos(a) * r, i % 3 ? KK.ROCK : 0x807a6d, { sy: 0.6, jitter: 0.35 });
+  }
+  // ---- base building (restaurant hall): plinth, walls, cornice, roof terrace
+  const bw = B.x1 - B.x0, bd = B.z1 - B.z0, bz = (B.z0 + B.z1) / 2;
+  g.box(bw + 0.4, 0.5, bd + 0.4, 0, 0.25, bz, KK.PLINTH, { aux: S });
+  g.box(bw, B.h - 0.5, bd, 0, 0.5 + (B.h - 0.5) / 2, bz, KK.BLD, { aux: S });
+  g.box(bw + 0.5, 0.32, bd + 0.5, 0, B.h - 0.14, bz, KK.TRIM, { aux: S });
+  g.box(bw - 0.2, 0.04, bd - 0.2, 0, B.h + 0.02, bz, 0x8f8b80);
+  for (const s of [-1, 1]) { g.box(bw + 0.5, 0.55, 0.3, 0, B.h + 0.27, s > 0 ? B.z1 + 0.1 : B.z0 - 0.1, KK.BLD, { aux: S }); g.box(0.3, 0.55, bd + 0.5, s * (bw / 2 + 0.1), B.h + 0.27, bz, KK.BLD, { aux: S }); }
+  g.box(bw + 0.2, 0.22, bd + 0.2, 0, 2.0 + 2.25, bz, KK.TRIM, { aux: S });    // string course over the arches
+  const WIN_Y = 2.3, WGL = 1;
+  for (const s of [-1, 1]) for (const z of [-2.1, 0.3, 2.7, 4.9]) archWin(g, s * (bw / 2 + 0.04), WIN_Y, z, s * Math.PI / 2, 1.1, 1.7, KK.LIT, WGL, S);
+  for (const x of [-4.5, -1.5, 1.5, 4.5]) archWin(g, x, WIN_Y, B.z1 + 0.04, 0, 1.1, 1.7, KK.LIT, WGL, S);
+  for (const x of [-5.0, -2.8, 2.8, 5.0]) archWin(g, x, WIN_Y, B.z0 - 0.04, Math.PI, 1.1, 1.7, KK.LIT, WGL, S);
+  // arched door with a stone portal, steps and two wall lanterns
+  const dz = B.z0;
+  arch(g, 0, 1.75, dz - 0.12, Math.PI, 2.7, 2.6, KK.TRIM, S, 0.3);
+  arch(g, 0, 1.7, dz - 0.26, Math.PI, 2.0, 2.4, KK.DOOR, 0.18, 0.12);
+  g.box(0.04, 3.3, 0.06, 0, 1.95, dz - 0.33, 0x2a1d14);
+  g.box(3.6, 0.16, 1.2, 0, 0.08 + M.paveY, dz - 0.6, KK.COPE, { aux: S });
+  for (const s of [-1, 1]) { g.box(0.12, 0.5, 0.25, s * 1.85, 3.25, dz - 0.25, KK.IRON); g.box(0.3, 0.45, 0.3, s * 1.85, 3.0, dz - 0.45, 0xffd9a0, { aux: 1 }); }
+  // ---- tower: shaft, quoins, string courses, arched windows
+  const th = T.half * 2;
+  g.box(th, T.top - 0.5, th, T.x, 0.5 + (T.top - 0.5) / 2, tz, KK.TOW, { aux: ST });
+  for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) g.box(0.5, T.top - B.h, 0.5, T.x + sx * (T.half - 0.15), B.h + (T.top - B.h) / 2, tz + sz * (T.half - 0.15), KK.TRIM, { aux: ST });
+  for (const y of [B.h + 0.15, 11.2, 16.75]) g.box(th + 0.3, 0.26, th + 0.3, T.x, y, tz, KK.TRIM, { aux: ST });
+  for (const [a, x, z] of [[0, 0, tz + T.half], [Math.PI, 0, tz - T.half], [Math.PI / 2, T.half, tz], [-Math.PI / 2, -T.half, tz]]) {
+    for (const y of [8.2, 13.6]) archWin(g, x + Math.sin(a) * 0.04, y, z + Math.cos(a) * 0.04, a, 0.95, 1.6, KK.WIN, y > 10 ? 0.55 : 0.35, ST);
+  }
+  // corbels + balcony slab + stone curb + iron railing
+  const bh = M.balcony.half, by = M.balcony.y;
+  for (let i = 0; i < 7; i++) {
+    const t = -T.half + 0.4 + (i * (th - 0.8)) / 6;
+    for (const [a, sx, sz] of [[0, 0, 1], [Math.PI, 0, -1], [Math.PI / 2, 1, 0], [-Math.PI / 2, -1, 0]]) {
+      const cx = T.x + (sx ? sx * (T.half + 0.42) : t), cz = tz + (sz ? sz * (T.half + 0.42) : t);
+      g.box(0.36, 0.62, 0.84, cx, by - 0.81, cz, KK.TRIM, { ry: a, aux: ST });
+    }
+  }
+  g.box(bh * 2, 0.5, bh * 2, T.x, by - 0.25, tz, KK.TRIM, { aux: S });
+  const ed = bh - 0.14, posts = 11;
+  for (const [a, sx, sz] of [[0, 0, 1], [Math.PI, 0, -1], [Math.PI / 2, 1, 0], [-Math.PI / 2, -1, 0]]) {
+    const cx = T.x + sx * ed, cz = tz + sz * ed;
+    if (sx) g.box(0.28, 0.26, bh * 2, cx, by + 0.13, cz, KK.COPE, { aux: S }); else g.box(bh * 2, 0.26, 0.28, cx, by + 0.13, cz, KK.COPE, { aux: S });
+    for (let i = 0; i <= posts; i++) {
+      const t = -ed + (i * 2 * ed) / posts;
+      g.box(0.05, 0.82, 0.05, sx ? cx : T.x + t, by + 0.67, sz ? cz : tz + t, KK.IRON);
+    }
+    if (sx) { g.box(0.07, 0.07, bh * 2, cx, by + 1.06, cz, KK.IRON); g.box(0.035, 0.035, bh * 2, cx, by + 0.62, cz, KK.IRON); }
+    else { g.box(bh * 2, 0.07, 0.07, cx, by + 1.06, cz, KK.IRON); g.box(bh * 2, 0.035, 0.035, cx, by + 0.62, cz, KK.IRON); }
+  }
+  // octagonal lantern room: pilasters, glazed arched windows, a door on the east face (the stair to the café below)
+  const O = M.oct, orr = O.r, oh = O.y1 - by, ap = orr * Math.cos(Math.PI / 8);
+  g.cyl(orr, orr, oh, 8, T.x, by, tz, KK.TOW, { ry: Math.PI / 8, aux: ST });
+  for (let k = 0; k < 8; k++) {
+    const a = (k / 8) * TAU, sx = Math.sin(a), cz = Math.cos(a);
+    const b = a + Math.PI / 8;
+    g.box(0.3, oh, 0.3, T.x + Math.sin(b) * orr, by + oh / 2, tz + Math.cos(b) * orr, KK.TRIM, { ry: b, aux: ST });
+    if (k === 4) arch(g, T.x + sx * (ap + 0.05), by + 1.1, tz + cz * (ap + 0.05), a, 1.05, 2.0, KK.DOOR, 0.25, 0.1);
+    else archWin(g, T.x + sx * (ap + 0.03), by + 1.75, tz + cz * (ap + 0.03), a, 1.0, 1.55, KK.LIT, 1, ST);
+  }
+  g.cyl(orr + 0.42, orr + 0.1, 0.42, 8, T.x, O.y1, tz, KK.TRIM, { ry: Math.PI / 8, aux: ST });
+  // lead dome, glazed lantern, finial, flag
+  const dy = O.y1 + 0.42, dr = orr + 0.2;
+  g.cyl(dr + 0.05, dr + 0.05, 0.25, 16, T.x, dy, tz, KK.LEADC);
+  dome(g, dr, T.x, dy + 0.25, tz, KK.LEADC, { seg: 16, rings: 6, sy: 1.3 });
+  const ly = dy + 0.25 + dr * 1.3 - 0.35;
+  g.cyl(0.48, 0.48, 0.95, 8, T.x, ly, tz, GLASS, { aux: 1 });
+  for (let k = 0; k < 8; k++) { const a = (k / 8) * TAU; g.box(0.06, 0.95, 0.06, T.x + Math.sin(a) * 0.5, ly + 0.47, tz + Math.cos(a) * 0.5, KK.LEADC); }
+  g.cyl(0.06, 0.62, 0.7, 8, T.x, ly + 0.95, tz, KK.LEADC);
+  g.cyl(0.03, 0.07, 0.55, 6, T.x, ly + 1.62, tz, GOLD).blob(0.13, T.x, ly + 2.2, tz, GOLD);
+  const fy = ly + 2.25;
+  g.cyl(0.03, 0.045, 3.0, 4, T.x, fy, tz, 0xdedede);
+  { const fx = T.x + 0.82, fyc = fy + 2.45;
+    g.quad(1.56, 1.04, fx, fyc, tz, 0xd61f26);
+    for (const s of [1, -1]) {
+      const zz = tz + s * 0.012, ry = s > 0 ? 0 : Math.PI;
+      g.add(new THREE.CircleGeometry(0.26, 14), fx - 0.2, fyc, zz, 0xffffff, { ry });
+      g.add(new THREE.CircleGeometry(0.21, 14), fx - 0.13, fyc, tz + s * 0.02, 0xd61f26, { ry });
+      g.add(new THREE.CircleGeometry(0.075, 5), fx + 0.15, fyc, zz, 0xffffff, { ry });
+    }
+  }
+  // ---- café terrace (south side): round tables, chairs, parasols
+  for (const [x, z] of M.tables) {
+    g.cyl(0.05, 0.08, 0.72, 6, x, M.paveY, z, KK.IRON).cyl(0.5, 0.5, 0.05, 12, x, M.paveY + 0.72, z, KK.CLOTH);
+    for (const a of [0.6, 2.2, 3.8, 5.3]) { const cx = x + Math.sin(a) * 0.85, cz = z + Math.cos(a) * 0.85; g.box(0.42, 0.06, 0.42, cx, 0.47, cz, 0x7a5232, { ry: a }); g.box(0.42, 0.45, 0.05, cx + Math.sin(a) * 0.2, 0.72, cz + Math.cos(a) * 0.2, 0x7a5232, { ry: a }); g.cyl(0.02, 0.02, 0.45, 4, cx, M.paveY, cz, KK.IRON); }
+    g.cyl(0.03, 0.03, 1.6, 4, x, M.paveY + 0.75, z, 0xd9d9d6).cyl(0.06, 1.45, 0.55, 8, x, 2.25, z, KK.CLOTH).cyl(1.47, 1.47, 0.14, 8, x, 2.14, z, KK.CANOPY, { open: true });
+  }
+  // ---- landing jetty dressing (the deck itself is a layout deck): bollards, lamps, shuttle launch
+  for (const lx of [-20, -26, -32, -38.5]) for (const s of [-1, 1]) g.cyl(0.13, 0.16, 0.48, 8, lx, 0, s * 1.75, KK.IRON);
+  for (const lx of [-17.5, -41.4]) { g.cyl(0.06, 0.08, 3.3, 6, lx, 0, 1.75, KK.IRON); g.box(0.32, 0.42, 0.32, lx, 3.45, 1.75, 0xffe2a6, { aux: 1 }); }
+  g.cyl(0.05, 0.06, 2.5, 6, M.stop.x + 0.6, 0, -1.7, KK.IRON).box(0.9, 0.62, 0.06, M.stop.x + 0.6, 2.25, -1.7, 0x1f4f8a, { ry: Math.PI / 2 });
+  stopSign(g, M.stop.x + 0.6, 2.25, -1.7, Math.PI / 2);
+  launch(g, M.boat.x, -0.5, M.boat.z, M.boat.yaw);
   return g.build();
 }
 

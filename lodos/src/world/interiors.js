@@ -13,11 +13,15 @@
 // API: createInteriors(game, hooks) → {
 //   phase ('street' | 'entering' | 'inside' | 'leaving'), inside (bool), zone (current shop zone | null), kind,
 //   staff (main staff Character | null), people (Character[]), anchor ({ x, y, z } | null), spec (room spec | null),
-//   enter(zone) → bool, exit() → bool, reset() (instant cleanup, no teleport), closedIn(zoneId) → s, talk() → bool,
+//   enter(zone, { at }?) → bool (at = a spec.arrive spot instead of the door spawn, e.g. 'stairs'), exit() → bool,
+//   leave(linkId) → bool (leave through a spec link to zone.targets[linkId] = { x, y, z, yaw } — the cafe stair 'top'
+//   lands on the Kız Kulesi balcony; walking onto a link spot shows its label as the interact prompt),
+//   reset() (instant cleanup, no teleport), closedIn(zoneId) → s, talk() → bool,
 //   scare(shot?) , seat() → { x, y, z, yaw } | null (food: a free chair), dressCity(entries) (exterior shop fronts),
 //   shopfronts, update(dt), dispose(), stats }
 //   hooks = { openShop(zone, { view, kind }) → bool, closeShop(silent), isShopOpen() → bool, kinds (SHOP_KINDS) }
-// Events: 'interior:enter' { zone, kind }, 'interior:exit' { zone, kind }, 'interior:threat' { zone, shot }.
+// Events: 'interior:enter' { zone, kind }, 'interior:exit' { zone, kind, link (id when left through a link) },
+//         'interior:threat' { zone, shot }.
 import * as THREE from 'three';
 import { isLowEnd } from '../core/config.js';
 import { buildRoom } from './interiorRooms.js';
@@ -44,7 +48,8 @@ export function createInteriors(game, hooks = {}) {
   const glowMat = new THREE.MeshBasicMaterial({ vertexColors: true, map: getSignAtlas(lowEnd), fog: false });
   const closedUntil = new Map();
   const lookTarget = new THREE.Vector3();
-  let cur = null, phase = 'street', timer = 0, pending = null, layerT = 0, exitArmed = false, talking = false, promptOn = false;
+  let cur = null, phase = 'street', timer = 0, pending = null, layerT = 0, exitArmed = false, talking = false, promptOn = null;
+  let pendingAt = null, leaveTarget = null, leaveId = null;
   let shopfronts = null, noteEl = null, offs = [], seatI = 0, arrowsT = 0;
   const stats = { builds: 0, enters: 0, exits: 0, triangles: 0 };
 
@@ -55,13 +60,14 @@ export function createInteriors(game, hooks = {}) {
   const kindInfo = (k) => (hooks.kinds && hooks.kinds[k]) || { title: 'Dükkân', staff: 'Görevli', talk: 'Konuş' };
   const P = () => game.player;
 
-  function setPrompt(text) {
-    const on = !!text;
-    if (on === promptOn) return;
-    promptOn = on;
+  function setPrompt(text, short) {
+    const key = text || null;
+    if (key === promptOn) return;
+    promptOn = key;
+    const on = !!key;
     const u = ui();
     if (u) safe(() => u.prompt(on ? 'interact' : null, on ? text : undefined));
-    safe(() => game.input.setPrompt('interact', on ? 'Konuş' : null));
+    safe(() => game.input.setPrompt('interact', on ? short || 'Konuş' : null));
   }
   const setLayer = (o, only) => o.traverse((c) => { if (only) c.layers.set(INTERIOR_LAYER); else c.layers.enable(INTERIOR_LAYER); });
 
@@ -192,10 +198,10 @@ export function createInteriors(game, hooks = {}) {
   }
 
   // ------------------------------------------------------------------ enter / exit
-  function enter(zone) {
+  function enter(zone, opts) {
     const p = P();
     if (phase !== 'street' || !zone || !p || p.inVehicle || p.alive === false) return false;
-    phase = 'entering'; timer = 0; pending = zone;
+    phase = 'entering'; timer = 0; pending = zone; pendingAt = (opts && opts.at) || null;
     p.frozen = true;
     safe(() => p.character && p.character.move(0, 0, 0));
     safe(() => p.holsterWeapon());
@@ -209,7 +215,8 @@ export function createInteriors(game, hooks = {}) {
     pending = null;
     if (!zone || !p || p.alive === false) { phase = 'street'; if (p) p.frozen = false; const u = ui(); if (u) safe(() => u.fade(0, 0.3)); return; }
     cur = build(zone);
-    const s = cur.spec.spawn;
+    const s = (pendingAt && cur.spec.arrive && cur.spec.arrive[pendingAt]) || cur.spec.spawn;
+    pendingAt = null;
     safe(() => p.teleport(cur.ax + s.x, cur.ay + 0.05, cur.az + s.z, s.yaw));
     viewInterior(true);
     safe(() => game.cameraRig.snap(true));
@@ -223,9 +230,18 @@ export function createInteriors(game, hooks = {}) {
     if (left > 0) scareRoom(false, true);
     game.events.emit('interior:enter', { zone, kind: zone.shop });
   }
+  /** Leave through a spec link (e.g. the cafe stair 'top') to zone.targets[id] = { x, y, z, yaw } instead of the door. */
+  function leave(id) {
+    const t = cur && cur.zone && cur.zone.targets && cur.zone.targets[id];
+    if (!t || !Number.isFinite(t.x) || !Number.isFinite(t.z)) return false;
+    if (!exit()) return false;
+    leaveTarget = t; leaveId = id;
+    return true;
+  }
   function exit() {
     const p = P();
     if (phase !== 'inside' || !cur || !p) return false;
+    leaveTarget = null; leaveId = null;
     if (hooks.isShopOpen && hooks.isShopOpen()) safe(() => hooks.closeShop(true));
     phase = 'leaving'; timer = 0;
     p.frozen = true;
@@ -241,8 +257,10 @@ export function createInteriors(game, hooks = {}) {
     disposeRoom();
     viewInterior(false);
     minimapNote(false);
-    const d = zone && zone.door;
-    if (p && d) safe(() => p.teleport(d.x + d.nx * 2.3, d.y, d.z + d.nz * 2.3, d.yaw));
+    const d = zone && zone.door, lt = leaveTarget, lid = leaveId;
+    leaveTarget = null; leaveId = null;
+    if (p && lt) safe(() => p.teleport(lt.x, num(lt.y), lt.z, num(lt.yaw)));
+    else if (p && d) safe(() => p.teleport(d.x + d.nx * 2.3, d.y, d.z + d.nz * 2.3, d.yaw));
     else if (p && zone) safe(() => p.teleport(zone.x, undefined, zone.z, zone.yaw));
     safe(() => game.cameraRig.snap(true));
     if (zone) zone.armed = false;
@@ -250,13 +268,13 @@ export function createInteriors(game, hooks = {}) {
     if (p) p.frozen = false;
     phase = 'street';
     stats.exits++;
-    game.events.emit('interior:exit', { zone, kind: zone && zone.shop });
+    game.events.emit('interior:exit', { zone, kind: zone && zone.shop, link: lid });
   }
   /** Instant cleanup without moving the player (death, arrest, new game, menu, teleported away). */
   function reset() {
     const was = phase !== 'street';
     const zone = cur ? cur.zone : pending;
-    pending = null;
+    pending = null; pendingAt = null; leaveTarget = null; leaveId = null;
     if (hooks.isShopOpen && hooks.isShopOpen() && cur) safe(() => hooks.closeShop(true));
     disposeRoom();
     viewInterior(false);
@@ -337,7 +355,12 @@ export function createInteriors(game, hooks = {}) {
     if (Math.abs(px) > 40 || Math.abs(pz) > 40 || Math.abs(py) > 30 || p.inVehicle) { reset(); return; }   // moved away by something else
     lookTarget.set(p.position.x, p.position.y + 1.55, p.position.z);
     layerT -= dt;
-    if (layerT <= 0) { layerT = 0.5; const ch = p.character; if (ch && ch.group) setLayer(ch.group, false); }
+    if (layerT <= 0) {
+      layerT = 0.5;
+      const ch = p.character; if (ch && ch.group) setLayer(ch.group, false);
+      // staff / customers too: their avatar meshes can be swapped after creation (skins, LOD) onto layer 0 only
+      for (let i = 0; i < cur.people.length; i++) { const g = cur.people[i].group; if (g) setLayer(g, true); }
+    }
     const spec = cur.spec, open = !!(hooks.isShopOpen && hooks.isShopOpen());
     if (talking && !open) { talking = false; if (cur.staff && !cur.scared) safe(() => cur.staff.setPose(null)); }
     if (!cur.scared && p.weaponDrawn === true) scareRoom(false);
@@ -346,6 +369,17 @@ export function createInteriors(game, hooks = {}) {
     const ex = spec.exit, de = Math.hypot(px - ex.x, pz - ex.z);
     if (de > ex.r + 0.8) exitArmed = true;
     if (exitArmed && de < ex.r) { exit(); return; }
+    // links (cafe: the stair up into the tower) — they work even when the staff is scared
+    const links = spec.links;
+    if (links && links.length) {
+      for (let i = 0; i < links.length; i++) {
+        const l = links[i];
+        if (Math.hypot(px - l.x, pz - l.z) >= l.r || !(cur.zone.targets && cur.zone.targets[l.id])) continue;
+        setPrompt(l.label, 'Çık');
+        if (safe(() => game.input.pressed('interact')) === true) leave(l.id);
+        return;
+      }
+    }
     // counter
     const t = spec.talk;
     const near = !!t && Math.hypot(px - t.x, pz - t.z) < t.r;
@@ -383,7 +417,7 @@ export function createInteriors(game, hooks = {}) {
     get scared() { return !!(cur && cur.scared); },
     get shopfronts() { return shopfronts; },
     stats,
-    enter, exit, reset, talk, closedIn, seat, dressCity,
+    enter, exit, leave, reset, talk, closedIn, seat, dressCity,
     scare(shot) { scareRoom(shot || false); },
     update,
     dispose() {

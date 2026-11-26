@@ -1,14 +1,16 @@
 // Procedural shop interiors (San Andreas style) for world/interiors.js — pure geometry + layout data, no scene state.
 // buildRoom(kind, { weapons }) → spec, all in ROOM-LOCAL metres: origin = floor centre, the entrance / exit door is in
 // the wall at z = −D/2, the room extends to +z. Kinds: 'hospital' (Hastane), 'food' (Boğaz Burger), 'gun' (Avcı Silah),
-// 'clothes' (Moda Butik).
+// 'clothes' (Moda Butik), 'cafe' (Kız Kulesi ground floor: tea counter, tables, spiral stair up into the tower).
 // spec = { kind, W, D, H, body: Kit (Lambert, vertex colours), glow: Kit (unlit atlas), boxes: [{ x, y, z, hx, hy, hz }]
 //          (static colliders, y = centre), staff: [{ role: 'staff'|'customer', x, z, yaw, outfit, female, pose, seed }],
 //          talk: { x, z, r } (stand here to talk to the staff member), spawn: { x, z, yaw }, exit: { x, z, r },
 //          view: { position, lookAt, fov } (shop camera while the panel is open), stand?: { x, z, yaw } (clothes: the
 //          spot in front of the mirror the player is moved to), seats: [{ x, z, yaw }] (food: free chairs to eat at),
 //          lights: [{ x, y, z, color, intensity, distance }], weapons: [{ id, x, y, z, yaw, scale }] (wall rack),
-//          models: [{ id, x, z, yaw }] (optional Poly Haven props; procedural stand-ins are already in the body) }
+//          models: [{ id, x, z, yaw }] (optional Poly Haven props; procedural stand-ins are already in the body),
+//          links: [{ id, x, z, r, label }] (interact spots that leave the room to somewhere other than the street door —
+//          cafe: 'top' = "Kuleye çık"), arrive: { [name]: { x, z, yaw } } (alternative spawn points, cafe: 'stairs') }
 import { Kit, SIGN } from './buildingSigns.js';
 
 const H = 3.6, T = 0.3;
@@ -93,6 +95,7 @@ const OUTFIT = {
   nurse: { top: 'long', bottom: 'pants', hat: null, glasses: false, topColor: 0xf7f9f9, bottomColor: 0xeef2f2, shoeColor: 0xffffff },
   cashier: { top: 'tee', bottom: 'pants', hat: 'flatcap', hatColor: 0xd62828, glasses: false, topColor: 0xd62828, bottomColor: 0x1b1c20, shoeColor: 0x111111 },
   gunclerk: { top: 'bomber', bottom: 'pants', hat: 'flatcap', hatColor: 0x3a3328, glasses: true, topColor: 0x55633a, accent: 0x2a2b2e, bottomColor: 0x8a7a5a, shoeColor: 0x3a2a1a },
+  waiter: { top: 'suit', bottom: 'pants', hat: null, glasses: false, topColor: 0x1d1e22, accent: 0xf4f1ea, bottomColor: 0x1b1c20, shoeColor: 0x111111 },
   stylist: { top: 'suit', bottom: 'pants', hat: null, glasses: true, topColor: 0x18181b, accent: 0xff5fae, bottomColor: 0x18181b, shoeColor: 0x111111 },
 };
 
@@ -245,9 +248,98 @@ function clothes(R) {
   R.view = { position: [hw - 0.75, 1.55, mz - 0.55], lookAt: [hw - 2.75, 1.05, mz], fov: 44 };
 }
 
+/** Arched sea window on a wall, drawn in a wall frame (Kit.frame: local +Z = into the room, x along the wall). */
+function seaWindow(R, x, z, yaw, cx) {
+  const { body: B, glow: G } = R;
+  const fan = (K, r, y, zz) => {
+    for (let k = 0; k < 8; k++) {
+      const a0 = (k / 8) * Math.PI, a1 = ((k + 1) / 8) * Math.PI;
+      const p0 = [cx + Math.cos(a0) * r, y + Math.sin(a0) * r, zz], p1 = [cx + Math.cos(a1) * r, y + Math.sin(a1) * r, zz];
+      K._q([cx, y, zz], p0, p1, p1, 0, 0, 1, SIGN.white);
+    }
+  };
+  B.frame(x, 0, z, yaw); G.frame(x, 0, z, yaw);
+  B.color(0x5a3d26).quad(cx - 0.78, cx + 0.78, 0.82, 2.5, 0.01); fan(B, 0.78, 2.5, 0.01);
+  G.color(0xa9d8f0, 1.15).quad(cx - 0.62, cx + 0.62, 1.55, 2.5, 0.025, SIGN.white); fan(G, 0.62, 2.5, 0.025);
+  G.color(0x2f86ad, 1.05).quad(cx - 0.62, cx + 0.62, 0.95, 1.55, 0.025, SIGN.white);
+  G.color(0xe9f4fb, 1.2).quad(cx - 0.62, cx + 0.62, 1.53, 1.58, 0.03, SIGN.white);                // horizon glint
+  B.color(0x3e2a1a).box(cx - 0.03, cx + 0.03, 0.95, 3.1, 0.02, 0.06).box(cx - 0.62, cx + 0.62, 1.98, 2.03, 0.02, 0.06);
+  B.color(0xd9cdb2).box(cx - 0.9, cx + 0.9, 0.78, 0.86, 0, 0.22);
+  B.frame(0, 0, 0, 0); G.frame(0, 0, 0, 0);
+}
+
+function cafe(R) {
+  // Kız Kulesi ground floor: stone hall with arched sea windows, beamed ceiling, tea counter, round tables, and the
+  // spiral stair up into the tower (spec.links: "Kuleye çık" → the balcony, spec.arrive.stairs ← "Aşağı in")
+  R.W = 15; R.D = 13;
+  shell(R, 0x8c7b62, 0xe2d6bc, 0xbcae94, 0xa6987c, 1.0, 0x6b5a44);
+  const { body: B, glow: G } = R, hd = R.D / 2, hw = R.W / 2;
+  for (const z of [-3.6, 0, 3.6]) { seaWindow(R, -hw + 0.01, z, Math.PI / 2, 0); seaWindow(R, hw - 0.01, z, -Math.PI / 2, 0); }
+  for (const x of [-3.6, 3.6]) seaWindow(R, x, -hd + 0.01, 0, 0);
+  // beams + hanging lanterns
+  for (let z = -hd + 1.2; z < hd; z += 2.2) B.color(0x5a3d26).box(-hw, hw, H - 0.26, H - 0.02, z - 0.12, z + 0.12);
+  for (const [x, z] of [[-3.2, -1.9], [3.2, -1.9], [-3.2, 2.5], [3.2, 0.3]]) { B.color(0x2a2a2a).box(x - 0.01, x + 0.01, 2.75, H - 0.26, z - 0.01, z + 0.01); G.color(0xffcf86, 1.4).box(x - 0.13, x + 0.13, 2.45, 2.75, z - 0.13, z + 0.13, SIGN.white); }
+  // spiral stair into the tower (north-west corner): post, wedge steps, balusters, dark stairwell in the ceiling
+  const sx = -hw + 2.3, sz = hd - 2.4, steps = 16;
+  B.color(0x6b5a44).cyl(sx, sz, 0.16, 0, H, 8);
+  for (let i = 0; i < steps; i++) {
+    const a = -Math.PI * 0.35 + (i / steps) * Math.PI * 1.5, y = 0.21 * (i + 1);
+    B.frame(sx, 0, sz, a);
+    B.color(i % 2 ? 0xcfc3a8 : 0xc3b79c).box(0.1, 1.35, y - 0.07, y, -0.3, 0.3);
+    B.color(0x2a2a2a).box(1.28, 1.32, y, y + 0.95, -0.02, 0.02);
+    B.frame(0, 0, 0, 0);
+  }
+  B.color(0x1e1a16).ceil(sx - 1.45, sx + 1.45, sz - 1.45, sz + 1.45, H - 0.015);
+  R.boxes.push({ x: sx, y: H / 2, z: sz, hx: 1.4, hy: H / 2, hz: 1.4 });
+  // glowing "up" arrow on the wall beside the stair
+  G.color(0xffd23f, 1.4).quadX(-hw + 0.03, sz - 2.25, sz - 2.05, 1.75, 2.35, SIGN.white, 1);
+  { const a = [-hw + 0.03, 2.35, sz - 2.45], b = [-hw + 0.03, 2.35, sz - 1.85], c = [-hw + 0.03, 2.72, sz - 2.15];
+    G._q(a, b, c, c, 1, 0, 0, SIGN.white); G._q(b, a, c, c, 1, 0, 0, SIGN.white); }
+  R.links.push({ id: 'top', x: sx + 0.4, z: sz - 2.2, r: 1.15, label: 'Kuleye çık' });
+  R.arrive.stairs = { x: sx + 1.8, z: sz - 3.0, yaw: 2.3 };
+  // tea counter (north wall, right): wood front, marble top, copper samovar, glasses, simit display, shelves
+  const cz = hd - 3.0;
+  B.color(0x6b4428); box(R, -1.0, 4.6, 0, 1.0, cz, cz + 0.8);
+  B.color(0xe9e4da).box(-1.08, 4.68, 1.0, 1.06, cz - 0.06, cz + 0.86);
+  B.color(0x8a5a36).box(-0.95, 4.55, 0.1, 0.9, cz - 0.02, cz);
+  B.color(0xb87333).cyl(0.0, cz + 0.4, 0.2, 1.06, 1.5, 8).cyl(0.0, cz + 0.4, 0.13, 1.5, 1.72, 8).cyl(0.0, cz + 0.4, 0.07, 1.72, 1.85, 6);
+  for (let i = 0; i < 5; i++) { B.color(0xf2efe8).cyl(0.6 + i * 0.22, cz + 0.25, 0.06, 1.06, 1.09, 6); G.color(0xb3401e, 0.9).cyl(0.6 + i * 0.22, cz + 0.25, 0.035, 1.09, 1.18, 6); }
+  G.color(0xffe6b8, 0.75).box(2.4, 4.3, 1.06, 1.45, cz + 0.1, cz + 0.7, SIGN.white);
+  for (let i = 0; i < 6; i++) B.color(0xc98a46).cyl(2.6 + i * 0.3, cz + 0.4, 0.11, 1.08, 1.13, 8);
+  B.color(0x5a3d26).box(-0.6, 4.4, 1.6, 1.66, hd - 0.35, hd).box(-0.6, 4.4, 2.3, 2.36, hd - 0.35, hd);
+  const cups = [0xf2efe8, 0x2f6f8f, 0xb3401e, 0xe0a526];
+  for (let i = 0; i < 12; i++) B.color(cups[i % 4]).box(-0.4 + i * 0.4, -0.25 + i * 0.4, 1.66, 1.82, hd - 0.28, hd - 0.12);
+  // round tables + chairs
+  R.seats = [];
+  const tables = [[-4.4, -3.4], [-4.4, -0.3], [4.4, -3.4], [4.4, -0.3]];
+  tables.forEach(([x, z], i) => {
+    B.color(0x3a3a3a).cyl(x, z, 0.06, 0, 0.74, 6);
+    B.color(0xf3eee2).cyl(x, z, 0.55, 0.72, 0.78, 12);
+    B.color(0xb8322a).cyl(x, z, 0.2, 0.78, 0.785, 8);
+    R.boxes.push({ x, y: 0.39, z, hx: 0.5, hy: 0.39, hz: 0.5 });
+    for (const s of [-1, 1]) { const cx = x + s * 0.95; chair(B, cx, z, s > 0 ? -Math.PI / 2 : Math.PI / 2, i % 2 ? 0x7a5232 : 0x8a6038); R.seats.push({ x: cx, z, yaw: s > 0 ? -Math.PI / 2 : Math.PI / 2 }); }
+  });
+  // painting of the tower at sunset beside the door
+  B.color(0x5a3d26).quad(-6.4, -4.6, 1.3, 2.8, -hd + 0.02, null, 1);
+  B.color(0xe7965a).quad(-6.25, -4.75, 1.95, 2.65, -hd + 0.03, null, 1);
+  B.color(0x2f6f8f).quad(-6.25, -4.75, 1.45, 1.95, -hd + 0.03, null, 1);
+  B.color(0xe9e1cf).quad(-5.65, -5.35, 1.8, 2.45, -hd + 0.04, null, 1).quad(-6.0, -5.0, 1.75, 1.98, -hd + 0.04, null, 1);
+  B.color(0x56626b).quad(-5.6, -5.4, 2.45, 2.58, -hd + 0.045, null, 1);
+  plant(R, hw - 0.6, -hd + 0.6); plant(R, -hw + 0.6, -hd + 0.6); plant(R, hw - 0.6, hd - 0.6);
+  R.lights.push({ x: 2.0, y: 3.0, z: 3.0, color: 0xffd9a0, intensity: 0.8, distance: 12 });
+  R.staff.push({ role: 'staff', x: 1.8, z: cz + 1.4, yaw: Math.PI, outfit: OUTFIT.waiter, seed: 7307 });
+  R.staff.push({ role: 'customer', x: -4.4 - 0.95, z: -0.3, yaw: Math.PI / 2, pose: 'sit', seed: 1811 });
+  R.staff.push({ role: 'customer', x: 4.4 + 0.95, z: -3.4, yaw: -Math.PI / 2, pose: 'sit', female: true, seed: 2626 });
+  R.seats.splice(R.seats.findIndex((q) => q.x === -5.35 && q.z === -0.3), 1);
+  R.seats.splice(R.seats.findIndex((q) => q.x === 5.35 && q.z === -3.4), 1);
+  R.talk = { x: 1.8, z: cz - 0.75, r: 1.35 };
+  R.view = { position: [-0.9, 2.0, cz - 3.0], lookAt: [1.9, 1.3, cz + 0.6], fov: 52 };
+}
+
 export function buildRoom(kind, opts = {}) {
-  const R = { kind, W: 14, D: 12, H, body: new Kit(), glow: new Kit(), boxes: [], staff: [], lights: [], weapons: [], models: [], seats: [], talk: null, spawn: null, exit: null, view: null, stand: null };
+  const R = { kind, W: 14, D: 12, H, body: new Kit(), glow: new Kit(), boxes: [], staff: [], lights: [], weapons: [], models: [], seats: [], talk: null, spawn: null, exit: null, view: null, stand: null, links: [], arrive: {} };
   if (kind === 'hospital') hospital(R);
+  else if (kind === 'cafe') cafe(R);
   else if (kind === 'food') food(R);
   else if (kind === 'gun') gun(R, Array.isArray(opts.weapons) ? opts.weapons : ['pistol', 'smg', 'shotgun', 'rifle']);
   else clothes(R);

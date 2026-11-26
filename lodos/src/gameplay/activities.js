@@ -23,7 +23,8 @@
 // State persists under save key 'activities': { packages: [poi names], races: { id: best seconds } } and 'wardrobe':
 // { owned: [outfit ids], equipped }; both cleared on a new game.
 // API: packages { found, total }, races [{ id, title, reward, best, unlocked }], zones (shop zones: x / z = the walk-in
-//      point in front of the door, door = shopDoor() data, poiLabel), interiors (world/interiors.js API),
+//      point in front of the door, door = shopDoor() data, poiLabel; + the Kız Kulesi café door, kind 'tower'),
+//      interiors (world/interiors.js API), kizKulesi (gameplay/kizKulesi.js: tower café, balcony, shuttle launch),
 //      shop { open (bool), kind, zone, items (current Item[]), selected, select(i), buy(id?) → bool, close(),
 //             openAt(zoneId) (opens the panel directly, without the interior — tools / tests) },
 //      wardrobe { owned, equipped, outfits, equip(id) → bool, apply() }, health (see health.js), eatReadyIn (s),
@@ -33,13 +34,14 @@
 //         'activity:ate' { item, heal }, 'activity:outfit' { id }, 'activity:shop' { open, kind, zone },
 //         'activity:package' { found, total }, 'activity:race' { id, time, best }.
 import { buildCheckpoints, runRace } from '../story/race.js';
-import { SHOP_KINDS, GUN_ITEMS, FOOD_ITEMS, HOSPITAL_ITEMS, OUTFITS, DEFAULT_OUTFIT, EAT_COOLDOWN, findShopPois } from './activitiesShops.js';
+import { SHOP_KINDS, GUN_ITEMS, FOOD_ITEMS, CAFE_ITEMS, HOSPITAL_ITEMS, OUTFITS, DEFAULT_OUTFIT, EAT_COOLDOWN, findShopPois } from './activitiesShops.js';
 import { WEAPONS } from './combatWeapons.js';
 import { createHealth } from './health.js';
 import { createShopUI } from '../ui/shop.js';
 import { setOutfit } from '../entities/characterModel.js';
 import { createInteriors } from '../world/interiors.js';
 import { shopDoor } from '../world/buildingShopfronts.js';
+import { createKizKulesi } from './kizKulesi.js';
 
 const SLOT = 'activities', WARDROBE = 'wardrobe';
 export const RESPRAY_COST = 300, HEAL_COST = 150, PACKAGE_BONUS = 500, PACKAGE_ALL_BONUS = 15000;
@@ -77,6 +79,8 @@ export function createActivities(game) {
     isShopOpen: () => shopUI.isOpen,
   });
   let closedHinted = null;
+  // Kız Kulesi: tower café door (zone kind 'tower'), the balcony at the top, the Üsküdar shuttle launch
+  const kizKulesi = createKizKulesi(game, { interiors, addZone: (z) => { zones.push(z); showZone(z, true); } });
 
   const safe = (fn) => { try { return fn(); } catch (err) { if (game._report) game._report('activities', 'hook', err); return undefined; } };
   const ui = () => (real(game.ui) ? game.ui : null);
@@ -239,9 +243,9 @@ export function createActivities(game) {
       const full = num(p && p.armor) >= 100;
       return { ...it, icon: 'shield', badge: `Zırh ${Math.round(num(p && p.armor))}`, badgeOn: full, disabled: full, action: full ? 'Yelek tam' : 'Satın al', why: 'Yelek zaten tam.' };
     });
-    if (kind === 'food') {
+    if (kind === 'food' || kind === 'cafe') {
       const wait = Math.max(0, eatReadyAt - now());
-      return FOOD_ITEMS.map((it) => ({ ...it, icon: it.id === 'ayran' ? 'drink' : 'burger', badge: wait > 0 ? `${Math.ceil(wait)} sn` : '', disabled: wait > 0 || hp >= maxHp, action: wait > 0 ? 'Henüz tok' : hp >= maxHp ? 'Sağlığın tam' : 'Satın al', why: wait > 0 ? `Daha yeni yedin. ${Math.ceil(wait)} saniye sonra.` : 'Sağlığın zaten tam.' }));
+      return (kind === 'cafe' ? CAFE_ITEMS : FOOD_ITEMS).map((it) => ({ ...it, icon: it.icon || (it.id === 'ayran' ? 'drink' : 'burger'), badge: wait > 0 ? `${Math.ceil(wait)} sn` : '', disabled: wait > 0 || hp >= maxHp, action: wait > 0 ? 'Henüz tok' : hp >= maxHp ? 'Sağlığın tam' : 'Satın al', why: wait > 0 ? `Daha yeni yedin. ${Math.ceil(wait)} saniye sonra.` : 'Sağlığın zaten tam.' }));
     }
     if (kind === 'hospital') return HOSPITAL_ITEMS.map((it) => ({ ...it, price: it.id === 'fullheal' ? HEAL_COST : it.price, icon: 'heart', badge: it.id === 'fullheal' ? `Sağlık ${Math.round(hp)}` : '', disabled: hp >= maxHp, action: hp >= maxHp ? 'Sağlığın tam' : 'Tedavi ol', why: 'Sağlığın tam, doktor seni geri gönderdi.' }));
     return OUTFITS.map((o) => {
@@ -274,7 +278,7 @@ export function createActivities(game) {
       notify(msg, 3);
       return { ok: true, msg };
     }
-    if (kind === 'food') {
+    if (kind === 'food' || kind === 'cafe') {
       const fail = charge(it.price); if (fail) return fail;
       bought(kind, it, it.price);
       startEating(it);
@@ -331,7 +335,7 @@ export function createActivities(game) {
     p.frozen = true;
     eatWeapon = safe(() => p.inventory.current) || null;
     if (eatWeapon && eatWeapon !== 'fist') safe(() => p.inventory.select('fist'));      // hands free to eat
-    const seat = interiors.inside && interiors.kind === 'food' ? interiors.seat() : null;
+    const seat = interiors.inside && (interiors.kind === 'food' || interiors.kind === 'cafe') ? interiors.seat() : null;
     if (seat) safe(() => p.teleport(seat.x, seat.y + 0.05, seat.z, seat.yaw));         // sit down at a table to eat
     if (ch && typeof ch.setPose === 'function') safe(() => ch.setPose(seat ? 'sit' : 'phone'));
     const u = ui(); if (u) safe(() => u.fade(seat ? 0.25 : 0.55, 0.4));
@@ -520,6 +524,7 @@ export function createActivities(game) {
     if (!p || !p.position || p.isStub === true) return;
     health.update(dt);
     interiors.update(dt);
+    kizKulesi.update(dt);
     if (eatItem) { updateEating(dt); return; }
     if (busyT > 0) {
       busyT -= dt;
@@ -530,7 +535,7 @@ export function createActivities(game) {
       const z = shopZone, a = shopAnchor || z;
       const away = !z || !a || Math.hypot(p.position.x - a.x, p.position.z - a.z) > 2.5;
       if (game.mode !== 'play' || p.inVehicle || p.alive === false || away || pursuit()) closeShop(true);
-      else if (z.shop === 'food' && tick <= 0) shopUI.refresh();        // cooldown countdown on the cards
+      else if ((z.shop === 'food' || z.shop === 'cafe') && tick <= 0) shopUI.refresh();        // cooldown countdown on the cards
     }
     tick -= dt;
     if (tick > 0) return;
@@ -545,8 +550,8 @@ export function createActivities(game) {
       if (!z.shown) continue;
       const d = Math.hypot(px - z.x, pz - z.z);
       const inside = d < z.r;
-      if (d > z.r + (z.kind === 'shop' ? 1 : 2)) z.armed = true;
-      if (z.kind === 'shop') {
+      if (d > z.r + (z.kind === 'shop' || z.kind === 'tower' ? 1 : 2)) z.armed = true;
+      if (z.kind === 'shop' || z.kind === 'tower') {
         if (!inside || inCar || shopUI.isOpen || interiors.phase !== 'street' || !z.armed) continue;
         if (real(game.missions) && game.missions.reserves && safe(() => game.missions.reserves(z.poi))) continue;
         if (pursuit()) { if (!pursuitHinted) { pursuitHinted = true; notify('Polis peşindeyken dükkân kepenk indirir. Önce izini kaybettir.'); } continue; }
@@ -574,12 +579,13 @@ export function createActivities(game) {
   return {
     name: 'activities',
     init, update, frameUpdate, reset,
-    packages, races, shop, zones, health, wardrobe: wardrobeApi, interiors,
+    packages, races, shop, zones, health, wardrobe: wardrobeApi, interiors, kizKulesi,
     get eatReadyIn() { return Math.max(0, eatReadyAt - now()); },
     respray, heal, startRace, rescanShops,
     dispose() {
       for (const off of offs) off(); offs = [];
       closeShop(true);
+      kizKulesi.dispose();
       interiors.dispose();
       shopUI.dispose();
       health.dispose();

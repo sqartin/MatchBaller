@@ -1,5 +1,7 @@
 // landmarks — the unique silhouettes of İstanbul, built from layout.landmarks / bridges / decks / areas:
-// six domed mosques with 2–6 minarets (floodlit at night), the Galata Kulesi, Kız Kulesi on its islet (lit lantern),
+// six domed mosques with 2–6 minarets (floodlit at night), the Galata Kulesi, Kız Kulesi on its islet (detailed: quay wall,
+// parapet, base building, tower, balcony with railing colliders, lantern room, lead dome, flag, café tables, landing jetty
+// dressing + the moored shuttle launch, a second launch at the Üsküdar pier head; objects.maidenSite = gameplay anchors),
 // both suspension bridges' towers, main cables, hangers and anchorages (Boğaz Köprüsü + Fatih Sultan Mehmet Köprüsü;
 // cable lights cycle colours at night, aviation lights blink), the Rumeli Hisarı and Anadolu Hisarı fortresses
 // (floodlit stone, wall / tower colliders), the Fenerbahçe lighthouse, the Çamlıca TV tower on the eastern hills, the Kapalıçarşı domes, two ferries that shuttle across the strait
@@ -29,9 +31,9 @@ import * as THREE from 'three';
 import { RNG } from '../core/rng.js';
 import { smoothstep } from '../core/util.js';
 import { Geo } from './propGeo.js';
-import { coastX, hillHeight } from './layoutCoast.js';
+import { coastX, hillHeight, ISLAND } from './layoutCoast.js';
 import {
-  LIGHTHOUSE, FERRIS, CRANE, TANK, GATE, ANCHOR_LAT, gateHalf,
+  LIGHTHOUSE, FERRIS, CRANE, TANK, GATE, ANCHOR_LAT, gateHalf, MAIDEN, buildShuttleStop,
   buildLighthouse, buildBeam, buildClockTower, buildDials, buildFerrisBase, buildFerrisWheel, buildGondola, buildCrane, buildContainer,
   buildRadioTower, buildOilTank, buildStadium, buildFountain, buildGate, buildYacht, buildSailboat, buildFishingBoat, buildFerry,
   buildMosque, buildGalataTower, buildMaidenTower, buildBridgeTower, buildBridgeCables, buildAnchorage, buildTvTower, buildBazaar, buildFortress,
@@ -428,10 +430,51 @@ export function createLandmarks(game, data) {
     cyl(l.x, l.z, 9.6, 3.6, y); cyl(l.x, l.z, 8.75, 42, y + 3.6); cyl(l.x, l.z, 9.7, 2.4, y + 45.6); cyl(l.x, l.z, 7.7, 8.4, y + 48); cyl(l.x, l.z, 4.2, 11.2, y + 56.4);
     box(l, 0, 9.0, 2.8, 2.7, 1.2, y);
   }
+  /**
+   * Kız Kulesi: the whole islet is one mesh in the islet frame (MAIDEN: origin = islet centre, local +Z = west).
+   * Colliders: base building, tower shaft, balcony floor + railing (so nobody walks off the top by accident), lantern
+   * room, the islet parapet (with its openings), café tables. objects.maidenSite = world-space gameplay anchors:
+   * { door { x, y, z, nx, nz, yaw } (ground-floor door, yaw = facing out), top { x, y, z, yaw } (balcony arrival),
+   *   hatch { x, y, z, r } (lantern-room door on the balcony), stop { x, y, z, yaw } (shuttle stop on the jetty head),
+   *   uskudar { x, y, z, yaw } (shuttle stop on the Üsküdar ferry pier) | null, balconyY, centre { x, z } }.
+   */
   function maiden(l) {
-    const y = Math.max(0, ground(l.x, l.z));
-    objects.maiden = add(mesh(buildMaidenTower(), l.x, y, l.z, l.yaw));
-    box(l, 1, -4, 3.6, 10, 3.6, y); box(l, -2, 5, 7.6, 2.8, 4.6, y); cyl(l.x, l.z, 16.8, 3.2, y - 1.6);   // + the fortified platform
+    const F = { x: ISLAND.x, z: ISLAND.z, yaw: -Math.PI / 2 }, M = MAIDEN, T = M.tower, B = M.bld, bh = M.balcony.half, by = M.balcony.y;
+    objects.maiden = add(mesh(buildMaidenTower(), F.x, 0, F.z, F.yaw));
+    box(F, 0, (B.z0 + B.z1) / 2, (B.x1 - B.x0) / 2, B.h / 2, (B.z1 - B.z0) / 2, 0);
+    box(F, T.x, T.z, T.half, T.top / 2, T.half, 0);
+    box(F, T.x, T.z, bh, 0.25, bh, by - 0.5);
+    for (const s of [-1, 1]) { box(F, T.x, T.z + s * (bh - 0.1), bh, 0.7, 0.12, by); box(F, T.x + s * (bh - 0.1), T.z, 0.12, 0.7, bh, by); }
+    { const [x, z] = toWorld(F, T.x, T.z); cyl(x, z, M.oct.r * 0.97, M.oct.y1 - by + 0.4, by); }
+    const pr = M.R - 0.2, n = 44, half = pr * Math.sin(Math.PI / n) + 0.02;
+    const inGap = (a) => M.gaps.some(([c, h]) => Math.abs(Math.atan2(Math.sin(a - c), Math.cos(a - c))) < h);
+    if (physicsOk()) {
+      for (let i = 0; i < n; i++) {
+        const a = ((i + 0.5) / n) * TAU;
+        if (inGap(a)) continue;
+        const [x, z] = toWorld(F, Math.sin(a) * pr, Math.cos(a) * pr);
+        bodies.push(staticBox({ position: [x, 0.5, z], halfExtents: [half, 0.5, 0.22], yaw: F.yaw + a + Math.PI / 2 })); stats.colliders++;
+      }
+    }
+    for (const [tx, tzz] of M.tables) { const [x, z] = toWorld(F, tx, tzz); cyl(x, z, 0.55, 0.8, 0); }
+    box(F, M.boat.x, M.boat.z, 3.8, 0.7, 1.25, -1.0);                                   // the moored launch (boats bump it)
+    const W = (lx, lz, y, lyaw) => { const [x, z] = toWorld(F, lx, lz); return { x, y, z, yaw: (lyaw || 0) + F.yaw }; };
+    const door = W(M.door.x, M.door.z, 0.05, Math.PI);
+    door.nx = Math.sin(door.yaw); door.nz = Math.cos(door.yaw);
+    const hatch = W(M.hatch.x, M.hatch.z, by); hatch.r = M.hatch.r;
+    const site = { centre: { x: F.x, z: F.z }, door, top: W(M.arrive.x, M.arrive.z, by + 0.05, M.arrive.yaw), hatch, balconyY: by,
+      stop: W(M.stop.x, M.stop.z, 0.05, Math.PI / 2), uskudar: null };
+    // the Üsküdar end of the shuttle: south edge of the ferry pier head, the launch moored alongside
+    const head = layout.decks.find((d) => d.id === 'ferry_head');
+    if (head) {
+      const [sx, sz] = toWorld(head, head.w / 2 - 2.2, 0), [bx, bz] = toWorld(head, head.w / 2 + 1.6, 0);   // bx/bz: the launch
+      if (layout.isWater(bx, bz)) {
+        objects.maidenShuttle = add(mesh(buildShuttleStop(3.8, 0, 0), sx, 0, sz, head.yaw));
+        site.uskudar = { x: sx, y: 0.05, z: sz, yaw: head.yaw + Math.PI };
+        if (physicsOk()) { bodies.push(staticBox({ position: [bx, -0.3, bz], halfExtents: [1.25, 0.7, 3.8], yaw: head.yaw })); stats.colliders++; }
+      }
+    }
+    objects.maidenSite = site;
   }
   function bogaz(blink) {
     objects.bridge = []; objects.cablesAll = [];
@@ -616,7 +659,7 @@ export function createLandmarks(game, data) {
     },
     dispose() {
       ready = false;
-      for (const o of [objects.lighthouse, objects.beam, objects.clock, objects.dials, objects.ferris, objects.cranes, objects.containers, objects.radio, objects.tanks, objects.stadium, objects.gate, objects.galata, objects.maiden, objects.cables, objects.tv, objects.bazaar, objects.blink, objects.signs, objects.controlTower, objects.watchtowers, objects.turbines, objects.rotors, objects.pylons, ...(objects.wires || []), ...(objects.airports || []), ...(objects.military || []), ...(objects.mosques || []), ...(objects.bridge || []), ...(objects.ferries || []), ...(objects.fortresses || []), ...(objects.cablesAll || []), ...(objects.lighthouses || []), ...(objects.beams || [])]) if (o && o.parent) o.parent.remove(o);
+      for (const o of [objects.lighthouse, objects.beam, objects.clock, objects.dials, objects.ferris, objects.cranes, objects.containers, objects.radio, objects.tanks, objects.stadium, objects.gate, objects.galata, objects.maiden, objects.maidenShuttle, objects.cables, objects.tv, objects.bazaar, objects.blink, objects.signs, objects.controlTower, objects.watchtowers, objects.turbines, objects.rotors, objects.pylons, ...(objects.wires || []), ...(objects.airports || []), ...(objects.military || []), ...(objects.mosques || []), ...(objects.bridge || []), ...(objects.ferries || []), ...(objects.fortresses || []), ...(objects.cablesAll || []), ...(objects.lighthouses || []), ...(objects.beams || [])]) if (o && o.parent) o.parent.remove(o);
       ferryList.length = 0;
       for (const m of meshes) { if (m.parent) m.parent.remove(m); if (m.isInstancedMesh) m.dispose(); }
       for (const d of disposables) d.dispose();
