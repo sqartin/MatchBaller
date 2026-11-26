@@ -339,7 +339,7 @@ export function createMinimap(game, container) {
         let x = a * tp.x - b * tp.z + e, y = b * tp.x + a * tp.z + f;
         const dx = x - mx, dy = y - my;
         const t = Math.min((mx - inset) / Math.max(1e-3, Math.abs(dx)), (my - inset) / Math.max(1e-3, Math.abs(dy)));
-        if (start && t >= 1) continue;          // on the radar: drawn as a badge above
+        if ((start || bl.badge) && t >= 1) continue;          // on the radar: drawn as a badge above (badge blips: off-radar ones are not pinned to the edge)
         let color = blipColor(bl);
         if (bl.type === 'police' && level > 0 && flip && !bl.color) color = colors.coral;
         let size = isz * (bl.type === 'objective' || bl.type === 'mission' ? 1.12 : bl.type === 'pickup' ? 0.82 : 1);
@@ -357,6 +357,7 @@ export function createMinimap(game, container) {
           size *= 0.9;
         }
         if (start) ctx.drawImage(missionBadge(bl), x - size * 0.5, y - size * 0.5, size, size);
+        else if (bl.badge && PLACE[bl.badge]) ctx.drawImage(badge(bl.badge), x - size * 0.5, y - size * 0.5, size, size);      // blip.badge: a place icon (races / stadium)
         else ctx.drawImage(sprite(BLIP_COLOR[bl.type] ? bl.type : 'objective', color), x - size * 0.5, y - size * 0.5, size, size);
       }
     }

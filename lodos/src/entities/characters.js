@@ -14,6 +14,8 @@
 //   Distances come from game.lod (core/lod.js) when present: hidden beyond lod.charHideDist(), animation at ~4 Hz
 //   (every 16th frame) beyond lod.charFreezeDist().
 //   Character  id, preset, look, model, anim (Animator), seat (index | -1), invulnerable (bool), punching (bool),
+//              swimMul / climbRate (optional numbers, default 1: swim speed / climb-out speed factors, set by gameplay/fitness.js),
+//              punch(kind?) (kind = characterStrikes.js STRIKE id, 0 = the classic right jab),
 //              speed (horizontal m/s, relative to a moving platform), mass, lastHitDamage, runOverCount
 //              kill(info?)                 immediate death (same events as lethal damage)
 //              revive(health?)             dead / downed → gets up again with full (or the given) health
@@ -24,6 +26,11 @@
 //              character steers itself to the nearest shore and ignores move()), climbing (bool), swimTime (s in water),
 //              climbHint (height of the climbable edge ahead while swimming: 0 none, −1 too high)
 //              seatFit { drop, recline, scale }   how the seated pose was adapted to the cabin (see "Seating")
+//   Gear (gameplay/gear*.js — parachute / jetpack / bicycle; this block only): gearMotor { fixed(character, h, body) → bool }
+//              takes over the fixed step while set (true = handled; NORMAL phase, alive, on foot, after ragdoll / climb);
+//              gearPose (object | null) → anim.in.gear (characterAnimGear.js layer; a seated rider reads vehicle.gearPose);
+//              gearMove(out { x, z, speed }, consume?) reads (and with consume clears) the move() intent;
+//              resetFall() restarts the fall-damage height from here (soft landings)
 //   Events     'character:hitByVehicle' { character, vehicle, speed, runOver }  (speed = closing speed in m/s;
 //              runOver = true when a wheel rolled over a downed body, emitted once per vehicle pass)
 //              'character:swim' { character, swimming }  (entered / left the water)
@@ -186,6 +193,7 @@ class Character {
     this.seatFit = { drop: 0, recline: 0, scale: 1 };
     this._fitT = 9; this._fitRoom = 0;
     this._wet = false; this.lastHitDamage = 0; this.runOverCount = 0;
+    this.gearMotor = null; this.gearPose = null;     // gear hooks (gameplay/gear.js), see the header
 
     const p = o.position;
     let x = 0, y = NaN, z = 0;
@@ -271,8 +279,12 @@ class Character {
   setPose(name) { this._pose = name && POSES.indexOf(name) >= 0 ? name : null; }
   setAim(on, pitch = 0) { this._aim = !!on && !this.swimming; this._aimPitch = clamp(num(pitch), -1.3, 1.3); }
   recoil() { this.anim.recoil(1); }
-  punch() { if (this._phase === NORMAL && this.alive) { this.anim.punch(); return true; } return false; }
+  punch(kind = 0) { if (this._phase === NORMAL && this.alive) { this.anim.punch(kind); return true; } return false; }   // kind: characterStrikes.js STRIKE
   lookAt(target) { this._look = target || null; }
+
+  // ---- gear hooks (gameplay/gear.js: parachute / jetpack) ----
+  gearMove(out, consume) { out.x = this._mx; out.z = this._mz; out.speed = this._mspeed; if (consume) this._mspeed = 0; return out; }
+  resetFall() { this._peakY = this.body ? this.body.position.y : this.position.y + H0; this._jumpT = 0; }
 
   _bone(bone, out, up, fwd) {
     bone.updateWorldMatrix(true, false);
@@ -739,6 +751,7 @@ class Character {
     const sys = this.sys;
     if (this._phase === RAG) { this._fixedRagdoll(h, b); return; }
     if (this._climbT >= 0) { this._fixedClimb(h, b); return; }
+    if (this.gearMotor && this._phase === NORMAL && this.alive && this.gearMotor.fixed(this, h, b)) { this._px = p.x; this._pz = p.z; return; }   // gear.js
     if (this._phase === NORMAL) {
       const col = sys.waterColumn(p.x, p.z);
       if (this.swimming) {
@@ -892,7 +905,7 @@ class Character {
       } else want = 0;
     }
     if (want <= 0.05) return 0;
-    return want >= SPRINT * 0.9 ? SWIM_FAST : Math.min(want, SWIM_SPEED);
+    return (want >= SPRINT * 0.9 ? SWIM_FAST : Math.min(want, SWIM_SPEED)) * (this.swimMul > 0 ? this.swimMul : 1);   // swimMul: gameplay/fitness.js (swim skill)
   }
 
   _fixedSwim(h, b) {
@@ -1117,7 +1130,7 @@ class Character {
 
   _fixedClimb(h, b) {
     const P = this._cl;
-    this._climbT += h;
+    this._climbT += h * (this.climbRate > 0 ? this.climbRate : 1);   // climbRate: gameplay/fitness.js (body fat)
     if (P.plat) {
       const q = P.plat;
       if (!q.world) P.plat = null;                                  // the boat is gone: finish where we are
@@ -1243,6 +1256,7 @@ class Character {
       I.lookPitch = Math.atan2(num(lk.y) - (this.position.y + 1.6), Math.hypot(lx, lz) + 0.001);
       if (Math.abs(I.lookYaw) > 1.9) I.lookYaw = null;
     } else I.lookYaw = null;
+    I.gear = this.gearPose || (v && v.gearPose) || null;     // gear.js pose layer (characterAnimGear.js)
     this.anim.update(adt);
     if (v && this._fitT < 1.8) { this._fitT += adt; if (this._fitT > 0.6) this._seatFeedback(v); }
     this._adt = 0; this._adist = 0; this._prevYaw = this.yaw; this._prevFwd = fwd;

@@ -21,6 +21,11 @@ export const PLACE = {
   respray: { color: '#cf3f97', label: 'Oto boya', prio: 65 },
   food: { color: '#e8702a', label: 'Burgerci', prio: 60 },
   clothes: { color: '#8a5ad8', label: 'Kıyafetçi', prio: 55 },
+  gym: { color: '#c2412d', label: 'Spor salonu', prio: 52 },
+  casino: { color: '#a8801c', label: 'Kumarhane', prio: 51 },
+  barber: { color: '#2a7fb0', label: 'Berber', prio: 49 },
+  tattoo: { color: '#7a3fc8', label: 'Dövmeci', prio: 48 },
+  date: { color: '#d6457a', label: 'Randevu', prio: 47 },
   race: { color: '#23272e', label: 'Yarış', prio: 50 },
   ferry: { color: '#2b5a96', label: 'Vapur iskelesi', prio: 45 },
   marina: { color: '#138a8a', label: 'Marina', prio: 42 },
@@ -28,7 +33,7 @@ export const PLACE = {
   military: { color: '#55682f', label: 'Askeri üs', prio: 38 },
   viewpoint: { color: '#9a5a2c', label: 'Seyir terası', prio: 30 },
 };
-export const PLACE_ORDER = ['mission', 'safehouse', 'hospital', 'police', 'gun', 'garage', 'respray', 'food', 'clothes', 'race', 'ferry', 'marina', 'airport', 'military', 'viewpoint'];
+export const PLACE_ORDER = ['mission', 'safehouse', 'hospital', 'police', 'gun', 'garage', 'respray', 'food', 'clothes', 'gym', 'casino', 'race', 'barber', 'tattoo', 'date', 'ferry', 'marina', 'airport', 'military', 'viewpoint'];
 
 const POI_KIND = { safehouse: 'safehouse', garage: 'garage', respray: 'respray', shop: 'gun', food: 'food', clothes: 'clothes', hospital: 'hospital', police: 'police', workshop: 'marina', start: 'ferry', race: 'race', airport: 'airport', military: 'military' };
 export function placeKind(p) {
@@ -53,6 +58,36 @@ function glyph(c, kind, bg, letter) {
       c.fill();
       c.fillStyle = bg;
       for (const sx of [-0.28, 0.02, 0.3]) { c.beginPath(); c.ellipse(sx, -0.3 + (sx === 0.02 ? -0.06 : 0), 0.05, 0.03, 0, 0, Math.PI * 2); c.fill(); }
+      break;
+    case 'gym':       // dumbbell: bar + two plates each side
+      c.roundRect(-0.42, -0.07, 0.84, 0.14, 0.05);
+      c.roundRect(-0.66, -0.36, 0.16, 0.72, 0.05); c.roundRect(0.5, -0.36, 0.16, 0.72, 0.05);
+      c.roundRect(-0.5, -0.26, 0.11, 0.52, 0.04); c.roundRect(0.39, -0.26, 0.11, 0.52, 0.04);
+      c.fill();
+      break;
+    case 'casino': {  // casino chip: ring with notches + centre
+      c.arc(0, 0, 0.62, 0, Math.PI * 2); c.fill();
+      c.fillStyle = bg;
+      for (let i = 0; i < 6; i++) { const a = (i / 6) * Math.PI * 2; c.beginPath(); c.arc(Math.cos(a) * 0.5, Math.sin(a) * 0.5, 0.1, 0, Math.PI * 2); c.fill(); }
+      c.beginPath(); c.arc(0, 0, 0.3, 0, Math.PI * 2); c.fill();
+      c.fillStyle = WHITE; c.beginPath(); c.arc(0, 0, 0.17, 0, Math.PI * 2); c.fill();
+      break;
+    }
+    case 'barber':    // scissors: two rings + crossed blades
+      c.lineWidth = 0.12;
+      c.arc(-0.3, 0.38, 0.17, 0, Math.PI * 2); c.moveTo(0.47, 0.38); c.arc(0.3, 0.38, 0.17, 0, Math.PI * 2); c.stroke();
+      c.beginPath(); c.moveTo(-0.2, 0.25); c.lineTo(0.28, -0.62); c.lineTo(0.12, -0.08); c.closePath();
+      c.moveTo(0.2, 0.25); c.lineTo(-0.28, -0.62); c.lineTo(-0.12, -0.08); c.closePath(); c.fill();
+      break;
+    case 'tattoo':    // tattoo machine needle + ink drop
+      c.save(); c.rotate(Math.PI / 4);
+      c.roundRect(-0.13, -0.66, 0.26, 0.8, 0.08); c.rect(-0.04, 0.14, 0.08, 0.3); c.fill();
+      c.restore();
+      c.beginPath(); c.moveTo(-0.38, 0.12); c.quadraticCurveTo(-0.6, 0.42, -0.38, 0.6); c.quadraticCurveTo(-0.16, 0.42, -0.38, 0.12); c.fill();
+      break;
+    case 'date':      // heart
+      c.moveTo(0, 0.6); c.bezierCurveTo(-0.7, 0.16, -0.66, -0.52, -0.3, -0.52); c.bezierCurveTo(-0.12, -0.52, 0, -0.38, 0, -0.26);
+      c.bezierCurveTo(0, -0.38, 0.12, -0.52, 0.3, -0.52); c.bezierCurveTo(0.66, -0.52, 0.7, 0.16, 0, 0.6); c.fill();
       break;
     case 'clothes':   // T-shirt
       c.moveTo(-0.2, -0.56); c.quadraticCurveTo(0, -0.38, 0.2, -0.56);
@@ -152,9 +187,13 @@ function glyph(c, kind, bg, letter) {
       c.fillText(letter || '!', 0, 0.07);
       break;
     default:
+      // ---- extension (gameplay/placeIcons.js: property / tuning badges): GLYPH_EXTRA[kind](ctx, bg) draws the pictogram
+      if (GLYPH_EXTRA[kind]) { GLYPH_EXTRA[kind](c, bg); break; }
       c.arc(0, 0, 0.3, 0, Math.PI * 2); c.fill();
   }
 }
+/** Extra pictograms registered by other modules (unit space as above); add the PLACE entry too. */
+export const GLYPH_EXTRA = {};
 function star(c, x, y, r0, r1) {
   c.beginPath();
   for (let i = 0; i < 10; i++) {

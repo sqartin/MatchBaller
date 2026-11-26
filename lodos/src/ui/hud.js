@@ -4,7 +4,7 @@
 // money, weapon + ammo top-right · objective + timer/counter top-centre · subtitles, prompt, vehicle/radio flash
 // bottom-centre · speedometer bottom-right (keyboard / gamepad) or in the bottom-centre lane (touch).
 // Contract: setVisible, setObjective, setTimer, setCounter, showArea, showVehicle (+ notify / prompt used by ui.js).
-// Beyond the contract: showRadio(name), update(realDt), setScheme(s), resize(), initMinimap(), minimap, bottom (stack
+// Beyond the contract: showRadio(name | 'radio:changed' info → ui/hudRadio.js), update(realDt), setScheme(s), resize(), initMinimap(), minimap, bottom (stack
 // element shared with dialogue.js), visible (getter), dispose(). setTimer counts down by itself between calls
 // (game time), so callers may set it once or every frame.
 // Settings read: 'hudScale' ('s' | 'm' | 'l', default 'm').
@@ -12,6 +12,7 @@
 // the right-hand button cluster, read from game.input.touch.layout (polled, change-detected).
 import { formatMoney, formatTime } from '../core/util.js';
 import { createMinimap } from './minimap.js';
+import { createRadioHud } from './hudRadio.js';
 import { h, frag, num, str, sfx, setClass, Txt, ICONS, WEAPON_ICONS, NOTE_ICONS, STAR_SVG, keyHint } from './uiDom.js';
 
 const STARS = 5;
@@ -49,6 +50,7 @@ export function createHud(game, layer) {
     <div class="lh-segs"><i></i></div>
     <div class="lh-spd-meta"><span class="lh-gear lh-num">N</span><span class="lh-hull"><i>${ICONS.car}</i><b class="lh-num">100</b></span></div>
   </div>`);
+  const radioHud = createRadioHud(game, layer, bc);
   const br = h('div', 'lh-br');
   br.appendChild(speedoEl);
   layer.append(tl, tr, tc, bc, br);
@@ -147,7 +149,7 @@ export function createHud(game, layer) {
     st.flashT = seconds;
   }
   function showVehicle(name) { flash(name, false, 3.2); }
-  function showRadio(name) { flash(name || 'Radyo kapalı', true, 2.6); }
+  function showRadio(info) { radioHud.show(info || 'Radyo kapalı'); }   // ui/hudRadio.js: big station name, top centre
 
   function notify(text, opts) {
     if (typeof text !== 'string' || !text) return;
@@ -321,6 +323,7 @@ export function createHud(game, layer) {
     if (st.timer !== null && dt > 0) { st.timer = Math.max(0, st.timer - game.time.dt); drawTimer(); }
     if (st.areaT > 0) { st.areaT -= dt; if (st.areaT <= 0) areaEl.classList.remove('on'); }
     if (st.flashT > 0) { st.flashT -= dt; if (st.flashT <= 0) flashEl.classList.remove('on'); }
+    radioHud.update(realDt);
     for (let i = notes.length - 1; i >= 0; i--) {
       const n = notes[i];
       n.t -= dt;
@@ -366,13 +369,14 @@ export function createHud(game, layer) {
 
   const offs = [
     game.events.on('player:enterVehicle', (e) => { const v = e && e.vehicle; showVehicle(str(v && v.def && v.def.name, '')); }),
-    game.events.on('radio:changed', (e) => { if (game.mode === 'play') showRadio(str(e && e.name, '')); }),
+    game.events.on('radio:changed', (e) => { if (game.mode === 'play') showRadio(e && typeof e === 'object' ? e : str(e, '')); }),
     game.events.on('mission:objective', (e) => setObjective(e && e.text)),
   ];
 
   function dispose() {
     for (const off of offs) off();
     if (minimap && typeof minimap.dispose === 'function') minimap.dispose();
+    radioHud.dispose();
     minimap = null;
     tl.remove(); tr.remove(); tc.remove(); bc.remove(); br.remove();
   }
@@ -381,6 +385,7 @@ export function createHud(game, layer) {
     setVisible, setObjective, setTimer, setCounter, showArea, showVehicle, showRadio, notify, prompt,
     update, setScheme, resize, initMinimap, dispose,
     bottom: bc,
+    radio: radioHud,
     get visible() { return st.shown === true; },
     get minimap() { return minimap; },
   };

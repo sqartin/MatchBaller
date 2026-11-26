@@ -2,7 +2,7 @@
 //
 //   stepFlight(plane, h, env) → null | 'crash' | 'ditch' | 'touchdown'
 //     plane: Aircraft (entities/aircraft.js) — reads def.flight, controls { pitch, roll, yaw, throttle, brake },
-//            engineOn, assist; writes position, velocity, quat, rpm, onGround and the telemetry fields
+//            engineOn, assist, skillK? (0..1 flying skill: steadier rates, shorter stall drop); writes position, velocity, quat, rpm, onGround and the telemetry fields
 //            (airspeed, alpha, beta, bank, pitchAngle, heading, vs, stall, crashInfo).
 //     env:   { surface(x, z, y) → { y, water } (reused), G, ceiling, inBoundsGuide(plane) → { roll, pitch, active } }
 //
@@ -154,7 +154,7 @@ export function stepFlight(pl, h, env) {
   let aT = pitchIn >= 0 ? base + pitchIn * Math.max(0, range - base) : base + pitchIn * (range + base);
   // stall break
   pl.stall = alpha > F.aStall && V < F.vStall * 1.6;
-  if (pl.stall && pl.stallT <= 0) { pl.stallT = 1.1; pl.stallRoll = (pl.position.x * 7.13 + pl.position.z) % 2 > 1 ? 1 : -1; }
+  if (pl.stall && pl.stallT <= 0) { pl.stallT = 1.1 * (1 - 0.45 * (pl.skillK > 0 ? Math.min(1, pl.skillK) : 0)); pl.stallRoll = (pl.position.x * 7.13 + pl.position.z) % 2 > 1 ? 1 : -1; }
   if (pl.stallT > 0) { pl.stallT -= h; aT = Math.min(aT, -0.04); }
 
   // the flight path's own turn rate (nose follows the velocity)
@@ -170,9 +170,10 @@ export function stepFlight(pl, h, env) {
   if (assist && Math.abs(rollIn) < 0.05 && !(guide && guide.active > 0.05)) rollT = clamp(-bank * 1.8, -0.9, 0.9) * Math.max(auth, 0.3);
   else rollT = rollIn * F.rollRate * auth;
   if (pl.stallT > 0) rollT += pl.stallRoll * 0.9;
-  pl.pitchRate = clamp(damp(pl.pitchRate, pitchT, 9, h), -2.2, 2.2);
-  pl.yawRate = clamp(damp(pl.yawRate, yawT, 7, h), -1.5, 1.5);
-  pl.rollRate = clamp(damp(pl.rollRate, rollT, 6, h), -3.5, 3.5);
+  const sk = pl.skillK > 0 ? Math.min(1, pl.skillK) : 0;          // flying skill (gameplay/fitness.js): crisper, steadier rates
+  pl.pitchRate = clamp(damp(pl.pitchRate, pitchT, 9 * (1 + 0.5 * sk), h), -2.2, 2.2);
+  pl.yawRate = clamp(damp(pl.yawRate, yawT, 7 * (1 + 0.5 * sk), h), -1.5, 1.5);
+  pl.rollRate = clamp(damp(pl.rollRate, rollT, 6 * (1 + 0.5 * sk), h), -3.5, 3.5);
 
   // integrate attitude (body rates: nose up = −X, yaw right = −Y, roll right = +Z)
   _w.set(-pl.pitchRate * h, -pl.yawRate * h, pl.rollRate * h);

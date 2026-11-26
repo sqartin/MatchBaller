@@ -45,6 +45,8 @@
 // Projectile weapons (the rocket launcher): the shot is aimed at the lead point of the auto-aim target (cars with a
 // hostile driver, the police helicopter, characters' chests; combat.leadAim) or else under the crosshair.
 //   api.scoped (bool), api.scopeK (0..1 steadiness)
+// Body stats / skills (gameplay/fitness.js, optional): fitness.canSprint() gates the sprint (stamina), fitness.sprintSpeed(base)
+// scales it (fat / stamina), fitness.assistRange(weaponId) scales the aim-assist range (weapon skill).
 import * as THREE from 'three';
 import { GROUPS } from '../core/config.js';
 import { DEG, angleDelta, clamp, clamp01, dampAngle, remap, wrapAngle } from '../core/util.js';
@@ -78,6 +80,11 @@ const num = (v, d = 0) => (typeof v === 'number' && v === v && v !== Infinity &&
 const speedOf = (name, d) => { const v = CH[name]; return typeof v === 'number' && v > 0 ? v : d; };
 
 export function createFootControl(game, player, state) {
+  // body stats / skills (gameplay/fitness.js): stamina gates the sprint, fat slows it, weapon skill widens the assist range
+  const fit = () => { const f = game.fitness; return f && f.isStub !== true ? f : null; };
+  const sprintOk = () => { const f = fit(); return !f || typeof f.canSprint !== 'function' || f.canSprint() !== false; };
+  const sprintSpeed = () => { const f = fit(); const v = f && typeof f.sprintSpeed === 'function' ? f.sprintSpeed(SPRINT) : SPRINT; return typeof v === 'number' && v > 1 && v < 14 ? v : SPRINT; };
+  const assistMul = (wid) => { const f = fit(); const v = f && typeof f.assistRange === 'function' ? f.assistRange(wid) : 1; return typeof v === 'number' && v > 0.3 && v < 3 ? v : 1; };
   const WALK = speedOf('WALK', 1.6), RUN = speedOf('RUN', 5.2), SPRINT = speedOf('SPRINT', 7.2);
   const cross = createCrosshair(game);
   const _o = new THREE.Vector3(), _d = new THREE.Vector3(), _ro = new THREE.Vector3(), _rd = new THREE.Vector3();
@@ -478,7 +485,7 @@ export function createFootControl(game, player, state) {
             const f = rig.forwardXZ;
             const fx = f && typeof f.x === 'number' ? f.x : Math.sin(num(ch.yaw)), fz = f && typeof f.z === 'number' ? f.z : Math.cos(num(ch.yaw));
             const dx = fx * my - fz * mx, dz = fz * my + fx * mx, len = Math.hypot(dx, dz) || 1;
-            ch.move(dx / len, dz / len, inp.down('sprint') && mag > 0.5 ? SPRINT : mag < 0.55 ? WALK : RUN);
+            ch.move(dx / len, dz / len, inp.down('sprint') && mag > 0.5 && sprintOk() ? SPRINT : mag < 0.55 ? WALK : RUN);
           } else ch.move(0, 0, 0);
           if (inp.pressed('jump')) ch.jump();
         }
@@ -526,7 +533,7 @@ export function createFootControl(game, player, state) {
       lookIdle = lookMoved ? 0 : lookIdle + dt;
       // idle holster
       if (armed && !aiming && !wantFire && !inv.isReloading) { idleT += dt; if (idleT >= IDLE_HOLSTER) holster(false); } else idleT = 0;
-      const range = clamp(num(W && W.range, 60), 5, 400);
+      const range = clamp(num(W && W.range, 60) * assistMul(wid), 5, 400);
 
       // ---- movement, relative to the camera
       if (!busy) {
@@ -538,7 +545,7 @@ export function createFootControl(game, player, state) {
           const dx = fx * my - fz * mx, dz = fz * my + fx * mx;          // right-hand side of (fx, fz) is (−fz, fx)
           const len = Math.hypot(dx, dz) || 1;
           let speed = mag < 0.55 ? WALK : remap(mag, 0.55, 0.9, WALK * 1.7, RUN);
-          if (inp.down('sprint') && mag > 0.5 && !stance) speed = SPRINT;
+          if (inp.down('sprint') && mag > 0.5 && !stance && sprintOk()) speed = sprintSpeed();
           if (stance) speed = Math.min(speed, RUN * (aiming ? 0.5 : 0.72));
           ch.move(dx / len, dz / len, speed);
         } else ch.move(0, 0, 0);

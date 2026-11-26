@@ -16,6 +16,7 @@
 //
 // API (used by vehicles.js)
 //   new VehicleSim(physics, rays, def, handling, entity)
+//   sim.gripMul / sim.stabMul (optional, default 1): tyre grip / yaw-damping factors (driving skill, gameplay/fitness.js)
 //   sim.body                         CANNON.Body (origin = centre of mass; model origin = body − R·(0, comY, comZ))
 //   sim.step(h, controls, env)       env = { engineOn, hold, power 0..1, wet 0..1, surfaceAt(x, z)|null }
 //   sim.place(x, y, z, yaw)          teleport (y = road level under the model origin), resets all dynamic state
@@ -436,6 +437,7 @@ export class VehicleSim {
 
     // ---------------------------------------------------------------- tyre forces
     const T = H.tyre, BR = H.brake, A = H.assist;
+    const skillGrip = this.gripMul > 0 ? this.gripMul : 1;      // driving skill (gameplay/fitness.js), default 1
     const wet = clamp(num(env.wet), 0, 1);
     // refresh one wheel's surface per step (round robin)
     if (env.surfaceAt) {
@@ -460,7 +462,7 @@ export class VehicleSim {
       const F0 = rear ? S.loadR : S.loadF;
       const surf = SURFACES[this.surface[i]];
       const grip = surf.grip + (1 - surf.grip) * H.offroad * 0.5;
-      const mu = T.muLat * grip * (1 - 0.25 * wet * surf.wet) * (rear ? T.rearGrip : 1) * clamp(1 - T.loadSens * (Fn / F0 - 1), 0.78, 1.1);
+      const mu = T.muLat * grip * (1 - 0.25 * wet * surf.wet) * (rear ? T.rearGrip : 1) * clamp(1 - T.loadSens * (Fn / F0 - 1), 0.78, 1.1) * skillGrip;
       const FmaxY = mu * Fn, FmaxX = FmaxY * T.longRatio;
       const vl = vlong[i], vs = vlat[i];
       const hx = WF[i3], hy = WF[i3 + 1], hz = WF[i3 + 2], sxw = WS[i3], syw = WS[i3 + 1], szw = WS[i3 + 2];
@@ -548,7 +550,7 @@ export class VehicleSim {
     // ---------------------------------------------------------------- assists (yaw only, all gentle)
     const I = H.inertia;
     if (onGround >= 2) {
-      let k = A.yawDamp * 0.25;
+      let k = A.yawDamp * 0.25 * (this.stabMul > 0 ? this.stabMul : 1);      // stabMul: driving skill, default 1
       if (speed > 45) k += A.hiStab * (speed > 80 ? 1 : (speed - 45) / 35);
       if (!hb && vF > 6) {
         // spin guard: resist yaw that keeps increasing an already large slide angle

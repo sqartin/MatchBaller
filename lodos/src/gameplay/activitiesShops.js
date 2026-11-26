@@ -22,6 +22,15 @@ export const SHOP_KINDS = Object.freeze({
   food: { title: 'Burgerci', sub: 'Boğaz Burger', brand: 'Boğaz Burger', staff: 'Kasiyer', talk: 'Sipariş ver', color: 0xff8a3d, accent: '#ff8a3d', blipLabel: 'Burgerci', match: byName(/^burger_shop(_\d+)?$/, ['burger_shop', 'burger', 'food']) },
   hospital: { title: 'Hastane', sub: 'Acil Servis', brand: 'Hastane', staff: 'Hemşire', talk: 'Hemşireyle konuş', color: 0xff5a5f, accent: 'var(--coral)', blipLabel: 'Hastane', match: byName(/^hospital(_\d+)?$/, ['hospital']) },
   cafe: { title: 'Kız Kulesi', sub: 'Kafe & Restoran', brand: 'Kız Kulesi Kafe', staff: 'Garson', talk: 'Garsona sipariş ver', color: 0x3aa0c8, accent: '#4fb3d9', blipLabel: 'Kız Kulesi', match: () => false },
+  // gym = gameplay/gym.js (Spor salonu): never matched by a POI, its zones / doors / room are the gym module's own
+  gym: { title: 'Spor Salonu', sub: 'Fitness & Boks', brand: 'Demir Spor', staff: 'Antrenör', talk: 'Antrenörle konuş', color: 0xd2452f, accent: '#e0553d', blipLabel: 'Spor salonu', match: () => false },
+  // --- leisure venues (gameplay/casino.js, salon.js, dating.js; rooms in world/leisureRooms.js): never matched by a POI,
+  //     their doors / zones are gameplay/venues.js's own
+  casino: { title: 'Kumarhane', sub: 'Altın Boğaz Kulüp', brand: 'Altın Boğaz Kulüp', staff: 'Krupiye', talk: 'Oyna', color: 0xd9a93a, accent: '#d9a93a', blipLabel: 'Kumarhane', match: () => false },
+  barber: { title: 'Berber', sub: 'Makas & Ustura', brand: 'Berber', staff: 'Berber', talk: 'Koltuğa otur', color: 0x3fa8d8, accent: '#3fa8d8', blipLabel: 'Berber', match: () => false },
+  tattoo: { title: 'Dövmeci', sub: 'Mürekkep Atölyesi', brand: 'Dövme Stüdyosu', staff: 'Dövmeci', talk: 'Koltuğa otur', color: 0xa45cff, accent: '#b47cff', blipLabel: 'Dövmeci', match: () => false },
+  lokanta: { title: 'Lokanta', sub: 'Randevu', brand: 'Lokanta', staff: 'Garson', talk: 'Masaya geç', color: 0xe86a8a, accent: '#e86a8a', blipLabel: 'Lokanta', match: () => false },
+  club: { title: 'Gece Kulübü', sub: 'Randevu', brand: 'Gece Kulübü', staff: 'DJ', talk: 'Dans et', color: 0xff3fa4, accent: '#ff3fa4', blipLabel: 'Gece kulübü', match: () => false },
   clothes: { title: 'Kıyafetçi', sub: 'Moda Butik', brand: 'Moda Butik', staff: 'Satış danışmanı', talk: 'Kıyafetlere bak', color: 0x9b7bff, accent: '#b39bff', blipLabel: 'Kıyafetçi', match: byName(/^clothing_store(_\d+)?$/, ['clothing_store', 'clothes', 'clothing']) },
 });
 

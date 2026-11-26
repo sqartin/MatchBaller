@@ -15,6 +15,11 @@
 //                                            [+ velocity]) with that weapon's projectile (lead + drop); hitscan: straight
 //   aimPoint(target, out) → out              where to aim a blast weapon at an entity (vehicle centre / chest)
 //   rockets                                  the projectile pool { active, list, stats { launched, detonated } }
+//   modifiers                                null | { melee(owner) → { damage, knock, strike, rate, delay, reach } | null,
+//                                            weapon(owner, id) → { spread, reload, rate } | null } — per-owner multipliers
+//                                            (gameplay/fitness.js: body stats, fighting styles, weapon skills). Called once
+//                                            per melee() / shot / reload / spread query; return a reused object, no allocation.
+//                                            strike = characterStrikes STRIKE id passed to owner.punch(kind).
 //   Projectile weapons (WEAPONS[id].projectile, e.g. 'rocket'): fire() launches a visible rocket instead of a hitscan
 //     ray (same cadence / ammo / reload / 'combat:shot' rules, works for any owner incl. AI), plus backblast smoke behind
 //     the tube; it explodes on impact through combat.explode (see combatRockets.js).
@@ -88,6 +93,9 @@ export function createCombat(game) {
   const events = game.events;
   const inventories = new WeakMap();
   const meleeState = new WeakMap();
+  const modsMelee = (owner) => { const m = combat.modifiers; return m && typeof m.melee === 'function' ? m.melee(owner) : null; };
+  const modsWeapon = (owner, id) => { const m = combat.modifiers; return owner && m && typeof m.weapon === 'function' ? m.weapon(owner, id) : null; };
+  const mul = (v) => (typeof v === 'number' && v > 0 && v < 100 ? v : 1);
   const reloading = [];          // inventories with a reload in progress
   const offs = [];
   const stats = { shots: 0, hits: 0, rays: 0, raysPeak: 0, explosions: 0 };
@@ -268,7 +276,8 @@ export function createCombat(game) {
         if (w.melee || inv.isReloading || s.mag >= w.mag || (s.reserve <= 0 && !inv.infiniteReserve)) return false;
         const now = game.time.elapsed;
         inv.isReloading = true;
-        inv._reloadStart = now; inv._reloadEnd = now + w.reloadTime;
+        const wm = modsWeapon(owner, w.id);
+        inv._reloadStart = now; inv._reloadEnd = now + w.reloadTime * (wm ? mul(wm.reload) : 1);
         reloading.push(inv);
         syncModel();
         const pos = isPlayer(owner) ? null : (owner && owner.position) || null;
@@ -355,7 +364,8 @@ export function createCombat(game) {
       if (sp > 0.2) move += clamp01(sp / 6) * TUNING.moveSpread;
       if (o.onGround === false && !o.vehicle) move *= TUNING.airSpread;
     }
-    const s = w.spread * (1 + heat * TUNING.heatSpread) * move * spreadMul;
+    const wm = modsWeapon(o, w.id);
+    const s = w.spread * (1 + heat * TUNING.heatSpread) * move * spreadMul * (wm ? mul(wm.spread) : 1);
     return s > 0 && isFinite(s) ? s : 0;
   }
 
@@ -398,7 +408,8 @@ export function createCombat(game) {
     const pelletScale = w.pellets / pellets;
 
     // cadence: carry the sub-frame remainder so the average rate matches rpm exactly at any frame rate
-    const interval = 60 / w.rpm;
+    const wmr = modsWeapon(owner, w.id);
+    const interval = (60 / w.rpm) * (wmr ? mul(wmr.rate) : 1);
     const frame = Math.max(game.time.dt || 0, 1 / 60) * 1.01;
     inv._nextShot = (inv._nextShot > 0 && now - inv._nextShot < frame) ? inv._nextShot + interval : now + interval;
 
@@ -682,7 +693,7 @@ export function createCombat(game) {
 
   // ------------------------------------------------------------------ melee
   const punches = [];
-  for (let i = 0; i < 8; i++) punches.push({ owner: null, time: 0 });
+  for (let i = 0; i < 8; i++) punches.push({ owner: null, time: 0, dmg: 1, knock: 1, reach: 0 });
   let punchesActive = 0;
 
   function melee(owner) {
@@ -691,26 +702,28 @@ export function createCombat(game) {
     let st = meleeState.get(owner);
     if (!st) { st = { next: 0 }; meleeState.set(owner, st); }
     if (now + EPS < st.next) return false;
-    st.next = now + 60 / WEAPONS.fist.rpm;
-    if (typeof owner.punch === 'function') owner.punch();
+    const mm = modsMelee(owner);
+    st.next = now + (60 / WEAPONS.fist.rpm) * (mm ? mul(mm.rate) : 1);
+    if (typeof owner.punch === 'function') owner.punch(mm ? mm.strike | 0 : 0);
+    const dmg = mm ? mul(mm.damage) : 1, knock = mm ? mul(mm.knock) : 1, reach = mm && typeof mm.reach === 'number' ? clamp(mm.reach, -0.5, 1) : 0;
     for (let i = 0; i < punches.length; i++) {
       const p = punches[i];
       if (p.owner) continue;
-      p.owner = owner; p.time = now + TUNING.meleeDelay; punchesActive++;
+      p.owner = owner; p.time = now + TUNING.meleeDelay * (mm ? mul(mm.delay) : 1); p.dmg = dmg; p.knock = knock; p.reach = reach; punchesActive++;
       return true;
     }
-    landPunch(owner);        // pool exhausted: resolve at once
+    landPunch(owner, dmg, knock, reach);        // pool exhausted: resolve at once
     return true;
   }
 
-  function landPunch(owner) {
+  function landPunch(owner, dmgMul = 1, knockMul = 1, reachAdd = 0) {
     if (!owner || owner.alive === false || !owner.position) return;
     const physics = game.physics;
     if (!physics || physics.isStub) return;
     const yaw = typeof owner.yaw === 'number' && isFinite(owner.yaw) ? owner.yaw : 0;
     const fx = Math.sin(yaw), fz = Math.cos(yaw);
     _queryPos.set(owner.position.x, owner.position.y + 1, owner.position.z);
-    const found = physics.queryRadius(_queryPos, TUNING.meleeRange + 0.4, GROUPS.CHARACTER);
+    const found = physics.queryRadius(_queryPos, TUNING.meleeRange + reachAdd + 0.4, GROUPS.CHARACTER);
     let best = null, bestScore = Infinity;
     for (let i = 0; i < found.length; i++) {
       const e = physics.entityOf(found[i]);
@@ -718,7 +731,7 @@ export function createCombat(game) {
       const dx = e.position.x - owner.position.x, dz = e.position.z - owner.position.z, dy = e.position.y - owner.position.y;
       if (dy > 1.6 || dy < -1.6) continue;
       const d = Math.hypot(dx, dz);
-      const reach = TUNING.meleeRange + (e.radius || 0.35);
+      const reach = TUNING.meleeRange + reachAdd + (e.radius || 0.35);
       if (d > reach) continue;
       const cos = d > 1e-3 ? (dx * fx + dz * fz) / d : 1;
       if (cos < TUNING.meleeCos) continue;
@@ -727,7 +740,7 @@ export function createCombat(game) {
     }
     if (!best) return;
     const w = WEAPONS.fist;
-    const amount = w.damageMin + game.rng.next() * (w.damageMax - w.damageMin);
+    const amount = (w.damageMin + game.rng.next() * (w.damageMax - w.damageMin)) * dmgMul;
     _mp.set(best.position.x, best.position.y + 1.35, best.position.z);
     _fwd.set(best.position.x - owner.position.x, 0, best.position.z - owner.position.z);
     if (_fwd.lengthSq() < 1e-6) _fwd.set(fx, 0, fz); else _fwd.normalize();
@@ -736,7 +749,7 @@ export function createCombat(game) {
     if (typeof dealt !== 'number' || !isFinite(dealt)) dealt = amount;
     const body = best.body;
     if (body && body.type === CANNON.Body.DYNAMIC && body.mass > 0) {
-      const k = TUNING.meleeKnock * Math.min(body.mass, 90);
+      const k = TUNING.meleeKnock * knockMul * Math.min(body.mass, 90);
       _ci.set(_fwd.x * k, k * 0.25, _fwd.z * k);
       _cp.set(0, 0, 0);
       body.wakeUp();
@@ -839,6 +852,7 @@ export function createCombat(game) {
   const combat = {
     name: 'combat',
     WEAPONS, WEAPON_IDS, FIREARM_IDS, TUNING, stats,
+    modifiers: null,
     createInventory, fire, melee, autoAim, isHostile, leadAim, aimPoint, rockets,
     inventoryOf(owner) { return (owner && inventories.get(owner)) || null; },
     explode(position, opts) {
@@ -870,7 +884,7 @@ export function createCombat(game) {
           if (!p.owner || p.time > now) continue;
           const owner = p.owner;
           p.owner = null; punchesActive--;
-          landPunch(owner);
+          landPunch(owner, p.dmg, p.knock, p.reach);
         }
       }
       rockets.update(game.time.dt);

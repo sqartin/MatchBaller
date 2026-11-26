@@ -81,7 +81,7 @@ export function createDevMenuView(game, dev, { VEHICLE_DEFS, VEHICLE_IDS }) {
   const slider = (key, label, min, max, step) => `<label class="dv-sl"><span>${esc(label)}</span><input type="range" data-r="${key}" min="${min}" max="${max}" step="${step}"><b data-o="${key}"></b></label>`;
 
   const vehBtns = (pick) => VEHICLE_IDS.filter((id) => pick(VEHICLE_DEFS[id])).map((id) => btn('veh', `${esc(VEHICLE_DEFS[id].name)}<small>${esc(id)}</small>`, `data-v="${id}"`)).join('');
-  const vehicles = vehBtns((d) => !d.kind), bikes = vehBtns((d) => d.kind === 'bike'), boats = vehBtns((d) => d.kind === 'boat');
+  const vehicles = vehBtns((d) => !d.kind), bikes = vehBtns((d) => d.kind === 'bike' && !d.pedal), cycles = vehBtns((d) => !!d.pedal), boats = vehBtns((d) => d.kind === 'boat');
 
   const html = `
 <div class="dv-back" data-a="close"></div>
@@ -97,6 +97,9 @@ export function createDevMenuView(game, dev, { VEHICLE_DEFS, VEHICLE_IDS }) {
       ${tog('god', 'Ölümsüzlük')}
       <div class="dv-row" style="margin-top:8px">${btn('heal', 'Can / zırh doldur')}${btn('money', '+10.000 ₺', 'data-v="10000"', 'sun')}${btn('money', '+1.000.000 ₺', 'data-v="1000000"', 'sun')}</div>
       ${tog('superSpeed', 'Süper hız')}${tog('superJump', 'Süper zıplama')}
+      <div class="dv-lbl">Vücut ve beceriler</div>
+      <div class="dv-row">${btn('fit', 'Hepsi maksimum<small>kas, dayanıklılık, beceriler</small>', 'data-v="max"', 'sun')}${btn('fit', 'Beceriler Usta', 'data-v="skills"')}${btn('fit', 'Sıfırla', 'data-v="reset"')}</div>
+      <div class="dv-row">${btn('fit', 'Şişman', 'data-v="fat"')}${btn('fit', 'Kaslı', 'data-v="muscle"')}${btn('fit', 'Zayıf', 'data-v="thin"')}${btn('gym', 'Spor salonuna git', '', 'sun')}</div>
     </section>
     <section data-sec="polis"><h3>Polis</h3>
       <div class="dv-row">${btn('wanted', 'Yıldızları sil', 'data-v="0"')}${[1, 2, 3, 4, 5].map((n) => btn('wanted', '★'.repeat(n), `data-v="${n}"`, 'dv-star')).join('')}</div>
@@ -107,12 +110,17 @@ export function createDevMenuView(game, dev, { VEHICLE_DEFS, VEHICLE_IDS }) {
       <div class="dv-grid">${vehicles}</div>
       <div class="dv-lbl">Motosiklet</div>
       <div class="dv-grid">${bikes}</div>
+      <div class="dv-lbl">Bisiklet</div>
+      <div class="dv-grid">${cycles}</div>
       <div class="dv-lbl">Deniz araçları (en yakın suya / iskeleye, binmiş olarak)</div>
       <div class="dv-grid">${boats}</div>
       <div class="dv-lbl">Uçak</div>
       <div class="dv-row">${btn('plane', 'Uçak (yerde)<small>Martı</small>', 'data-v="marti:ground"', 'sun')}${btn('plane', 'Uçak (havada)<small>Martı</small>', 'data-v="marti:air"', 'sun')}</div>
       <div class="dv-row">${btn('plane', 'Havalimanında<small>Martı · pist başı</small>', 'data-v="marti:airport"', 'sun')}${btn('plane', 'Havalimanında<small>Şimşek jet</small>', 'data-v="simsek:airport"', 'sun')}</div>
       <div class="dv-row">${btn('plane', 'Jet (yerde)<small>Şimşek</small>', 'data-v="simsek:ground"')}${btn('plane', 'Jet (havada)<small>Şimşek</small>', 'data-v="simsek:air"')}</div>
+      <div class="dv-lbl">Ekipman (gear.js)</div>
+      <div class="dv-row">${btn('gear', 'Paraşüt ver', 'data-v="chute"', 'sun')}${btn('gear', 'Jetpack<small>tak / çıkar</small>', 'data-v="jetpack"', 'sun')}</div>
+      <div class="dv-row">${btn('gear', 'Serbest düşüş<small>600 m, paraşütle</small>', 'data-v="skydive"')}${btn('gear', 'Uçaktan atla<small>450 m, Martı</small>', 'data-v="plane"')}</div>
       <div class="dv-row">${btn('repair', 'Aracı onar')}</div>
       ${tog('vehicleInvincible', 'Yenilmez araç')}
     </section>
@@ -248,11 +256,14 @@ export function createDevMenuView(game, dev, { VEHICLE_DEFS, VEHICLE_IDS }) {
           case 'weapons': C.giveAllWeapons(); break;
           case 'ammo': C.fullAmmo(); break;
           case 'heal': C.heal(); break;
+          case 'fit': if (typeof C.fitness === 'function') C.fitness(v); break;
+          case 'gym': if (typeof C.teleportGym === 'function' && C.teleportGym()) dev.close(); return;
           case 'money': C.addMoney(+v); break;
           case 'wanted': C.setWanted(+v); break;
           case 'veh': C.spawnVehicle(v); break;
           case 'plane': { const [ty, wh] = String(v).split(':'); C.spawnAircraft(ty, wh); return; }
           case 'repair': C.repairVehicle(); break;
+          case 'gear': if (game.gear && typeof game.gear.dev === 'function') game.gear.dev(v); if (v === 'skydive' || v === 'plane' || v === 'jetpack') { dev.close(); return; } break;
           case 'time': C.setTime(+v); break;
           case 'waypoint': if (C.teleportWaypoint()) dev.close(); return;
           case 'poi': if (C.teleportPoi(v)) dev.close(); return;

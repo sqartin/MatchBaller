@@ -39,7 +39,7 @@ export async function showroom({ night = false } = {}) {
   const info = () => { game.renderer.info.autoReset = true; game.render(1 / 60); return { calls: game.renderer.info.render.calls, tris: game.renderer.info.render.triangles }; };
   const spawn = (id, x, z, yaw = 0, color) => {
     const def = VEHICLE_DEFS[id];
-    const m = buildVehicleModel(def, { color: color ?? LIVERY[def.livery] ?? PAINT_BY_BODY[def.body][0], plate: '35 LDS ' + (100 + IDS.indexOf(id) * 37) });
+    const m = buildVehicleModel(def, { color: color ?? LIVERY[def.livery] ?? (PAINT_BY_BODY[def.body] || [0x8a8f96])[0], plate: '35 LDS ' + (100 + IDS.indexOf(id) * 37) });
     m.group.position.set(x, 0, z); m.group.rotation.y = yaw;
     game.scene.add(m.group);
     return m;

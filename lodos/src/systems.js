@@ -21,6 +21,17 @@ import { createPolice } from './ai/police.js';
 import { createMilitary } from './ai/military.js';
 import { createMissions } from './story/missions.js';
 import { createActivities } from './gameplay/activities.js';
+import { createCasino } from './gameplay/casino.js';
+import { createSalon } from './gameplay/salon.js';
+import { createDating } from './gameplay/dating.js';
+import { createProperty } from './gameplay/property.js';
+import { createModShop } from './gameplay/modShop.js';
+import { createJobs } from './gameplay/jobs.js';
+import { createRaces } from './gameplay/races.js';
+import { createStadium } from './gameplay/stadium.js';
+import { createFitness } from './gameplay/fitness.js';
+import { createGym } from './gameplay/gym.js';
+import { createGear } from './gameplay/gear.js';
 import { createCameraRig } from './core/camera.js';
 import { createCulling } from './core/culling.js';
 import { createLod } from './core/lod.js';
@@ -55,6 +66,17 @@ const FACTORIES = [
   ['military', createMilitary],
   ['missions', createMissions],
   ['activities', createActivities],
+  ['casino', createCasino],
+  ['salon', createSalon],
+  ['dating', createDating],
+  ['modShop', createModShop],
+  ['property', createProperty],
+  ['jobs', createJobs],
+  ['races', createRaces],
+  ['stadium', createStadium],
+  ['fitness', createFitness],
+  ['gym', createGym],
+  ['gear', createGear],
   ['cameraRig', createCameraRig],
   ['lod', createLod],
   ['culling', createCulling],

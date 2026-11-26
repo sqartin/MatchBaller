@@ -22,10 +22,11 @@
 //   lib.avatarColors(id) → { skin, hair, top, bottom, shoe } | null
 //   ClipSet: has(name), meta(name), sample(name, t, out Float32Array(60)) → out (19×Euler XYZ + hips offset xyz)
 //
-// Skin object (character.skin): { meshes[], spec, near (bool), setNear(bool), dispose(), headO / chestO (skin joint
+// Skin object (character.skin): { meshes[], spec, near (bool), setNear(bool), setShape(girth|null) (bodyShape.js), dispose(), headO / chestO (skin joint
 //   offsets in the procedural HEAD / CHEST bone frame, used by Character.head() / chest()), crown (head joint → top, m) }
 import * as THREE from 'three';
 import { BONE_COUNT, setCharacterLambert } from './characterModel.js';
+import { shapeMatrices } from './bodyShape.js';
 
 const CH = BONE_COUNT * 3 + 3;
 const NEAR = { potato: 16, low: 28, medium: 40, high: 60, ultra: 80 };
@@ -303,6 +304,7 @@ class Skin {
     this._disposed = false;
     this.headO = null; this.chestO = null; this.crown = 0.23;   // joint offsets in the procedural bone frame (hit boxes)
     this.avatars = parts.map((p) => p[0]);
+    this._parts = [];
     for (const av of this.avatars) if (av.lib) av.lib._retain(av);
     for (const [av, part] of parts) {
       for (let k = 0; k < av.count; k++) {
@@ -317,13 +319,13 @@ class Skin {
       const procBones = model.bones;
       // the renderer calls update() once per frame for visible skinned meshes only
       skel.update = function () {
-        const mats = this.boneMatrices;
+        const mats = this.boneMatrices, SY = this.shapeY;   // shapeY: body shape (setShape), per-bone X·S·IBM / S·IBM
         for (let k = 0; k < av.count; k++) {
           const mk = av.map[k];
           if (mk >= 0) {
             const M = procBones[mk].matrixWorld;
             W[k].multiplyMatrices(M, av.X[k]);
-            _m.multiplyMatrices(M, av.Y[k]);
+            _m.multiplyMatrices(M, (SY && SY[k]) || av.Y[k]);
           } else {
             W[k].multiplyMatrices(W[av.par[k] >= 0 ? av.par[k] : 0], av.Lr[k]);
             const ax = av.curl[k];
@@ -331,12 +333,14 @@ class Skin {
               const hc = model.handCurl, c = hc ? (av.curlR[k] ? hc.R : hc.L) : 0.3;
               W[k].multiply(_r.makeRotationAxis(ax, c * av.curlK[k]));
             }
-            _m.multiplyMatrices(W[k], av.IBM[k]);
+            _m.multiplyMatrices(W[k], (SY && SY[k]) || av.IBM[k]);
           }
           _m.toArray(mats, k * 16);
         }
         if (this.boneTexture) this.boneTexture.needsUpdate = true;
       };
+      skel.shapeY = null;
+      this._parts.push({ av, skel, sm: null, Y: null });
       const mesh = new THREE.SkinnedMesh(geo, av.material);
       mesh.bind(skel, new THREE.Matrix4());
       mesh.boundingSphere = geo.boundingSphere;
@@ -356,6 +360,24 @@ class Skin {
     }
     // the procedural mesh stays in the scene graph (its bones carry the weapon attach points) but is not drawn
     model.material.visible = false;
+  }
+
+  /** Body shape (bodyShape.girthProfile per procedural bone, null = the avatar as modelled). */
+  setShape(girth) {
+    for (const part of this._parts) {
+      if (!girth) { part.skel.shapeY = null; continue; }
+      const av = part.av;
+      const sm = shapeMatrices(av.IBM, (k) => av.par[k], (k) => av.map[k], girth, part.sm || (part.sm = []));
+      const Y = part.Y || (part.Y = []);
+      let any = false;
+      for (let k = 0; k < av.count; k++) {
+        if (!sm[k]) { Y[k] = null; continue; }
+        any = true;
+        const m = Y[k] || new THREE.Matrix4();
+        Y[k] = av.map[k] >= 0 ? m.multiplyMatrices(av.X[k], sm[k]) : m.copy(sm[k]);
+      }
+      part.skel.shapeY = any ? Y : null;
+    }
   }
 
   /** Near: realistic skin; far: the procedural low body. */

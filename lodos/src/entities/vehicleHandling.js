@@ -93,6 +93,11 @@ const TYPES = {
   // two-wheelers: narrow virtual track (vehicles.js keeps them upright and leans the model), light, quick steering
   kartal: { guardAt: 0.5, longRatio: 1.15, t100: 3.4, gears: 6, v1: 85, fF: 1.9, fR: 2.0, zeta: 0.7, up: 0.1, droop: 0.1, comF: 0.34, fw: 0.5, arb: 0.6, arbF: 0.5, rearGrip: 1.02, peak: 8, slide: 0.85, tc: 1.8, shift: 0.07, bias: 0.7, lock: 30, steerIn: 5.5, steerOut: 7, allow: 0.6, counter: 0.4, yawI: 0.75, rollI: 2.5, rollC: 0.05, yawDamp: 0.5, hiStab: 1.6, down: 0.02, curve: { peak: 0.78, low: 0.55, high: 0.85 }, yb: 0.3, hbTurn: 0.2 },
   serce: { guardAt: 0.5, t100: 13, gears: 3, v1: 42, fF: 1.7, fR: 1.8, zeta: 0.68, up: 0.09, droop: 0.09, comF: 0.3, fw: 0.45, arb: 0.6, arbF: 0.5, rearGrip: 1.0, peak: 8.5, lock: 34, steerIn: 5.5, steerOut: 7, allow: 0.6, counter: 0.4, yawI: 0.75, rollI: 2.5, rollC: 0.05, yawDamp: 0.5, down: 0, curve: { peak: 0.5, low: 0.8, high: 0.7 }, yb: 0.22, hbTurn: 0.2 },
+  // bicycles (def.pedal, gameplay/gearBicycle.js): one fixed gear, flat "leg" torque, freewheel (no engine brake); for
+  // pedal defs t100 is the time from 0 to 75 % of the top speed (see the launch target below)
+  kumru: { guardAt: 0.5, t100: 6.5, gears: 1, v1: 38.3, shift: 0.05, fF: 1.8, fR: 1.9, zeta: 0.7, up: 0.06, droop: 0.06, comF: 0.45, fw: 0.42, arb: 0.6, arbF: 0.5, rearGrip: 1.0, peak: 8, slide: 0.85, lock: 42, steerIn: 5.5, steerOut: 7, allow: 0.6, counter: 0.4, yawI: 0.7, rollI: 2.5, rollC: 0.05, yawDamp: 0.5, down: 0, decel: 6.5, ebrake: 0.01, curve: { peak: 0.25, low: 0.92, high: 0.85 }, yb: 0.2, hbTurn: 0.15 },
+  cekirge: { guardAt: 0.5, t100: 5, gears: 1, v1: 36.2, shift: 0.05, fF: 1.9, fR: 2.0, zeta: 0.7, up: 0.05, droop: 0.05, comF: 0.45, fw: 0.42, arb: 0.6, arbF: 0.5, rearGrip: 1.0, peak: 8, slide: 0.85, lock: 45, steerIn: 6, steerOut: 7.5, allow: 0.6, counter: 0.4, yawI: 0.6, rollI: 2.5, rollC: 0.05, yawDamp: 0.45, down: 0, decel: 7, ebrake: 0.01, curve: { peak: 0.25, low: 0.92, high: 0.85 }, yb: 0.16, hbTurn: 0.3 },
+  karaca: { guardAt: 0.5, t100: 5.8, gears: 1, v1: 42.6, shift: 0.05, fF: 1.5, fR: 1.6, zeta: 0.62, up: 0.09, droop: 0.08, comF: 0.45, fw: 0.42, arb: 0.6, arbF: 0.5, rearGrip: 1.0, peak: 8.5, slide: 0.86, lock: 42, steerIn: 5.5, steerOut: 7, allow: 0.6, counter: 0.4, yawI: 0.7, rollI: 2.5, rollC: 0.05, yawDamp: 0.5, down: 0, decel: 7.5, ebrake: 0.01, offroad: 0.9, curve: { peak: 0.25, low: 0.92, high: 0.85 }, yb: 0.22, hbTurn: 0.2 },
   // boats: only the mass properties / CoM / seats are used (entities/boatPhysics.js runs them)
   yunus: { comF: 0.06, fw: 0.5, gears: 1, v1: 100 },
   lodos23: { comF: 0.05, fw: 0.5, gears: 1, v1: 88 },
@@ -216,7 +221,7 @@ function buildHandling(def) {
   const launch = {
     power, gears, curve: c.curve, stall: stallMax, shiftTime: c.shift + 0.05, mass: m, g,
     muLong: muLat * tyre.longRatio, tcEff, frontWeight: c.fw, comH: comY * (1 - c.pitchC), wheelBase: L,
-    drive: def.drive, frontShare: c.frontShare, drag, roll, target: 27.78,
+    drive: def.drive, frontShare: c.frontShare, drag, roll, target: def.pedal ? vTop * 0.75 : 27.78,   // bicycles never see 100 km/h
   };
   const solveKey = JSON.stringify([launch, c.t100, vTop, rpmTop, c.gears, m]);
   const solved = HANDLING_TABLE[solveKey];
@@ -224,7 +229,7 @@ function buildHandling(def) {
     power = launch.power = solved[0]; drag = launch.drag = solved[1];
   } else {
     for (let pass = 0; pass < 4; pass++) {
-      let lo = 5e3, hi = m * 520;                              // W; upper bound = 520 W/kg at the wheels
+      let lo = def.pedal ? 100 : 5e3, hi = m * 520;                              // W; upper bound = 520 W/kg at the wheels
       for (let i = 0; i < 26; i++) {
         launch.power = (lo + hi) / 2;
         if (launchTime(launch) > c.t100) lo = launch.power; else hi = launch.power;

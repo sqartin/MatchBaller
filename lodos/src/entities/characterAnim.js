@@ -20,7 +20,8 @@
 //   new Animator(model, seed)               model from characterModel.js
 //   anim.in                                 inputs written by the character every frame (see constructor)
 //   anim.update(dt)                         writes bone rotations + hips height
-//   anim.punch(), recoil(), flinch(k), land(speed), reset()
+//   anim.punch(kind?), recoil(), flinch(k), land(speed), reset()   kind: characterStrikes.js STRIKE (fighting-style combos)
+//   anim.overlay                            optional fn(anim, T, dt, hipsY) → hipsY run after every layer (gym exercise poses)
 //   anim.step                               0 | 1 (left foot) | 2 (right foot): a foot touched down during the last update
 //   anim.punching                           true while a punch plays
 //   anim.heldWeapon                         weapon id found on model.rightHand (child mesh with userData.weapon) or null
@@ -52,6 +53,8 @@
 // lifts, slides back and returns while the gun dips and cants).
 import * as THREE from 'three';
 import { BONE as B, BONE_COUNT, THIGH, SHIN } from './characterModel.js';
+import { gearLayer } from './characterAnimGear.js';      // gameplay/gear.js poses: skydive, canopy, jetpack, pedalling
+import { strikePose, STRIKE_INFO } from './characterStrikes.js';
 
 const TAU = Math.PI * 2;
 const LEG = THIGH + SHIN;
@@ -193,6 +196,7 @@ export class Animator {
       climbStage: 0, climbU: 0, climbRungs: 1, climbFace: null, climbVault: false, climbRail: 0, climbLand: false,
       ledge: null,       // world point on the edge top where the hands are planted while climbing (Vector3 | null)
       lookYaw: null, lookPitch: 0,   // head look target relative to the body, null = none
+      gear: null,        // gameplay/gear.js pose (characterAnimGear.js): { name: 'freefall'|'chute'|'jetpack'|'pedal', ... } | null
       stoop: model.look.stoop || 0,
     };
     this.phase = ((seed * 0.6180339) % 1 + 1) % 1;
@@ -208,7 +212,8 @@ export class Animator {
   }
 
   reset() {
-    this.w = { loco: 0, run: 0, air: 0, pose: 0, aim: 0, rag: 0, look: 0, seat: 0, swim: 0 };
+    this.w = { loco: 0, run: 0, air: 0, pose: 0, aim: 0, rag: 0, look: 0, seat: 0, swim: 0, gear: 0 };
+    this.gearGrip = 0; this.gearSt = null;     // characterAnimGear.js state
     this.swimPh = 0; this.swimSpd = 0; this.swimRoll = 0; this.stroke = 0;
     this.swimMode = { tread: 1, breast: 0, crawl: 0 };
     this.poseName = null; this.poseDrop = 0; this.poseLegs = 0;
@@ -227,7 +232,7 @@ export class Animator {
   /** Bring it back up (cancels a running holster). */
   draw() { this.holstering = false; }
 
-  punch() { if (this.punchT < 0 || this.punchT > 0.7) this.punchT = 0; }
+  punch(kind = 0) { if (this.punchT < 0 || this.punchT > 0.7) { this.punchT = 0; this.punchKind = kind > 0 && STRIKE_INFO[kind] ? kind | 0 : 0; } }
   recoil(k = 1) { this.recoilK = Math.min(1.6, this.recoilK + k); }
   flinch(k = 1, dir = 1) { this.flinchK = Math.min(1.5, this.flinchK + k); this.flinchDir = dir; }
   /** Landing impact (m/s downward) → compression spring. */
@@ -504,9 +509,11 @@ export class Animator {
     // ---- punch (wind-up → strike → recover)
     this.punching = this.punchT >= 0;
     if (this.punchT >= 0) {
-      this.punchT += dt / 0.4;
+      const pk = this.punchKind | 0;
+      this.punchT += dt / (pk ? STRIKE_INFO[pk].dur : 0.4);
       const u = this.punchT;
       if (u >= 1) this.punchT = -1;
+      else if (pk) hipsY += strikePose(this, pk, u, T);
       else {
         const guard = sstep(0, 0.16, u) * (1 - sstep(0.72, 1, u)), ext = sstep(0.2, 0.42, u) * (1 - sstep(0.52, 0.85, u)), wind = sstep(0, 0.18, u) * (1 - sstep(0.18, 0.36, u));
         this._blend(B.UAR, mix(-0.55 + 0.5 * wind, -1.5, ext), 0.15, mix(0.1, 0.3, ext), guard);
@@ -555,6 +562,12 @@ export class Animator {
       hipsY *= 1 - a; hipsX *= 1 - a;
     }
 
+    // ---- optional overlay layer (gym exercises, gameplay/gymGames.js): fn(anim, T, dt, hipsY) → hipsY
+    if (this.overlay) { const r = this.overlay(this, T, dt, hipsY); if (r === r && typeof r === 'number') hipsY = r; }
+
+    // ---- gear layer (characterAnimGear.js: skydive / canopy / jetpack / pedalling)
+    if (I.gear || W.gear > 0.002) { hipsY = gearLayer(this, dt, t, hipsY, limp); hipsX *= 1 - W.gear; hipsZ *= 1 - W.gear; }
+
     // ---- write the bones
     const bones = this.bones;
     for (let i = 0; i < BONE_COUNT; i++) { const j = i * 3; bones[i].rotation.set(T[j], T[j + 1], T[j + 2]); }
@@ -566,7 +579,7 @@ export class Animator {
     this._weaponHold(dt, limp);
     // finger curl for skinned hands (characterSkins reads model.handCurl): relaxed, gripping a gun / the wheel, fist
     const hc = this.model.handCurl || (this.model.handCurl = { L: 0.3, R: 0.3 });
-    const wheel = this.poseName === 'drive' || this.poseName === 'ride' ? W.pose : 0, fist = this.punching ? 1 : 0, lax = 0.3 + 0.25 * W.rag - 0.16 * W.swim;
+    const wheel = Math.max(this.poseName === 'drive' || this.poseName === 'ride' ? W.pose : 0, this.gearGrip * W.gear), fist = this.punching ? 1 : 0, lax = 0.3 + 0.25 * W.rag - 0.16 * W.swim;
     hc.R = lax + Math.max(1.2 * Math.min(1, this.holdW * this.holdIn), 0.9 * wheel, 1.25 * fist) * (1 - W.rag);
     hc.L = lax + Math.max(1.1 * Math.min(1, this.supportW || 0), 0.9 * wheel, 1.25 * fist) * (1 - W.rag);
   }

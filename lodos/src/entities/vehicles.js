@@ -28,7 +28,8 @@
 //            lean                         bikes: current visual lean (rad, + = towards the right side)
 //   Two-wheelers (def.kind 'bike'): the raycast sim runs on a narrow virtual track and is held upright every step
 //            (roll angle + roll rate driven to zero); the drawn model (and the seated rider, parented to the group) leans
-//            into the turn from the lateral acceleration. A hard crash (> BIKE_THROW m/s) throws the rider off (ragdoll;
+//            into the turn from the lateral acceleration. A hard crash (> BIKE_THROW m/s × vehicle.throwMul, default 1; raised by the
+//            motorcycle skill, gameplay/fitness.js) throws the rider off (ragdoll;
 //            the player is put out by game.player.exitVehicle first). Traffic bikes show a stand-in helmeted rider
 //            (model.setRider) while their driver is the traffic placeholder.
 //   Boats (def.kind 'boat'): entities/boatPhysics.js BoatSim instead of VehicleSim (buoyancy on the sea, no driving on
@@ -69,7 +70,7 @@ const HIT_MIN_SPEED = 3.5;      // impacts below this do no damage (m/s)
 const HIT_DAMAGE = 7;           // health per m/s above HIT_MIN_SPEED
 const HIT_WINDOW = 0.3;         // contacts within this time count as one impact (the hardest one)
 const WRECK_COLOR = 0x17150f;
-const LIVERY_COLOR = { taxi: 0xf2b705, police: 0xf4f5f7 };
+const LIVERY_COLOR = { taxi: 0xf2b705, police: 0xf4f5f7, ambulance: 0xf3f4f2, fire: 0xb3121a };   // ambulance / fire: gameplay/jobs.js
 const PLATE_LETTERS = 'ABCDEFGHJKLMNPRSTUVYZ';
 const RAIL_GAIN = 0.3;          // share of the rail error removed per physics step
 const RAIL_SNAP = 3;            // rail error (m) beyond which the body is teleported instead
@@ -421,7 +422,7 @@ class Vehicle {
   // ------------------------------------------------------------------------------------------- feedback
   _updateAudio(asleep) {
     const audio = this._sys.game.audio, sim = this.sim, pos = this.position;
-    const running = this.engineOn && this.alive;
+    const running = this.engineOn && this.alive && !this.def.pedal;     // bicycles (def.pedal): silent
     if (running) {
       if (!this._engineSnd && !this._engineTried) {
         this._engineTried = true;
@@ -496,7 +497,7 @@ class Vehicle {
     }
     // exhaust puffs on launch and on upshifts
     this._exhT -= dt;
-    if (this._exhT <= 0 && this.engineOn && this.alive && ((sim.throttle > 0.6 && speed < 9) || this._shiftFx)) {
+    if (this._exhT <= 0 && this.engineOn && this.alive && !this.def.pedal && ((sim.throttle > 0.6 && speed < 9) || this._shiftFx)) {
       this._exhT = this._shiftFx ? 0.02 : 0.08;
       const ex = this.model.anchors.exhaust;
       if (ex && ex.length) {
@@ -587,7 +588,7 @@ class Vehicle {
       }
     }
 
-    if (this.isBike && speed > BIKE_THROW && this._throwT <= 0 && this.driver && !(otherEntity && CHARACTER_KINDS[otherEntity.kind])) this._throwRider(speed, ev.normal);
+    if (this.isBike && speed > (this.def.throwSpeed || BIKE_THROW) * (this.throwMul > 0 ? this.throwMul : 1) && this._throwT <= 0 && this.driver && !(otherEntity && CHARACTER_KINDS[otherEntity.kind])) this._throwRider(speed, ev.normal);
 
     if (speed > HIT_MIN_SPEED && this.alive) {
       let k = 1;
@@ -731,7 +732,7 @@ class Vehicle {
         if (!this.engineOn) {
           this.engineOn = true;
           _p.copy(this.position); _auo.volume = 1; _auo.pitch = 1;
-          this._sys.game.audio.play('engine_start', _auo);
+          if (!this.def.pedal) this._sys.game.audio.play('engine_start', _auo);
         }
         if (this.mode === 'parked') this.setMode('physics');
         this.body.wakeUp();

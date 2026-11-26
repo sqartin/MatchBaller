@@ -336,11 +336,16 @@ function cafe(R) {
   R.view = { position: [-0.9, 2.0, cz - 3.0], lookAt: [1.9, 1.3, cz + 0.6], fov: 52 };
 }
 
+/** Extra room kinds registered by other modules: kind → fn(R, helpers { shell, box, plant, chair, seatRow }) filling the
+ *  spec like the built-in kinds (gameplay/gymRoom.js registers 'gym'). */
+export const ROOM_BUILDERS = {};
+
 export function buildRoom(kind, opts = {}) {
   const R = { kind, W: 14, D: 12, H, body: new Kit(), glow: new Kit(), boxes: [], staff: [], lights: [], weapons: [], models: [], seats: [], talk: null, spawn: null, exit: null, view: null, stand: null, links: [], arrive: {} };
   if (kind === 'hospital') hospital(R);
   else if (kind === 'cafe') cafe(R);
   else if (kind === 'food') food(R);
+  else if (typeof ROOM_BUILDERS[kind] === 'function') ROOM_BUILDERS[kind](R, { shell, box, plant, chair, seatRow });
   else if (kind === 'gun') gun(R, Array.isArray(opts.weapons) ? opts.weapons : ['pistol', 'smg', 'shotgun', 'rifle']);
   else clothes(R);
   return R;

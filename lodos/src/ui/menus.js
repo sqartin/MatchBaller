@@ -7,7 +7,8 @@
 // setScheme(s), dispose(), showAbout(), titleCam. Emits 'ui:menu' { open, screen } and, on "Ana Menüye Dön", 'ui:quitToMenu'.
 // Title screen: while the main menu is the root in game mode 'menu', titleCam.js flies the camera around the bridge.
 // Settings are tabbed (Grafik / Ses / Kontroller / Oynanış): Q / E, LB / RB or ← → on the tab strip switch tabs.
-// Pause menu shows "Geliştirici" when game.devmenu is a real system (closes the pause menu, then devmenu.open()).
+// Pause menu shows "İstatistikler" (body stats, skills, fighting styles: gameplay/fitness.js renderPanel) when game.fitness
+// is a real system, and "Geliştirici" when game.devmenu is a real system (closes the pause menu, then devmenu.open()).
 import { formatMoney } from '../core/util.js';
 import { h, frag, num, str, sfx, setClass, ICONS } from './uiDom.js';
 import { SETTINGS_TABS, SCHEMES, CONTROLS, TIPS, LEGEND, CREDITS, LICENSES } from './menuData.js';
@@ -409,10 +410,12 @@ export function createMenus(game, layer, deps) {
       if (where) head.appendChild(h('div', 'lm-where', where));
       col.appendChild(head);
       const dev = game.devmenu && game.devmenu.isStub !== true && typeof game.devmenu.open === 'function';
+      const fit = game.fitness && game.fitness.isStub !== true && typeof game.fitness.renderPanel === 'function';
       list(col, [
         ['Devam Et', () => hide()],
         ['Harita', () => open('map')],
         ['Görevler', () => open('missions')],
+        fit && ['İstatistikler', () => open('stats')],
         ['Ayarlar', () => open('settings')],
         dev && ['Geliştirici', () => { hide(); try { game.setPaused(false); game.devmenu.open(); } catch (err) { console.error('[ui] devmenu failed', err); } }, 'dev'],
         ['Ana Menüye Dön', () => confirm({
@@ -595,6 +598,15 @@ export function createMenus(game, layer, deps) {
       st.afterMount = () => { try { if (mm && typeof mm.openFullMap === 'function') mm.openFullMap(mapHost); } catch (err) { console.error('[ui] full map failed', err); } };
       st.cleanup = () => { try { if (mm && typeof mm.closeFullMap === 'function') mm.closeFullMap(); } catch (err) { /* optional API */ } };
       return scr;
+    },
+
+    // body stats + skills + fighting styles (gameplay/fitness.js builds the content)
+    stats() {
+      return panel('İstatistikler', { wide: true }, (body) => {
+        const f = game.fitness;
+        if (f && f.isStub !== true && typeof f.renderPanel === 'function') { try { f.renderPanel(body); } catch (err) { console.error('[ui] stats panel failed', err); } }
+        else body.appendChild(h('div', 'lm-empty', 'İstatistik yok.'));
+      });
     },
 
     missions() {

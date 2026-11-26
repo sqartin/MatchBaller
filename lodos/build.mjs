@@ -54,7 +54,7 @@ const assetsOut = path.join(dist, 'assets');
 await rm(assetsOut, { recursive: true, force: true });
 const manifest = await buildAssetManifest(assetsSrc);
 if (manifest) {
-  for (const d of ['textures', 'sky', 'models', 'trees', 'voice']) {   // voice: mp3 + index.json (usage.json stays out)
+  for (const d of ['textures', 'sky', 'models', 'trees', 'voice', 'radio']) {   // voice / radio: mp3 + index.json (usage.json stays out)
     if (existsSync(path.join(assetsSrc, d))) await cp(path.join(assetsSrc, d), path.join(assetsOut, d), { recursive: true, filter: (p) => !p.endsWith('.json') || p.endsWith('index.json') });
   }
   if (existsSync(path.join(assetsSrc, 'CREDITS.md'))) await cp(path.join(assetsSrc, 'CREDITS.md'), path.join(assetsOut, 'CREDITS.md'));

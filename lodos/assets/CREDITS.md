@@ -175,3 +175,32 @@ atlas per car (paint mask in the alpha channel), geometry re-oriented to the gam
 
 The jet ski (Yunus), the scooter (Serçe), the stand-in traffic riders, the Poyraz GT (`sport`), Karayel (`muscle`),
 Kervan truck (`truck`), the Akbaba pair and the armour are procedural.
+
+## Radio music (assets/radio) — CC BY 4.0
+
+Recorded songs on the in-game car radio (src/audio/radio.js) are by **Kevin MacLeod** ([incompetech.com](https://incompetech.com)),
+licensed under [Creative Commons: By Attribution 4.0](https://creativecommons.org/licenses/by/4.0/) ([legal code](https://creativecommons.org/licenses/by/4.0/legalcode)).
+Copies were obtained from public GitHub mirrors that redistribute the incompetech files under the same licence
+(github.com/dinglegames/dingle-radio, github.com/Geigle/TheBattery, github.com/danskulmusic/kevin-macleod).
+
+**Changes made** (tools/radio-gen.mjs): down-mixed to mono, resampled to 24 kHz, loudness-levelled (EBU R128, linear),
+faded in / out at the ends, encoded as 40 kbps MP3 and cut into ~20 s pieces. The six TheBattery files are 120 s excerpts
+of the originals (with a 5 s fade-out added). The songs are shown in game with their credit when they start playing,
+and on the "Hakkında" screen.
+
+- "Volatile Reaction" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 — Boğaz Rock
+- "Rocket Power" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 — Boğaz Rock
+- "Killers" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 — Boğaz Rock
+- "Hard Boiled" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 — Boğaz Rock
+- "Hitman" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 — Kaldırım FM
+- "Cipher" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 — Kaldırım FM
+- "Digya" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 — Anadolu Ekspres
+- "Tabuk" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 — Anadolu Ekspres
+- "Club Seamus" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 — Gece Vardiyası
+- "Cloud Dancer" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 — Moda FM
+- "Le Grand Chase" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 — Çay Ocağı Radyo
+- "Hillbilly Swing" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 — Çay Ocağı Radyo
+- "Sergio's Magic Dustbin" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 — Çay Ocağı Radyo
+
+All other radio content (procedural songs, jingles, scanner chatter, station names, DJs, adverts and news texts) is
+original to this game.

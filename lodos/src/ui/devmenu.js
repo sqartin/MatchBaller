@@ -9,6 +9,7 @@
 //   cheats                       every cheat as a plain function (the panel calls these; tests may too):
 //     giveAllWeapons(), fullAmmo(), setInfiniteAmmo(bool)
 //     setGod(bool), heal(), addMoney(n)
+//     fitness(kind 'max'|'skills'|'fat'|'muscle'|'thin'|'reset') → bool, teleportGym() → bool    (body stats / skills, gyms)
 //     setSuperSpeed(bool), setSuperJump(bool)
 //     clearWanted(), setWanted(n 0..5), setPoliceOff(bool)
 //     spawnVehicle(typeId) → Vehicle|null (in front of the camera), repairVehicle() → bool, setVehicleInvincible(bool)
@@ -153,6 +154,10 @@ export function createDevMenu(game) {
   }
 
   const cheats = {
+    /** Body stats / skills (gameplay/fitness.js cheat): 'max' | 'skills' | 'fat' | 'muscle' | 'thin' | 'reset'. */
+    fitness(kind) { const f = game.fitness; return real(f) && typeof f.cheat === 'function' ? f.cheat(kind) === true : false; },
+    /** Teleport in front of the nearest gym door (gameplay/gym.js). */
+    teleportGym() { const g = game.gym; return real(g) && typeof g.teleportNear === 'function' ? g.teleportNear() === true : false; },
     giveAllWeapons() {
       const p = player(), W = weapons();
       if (!p || !p.inventory || !W) return false;

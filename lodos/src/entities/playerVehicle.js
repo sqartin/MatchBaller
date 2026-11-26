@@ -37,7 +37,7 @@ const REVERSE_HOLD = 0.22;
 const SCAN_EVERY = 0.12;
 const TXT_ENTER = 'Araca bin', TXT_EXIT = 'Araçtan in', TXT_LOCKED = 'Araç kilitli';
 const TXT_ENTER_BIKE = 'Motosiklete bin', TXT_ENTER_BOAT = 'Tekneye bin', TXT_ENTER_JET = 'Jet skiye bin', BOARD_RANGE = 2.6;
-const enterText = (v) => (v.isAircraft ? TXT_ENTER_AIR : v.isBoat ? (v.def && v.def.body === 'jetski' ? TXT_ENTER_JET : TXT_ENTER_BOAT) : v.isBike ? TXT_ENTER_BIKE : TXT_ENTER);
+const enterText = (v) => (v.isAircraft ? TXT_ENTER_AIR : v.isBoat ? (v.def && v.def.body === 'jetski' ? TXT_ENTER_JET : TXT_ENTER_BOAT) : v.isBike ? (v.def && v.def.pedal ? 'Bisiklete bin' : TXT_ENTER_BIKE) : TXT_ENTER);
 const TXT_ENTER_AIR = 'Uçağa bin', TXT_EXIT_AIR = 'Uçaktan in', TXT_SLOW_AIR = 'İnmek için yere in ve 20 km/sa altına yavaşla';
 
 const num = (v, d = 0) => (typeof v === 'number' && v === v && v !== Infinity && v !== -Infinity ? v : d);
@@ -159,7 +159,7 @@ export function createVehicleControl(game, player, state) {
     setPrompt(null); setHint(v.isAircraft ? null : TXT_EXIT);
     game.input.setContext(v.isAircraft ? 'air' : 'vehicle');
     game.cameraRig.follow(v, v.isAircraft ? 'aircraft' : 'vehicle');
-    radio(true);
+    radio(!(v.def && v.def.pedal));        // bicycles have no radio
     holster(true);
     const hud = game.ui.hud;
     if (hud && typeof hud.showVehicle === 'function' && v.def && v.def.name) hud.showVehicle(v.def.name);
@@ -310,7 +310,7 @@ export function createVehicleControl(game, player, state) {
     if (typeof v.applyInput === 'function') v.applyInput(inp, dt, control);
     if (!control) { game.cameraRig.lookBack = false; return; }
     airHintT -= dt;
-    if (airHintT <= 0) { airHintT = 0.25; setHint(v.canExit ? TXT_EXIT_AIR : null); }
+    if (airHintT <= 0) { airHintT = 0.25; setHint(v.canExit ? TXT_EXIT_AIR : (game.gear && typeof game.gear.bailHint === 'function' && game.gear.bailHint(v)) || null); }   // gear.js: 'Paraşütle atla'
     const r = game.audio.radio;
     if (r && typeof r.next === 'function') {
       if (inp.pressed('radioNext')) r.next();
@@ -407,6 +407,7 @@ export function createVehicleControl(game, player, state) {
       const spd = Math.abs(num(v.speed));
       if (opts && opts.instant) return dismount(false, !!opts.silent);
       if (v.isAircraft) {
+        if (v.canExit === false && game.gear && typeof game.gear.bailOut === 'function' && game.gear.bailOut(v)) return true;   // gear.js: jump with a parachute
         if (v.canExit === false) { game.ui.notify(TXT_SLOW_AIR, { seconds: 2.5 }); game.audio.play('ui_back'); return false; }
         return dismount(false, false);
       }

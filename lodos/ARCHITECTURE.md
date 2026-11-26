@@ -132,6 +132,8 @@ Keyboard driving: W throttle, S brake, A/D steer. Gamepad supported (standard ma
 ✱ createEngine(vehicleDef) → { update({ rpm: 0..1, throttle: 0..1, speed: m/s, gear?: int, slip?: 0..1, onGround?: bool }, position: Vector3, isPlayer: bool), dispose() }
 ✱ setListener(position, forward, up)     called every frame by cameraRig
 ✱ radio: { stations: [{id, name}], current: id|null, set(id|null), next(), prev(), setActive(bool) }   → 'radio:changed' {id, name}
+  (audio/radio.js + radioData.js: 7 live-timeline stations + police scanner, per-vehicle memory, parked-car stereo, settings.radioVolume;
+   recorded songs = assets/radio (Kevin MacLeod, CC BY 4.0, tools/radio-gen.mjs); DJ / ads / news as text → 'radio:caption' (ui/hudRadio.js))
 ✱ music(cue|null)                        adaptive score outside the radio: 'menu' | 'tension' | 'chase' | 'calm' | 'finale' | null
 ✱ duck(amount 0..1, seconds)             lower music under dialogue
 ✱ setPaused(bool)
@@ -476,3 +478,102 @@ system init. **Every use must keep a procedural fallback** for when `game.assets
   bands, POLİS decals (`sideDecal`, hugging the side surface) and plates work on textured cars; lamp glow is limited to
   unpainted texels (`uTexd`).
 - Still procedural (and the fallback of every pack): `sport`, `muscle`, `truck`, the Akbaba pair, the armour.
+
+## Side events v3 — jobs, races, stadium (`gameplay/jobs.js`, `races.js`, `stadium.js`)
+- Registered after `activities`: `jobs` (vehicle jobs: taxi / ambulans / itfaiye / police vigilante / serce courier, endless
+  levels, perks saved under `jobs`), `races` (6 open races: 2 street, 2 motorbike, 2 boat; records under `races`),
+  `stadium` (Kadıköy Stadyumu gate → 8 Parkuru / Yıkım Derbisi / Toprak Parkuru; records under `stadium`). Races and stadium
+  events run through `missions.launch` (side missions). Helpers: `eventKit.js` (Path, TrackDriver off-road AI, instanced
+  course rings + start flags), `eventUI.js` (event key plate J / 2 / tap, nitro plate, race panel, results card, picker;
+  shared instance at `game.jobs.ui`), `raceRunner.js`, `jobTypes.js`, `waterCannon.js` (fire-truck monitor, FIRE button).
+- New vehicle defs `ambulans` (Hamal pack, livery 'ambulance') and `itfaiye` (procedural truck, livery 'fire'); atlas regions
+  `ATLAS.ambulance` / `ATLAS.fire`. ui blips may carry `badge` (a minimapIcons PLACE kind) — drawn as that badge, never
+  pinned to the radar edge.
+
+## Body stats, skills, gyms (`gameplay/fitness.js`, `gym.js`)
+- System `fitness` (game.fitness; registered after `stadium`): San Andreas style body stats Kas / Yağ / Dayanıklılık (0..100)
+  and skills (0..1000: Acemi < 350 ≤ Orta < 1000 = Usta) for pistol / smg / rifle / shotgun / sniper (hits, kills, head
+  shots), driving, motorbike, cycling (bicycles: def.pedal), flying, swimming. Saved under `fitness` (flow:saved, newGame
+  resets, continue reloads). Data + rules: `fitnessData.js`; DOM (sprint-stamina bar under the health bars, stat toasts,
+  pause-menu "İstatistikler" panel): `fitnessUI.js`. Dev menu: Oyuncu → "Vücut ve beceriler" (`devmenu.cheats.fitness(kind)`).
+- Hooks it drives (all optional, default = old behaviour): `combat.modifiers` { melee(owner), weapon(owner, id) }
+  (damage / knock / strike / cadence / reach; spread / reload / fire rate), `playerFoot` asks `fitness.canSprint()`,
+  `sprintSpeed(base)`, `assistRange(weaponId)`; Character `swimMul` / `climbRate`; VehicleSim `gripMul` / `stabMul`;
+  Vehicle `throwMul` (bikes); Aircraft `skillK` (aircraftFlight). Muscle raises `character.maxHealth` (100 + 0.3·kas).
+- Body shape: `entities/bodyShape.js` widens bones across their length inside the bone matrices (realistic skin:
+  `skin.setShape(girth)`; procedural body: own `skeleton.update`) — no new geometry, animation / IK untouched.
+- Fighting styles (temel, boks, kickboks, sokak): combos of strikes from `entities/characterStrikes.js` (jab, hook,
+  uppercut, kicks, knee, elbow) played through `character.punch(kind)` → `anim.punch(kind)`; NPCs with
+  `character.fightStyle` use them too. `anim.overlay` (fn(anim, T, dt, hipsY) → hipsY) = exercise poses.
+- System `gym` (game.gym): three "Demir Spor" gyms (Üsküdar near the start, Beşiktaş, Kadıköy) on free buildings found
+  at runtime (facade on a sidewalk), fronts in 3 draw calls, map badge 'gym' (minimapIcons). Interior = room kind 'gym'
+  (`gymRoom.js`, registered in `interiorRooms.ROOM_BUILDERS`) entered through `activities.interiors`; minigames
+  (`gymGames.js`): bench / dumbbells (alternate taps), treadmill / bike (pace zone; fall off the treadmill), punching bag
+  (timed hits), trainer sparring → style learned. Gym gains are capped per game day.
+
+## Gear v1 — parachute, jetpack, bicycles (`gameplay/gear.js`, system `gear` after `stadium`)
+- Helpers: `gearParachute.js` (freefall / canopy motor + ram-air canopy, lines, pack), `gearJetpack.js` (backpack, flames,
+  thruster loop 'fire', hover / up / down motor), `gearBicycle.js` (crank sets, pedalling pose, mashing, bunny hop,
+  surfaces, ambient cyclists), `gearUI.js` (altimeter, touch plates via `input.touch.addZone`, key hints).
+- Character hooks (`characters.js`, gear block): `character.gearMotor { fixed(ch, h, body) → bool }` takes over the fixed
+  step (NORMAL phase, after ragdoll / climb), `gearPose` (→ `anim.in.gear`; a seated rider reads `vehicle.gearPose`),
+  `gearMove(out, consume)`, `resetFall()`. Pose layer `entities/characterAnimGear.js` (freefall / chute / jetpack / pedal).
+- Parachute: save key `gear { chute }`; any fall < −9 m/s with > 20 m below starts the freefall; "Paraşüt aç" (Space /
+  plate) → canopy; no parachute = crash (normal fall damage) or swim. `playerVehicle.exit()` asks `gear.bailOut(plane)`
+  while airborne (automatic parachute, "Paraşütle atla" hint via `gear.bailHint`). Pickups: Galata gallery (+ ticket lift),
+  bridge tower tops, Kız Kulesi balcony; airport hangar counter 150 ₺. Camera: aircraft chase on a proxy while falling.
+- Jetpack: dev menu, pickups at the military helipad / behind airport Hangar 2; Space·YUKARI up, Ctrl·X·AŞAĞI down;
+  pistol / SMG only while flying; dropped when entering a vehicle, lost on death.
+- Bicycles: `vehicleDefs` `pedal: true` (kind 'bike'): `kumru` (citybike), `cekirge` (bmx), `karaca` (mtb, `offroad`);
+  models `entities/vehicleModelBicycle.js` (via `vehicleModelExtra.extraType`), one-gear handling in `vehicleHandling`
+  (pedal defs: launch target = 75 % of the top speed), no engine sound / exhaust / radio, `throwSpeed`. Racks near
+  POIs (+ Belgrad trail head) spawn a parked bicycle when the player comes within 140 m. Dev menu: Araç → Bisiklet,
+  Ekipman (Paraşüt ver, Jetpack, Serbest düşüş, Uçaktan atla).
+
+## Leisure v3 — casino, barber / tattoo, dating (`gameplay/casino.js`, `salon.js`, `dating.js`)
+- Registered after `activities`: `casino`, `salon`, `dating`. Their walk-in places are NOT world POIs: `gameplay/venues.js`
+  picks a real layout building near a target point (front face on a sidewalk + road, away from POIs / other venues),
+  dresses its door (lit name sign, canopy, floor ring; built only within ~260 m) and enters a `world/interiors.js` room on
+  foot. Rooms live in `world/leisureRooms.js` (registered into `interiorRooms.ROOM_BUILDERS`): `casino`, `barber`,
+  `tattoo`, `lokanta`, `club`; specs add `spots` (interaction points the modules read through `interiors.spec`).
+  `activitiesShops.SHOP_KINDS` has matching entries (never POI-matched) for titles; minimap badges `casino`, `barber`,
+  `tattoo`, `date` (minimapIcons PLACE).
+- Casino "Altın Boğaz Kulüp" (Beşiktaş): rules in `casinoGames.js` (European roulette, blackjack S17 3:2 + double,
+  3-reel slot RTP ≈ 90.5 %, 6-horse race with ≈ 15 % margin), panels in `ui/casinoUI.js` (#casino-layer z 28); table
+  limits `casino.LIMITS`; stats saved under `casino`.
+- Salon: 3 barbers + 2 tattoo parlours; look rendering in `entities/charStyle.js` (head-texture repaint by bind-pose
+  rasteriser, hair / beard shells built from the scan's own scalp triangles on the HEAD bone, tattoo decal SkinnedMeshes
+  sharing the body skeleton and inked only on skin-coloured texels). Saved under `style`.
+- Dating: 4 partners (`datingData.js`), plans yemek / kahve (lokanta, Moda), dans (club, Beyoğlu, rhythm minigame),
+  gezinti (rated drive); phone calls on `time:hour`; meter rewards (outfit, car, perk, cash); saved under `dating`.
+  UI `ui/datingUI.js` (#date-layer z 28).
+
+## Property v3 — homes, businesses, garages (`gameplay/property.js`, `propertyData.js`)
+- Registered after `activities` (with `modShop`): 5 homes (Hasanpaşa gecekondu, Moda / Beşiktaş flats, Levent çatı katı,
+  Tarabya yalısı) + 4 businesses (Üsküdar çay ocağı, Şişli dönerci, Ataşehir oto galeri, Ortaköy gece kulübü). Placement
+  is resolved at runtime: the kerb parking spot nearest a hint is the door (sidewalk point on its right-hand side), the
+  next spots on the same edge are the home's garage slots.
+- For sale: red "SATILIK" boards with the price (one merged unlit mesh for all boards: `gameplay/siteSigns.js` atlas),
+  green door ring (markers streamed within 170 m), minimap badge `forsale` labelled "Satılık · name · price"
+  (`gameplay/placeIcons.js` adds PLACE kinds `forsale` / `home` / `business` / `tuning` via `minimapIcons.GLYPH_EXTRA`).
+  Walking into the ring opens a confirm card (`ui/modShopUI.js createConfirm`).
+- Homes: interior via a second `world/interiors.js` instance (room kinds in `world/interiorHomes.js`, registered into
+  `interiorRooms.ROOM_BUILDERS`; specs add `bed`, `wardrobe`, `wardrobeView`, `wardrobeStand`). Bed → "Uyu ve kaydet":
+  clock → 08:00, full health, `flow.saveGame()` with the save position patched to the street door (also on any autosave
+  while inside). Wardrobe = outfits already owned (`activities.wardrobe`). Garage slots store the vehicle the player
+  leaves in them (type, colour, plate, health, `vehicle.mods`); stored cars are spawned while the player is within 190 m.
+- Businesses: income / 24 per game hour (sleeping counts) up to `cap`; collect at the door. Save key `property`.
+
+## Mod shop v3 — Kaporta Ustası + Hızlı Boya (`gameplay/modShop.js`, `modParts.js`, `modData.js`)
+- 3 tuning bays + 4 pay'n'spray bays (parking-lot bays nearest hints), drive-in portals (one merged mesh), badges `tuning`
+  / `respray`. Tuning menu `ui/modShopUI.js` (bottom-sheet carousels, live preview, camera orbit). `modShop.apply(vehicle,
+  mods)` is the single entry (property garages restore through it); `vehicle.mods` holds the bought parts.
+- Visuals (`modParts.createModVisual`): spoiler / scoop / skirts / exhaust tips / 6 rim designs in ONE extra mesh that
+  shares the car's own detail material (paint-masked parts follow `uPaint`, rim vertices tagged `WHEEL_ID + i` ride the
+  wheels through `uWheel`) — works for procedural and textured cars alike; neon = one additive ground quad; nitro flame
+  cones only while boosting; paint finish (matte / pearl / gloss) swaps the procedural paint mesh material; tint = tinted
+  clone of the clean glass; lowering offsets the body meshes and lifts the wheel pivots.
+- Gameplay: nitro (N / NİTRO, 2–10 shots, forward force + flame), hydraulics (G / ZIPLA hop, steer = tilt), engine /
+  brake upgrades via a per-vehicle handling clone (`vehicle.sim.H`), bass boost (`vehicle.bassBoost` → lowshelf in
+  `audio/radio.js`, scaled by the radio volume). Hızlı Boya: refused while `wanted.state === 'pursuit'`, else door, fade,
+  repair + random colour + wanted cleared, 100 ₺ (first visit free; save key `modShop`).

@@ -16,6 +16,7 @@ export const SETTINGS_TABS = [
   { id: 'audio', label: 'Ses', icon: 'sound', rows: [
     { key: 'masterVolume', label: 'Ana ses', type: 'slider', min: 0, max: 1, step: 0.05, format: 'percent' },
     { key: 'musicVolume', label: 'Müzik', type: 'slider', min: 0, max: 1, step: 0.05, format: 'percent' },
+    { key: 'radioVolume', label: 'Radyo sesi', hint: 'Araç radyosu (istasyonlar, sunucular, reklamlar).', type: 'slider', min: 0, max: 1, step: 0.05, format: 'percent', def: 0.8 },
     { key: 'sfxVolume', label: 'Efektler', type: 'slider', min: 0, max: 1, step: 0.05, format: 'percent' },
     { key: 'audioQuality', label: 'Ses kalitesi', hint: 'Düşük: zayıf telefonlarda cızırtıyı önler. Değişiklik oyunu yeniden açınca tam uygulanır.', type: 'seg', options: [['auto', 'Otomatik'], ['low', 'Düşük'], ['high', 'Yüksek']], def: 'auto' },
   ] },
@@ -46,12 +47,14 @@ export const CREDITS = [
   ['Oyun ve şehir tasarımı', 'Poyraz ekibi'],
   ['Kod', 'Poyraz ekibi'],
   ['Müzik ve ses', 'Prosedürel, oyun içinde üretilir'],
+  ['Radyo şarkıları', 'Kevin MacLeod (incompetech.com)'],
 ];
 export const LICENSES = [
   ['Fotoğrafik dokular ve gökyüzü', 'Poly Haven, CC0'],
   ['Yazı tipleri', 'Barlow, Barlow Condensed — SIL OFL 1.1'],
   ['3B motor', 'three.js — MIT'],
   ['Fizik', 'cannon-es — MIT'],
+  ['Radyo müzikleri', 'Kevin MacLeod (incompetech.com) — CC BY 4.0: Volatile Reaction, Rocket Power, Killers, Hard Boiled, Hitman, Digya, Cipher, Club Seamus, Tabuk, Cloud Dancer, Le Grand Chase, Hillbilly Swing, Sergio\'s Magic Dustbin'],
 ];
 
 export const SCHEMES = [['touch', 'Dokunmatik'], ['keyboard', 'Klavye'], ['gamepad', 'Oyun kolu']];

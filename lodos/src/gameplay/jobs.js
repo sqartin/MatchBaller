@@ -263,7 +263,7 @@ export function createJobs(game) {
     if (!b || v.alive === false) { nitro.on = false; return; }
     const m = num(b.mass, 1400);
     _f.set(Math.sin(v.yaw) * m * NITRO_ACCEL, 0, Math.cos(v.yaw) * m * NITRO_ACCEL);
-    b.applyForce(_f, b.position);
+    b.applyForce(_f);   // cannon-es: the point is relative to the centre of mass (default = no torque)
   }
   function fireNitro() {
     if (nitro.on || nitro.charge < 1) return;

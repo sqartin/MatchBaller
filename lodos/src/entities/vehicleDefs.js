@@ -11,6 +11,9 @@
 //              keel bottom instead of the road) | undefined (car)
 //   riderPose  characterAnim pose of the driver / passengers instead of 'drive' / 'passenger' (bikes, jet ski)
 //   helmet     traffic / ambient riders get a helmet (bikes)
+//   pedal      bicycles (kind 'bike', bodies citybike / bmx / mtb: entities/vehicleModelBicycle.js, gameplay/gearBicycle.js):
+//              no engine sound / exhaust / radio, pedalling rider pose; throwSpeed = impact (m/s) that throws the rider
+//              off (default 8.5); offroad = keeps its pace on dirt / grass (MTB)
 export const VEHICLE_DEFS = Object.freeze({
   hatch:  { id: 'hatch',  name: 'Sardalya',   body: 'hatch',  glb: 'sardalya', livery: null, length: 4.00, width: 1.74, height: 1.55, wheelBase: 2.52, track: 1.54, wheelRadius: 0.32, wheelWidth: 0.21, mass: 1100, topSpeed: 165, accel: 0.55, drive: 'fwd', grip: 0.95, seats: 4, trafficWeight: 5 },
   sedan:  { id: 'sedan',  name: 'Meltem',     body: 'sedan',  glb: 'meltem', livery: null, length: 4.69, width: 1.85, height: 1.46, wheelBase: 2.92, track: 1.60, wheelRadius: 0.36, wheelWidth: 0.235, mass: 1400, topSpeed: 185, accel: 0.60, drive: 'fwd', grip: 1.00, seats: 4, trafficWeight: 6 },
@@ -29,6 +32,12 @@ export const VEHICLE_DEFS = Object.freeze({
   // police response vehicles (wanted levels 4–5; trafficWeight 0 = never in civilian traffic) — added by the police module
   police_suv: { id: 'police_suv', name: 'Emniyet Bozkır', body: 'suv', glb: 'bozkir', livery: 'police', length: 4.82, width: 2.06, height: 2.07, wheelBase: 3.23, track: 1.92, wheelRadius: 0.45, wheelWidth: 0.31, mass: 2150, topSpeed: 200, accel: 0.72, drive: 'awd', grip: 1.05, seats: 4, trafficWeight: 0 },
   swat:   { id: 'swat',   name: 'Özel Harekat Zırhlısı', body: 'van', glb: 'hamal', livery: 'police', length: 7.00, width: 2.00, height: 2.67, wheelBase: 4.33, track: 1.72, wheelRadius: 0.38, wheelWidth: 0.24, mass: 3600, topSpeed: 165, accel: 0.55, drive: 'awd', grip: 0.95, seats: 4, trafficWeight: 0 },
+  // job vehicles (gameplay/jobs.js: paramedic / firefighter jobs; trafficWeight 0 = parked at the hospitals / depots only).
+  // 'ambulans' = the Hamal minibus pack with the ambulance livery (white, red band, AMBULANS lettering, red/blue bar);
+  // 'itfaiye' = the procedural Kervan truck in fire-brigade red (İTFAİYE box + door lettering, light bar; jobs.js adds
+  // the roof water cannon at runtime).
+  ambulans: { id: 'ambulans', name: 'Ambulans', body: 'van', glb: 'hamal', livery: 'ambulance', length: 7.00, width: 2.00, height: 2.67, wheelBase: 4.33, track: 1.72, wheelRadius: 0.38, wheelWidth: 0.24, mass: 2900, topSpeed: 150, accel: 0.45, drive: 'fwd', grip: 0.90, seats: 4, trafficWeight: 0 },
+  itfaiye:  { id: 'itfaiye',  name: 'İtfaiye Aracı', body: 'truck', livery: 'fire', length: 6.80, width: 2.30, height: 3.00, wheelBase: 4.00, track: 1.90, wheelRadius: 0.45, wheelWidth: 0.30, mass: 5000, topSpeed: 120, accel: 0.35, drive: 'rwd', grip: 0.85, seats: 2, trafficWeight: 0 },
   // city bus (gazebo "Bus", CC-BY 3.0, textured pack): not in random traffic (12 m), spawned by missions / the dev menu
   otobus: { id: 'otobus', name: 'Belediye Otobüsü', body: 'van', glb: 'otobus', livery: null, length: 12.0, width: 2.55, height: 3.55, wheelBase: 5.77, track: 2.09, wheelRadius: 0.57, wheelWidth: 0.33, mass: 11000, topSpeed: 95, accel: 0.3, drive: 'rwd', grip: 0.85, seats: 2, trafficWeight: 0 },
   // downloaded model (Khronos "CarConcept", CC-BY 4.0, rebadged): electric grand tourer, rare in traffic
@@ -36,6 +45,10 @@ export const VEHICLE_DEFS = Object.freeze({
   // two-wheelers (kind 'bike'): `track` is the virtual outrigger track of the raycast sim, the wheels are drawn in line
   kartal: { id: 'kartal', name: 'Kartal 600', kind: 'bike', body: 'bike', glb: 'kartal', riderPose: 'ride', helmet: true, livery: null, length: 2.08, width: 0.80, height: 1.13, wheelBase: 1.455, track: 0.56, wheelRadius: 0.31, wheelWidth: 0.16, mass: 260, topSpeed: 215, accel: 0.95, drive: 'rwd', grip: 1.08, seats: 2, trafficWeight: 0.9 },
   serce:  { id: 'serce',  name: 'Serçe 125',  kind: 'bike', body: 'scooter', riderPose: 'drive', helmet: true, livery: null, length: 1.86, width: 0.72, height: 1.22, wheelBase: 1.30, track: 0.5, wheelRadius: 0.25, wheelWidth: 0.12, mass: 150, topSpeed: 105, accel: 0.42, drive: 'rwd', grip: 0.95, seats: 2, trafficWeight: 1.4 },
+  // bicycles (pedal: true, gameplay/gearBicycle.js: pedalling, tap-to-pedal, bunny hop; parked at bike racks / dev menu)
+  kumru:   { id: 'kumru',   name: 'Kumru Şehir Bisikleti', kind: 'bike', pedal: true, body: 'citybike', riderPose: 'ride', livery: null, length: 1.84, width: 0.64, height: 1.12, wheelBase: 1.1, track: 0.5, wheelRadius: 0.35, wheelWidth: 0.04, mass: 95, topSpeed: 36, accel: 0.3, drive: 'rwd', grip: 0.9, seats: 1, trafficWeight: 0, throwSpeed: 5.5 },
+  cekirge: { id: 'cekirge', name: 'Çekirge BMX', kind: 'bike', pedal: true, body: 'bmx', riderPose: 'ride', livery: null, length: 1.5, width: 0.7, height: 1.0, wheelBase: 0.92, track: 0.5, wheelRadius: 0.255, wheelWidth: 0.056, mass: 85, topSpeed: 34, accel: 0.38, drive: 'rwd', grip: 0.95, seats: 1, trafficWeight: 0, throwSpeed: 6 },
+  karaca:  { id: 'karaca',  name: 'Karaca Dağ Bisikleti', kind: 'bike', pedal: true, body: 'mtb', riderPose: 'ride', livery: null, length: 1.86, width: 0.8, height: 1.12, wheelBase: 1.12, track: 0.5, wheelRadius: 0.36, wheelWidth: 0.062, mass: 92, topSpeed: 40, accel: 0.34, drive: 'rwd', grip: 1.0, seats: 1, trafficWeight: 0, throwSpeed: 6, offroad: true },
   // boats (kind 'boat', never in road traffic; moored at the piers by vehicleMarina.js). Origin y = 0 is the keel.
   yunus:   { id: 'yunus',   name: 'Yunus Jet Ski', kind: 'boat', body: 'jetski', riderPose: 'ride', livery: null, length: 3.10, width: 1.18, height: 1.12, wheelBase: 2.0, track: 0.9, wheelRadius: 0.3, wheelWidth: 0.1, mass: 420, topSpeed: 100, accel: 0.95, drive: 'rwd', grip: 1, seats: 2, trafficWeight: 0, draft: 0.2 },
   lodos23: { id: 'lodos23', name: 'Lodos 23 Sürat Teknesi', kind: 'boat', body: 'speedboat', glb: 'lodos23', livery: null, length: 6.30, width: 2.28, height: 1.52, wheelBase: 4.0, track: 1.8, wheelRadius: 0.3, wheelWidth: 0.1, mass: 1400, topSpeed: 88, accel: 0.75, drive: 'rwd', grip: 1, seats: 4, trafficWeight: 0, draft: 0.32 },

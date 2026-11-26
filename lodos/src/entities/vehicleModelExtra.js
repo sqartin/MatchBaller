@@ -28,6 +28,7 @@ import { MAT, setMat } from './vehicleModelBody.js';
 import { buildWheel } from './vehicleModelWheel.js';
 import { ATLAS, PLATE } from './vehicleModelAtlas.js';
 import { LIGHT } from './vehicleModelMaterials.js';
+import { bicycleType } from './vehicleModelBicycle.js';   // bicycles (pedal: true) — gameplay/gearBicycle.js
 
 const DET = { uv: true, aux: { name: 'aux', size: 4 } };
 const glb = new Map();          // glb id → { meshes: { name: BufferGeometry }, extras }
@@ -356,13 +357,19 @@ function texType(def, src) {
         for (const side of [1, -1]) sideDecal(b, geos, side, info.checker ? info.checker[0] : -1.2, info.checker ? info.checker[1] : 0.9, info.checkerY ? info.checkerY[0] : 0.6, info.checkerY ? info.checkerY[1] : 0.68, ATLAS.checker, 8);
       }
     }
-    if (def.livery === 'police') {
+    if (def.livery === 'police' || def.livery === 'ambulance') {
       const z = info.roofZ ?? -0.1, y = roofAt(z) - 0.01, w = Math.min(1.3, def.width * 0.7);
       setMat(b, MAT.gloss); b.box(0, y + 0.02, z, w, 0.04, 0.26, 8);
       setMat(b, [[0.03, 0.14, 1], 0, 0.15], LIGHT.sirenB); b.taperBox(-w * 0.27, y + 0.085, z, w * 0.42, 0.09, 0.22, 0.94, 0.7);
       setMat(b, [[1, 0.03, 0.02], 0, 0.15], LIGHT.sirenR); b.taperBox(w * 0.27, y + 0.085, z, w * 0.42, 0.09, 0.22, 0.94, 0.7);
       siren = new THREE.Vector3(0, y + 0.14, z);
-      if (!far) {
+      if (!far && def.livery === 'ambulance') {                    // gameplay/jobs.js: red band + AMBULANS panels
+        const pz = info.polisZ || [-0.2, 0.75], py = info.polisY || [0.55, 0.78], wz = ATLAS.white, band = { u0: wz.u, u1: wz.u, v0: wz.v, v1: wz.v };
+        setMat(b, [[0.62, 0.01, 0.03], 0, 0.45]);
+        for (const side of [1, -1]) sideDecal(b, geos, side, pz[0] - 1.6, pz[1] + 2.2, py[0] - 0.36, py[0] - 0.2, band, 8);
+        setMat(b, [[1, 1, 1], 0, 0.45]);
+        for (const side of [1, -1]) sideDecal(b, geos, side, pz[0] - 0.55, pz[1] + 0.25, py[0] - 0.08, py[1] + 0.08, ATLAS.ambulance, 4);
+      } else if (!far) {
         const pz = info.polisZ || [-0.2, 0.75], py = info.polisY || [0.55, 0.78];
         setMat(b, [[1, 1, 1], 0, 0.45]);
         for (const side of [1, -1]) sideDecal(b, geos, side, pz[0], pz[1], py[0], py[1], ATLAS.police, 4);
@@ -658,6 +665,7 @@ export function extraType(def) {
   }
   switch (def.body) {
     case 'scooter': return procBike(def, 'scooter');
+    case 'citybike': case 'bmx': case 'mtb': return bicycleType(def);
     case 'bike': return procBike(def, 'sport');
     case 'jetski': return procHull(def, 'jetski');
     case 'speedboat': return procHull(def, 'speedboat');

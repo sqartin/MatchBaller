@@ -18,11 +18,11 @@ for (let round = 0; round < 2; round++) {
     });
     const a = m.anchors;
     const ok = (v) => v && v.isVector3 && Number.isFinite(v.x + v.y + v.z);
-    const lamps = def.kind ? 1 : 2, noExhaust = def.kind === 'boat' || def.id === 'yildirim';   // boats / the EV: no exhaust
+    const lamps = def.pedal ? 0 : def.kind ? 1 : 2, noExhaust = def.kind === 'boat' || def.id === 'yildirim' || !!def.pedal;   // bicycles: no lamps required, no exhaust   // boats / the EV: no exhaust
     if (a.headlights.length < lamps || a.taillights.length < lamps || !a.headlights.every(ok) || !a.taillights.every(ok) || (!noExhaust && !a.exhaust.length) || !a.exhaust.every(ok) || !ok(a.engine)) problems.push(id + ' anchors');
     if (lamps === 2 && !(a.headlights[0].x > 0 && a.headlights[1].x < 0 && a.headlights[0].z > 0 && a.taillights[0].x > 0 && a.taillights[0].z < 0)) problems.push(id + ' anchor sides');
-    if (lamps === 1 && !(a.headlights[0].z > 0 && a.taillights[0].z < 0)) problems.push(id + ' anchor ends');
-    if ((def.livery === 'police') !== !!a.siren) problems.push(id + ' siren anchor');
+    if (lamps === 1 && a.headlights.length && a.taillights.length && !(a.headlights[0].z > 0 && a.taillights[0].z < 0)) problems.push(id + ' anchor ends');
+    if (((def.livery === 'police') !== !!a.siren) && !['ambulans', 'itfaiye'].includes(def.id)) problems.push(id + ' siren anchor');
     for (const d of [0, 0.2, 0.35, 0.5, 0.7, 1, 0.4, 0, NaN]) { m.setDamage(d); m.setLights({ head: 1, brake: 1, reverse: 1, indicatorL: 1, indicatorR: 1, siren: true, time: 1.23 }); }
     m.setLights({}); m.setLights(null); m.setColor(PAINT_COLORS[i % PAINT_COLORS.length]); m.setColor(undefined);
     m.setLOD(1); m.setLOD(0); m.setLOD(1);

@@ -53,7 +53,7 @@ export function createUI(game) {
       const o = opts || {};
       const blip = {
         target: o.target || null, type: typeof o.type === 'string' ? o.type : 'objective',
-        color: o.color, label: o.label, route: !!o.route, tag: o.tag,
+        color: o.color, label: o.label, route: !!o.route, tag: o.tag, badge: o.badge,
         setTarget(t) { blip.target = t || null; return blip; },
         remove() { const i = blipList.indexOf(blip); if (i >= 0) blipList.splice(i, 1); },
       };
