@@ -25,7 +25,8 @@
 //     (Fog pass: skyline pulled in from 1100 / 1300 / 1700 / 2100 / 2400 m to ~2 × drawDistance after the map fill
 //     quadrupled the buildings; far shells never cast shadows.) Landmark proxies have no distance limit (as before), terrain stops at drawDistance.
 //     L1 terrain proxies keep the markings (sorted last, dropped by draw range beyond the marking distance), so terrain
-//     merges into 400 m cells early (0.15 × drawDistance); there are no bigger terrain nodes. The mountain
+//     merges into 400 m cells early (0.15 × drawDistance; profile.terMerge (potato / low): always, also the cell under the
+//     camera — 1 draw per 400 m instead of 4 chunks); there are no bigger terrain nodes. The mountain
 //     backdrop strips (always drawn) are merged once per side.
 //   · vehicles (entities/vehicles.js): LOD0 / LOD1 as before; LOD2 (one box-ish paint mesh, no contact blob) beyond
 //     profile.veh2 m.  characters: hidden beyond profile.charHide × drawDistance, animation at ~4 Hz beyond
@@ -58,8 +59,8 @@
 import * as THREE from 'three';
 
 export const LOD_PROFILES = Object.freeze({
-  potato: { scale: 0.6, pxMin: 5, hyst: 0.12, near: 0.7, mid: 1.3, hlod: 0.5, skyline: 520, lmPx: 70, veh2: 40, charHide: 0.42, charFreeze: 45, fxNear: 0.3, fxFar: 0.6, treeImp: 45, mark: 0.4 },
-  low: { scale: 0.75, pxMin: 4, hyst: 0.1, near: 0.7, mid: 1.3, hlod: 0.58, skyline: 640, lmPx: 56, veh2: 55, charHide: 0.5, charFreeze: 60, fxNear: 0.33, fxFar: 0.66, treeImp: 60, mark: 0.4 },
+  potato: { terMerge: true, scale: 0.6, pxMin: 5, hyst: 0.12, near: 0.7, mid: 1.3, hlod: 0.5, skyline: 520, lmPx: 70, veh2: 40, charHide: 0.42, charFreeze: 45, fxNear: 0.3, fxFar: 0.6, treeImp: 45, mark: 0.4 },
+  low: { terMerge: true, scale: 0.75, pxMin: 4, hyst: 0.1, near: 0.7, mid: 1.3, hlod: 0.58, skyline: 640, lmPx: 56, veh2: 55, charHide: 0.5, charFreeze: 60, fxNear: 0.33, fxFar: 0.66, treeImp: 60, mark: 0.4 },
   medium: { scale: 1, pxMin: 3, hyst: 0.1, near: 0.7, mid: 1.3, hlod: 0.7, skyline: 980, lmPx: 44, veh2: 80, charHide: 0.6, charFreeze: 90, fxNear: 0.38, fxFar: 0.75, treeImp: 90, mark: 0.42 },
   high: { scale: 1.25, pxMin: 2, hyst: 0.08, near: 0.7, mid: 1.3, hlod: 0.8, skyline: 1350, lmPx: 32, veh2: 110, charHide: 0.6, charFreeze: 130, fxNear: 0.42, fxFar: 0.8, treeImp: 130, mark: 0.45 },
   ultra: { scale: 1.5, pxMin: 1.5, hyst: 0.08, near: 0.7, mid: 1.3, hlod: 0.88, skyline: 1750, lmPx: 24, veh2: 140, charHide: 0.6, charFreeze: 170, fxNear: 0.45, fxFar: 0.85, treeImp: 170, mark: 0.5 },
@@ -235,6 +236,7 @@ export function createLod(game) {
     if (!geo || !mats[type]) return null;
     const m = new THREE.Mesh(geo, mats[type]);
     m.name = 'hlod' + (lv + 1) + '-' + type; m.matrixAutoUpdate = false; m.castShadow = false; m.receiveShadow = lv === 0; m.visible = false;
+    m.userData.skyline = type !== 'ter';     // skyline material: core/culling.js drops it once fully fogged (ATMO.sky.y)
     group.add(m); proxyMeshes.push(m);
     stats.proxyTris += triCount(geo);
     return m;
@@ -307,7 +309,7 @@ export function createLod(game) {
             const fg = simplifyCluster(g, Math.min(3, Math.max(0.5, s.radius / 22)));
             const fm = new THREE.Mesh(fg, skylineMaterial(m.material, 'lm'));
             fm.name = 'lm-far'; fm.matrixAutoUpdate = false; fm.matrix.copy(m.matrix); fm.matrixWorld.copy(m.matrixWorld);
-            fm.castShadow = false; fm.receiveShadow = true; fm.visible = false;
+            fm.castShadow = false; fm.receiveShadow = true; fm.visible = false; fm.userData.skyline = true;
             m.parent.add(fm);
             it.far = fm; stats.lmFarTris += triCount(fg);
           });
@@ -456,7 +458,7 @@ export function createLod(game) {
     const Q = q(), pr = P(), h = pr.hyst;
     const dd = Q.drawDistance || 480, detail = Q.detailDistance || 130;
     const hl = Math.max(dd * pr.hlod, detail * pr.mid * 1.15), sky = Math.max(pr.skyline, dd);
-    const Tb = detail * pr.mid, Tt = Math.max(60, dd * pr.mark), Tt1 = Math.max(40, dd * 0.15), terMax = dd + 10;
+    const Tb = detail * pr.mid, Tt = Math.max(60, dd * pr.mark), Tt1 = pr.terMerge ? -1 : Math.max(40, dd * 0.15), terMax = dd + 10;
     // landmark far distances (screen size, at the latest hl) → node thresholds = the largest inside
     for (let i = 0; i < lmItems.length; i++) { const it = lmItems[i]; it.farD = it.far ? Math.min(hl, Math.max(60, distForPx(it.r * 2, pr.lmPx))) : Infinity; }
     for (let lv = 0; lv < LEVELS.length; lv++) {
@@ -468,7 +470,7 @@ export function createLod(game) {
         n.d = boxDist(n);
         // a big node only merges what lies (mostly) inside the skyline radius: else its children draw (fewer triangles
         // beyond the fog for a few more draw calls)
-        n.act.bld = hy(n.act.bld, n.d, Tb, h) && (lv === 0 || n.d + LEVELS[lv] * 0.5 < sky); n.act.ter = hy(n.act.ter, n.d, lv === 0 ? Tt1 : Math.max(Tt, hl), h); n.act.lm = hy(n.act.lm, n.d, t, h);
+        n.act.bld = hy(n.act.bld, n.d, Tb, h) && (lv === 0 || n.d + LEVELS[lv] * 0.5 < sky); n.act.ter = hy(n.act.ter, n.d, lv === 0 ? Tt1 : Math.max(Tt, hl), h); n.act.lm = hy(n.act.lm, n.d, t, h) && (lv === 0 || n.d + LEVELS[lv] * 0.5 < sky);
         // L1 terrain proxies keep their markings (sorted last) and drop them by draw range beyond the marking distance
         if (lv === 0 && n.mesh.ter) { const f = n.d > Tt; if (f !== n.terFar) { n.terFar = f; n.mesh.ter.geometry.setDrawRange(0, f ? n.terFarCount : Infinity); } }
       }
@@ -484,6 +486,8 @@ export function createLod(game) {
           const type = TYPES[t];
           const cov = !!p && (p.cov[type] || (p.act[type] && !!p.mesh[type]));
           n.cov[type] = cov;
+          // landmark proxies have no distance limit here: core/culling.js drops the fully fogged ones that stay inside
+          // the sky's horizon haze band (tall silhouettes — bridge towers, minarets — above it are kept)
           const lim = type === 'bld' ? n.d < sky : type === 'ter' ? n.d < terMax : true;
           const show = n.act[type] && !cov && lim;
           setVis(n.mesh[type], show);

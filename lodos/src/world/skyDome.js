@@ -7,7 +7,9 @@
 //                                    The ocean shader includes it so the sea meets the sky without a seam.
 //   createSkyUniforms(noiseTex)      → uniform objects shared (by reference) by the dome, the probe dome and the ocean
 //   createSkyDome(uniforms, { layers })   → { mesh, envMesh, setLayers(n), dispose() }
-//        mesh     main dome (renderOrder -1000, no depth test / write: drawn first, behind everything)
+//        mesh     main dome (rendering pass: renderOrder 100000 + depth test, depth pinned to the far plane: drawn after
+//                 every opaque object, so its fragment shader only runs on the uncovered sky pixels — it used to be
+//                 drawn first under the whole screen; no depth write)
 //        envMesh  simplified variant for the sky-only reflection scene (no stars, tamed sun disc, ground below the horizon)
 //        Alpha: the main dome writes uSkyAlpha (0 = sky marker for the postfx light shafts on composer tiers, 1 when
 //        rendering straight to the canvas — sky.js sets it), the env pass writes 1.
@@ -100,6 +102,9 @@ varying vec3 vDir;
 void main() {
   vDir = position;
   gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0);
+  // pinned to (just inside) the far plane: drawn AFTER the opaque scene with the depth test on, the dome shader only
+  // runs where no geometry covers the sky (early-z) instead of under the whole screen
+  gl_Position.z = gl_Position.w * 0.999999;
 }
 `;
 
@@ -302,7 +307,7 @@ export function createSkyDome(uniforms, opts = {}) {
     const m = new THREE.ShaderMaterial({
       name: env ? 'sky-dome-env' : 'sky-dome',
       uniforms, vertexShader: VERT, fragmentShader: FRAG, defines,
-      side: THREE.BackSide, depthTest: false, depthWrite: false, fog: false,
+      side: THREE.BackSide, depthTest: !env, depthWrite: false, fog: false,
     });
     return m;
   };
@@ -312,7 +317,7 @@ export function createSkyDome(uniforms, opts = {}) {
   mesh.name = 'sky-dome';
   mesh.frustumCulled = false;
   mesh.matrixAutoUpdate = false;
-  mesh.renderOrder = -1000;
+  mesh.renderOrder = 100000;      // last opaque draw (see VERT); transparent objects still blend over it
   mesh.castShadow = false; mesh.receiveShadow = false;
   const envMesh = new THREE.Mesh(geometry, envMaterial);
   envMesh.name = 'sky-dome-env';

@@ -12,6 +12,7 @@
 //                                     positions), rightHand, leftHand (Object3D: +Z = barrel direction, +Y = up when the
 //                                     arm points forward), look, setColors(look), setTint(hex|null), dispose() }
 //   modelStats()                      { geometries, triangles (last built) }
+//   setCharacterLambert(bool)         potato: new bodies use a Lambert material (rendering pass; characterSkins.js sets it)
 //   model.setLook(look)               swap the silhouette (shared cached geometry, same skeleton, still ONE draw call)
 //                                     and the part colours in place — used for outfits
 //   OUTFIT_KEYS                       look fields an outfit may override: top, bottom, hat, glasses, topColor, bottomColor,
@@ -661,6 +662,27 @@ export function setOutfit(character, outfit) {
 
 const geoKey = (l) => `${l.sex}|${l.build}|${l.hair}|${l.hat}|${l.glasses ? 1 : 0}|${l.moustache ? 1 : 0}|${l.top}|${l.bottom}|${l.age === 'old' ? 1 : 0}|${l.mask ? 1 : 0}|${l.gloves ? 1 : 0}`;
 const geoCache = new Map();    // key → { geometry, refs }
+// Perf (wave 3): a silhouette whose last user went away is kept (up to IDLE_KEEP of them, oldest dropped first)
+// instead of being disposed at once — peds / cops / traffic drivers despawn and respawn with the same few
+// silhouettes all the time, and rebuilding the lofted geometry is a 5–30 ms hitch on a phone.
+const IDLE_KEEP = 24;
+const idleGeo = [];             // keys with refs === 0, oldest first
+function releaseGeo(key, entry) {
+  if (--entry.refs > 0) return;
+  entry.refs = 0;
+  idleGeo.push(key);
+  while (idleGeo.length > IDLE_KEEP) {
+    const k = idleGeo.shift(), e = geoCache.get(k);
+    if (e && e.refs <= 0) { e.geometry.dispose(); geoCache.delete(k); }
+  }
+}
+function acquireGeo(key, look) {
+  let e = geoCache.get(key);
+  if (!e) { e = { geometry: buildGeometry(look), refs: 0 }; geoCache.set(key, e); }
+  else if (e.refs <= 0) { const i = idleGeo.indexOf(key); if (i >= 0) idleGeo.splice(i, 1); }
+  e.refs++;
+  return e;
+}
 let lastTriangles = 0;
 
 export function modelStats() { return { geometries: geoCache.size, triangles: lastTriangles }; }
@@ -687,8 +709,14 @@ const CAMO_GLSL = `if (uCamo > 0.5 && vCamo.w > 0.5) {
 const programKey = () => 'lodos-character';
 const _c = new THREE.Color();
 
+let lambertShading = false;
+/** Potato (quality.lambert): procedural bodies built from now on use Lambert shading instead of PBR (same patch,
+ *  same draw count). Called by characterSkins.js (createSkinLibrary) from the quality preset. */
+export function setCharacterLambert(on) { lambertShading = !!on; }
 function makeMaterial() {
-  const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.74, metalness: 0.0 });
+  const m = lambertShading
+    ? new THREE.MeshLambertMaterial({ color: 0xffffff })
+    : new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.74, metalness: 0.0 });
   m.userData.uPart = { value: new Float32Array(24) };
   m.userData.uTint = { value: new THREE.Vector4(0, 0, 0, 0) };
   m.userData.uCamo = { value: 0 };
@@ -707,9 +735,7 @@ function writeColors(arr, look, material) {
 /** Build one character model. Geometry is shared between characters with the same silhouette. */
 export function buildCharacterModel(look) {
   let key = geoKey(look);
-  let entry = geoCache.get(key);
-  if (!entry) { entry = { geometry: buildGeometry(look), refs: 0 }; geoCache.set(key, entry); }
-  entry.refs++;
+  let entry = acquireGeo(key, look);
   lastTriangles = entry.geometry.index.count / 3;
 
   const bones = [], rest = [];
@@ -746,10 +772,8 @@ export function buildCharacterModel(look) {
       if (disposed || !l) return;
       const k = geoKey(l);
       if (k !== key) {
-        let e = geoCache.get(k);
-        if (!e) { e = { geometry: buildGeometry(l), refs: 0 }; geoCache.set(k, e); }
-        e.refs++;
-        if (--entry.refs <= 0) { entry.geometry.dispose(); geoCache.delete(key); }
+        const e = acquireGeo(k, l);
+        releaseGeo(key, entry);
         entry = e; key = k;
         mesh.geometry = e.geometry;
         lastTriangles = e.geometry.index.count / 3;
@@ -764,7 +788,7 @@ export function buildCharacterModel(look) {
       if (group.parent) group.parent.remove(group);
       mesh.skeleton.dispose();
       material.dispose();
-      if (--entry.refs <= 0) { entry.geometry.dispose(); geoCache.delete(key); }
+      releaseGeo(key, entry);
     },
   };
 }

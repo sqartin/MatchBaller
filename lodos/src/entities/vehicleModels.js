@@ -28,6 +28,7 @@
 //   prewarmVehicleModels(defs?) build + cache the shared geometry of the given defs (default: all) → build time in ms
 //   vehicleModelStats(def)      { lod0: triangles, lod1: triangles } of the cached geometry
 //   randomPlate(seed?)          fictional plate string (re-exported from vehicleModelAtlas.js)
+//   setLod2Batching(bool)       LOD2 boxes + contact blobs of all vehicles as instanced draws (default on; "batches")
 //   Active rear spoiler (style spoiler.kind 'active', the 'reargt' body): setLights() estimates the speed from the group
 //   position between calls (s.time) and raises the spoiler through the LIGHT.lift uniform (no extra draw call).
 //   VehicleModel.type           def.id;  VehicleModel.lod  current level
@@ -46,7 +47,10 @@
 // Structure: geometry is generated once per vehicle type and shared (vehicleModelBody.js lofts the shell from the
 // style data in vehicleModelStyles.js, vehicleModelDetail.js drapes lamps / trim / liveries, vehicleModelWheel.js makes
 // the wheels). LOD0 = paint + glass + detail + 4 wheels + contact blob (+ headlight pool at night) ≤ 9 draw calls;
-// LOD1 = one merged mesh + blob. Per vehicle only the detail material (lamp uniforms, plate slot) is unique; paint is
+// LOD1 = one merged mesh + blob. Rendering pass: four-wheeled types draw their wheels INSIDE the detail mesh (type.detWGeo
+// = detail + 4 wheel copies tagged aux.z = WHEEL_ID + i, moved in the vertex shader by the pivot · spin matrices, updated
+// in the detail mesh's onBeforeRender) → LOD0 = paint + detail + glass + blob (textured cars: no paint mesh) = 3–4 draws
+// instead of 8–9; the wheels[] pivots / spins stay the physics interface. Per vehicle only the detail material (lamp uniforms, plate slot) is unique; paint is
 // ref-counted per colour. dispose() never touches the shared caches.
 import * as THREE from 'three';
 import { VEHICLE_DEFS } from './vehicleDefs.js';
@@ -60,7 +64,7 @@ import { extraType } from './vehicleModelExtra.js';
 import { mergeGeometries } from '../core/lod.js';
 import { allocPlate, freePlate, plateOffset, randomPlate } from './vehicleModelAtlas.js';
 import {
-  LIGHT, WEAR_STEPS, createDetailMaterial, wheelMaterial, burntWheelMaterial, acquirePaint, releasePaint, glassMaterial, blobMaterial, beamMaterial, unitPlane,
+  LIGHT, WEAR_STEPS, WHEEL_ID, createDetailMaterial, wheelMaterial, burntWheelMaterial, acquirePaint, releasePaint, glassMaterial, blobMaterial, beamMaterial, unitPlane,
 } from './vehicleModelMaterials.js';
 
 export { randomPlate };
@@ -134,6 +138,36 @@ function buildType(def) {
 }
 const getType = (def) => types.get(def.id) || buildType(def);
 
+/** Detail geometry + the four wheels (hub-local, left ones turned by π like the old wheel meshes), wheel vertices
+ *  tagged aux.z = WHEEL_ID + wheel index. null when the layouts differ (then the wheels stay separate meshes). */
+function mergedWheelGeo(type) {
+  if (type.detWGeo !== undefined) return type.detWGeo;
+  type.detWGeo = null;
+  const d = type.detGeo, w = type.wheelGeo;
+  if (!d || !w || !d.attributes.aux || !w.attributes.aux || !d.attributes.position.count || !w.attributes.position.count) return null;
+  const names = Object.keys(d.attributes);
+  for (const n of names) { const a = w.attributes[n], b = d.attributes[n]; if (!a || a.itemSize !== b.itemSize || a.normalized !== b.normalized) return null; }
+  const flip = new THREE.Matrix4().makeRotationY(Math.PI);
+  const parts = [{ geometry: d }];
+  const copies = [];
+  for (let i = 0; i < 4; i++) {
+    const g = w.clone();
+    const A = g.attributes.aux;
+    for (let k = 0; k < A.count; k++) A.setZ(k, WHEEL_ID + i);
+    if (i === 1 || i === 3) g.applyMatrix4(flip);   // FR / RR (x < 0): the old meshes had rotation.y = π
+    copies.push(g); parts.push({ geometry: g });
+  }
+  const m = mergeGeometries(parts, names);
+  for (const g of copies) g.dispose();
+  if (m) {
+    // bounds: wheels sit at the hubs (± track / 2, ± wheelBase / 2), not at the origin
+    m.computeBoundingBox(); const bb = m.boundingBox;
+    bb.expandByScalar(0.6); m.boundingSphere = bb.getBoundingSphere(new THREE.Sphere());
+  }
+  type.detWGeo = m;
+  return m;
+}
+
 /** LOD2: lower body box + cabin box (vans / trucks / pickups: a taller box over the front), no bottoms. */
 function buildBoxGeo(def, st) {
   const L = def.length, Wd = def.width, H = def.height, y0 = def.wheelRadius * 0.55, yb = Math.max(y0 + 0.3, H * 0.56);
@@ -202,7 +236,9 @@ function dentGeometry(src, level, seed, def) {
   const Cc = g.attributes.color, scuff = level === 1 ? 0.55 : level === 2 ? 0.8 : 0.85;
   const k1 = 2.1 + (seed % 7) * 0.13, k2 = 3.3 + (seed % 5) * 0.21, k3 = 1.7 + (seed % 3) * 0.3, ph = seed * 1.37;
   const half = def.length / 2, cy = def.height * 0.45;
+  const AX = g.attributes.aux;
   for (let i = 0; i < P.count; i++) {
+    if (AX && AX.getZ(i) > WHEEL_ID - 0.5) continue;      // merged wheel vertices (hub-local): no crumple
     const x = P.getX(i), y = P.getY(i), z = P.getZ(i);
     const ends = 0.45 + 0.55 * Math.min(1, Math.abs(z) / half) ** 2;
     const a1 = k1 * z + ph, a2 = k2 * y + 1.3 * x + ph * 2, a3 = k3 * x - 2.2 * z + ph * 3;
@@ -225,8 +261,93 @@ function dentGeometry(src, level, seed, def) {
   return g;
 }
 
+// ------------------------------------------------------------------------------------------------ batches
+// Rendering pass: things every vehicle draws once each are instances of shared InstancedMeshes instead:
+//   'vehicle-lod2' / 'vehicle-lod2-tall'  the LOD2 far boxes (car template with a low cabin / vans, trucks, pickups),
+//                                         Phong, colour per instance, scaled by width / height / length
+//   'vehicle-blobs'                       the soft contact shadows (LOD0 / LOD1), same blob material, renderOrder 1
+// → ≤ 3 draw calls for all of them instead of one each (5–10 far boxes + one blob per near car before). Matrices are
+// written from the vehicles' world matrices in scene.onBeforeRender (the renderer has updated the world matrices; the
+// instance buffers are uploaded after it). A vehicle hidden for this render (owner setVisible(false), core/culling.js
+// frustum / occlusion / fog) is skipped. setLod2Batching(false) restores the per-vehicle meshes (A/B).
+const BATCH = { scene: null, sets: null, enabled: true, mat: null };
+const _bm = new THREE.Matrix4(), _bs = new THREE.Matrix4();
+/** A/B switch for the batches (debug / tests): off = every vehicle draws its own box / blob mesh again. */
+export function setLod2Batching(on) { BATCH.enabled = !!on; }
+function batchSets() {
+  if (BATCH.sets) return BATCH.sets;
+  BATCH.mat = new THREE.MeshPhongMaterial({ color: 0xffffff, specular: 0x2a2a2a, shininess: 30 });
+  const unitBox = (tall) => buildBoxGeo({ length: 1, width: 1, height: 1, wheelRadius: 0.24 }, tall ? { box: true } : null);
+  BATCH.sets = [
+    { name: 'vehicle-lod2', geo: unitBox(false), mat: BATCH.mat, color: true, order: 0, members: [], mesh: null, cap: 0 },
+    { name: 'vehicle-lod2-tall', geo: unitBox(true), mat: BATCH.mat, color: true, order: 0, members: [], mesh: null, cap: 0 },
+    { name: 'vehicle-blobs', geo: unitPlane(), mat: blobMaterial(), color: false, order: 1, members: [], mesh: null, cap: 0 },
+  ];
+  return BATCH.sets;
+}
+function batchInstall(scene) {
+  if (BATCH.scene === scene) return;
+  for (const set of batchSets()) { if (set.mesh && set.mesh.parent) set.mesh.parent.remove(set.mesh); set.cap = 0; }
+  const prev = scene.onBeforeRender;
+  scene.onBeforeRender = function (r, sc, cam, rt) { try { batchUpdate(); } catch (e) { /* never break the frame */ } if (prev) prev.call(this, r, sc, cam, rt); };
+  BATCH.scene = scene;
+}
+function batchMesh(set, n) {
+  if (set.mesh && set.cap >= n) return set.mesh;
+  const cap = Math.max(16, 1 << Math.ceil(Math.log2(Math.max(1, n))));
+  if (set.mesh) { if (set.mesh.parent) set.mesh.parent.remove(set.mesh); set.mesh.dispose(); }
+  const im = new THREE.InstancedMesh(set.geo, set.mat, cap);
+  im.name = set.name; im.frustumCulled = false; im.castShadow = false; im.receiveShadow = false; im.count = 0; im.renderOrder = set.order;
+  im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  if (set.color) { im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3); im.instanceColor.setUsage(THREE.DynamicDrawUsage); }
+  set.mesh = im; set.cap = cap;
+  if (BATCH.scene) BATCH.scene.add(im);
+  return im;
+}
+function visibleChain(o) {
+  for (let n = o; n; n = n.parent) { if (!n.visible) return false; if (n.isScene) return true; }
+  return false;
+}
+function batchUpdate() {
+  if (!BATCH.sets) return;
+  for (const set of BATCH.sets) {
+    const L = set.members;
+    if (!L.length && !set.mesh) continue;
+    const im = batchMesh(set, L.length), a = im.instanceMatrix.array, c = set.color ? im.instanceColor.array : null;
+    let k = 0;
+    for (let i = 0; i < L.length; i++) {
+      const m = L[i];
+      if (!visibleChain(m.group)) continue;
+      if (m.local) _bm.multiplyMatrices(m.group.matrixWorld, m.local.matrix);
+      else { _bs.makeScale(m.w, m.h, m.l); _bm.multiplyMatrices(m.group.matrixWorld, _bs); }
+      _bm.toArray(a, k * 16);
+      if (c) { const col = m.color(); c[k * 3] = col.r; c[k * 3 + 1] = col.g; c[k * 3 + 2] = col.b; }
+      k++;
+    }
+    im.count = k;
+    im.visible = k > 0;
+    if (k) { im.instanceMatrix.needsUpdate = true; if (c) im.instanceColor.needsUpdate = true; }
+  }
+}
+/** m = { group, on, set (index), w, h, l, color() } (box) or { group, on, set: 2, local: Object3D } (blob) */
+function batchAdd(m) {
+  if (m.on || !BATCH.enabled) return m.on;
+  let root = m.group; while (root.parent) root = root.parent;
+  if (!root.isScene) return false;             // not in a scene yet: the vehicle keeps its own mesh
+  batchInstall(root);
+  m.on = true; batchSets()[m.set].members.push(m);
+  return true;
+}
+function batchRemove(m) {
+  if (!m.on) return;
+  m.on = false;
+  const L = BATCH.sets[m.set].members, i = L.indexOf(m);
+  if (i >= 0) { L[i] = L[L.length - 1]; L.pop(); }
+}
+
 // ------------------------------------------------------------------------------------------------ instances
 let instanceSeed = 0;
+const triCountOf = (g) => (g && g.attributes && g.attributes.position ? (g.index ? g.index.count : g.attributes.position.count) / 3 : 0);
 const clamp01 = (v) => (v > 0 ? (v < 1 ? v : 1) : 0);
 const vec = (p) => new THREE.Vector3(p.x, p.y, p.z);
 const num = (v) => (typeof v === 'number' && v === v ? v : 0);
@@ -242,18 +363,28 @@ export function buildVehicleModel(def, opts = {}) {
   let colorHex = typeof opts.color === 'number' ? opts.color : PAINT_COLORS[0];
   let wearStep = 0, dentLevel = 0, glassState = 0, damage = 0, lod = 0, disposed = false;
   let paintMat = acquirePaint(colorHex, 0);
-  const detMat = createDetailMaterial(type.tex || null);   // textured cars: their own atlas (alpha = paint mask)
+  let detMat = createDetailMaterial(type.tex || null);   // textured cars: their own atlas (alpha = paint mask)
   const u = detMat.userData.u, lights = u.uLights.value;
   u.uPaint.value.copy(paintMat.color);
   const plateSlot = allocPlate(opts.plate || randomPlate());
   plateOffset(plateSlot, u.uPlate.value);
 
+  // wheels merged into the detail draw (four-wheeled types whose wheel / detail layouts match)
+  const wheelMode = type.wheelMode || 'car';
+  const detSrc = wheelMode === 'car' ? mergedWheelGeo(type) || type.detGeo : type.detGeo;
+  const mergedWheels = detSrc !== type.detGeo;
   const paintMesh = new THREE.Mesh(type.paintGeo, paintMat);
   const glassMesh = new THREE.Mesh(type.glassGeo, glassMaterial(0));
-  const detMesh = new THREE.Mesh(type.detGeo, detMat);
+  const detMesh = new THREE.Mesh(detSrc, detMat);
+  // empty paint / glass geometry (textured cars keep the paint in the detail atlas): never submitted
+  const hasPaint = triCountOf(type.paintGeo) > 0, hasGlass = triCountOf(type.glassGeo) > 0;
+  paintMesh.visible = hasPaint; glassMesh.visible = hasGlass;
   const farMesh = new THREE.Mesh(type.farGeo, detMat);
   const boxMesh = new THREE.Mesh(type.boxGeo, paintMat);
   boxMesh.visible = false; boxMesh.castShadow = false;
+  // batch members (see "batches"): the LOD2 box and the contact blob
+  const st0 = type.st || null;
+  const lod2 = { group, on: false, set: st0 && (st0.box || st0.bed) ? 1 : 0, w: def.width, h: def.height, l: def.length, color: () => paintMat.color };
   paintMesh.castShadow = true; paintMesh.receiveShadow = true;
   detMesh.castShadow = type.castDetail; detMesh.receiveShadow = type.castDetail;
   farMesh.castShadow = true; farMesh.visible = false;
@@ -261,12 +392,11 @@ export function buildVehicleModel(def, opts = {}) {
   group.add(paintMesh, detMesh, glassMesh, farMesh, boxMesh);
 
   // wheel layout: 'car' = four wheels on the track, 'bike' = front / rear wheel in line (x = 0), 'none' = boats
-  const wheelMode = type.wheelMode || 'car';
   const wheels = [], wheelMeshes = [];
   [[1, 1], [-1, 1], [1, -1], [-1, -1]].forEach(([sx, sz], wi) => {
     const pivot = new THREE.Object3D(); pivot.position.set(wheelMode === 'car' ? sx * def.track / 2 : 0, def.wheelRadius, sz * def.wheelBase / 2);
     const spin = new THREE.Object3D();
-    const geo = wheelMode === 'car' ? type.wheelGeo : wheelMode === 'bike' ? (wi === 0 ? type.wheelGeoF : wi === 2 ? type.wheelGeoR : null) : null;
+    const geo = wheelMode === 'car' ? (mergedWheels ? null : type.wheelGeo) : wheelMode === 'bike' ? (wi === 0 ? type.wheelGeoF : wi === 2 ? type.wheelGeoR : null) : null;
     if (geo) {
       const m = new THREE.Mesh(geo, type.tex ? detMat : wheelMaterial());
       if (sx < 0 && wheelMode === 'car') m.rotation.y = Math.PI;
@@ -276,6 +406,13 @@ export function buildVehicleModel(def, opts = {}) {
     pivot.add(spin); group.add(pivot);
     wheels.push({ pivot, spin });
   });
+  if (mergedWheels) {
+    // pivot / spin matrices are current here (the renderer updated the scene's world matrices before drawing)
+    detMesh.onBeforeRender = () => {
+      const W = detMat.userData.u.uWheel.value;
+      for (let i = 0; i < 4; i++) W[i].multiplyMatrices(wheels[i].pivot.matrix, wheels[i].spin.matrix);
+    };
+  }
   // stand-in rider (bikes / jet ski in traffic: the placeholder driver has no body) — shares the detail material
   const riderMesh = type.riderGeo ? new THREE.Mesh(type.riderGeo, detMat) : null;
   let riderOn = false;
@@ -289,6 +426,15 @@ export function buildVehicleModel(def, opts = {}) {
   beam.scale.set(def.width * 3.4, 1, throwLen); beam.position.set(0, 0.035, st.F + throwLen / 2 - 0.2);
   beam.visible = false; beam.renderOrder = 1;
   group.add(blob, beam);
+  blob.updateMatrix();
+  const blobB = { group, on: false, set: 2, local: blob };
+  // the contact blob is drawn by the shared 'vehicle-blobs' batch while the vehicle is in a scene
+  const setBlob = (want) => {
+    if (want && batchAdd(blobB)) { blob.visible = false; return; }
+    if (!want) batchRemove(blobB);
+    blob.visible = want && !blobB.on;
+  };
+  if (def.kind !== 'boat') queueMicrotask(() => { if (!disposed && lod !== 2) setBlob(true); });
 
   const A = type.anchors;
   const anchors = {
@@ -315,7 +461,7 @@ export function buildVehicleModel(def, opts = {}) {
     lights[LIGHT.lift] = lift;
   };
   const applyGeo = () => {
-    for (const [mesh, src] of [[paintMesh, type.paintGeo], [glassMesh, type.glassGeo], [detMesh, type.detGeo]]) {
+    for (const [mesh, src] of [[paintMesh, type.paintGeo], [glassMesh, type.glassGeo], [detMesh, detSrc]]) {
       if (mesh.geometry !== src) mesh.geometry.dispose();
       mesh.geometry = dentLevel && src.attributes.position && src.attributes.position.count ? dentGeometry(src, dentLevel, seed, def) : src;
     }
@@ -360,7 +506,20 @@ export function buildVehicleModel(def, opts = {}) {
       riderOn = on; riderMesh.visible = on && lod < 2;
     },
     /** Re-acquire the paint material (after a quality change switched the paint shading). */
-    refreshMaterials() { if (!disposed) applyPaint(); },
+    refreshMaterials() {
+      if (disposed) return;
+      applyPaint();
+      // detail / glass / wheel shading follows the paint shading (potato: Lambert / Phong, else PBR)
+      const want = createDetailMaterial(type.tex || null, u);
+      if (want.type !== detMat.type) {
+        const old = detMat; detMat = want;
+        for (const m of [detMesh, farMesh, riderMesh]) if (m) m.material = detMat;
+        if (type.tex) for (let i = 0; i < wheelMeshes.length; i++) wheelMeshes[i].material = detMat;
+        old.dispose();
+      } else want.dispose();
+      glassMesh.material = glassMaterial(glassState);
+      if (!type.tex) { const wm = glassState === 2 ? burntWheelMaterial() : wheelMaterial(); for (let i = 0; i < wheelMeshes.length; i++) wheelMeshes[i].material = wm; }
+    },
     setColor(hex) {
       if (disposed || typeof hex !== 'number' || hex === colorHex) return;
       colorHex = hex;
@@ -388,17 +547,19 @@ export function buildVehicleModel(def, opts = {}) {
       if (disposed || level === lod) return;
       lod = level; model.lod = level;
       const near = level === 0;
-      paintMesh.visible = near; glassMesh.visible = near; detMesh.visible = near;
+      paintMesh.visible = near && hasPaint; glassMesh.visible = near && hasGlass; detMesh.visible = near;
       for (let i = 0; i < wheelMeshes.length; i++) wheelMeshes[i].visible = near;
       farMesh.visible = level === 1;
-      boxMesh.visible = level === 2;
-      blob.visible = level !== 2 && def.kind !== 'boat';
+      if (level === 2) batchAdd(lod2); else batchRemove(lod2);
+      boxMesh.visible = level === 2 && !lod2.on;
+      setBlob(level !== 2 && def.kind !== 'boat');
       if (riderMesh) riderMesh.visible = riderOn && level < 2;
       beam.visible = near && headOn;
     },
     dispose() {
       if (disposed) return;
       disposed = true;
+      batchRemove(lod2); batchRemove(blobB);
       if (dentLevel) { dentLevel = 0; applyGeo(); }
       releasePaint(paintMat);
       detMat.dispose();

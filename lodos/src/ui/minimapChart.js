@@ -76,6 +76,12 @@ function traceRect(ctx, x, z, w, d, yaw) {
 const ok = (v) => typeof v === 'number' && v === v;
 
 export function drawCity(ctx, data, decks, px, detail) {
+  const g = drawCitySteps(ctx, data, decks, px, detail);
+  while (!g.next().done) { /* drain */ }
+}
+
+/** drawCity as a generator: yields between batches so the chart can be built across frames (perf, wave 3). */
+export function* drawCitySteps(ctx, data, decks, px, detail) {
   const b = data.bounds;
   if (!b) return;
   const water = Array.isArray(data.water) ? data.water : [];
@@ -106,6 +112,8 @@ export function drawCity(ctx, data, decks, px, detail) {
 
   // surface areas
   const areas = Array.isArray(data.areas) ? data.areas : [];
+  let nAreas = 0;
+  yield;
   for (const a of areas) {
     const col = AREA_COLOR[a.type];
     if (!col) continue;
@@ -115,7 +123,9 @@ export function drawCity(ctx, data, decks, px, detail) {
     else if (ok(a.w) && ok(a.d)) traceRect(ctx, a.x, a.z, a.w, a.d, a.yaw);
     ctx.fillStyle = col;
     ctx.fill();
+    if ((++nAreas & 63) === 0) yield;
   }
+  yield;
 
   // coast line
   ctx.beginPath();
@@ -135,10 +145,16 @@ export function drawCity(ctx, data, decks, px, detail) {
 
   // building footprints (subtle)
   if (detail && Array.isArray(data.blocks)) {
-    ctx.beginPath();
-    for (const k of data.blocks) traceRect(ctx, k.x, k.z, k.w, k.d, k.yaw);
+    // batches of 1500 footprints (a fill each; footprints of neighbouring batches practically never overlap)
+    const bl = data.blocks;
     ctx.fillStyle = PAL.building;
-    ctx.fill();
+    for (let i0 = 0; i0 < bl.length; i0 += 1500) {
+      ctx.beginPath();
+      const i1 = Math.min(bl.length, i0 + 1500);
+      for (let i = i0; i < i1; i++) { const k = bl[i]; traceRect(ctx, k.x, k.z, k.w, k.d, k.yaw); }
+      ctx.fill();
+      yield;
+    }
   }
 
   // roads: one dark casing pass, then one stroke per (kind, width) group
@@ -146,9 +162,11 @@ export function drawCity(ctx, data, decks, px, detail) {
   ctx.lineCap = 'round';
   ctx.strokeStyle = PAL.casing;
   strokeRoads(ctx, roads, null, 1, px * 1.6 + 1.5, px * 2.2);
+  yield;
   for (const pass of ROAD_PASSES) {
     ctx.strokeStyle = pass[1];
     strokeRoads(ctx, roads, pass[0], 0.78, 0, pass[2] * px);
+    yield;
   }
 
   // landmarks: amber diamonds, the lighthouse gets a ring
@@ -197,14 +215,34 @@ function strokeRoads(ctx, roads, kind, mul, add, min) {
 }
 
 export function buildChart(data, decks, scale) {
+  const job = buildChartJob(data, decks, scale);
+  while (!job.step(1e9)) { /* drain */ }
+  return job.chart;
+}
+
+/**
+ * Time-sliced chart build (perf, wave 3: the city chart is 0.5 s of canvas work on a desktop at boot, seconds on a
+ * phone). job.step(ms) works for about `ms` milliseconds and returns true once done; job.chart is the finished chart.
+ */
+export function buildChartJob(data, decks, scale) {
   const b = data.bounds;
   const w = Math.max(2, Math.ceil((b.maxX - b.minX) * scale)), h = Math.max(2, Math.ceil((b.maxZ - b.minZ) * scale));
   const canvas = document.createElement('canvas');
   canvas.width = w; canvas.height = h;
   const ctx = canvas.getContext('2d', { alpha: false });
   ctx.setTransform(scale, 0, 0, scale, -b.minX * scale, -b.minZ * scale);
-  drawCity(ctx, data, decks, 1 / scale, true);
-  return { canvas, scale, x0: b.minX, z0: b.minZ, w, h };
+  const gen = drawCitySteps(ctx, data, decks, 1 / scale, true);
+  const job = {
+    chart: { canvas, scale, x0: b.minX, z0: b.minZ, w, h },
+    done: false,
+    step(ms) {
+      if (job.done) return true;
+      const t0 = performance.now();
+      do { if (gen.next().done) { job.done = true; return true; } } while (performance.now() - t0 < ms);
+      return false;
+    },
+  };
+  return job;
 }
 
 // ---------------------------------------------------------------------------------------------------------- sprites

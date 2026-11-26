@@ -6,6 +6,11 @@
 //                               map (optional) = a textured car's own atlas (tools/pack-cars.mjs): its alpha (0.5..1) is a
 //                               per-texel paint mask (tint where aux.w · (2·alpha − 1) > 0.5); vertices with uv.x > 1.5 still
 //                               sample the shared livery / plate atlas (uv.x > 3.5: atlas at uv − (4, 0), no plate offset).
+//                               Potato (setPaintShading('phong')): the detail / wheel / glass materials are Lambert / Phong
+//                               variants of the same patched shader (no PBR, no env map); createDetailMaterial(map, u) reuses
+//                               uniform objects so vehicleModels.refreshMaterials() can swap the shading in place.
+//                               Wheels merged into the detail mesh (vehicleModels.js, rendering pass): vertices with
+//                               aux.z = WHEEL_ID + i (i = 0..3) are moved by uWheel[i] (pivot · spin matrix of wheel i).
 //   LIGHT                       light-id table for the uLights uniform array. LIGHT.lift is not a lamp: vertices tagged
 //                               with it are raised by uLights[lift] metres in the vertex shader (active rear spoiler)
 //   wheelMaterial() / burntWheelMaterial()   shared detail-shader materials for every wheel (no lamps)
@@ -23,12 +28,18 @@ import { CITY } from '../fx/cityLights.js';
 
 export const LIGHT = { none: 0, head: 1, tail: 2, brake: 3, reverse: 4, indL: 5, indR: 6, sirenR: 7, sirenB: 8, sign: 9, drl: 10, lift: 11, count: 12 };
 export const WEAR_STEPS = 5;
+/** aux.z of merged wheel vertices: WHEEL_ID + wheel index (0..3, FL FR RL RR); never a lamp. */
+export const WHEEL_ID = 20;
 
 function patchDetail(shader) {
   const u = this.userData.u;
   shader.uniforms.uLights = u.uLights; shader.uniforms.uPaint = u.uPaint; shader.uniforms.uPlate = u.uPlate; shader.uniforms.uWear = u.uWear;
-  shader.uniforms.uAtlas = ATLAS_U; shader.uniforms.uTexd = u.uTexd;
+  shader.uniforms.uAtlas = ATLAS_U; shader.uniforms.uTexd = u.uTexd; shader.uniforms.uWheel = u.uWheel;
   shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', `#include <common>\nuniform mat4 uWheel[4];`)
+    // merged wheels: hub-local wheel vertices → group space through the wheel's pivot · spin matrix
+    .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>\nint vmW = int(aux.z - ${WHEEL_ID}.0 + 0.5);\nif (aux.z > ${WHEEL_ID}.0 - 0.5) objectNormal = mat3(uWheel[vmW]) * objectNormal;`)
+    .replace('#include <begin_vertex>', `#include <begin_vertex>\nif (aux.z > ${WHEEL_ID}.0 - 0.5) transformed = (uWheel[vmW] * vec4(transformed, 1.0)).xyz;`)
     .replace('#include <common>', '#include <common>\nattribute vec4 aux;\nvarying vec4 vAux;\nvarying float vAtl;\nuniform vec2 uPlate;')
     .replace('#include <common>', `#include <common>\nuniform float uLights[${LIGHT.count}];`)
     .replace('#include <begin_vertex>', `#include <begin_vertex>\nif (abs(aux.z - ${LIGHT.lift}.0) < 0.5) { transformed.y += uLights[${LIGHT.lift}]; transformed.z -= uLights[${LIGHT.lift}] * 0.25; }`)
@@ -50,35 +61,39 @@ function patchDetail(shader) {
     .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = vAux.x * (1.0 - uWear * 0.8);')
     .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
       int vmLight = int(vAux.z + 0.5);
-      if (vmLight > 0 && vmLight != ${LIGHT.lift}) totalEmissiveRadiance += diffuseColor.rgb * uLights[vmLight] * (1.0 - uTexd * vmMask * (1.0 - vAtl));`);
+      if (vmLight > 0 && vmLight < ${LIGHT.count} && vmLight != ${LIGHT.lift}) totalEmissiveRadiance += diffuseColor.rgb * uLights[vmLight] * (1.0 - uTexd * vmMask * (1.0 - vAtl));`);
 }
 const detailKey = () => 'lodos-vehicle-detail';
 const ATLAS_U = { value: null };
 
-/** @returns {THREE.MeshStandardMaterial} with userData.u (uniform objects) */
-export function createDetailMaterial(map = null) {
+/** @returns {THREE.MeshStandardMaterial | THREE.MeshLambertMaterial} with userData.u (uniform objects; pass `u` to
+ *  rebuild a vehicle's material with another shading but the same lamp / paint / plate state) */
+export function createDetailMaterial(map = null, u = null) {
   const atlas = getAtlasTexture();
   ATLAS_U.value = atlas;
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, map: map || atlas, roughness: 1, metalness: 1 });
-  m.userData.u = {
+  const m = shading === 'phong'
+    ? new THREE.MeshLambertMaterial({ vertexColors: true, map: map || atlas })
+    : new THREE.MeshStandardMaterial({ vertexColors: true, map: map || atlas, roughness: 1, metalness: 1 });
+  m.userData.u = u || {
     uLights: { value: new Float32Array(LIGHT.count) }, uPaint: { value: new THREE.Color(1, 1, 1) },
     uPlate: { value: new THREE.Vector2() }, uWear: { value: 0 }, uTexd: { value: map ? 1 : 0 },
+    uWheel: { value: [new THREE.Matrix4(), new THREE.Matrix4(), new THREE.Matrix4(), new THREE.Matrix4()] },
   };
   m.onBeforeCompile = patchDetail;
   m.customProgramCacheKey = detailKey;
   return m;
 }
 
-let wheelMat = null, wheelBurnt = null;
+const wheelMats = {}, wheelBurnts = {};
 export function wheelMaterial() {
-  if (!wheelMat) { wheelMat = createDetailMaterial(); wheelMat.name = 'vehicle-wheel'; }
-  return wheelMat;
+  if (!wheelMats[shading]) { const m = createDetailMaterial(); m.name = 'vehicle-wheel'; wheelMats[shading] = m; }
+  return wheelMats[shading];
 }
 
 /** Shared charred wheel material for wrecks. */
 export function burntWheelMaterial() {
-  if (!wheelBurnt) { wheelBurnt = createDetailMaterial(); wheelBurnt.userData.u.uWear.value = 1; wheelBurnt.name = 'vehicle-wheel-burnt'; }
-  return wheelBurnt;
+  if (!wheelBurnts[shading]) { const m = createDetailMaterial(); m.userData.u.uWear.value = 1; m.name = 'vehicle-wheel-burnt'; wheelBurnts[shading] = m; }
+  return wheelBurnts[shading];
 }
 
 // ------------------------------------------------------------------------------------------------ paint
@@ -133,14 +148,22 @@ export function releasePaint(mat) {
 }
 
 // ------------------------------------------------------------------------------------------------ glass / blob / beam
-const glass = [];
+const glassSets = {};
 export function glassMaterial(state = 0) {
-  if (!glass.length) {
-    glass.push(
-      new THREE.MeshPhysicalMaterial({ color: 0x0b1117, metalness: 0.75, roughness: 0.05, transparent: true, opacity: 0.86, envMapIntensity: 1.5, clearcoat: 1, clearcoatRoughness: 0.03 }),
-      new THREE.MeshStandardMaterial({ color: 0x59636b, metalness: 0.3, roughness: 0.5, transparent: true, opacity: 0.93 }),
-      new THREE.MeshStandardMaterial({ color: 0x0a0908, metalness: 0, roughness: 0.9 }),
-    );
+  let glass = glassSets[shading];
+  if (!glass) {
+    glass = glassSets[shading] = shading === 'phong'
+      // potato: Blinn-Phong glass with a tight sun glint (no clearcoat / env map / PBR)
+      ? [
+        new THREE.MeshPhongMaterial({ color: 0x0b1117, specular: 0x9aa4ad, shininess: 90, transparent: true, opacity: 0.86 }),
+        new THREE.MeshLambertMaterial({ color: 0x59636b, transparent: true, opacity: 0.93 }),
+        new THREE.MeshLambertMaterial({ color: 0x0a0908 }),
+      ]
+      : [
+        new THREE.MeshPhysicalMaterial({ color: 0x0b1117, metalness: 0.75, roughness: 0.05, transparent: true, opacity: 0.86, envMapIntensity: 1.5, clearcoat: 1, clearcoatRoughness: 0.03 }),
+        new THREE.MeshStandardMaterial({ color: 0x59636b, metalness: 0.3, roughness: 0.5, transparent: true, opacity: 0.93 }),
+        new THREE.MeshStandardMaterial({ color: 0x0a0908, metalness: 0, roughness: 0.9 }),
+      ];
     for (const g of glass) g.name = 'vehicle-glass';
   }
   return glass[state];

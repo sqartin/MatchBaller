@@ -25,10 +25,10 @@
 // Skin object (character.skin): { meshes[], spec, near (bool), setNear(bool), dispose(), headO / chestO (skin joint
 //   offsets in the procedural HEAD / CHEST bone frame, used by Character.head() / chest()), crown (head joint → top, m) }
 import * as THREE from 'three';
-import { BONE_COUNT } from './characterModel.js';
+import { BONE_COUNT, setCharacterLambert } from './characterModel.js';
 
 const CH = BONE_COUNT * 3 + 3;
-const NEAR = { potato: 22, low: 28, medium: 40, high: 60, ultra: 80 };
+const NEAR = { potato: 16, low: 28, medium: 40, high: 60, ultra: 80 };
 const _m = new THREE.Matrix4(), _r = new THREE.Matrix4();
 
 // player outfits (activitiesShops OUTFITS) → avatar body, by top type + top colour; Deniz keeps his own head
@@ -76,6 +76,10 @@ export function createSkinLibrary(game) {
   const avatarCache = new Map();   // id + '@' + size → Promise<avatar | null>
   const texLoader = new THREE.TextureLoader();
   let program = null;              // shared material factory key (lambert / standard)
+  // procedural bodies follow the preset's shading too (potato: Lambert)
+  const syncShading = () => { try { setCharacterLambert(!!(game && game.quality && game.quality.lambert)); } catch (e) { /* optional */ } };
+  syncShading();
+  if (game && game.events) game.events.on('quality:changed', syncShading);
 
   const lib = {
     available: false, index: null, clips: null, ready: null,
@@ -160,7 +164,8 @@ export function createSkinLibrary(game) {
   const texSize = (spec) => {
     const q = game && game.quality;
     const want = (q && q.textureSize) || 1024;
-    return want >= 1024 && !(q && q.lowEnd) ? 1024 : 512;
+    // (rendering pass) phones on medium take the 512 set too (1536×1024 per avatar is ~8 MB of GPU memory)
+    return want >= 1024 && !(q && q.lowEnd) && !(game.isMobile && q && q.name === 'medium') ? 1024 : 512;
   };
 
   function makeMaterial(tex) {

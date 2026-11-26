@@ -541,6 +541,7 @@ export function createLandmarks(game, data) {
       add(im); fleetMeshes.push(im);
     }
     stats.boats = boats.length;
+    objects.fleet = fleetMeshes;     // core/culling.js: moored boats are culled as clusters of boxes
     bob();
     for (const im of fleetMeshes) { im.computeBoundingSphere(); im.boundingSphere.radius += 2; }
   }

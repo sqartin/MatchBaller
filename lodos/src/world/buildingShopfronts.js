@@ -10,6 +10,8 @@
 // Shops get a GTA-style yellow arrow bobbing over a glowing floor ring in front of the door (the walk-in point).
 // Mobile: everything is merged into TWO meshes for the whole city (vertex-coloured Lambert body + unlit atlas glow,
 // one shared material each) plus ONE InstancedMesh for the door arrows — 3 draw calls, ~15k triangles in total.
+// Each shop's triangles are contiguous (mesh.userData.cullRanges = [start, count, …] index ranges): core/culling.js
+// tests one box per shop and draws only the index span of the shops in view (nothing when none is).
 // Signs brighten at night (glow colour × (1 + 0.55 · sky night)) so the bloom picks them up.
 //
 // API
@@ -211,7 +213,7 @@ export function createShopfronts(game, entries) {
   const group = new THREE.Group();
   group.name = 'shopfronts';
   const B = new Kit(), G = new Kit();
-  const doors = new Map(), colliders = [], arrows = [];
+  const doors = new Map(), colliders = [], arrows = [], rangesB = [], rangesG = [];
   for (const e of entries || []) {
     if (!e || !e.poi) continue;
     let d;
@@ -219,8 +221,12 @@ export function createShopfronts(game, entries) {
     if (!Number.isFinite(d.x) || !Number.isFinite(d.z)) continue;
     doors.set(e.poi.name, d);
     B.frame(d.x, d.y, d.z, d.yaw); G.frame(d.x, d.y, d.z, d.yaw);
+    const b0 = B.triangles, g0 = G.triangles;
     let boxes = [];
     try { boxes = dress(e.kind, d, B, G) || []; } catch (err) { if (game._report) game._report('activities', 'shopfront', err); }
+    // per-shop index ranges: core/culling.js draws only the span of the shops in view (drawRange)
+    if (B.triangles > b0) rangesB.push(b0 * 3, (B.triangles - b0) * 3);
+    if (G.triangles > g0) rangesG.push(g0 * 3, (G.triangles - g0) * 3);
     const c = Math.cos(d.yaw), s = Math.sin(d.yaw);
     for (const bx of boxes) colliders.push({ x: d.x + bx.x * c + bx.z * s, y: d.y + bx.h / 2, z: d.z - bx.x * s + bx.z * c, hx: bx.hx, hy: bx.h / 2, hz: bx.hz, yaw: d.yaw });
     if (e.kind === 'hospital' || e.kind === 'food' || e.kind === 'gun' || e.kind === 'clothes') arrows.push({ name: e.poi.name, x: d.x + d.nx * 0.95, y: d.y, z: d.z + d.nz * 0.95, state: 'open', phase: arrows.length * 0.9 });
@@ -230,8 +236,8 @@ export function createShopfronts(game, entries) {
   const glowMat = new THREE.MeshBasicMaterial({ vertexColors: true, map: atlas });
   const bg = B.build(), gg = G.build();
   const meshes = [];
-  if (bg) { const m = new THREE.Mesh(bg, bodyMat); m.name = 'shopfronts-body'; m.castShadow = !!game.quality.shadows && !lowEnd; m.receiveShadow = !!game.quality.shadows; group.add(m); meshes.push(m); }
-  if (gg) { const m = new THREE.Mesh(gg, glowMat); m.name = 'shopfronts-glow'; group.add(m); meshes.push(m); }
+  if (bg) { const m = new THREE.Mesh(bg, bodyMat); m.name = 'shopfronts-body'; m.userData.cullRanges = rangesB; m.castShadow = !!game.quality.shadows && !lowEnd; m.receiveShadow = !!game.quality.shadows; group.add(m); meshes.push(m); }
+  if (gg) { const m = new THREE.Mesh(gg, glowMat); m.name = 'shopfronts-glow'; m.userData.cullRanges = rangesG; group.add(m); meshes.push(m); }
   // GTA-style door arrows
   let arrowMesh = null;
   if (arrows.length) {

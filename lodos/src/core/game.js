@@ -13,6 +13,7 @@ import { Events } from './events.js';
 import { Save } from './save.js';
 import { RNG } from './rng.js';
 import { createAssets } from './assets.js';
+import { createProfiler } from './profiler.js';
 import {
   QUALITY, QUALITY_ORDER, DEFAULT_SETTINGS, FIXED_DT, MAX_SUBSTEPS, SAVE_KEY, SETTINGS_KEY, VERSION, detectQualityName,
 } from './config.js';
@@ -52,6 +53,7 @@ export class Game {
     this.renderScale = 1;    // adaptive multiplier on top of quality.renderScale (owned by fx/postfx perf governor)
     this.stats = { fps: 60, frameMs: 16.7, drawCalls: 0, triangles: 0 };
     this._fpsAcc = 0; this._fpsN = 0;
+    this.profiler = createProfiler(); // per-system CPU ms (core/profiler.js), off unless enabled
 
     this._createRenderer();
     this.gpuInfo = this._gpuString();
@@ -205,13 +207,17 @@ export class Game {
 
   /** Call init() of every system in order. Reports progress through 'loading:progress'. */
   async init() {
+    const tA = performance.now();
     await this.assets.ready;
+    this.profiler.initMs.assets = Math.round(performance.now() - tA);
     const n = this.systems.length;
     for (let i = 0; i < n; i++) {
       const sys = this.systems[i];
       this.events.emit('loading:progress', { progress: i / n, label: sys.name });
       if (typeof sys.init === 'function') {
+        const t0 = performance.now();
         try { await sys.init(); } catch (err) { this._report(sys.name, 'init', err); }
+        this.profiler.initMs[sys.name] = Math.round(performance.now() - t0);
       }
       // yield so the loading bar can paint
       if (i % 2 === 1) await new Promise((res) => setTimeout(res, 0));
@@ -233,9 +239,21 @@ export class Game {
 
   _call(hook, arg) {
     const list = this._hooks[hook];
+    if (this.profiler.enabled) { this._callProf(hook, list, arg); return; }
     for (let i = 0; i < list.length; i++) {
       const s = list[i];
       try { s[hook](arg); } catch (err) { this._report(s.name, hook, err); }
+    }
+  }
+
+  _callProf(hook, list, arg) {
+    const prof = this.profiler;
+    for (let i = 0; i < list.length; i++) {
+      const s = list[i];
+      const t0 = performance.now();
+      try { s[hook](arg); } catch (err) { this._report(s.name, hook, err); }
+      const keys = s._profKeys || (s._profKeys = {});
+      prof.rec(keys[hook] || (keys[hook] = s.name + '.' + hook), performance.now() - t0);
     }
   }
 
@@ -286,6 +304,8 @@ export class Game {
   /** One frame. Exposed so tests can drive the simulation deterministically. */
   tick(realDt, render = true) {
     const t = this.time;
+    const prof = this.profiler.enabled ? this.profiler : null;
+    if (prof) prof.frameBegin();
     t.realDt = realDt; t.realElapsed += realDt; t.frame++;
     this._call('frameUpdate', realDt);
     if (!this.paused) {
@@ -298,7 +318,11 @@ export class Game {
       const maxSub = this.quality.maxSubsteps > 0 ? this.quality.maxSubsteps : MAX_SUBSTEPS;
       while (this._acc >= FIXED_DT && n < maxSub) {
         this._call('fixedUpdate', FIXED_DT);
-        if (canStep) { try { physics.stepFixed(FIXED_DT); } catch (err) { this._report('physics', 'stepFixed', err); } }
+        if (canStep) {
+          const t0 = prof ? performance.now() : 0;
+          try { physics.stepFixed(FIXED_DT); } catch (err) { this._report('physics', 'stepFixed', err); }
+          if (prof) prof.rec('physics.step', performance.now() - t0);
+        }
         this._acc -= FIXED_DT; n++;
       }
       if (this._acc >= FIXED_DT) this._acc = 0; // could not keep up: drop the backlog (slow motion instead of spiral)
@@ -311,7 +335,12 @@ export class Game {
     } else {
       t.dt = 0;
     }
-    if (render) this.render(realDt);
+    if (render) {
+      const t0 = prof ? performance.now() : 0;
+      this.render(realDt);
+      if (prof) prof.rec('render(js)', performance.now() - t0);
+    }
+    if (prof) prof.frameEnd();
   }
 
   render(realDt) {

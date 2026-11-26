@@ -73,7 +73,9 @@ export function loadVehicleAssets(game) {
     const loader = new GLTFLoader();
     const ids = Object.keys(index || {});
     // textured cars: 1024 atlas on medium+, the 512 variant on the cheap presets
-    const big = !!(game.quality && (game.quality.textureSize || 0) >= 1024);
+    // (rendering pass) phones on medium take the small atlas too: 1536×1024 per car type was ~8 MB of GPU memory each
+    const qn = game.quality && game.quality.name;
+    const big = !!(game.quality && (game.quality.textureSize || 0) >= 1024) && !(game.isMobile && qn === 'medium');
     await Promise.all(ids.map(async (id) => {
       try {
         const e = index[id];

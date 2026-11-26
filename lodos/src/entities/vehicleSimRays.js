@@ -29,12 +29,25 @@ export class WheelRaycaster {
     this._ray.collisionFilterMask = this.mask;
     this._res = new CANNON.RaycastResult();
     this._ray.result = this._res;
+    this._aabb = new CANNON.AABB();
+    this._tmp = [];
   }
 
   /** Candidate bodies whose AABB touches the query volume (sphere of `radius` around c, extended `down` metres below). */
   gather(out, cx, cy, cz, radius, down, self) {
     const minX = cx - radius, maxX = cx + radius, minY = cy - radius - down, maxY = cy + radius, minZ = cz - radius, maxZ = cz + radius;
-    const bodies = this.world.bodies, mask = this.mask, fresh = this._fresh;
+    const mask = this.mask, fresh = this._fresh;
+    let bodies = this.world.bodies;
+    // perf (wave 3): physics/physics.js keeps the statics in a grid and answers AABB queries from it (+ movers + the
+    // unbounded statics), so the candidates come from a few grid cells instead of a walk over every body in the world
+    const bp = this.world.broadphase;
+    if (bp && bp._lodosGrid === true) {
+      const q = this._aabb.lowerBound, u = this._aabb.upperBound;
+      q.x = minX; q.y = minY; q.z = minZ; u.x = maxX; u.y = maxY; u.z = maxZ;
+      const tmp = this._tmp; tmp.length = 0;
+      bp.aabbQuery(this.world, this._aabb, tmp);
+      bodies = tmp;
+    }
     out.length = 0;
     for (let i = 0; i < bodies.length; i++) {
       const b = bodies[i];

@@ -1,7 +1,7 @@
 // Minimap: rotating radar (HUD, top-left) + full map (pause menu) + GPS routes. See ARCHITECTURE.md ("ui").
 // createMinimap(game, container) → { update(dt), setVisible(bool), resize(), openFullMap(el), dispose() }
 // The city is rendered ONCE into an offscreen "chart" (minimapChart.js) and blitted with a rotation each redraw; redraws are
-// throttled to ~30 Hz. Blips come from game.ui.blips.list, police units from game.police.units, static icons from
+// throttled to 24 Hz (15 Hz on potato / low; unchanged views are skipped). Blips come from game.ui.blips.list, police units from game.police.units, static icons from
 // game.world.pois, routes from game.world.nav.findPath (minimapRoute.js). Every dependency may be a stub or missing.
 // Places (shops, hospital, police, garage, safehouse, ferry, races, mission starts …) are round icon badges from
 // minimapIcons.js — on the radar icons only, no text; activity blips that sit on a place are not drawn twice, and
@@ -22,12 +22,12 @@
 //   fullMap                        the pause-menu full-map instance (harness / tests)
 import { injectCSS } from './theme.js';
 import { isLowEnd } from '../core/config.js';
-import { readColors, buildChart, sprite, BLIP_COLOR, BLIP_RANK } from './minimapChart.js';
+import { readColors, buildChartJob, sprite, BLIP_COLOR, BLIP_RANK } from './minimapChart.js';
 import { PLACE, placeKind, badge, countSprite, initial, createClusterer } from './minimapIcons.js';
 import { createRoutes, resolveTarget } from './minimapRoute.js';
 import { createFullMap, FULLMAP_CSS } from './minimapFull.js';
 
-const REDRAW = 1 / 31, RANGE_MIN = 92, RANGE_MAX = 235, ANCHOR_Y = 0.66, WAYPOINT_TAG = 'waypoint', ARRIVE = 14;
+const REDRAW = 1 / 24, REDRAW_LOW = 1 / 15, RANGE_MIN = 92, RANGE_MAX = 235, ANCHOR_Y = 0.66, WAYPOINT_TAG = 'waypoint', ARRIVE = 14;
 const CSS = `.mm-radar { display: block; pointer-events: none; }
 .mm-radar-host { pointer-events: auto; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }` + FULLMAP_CSS;
 const TAP_SLOP = 16, TAP_MAX_MS = 600, RADAR_PAD = 14, REDRAW_BEHIND = 1 / 10, ANIM_MS = 280;
@@ -60,6 +60,24 @@ export function createMinimap(game, container) {
   };
   let worldRetry = 0;
 
+  let chartJob = null;
+  function pumpChart(deadline) {
+    const job = chartJob;
+    if (!job) return;
+    let ok = false;
+    try {
+      const left = deadline && typeof deadline.timeRemaining === 'function' && !deadline.didTimeout ? deadline.timeRemaining() : 0;
+      ok = job.step(Math.max(2, Math.min(isLowEnd(game.quality) ? 4 : 8, left)));
+    } catch (e) { chartJob = null; console.error('[minimap] chart failed', e); return; }
+    if (ok) { chartJob = null; if (core.data) { core.chart = job.chart; acc = 1; sinceDraw = 1; } return; }
+    schedulePump();
+  }
+  function schedulePump() {
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(pumpChart, { timeout: 120 });
+    else setTimeout(pumpChart, 16);
+  }
+  function startChart(job) { chartJob = job; core.chart = null; schedulePump(); }
+
   function ensureWorld() {
     if (core.data) return true;
     const w = game.world;
@@ -71,7 +89,9 @@ export function createMinimap(game, container) {
     core.decks = w.layout && Array.isArray(w.layout.decks) ? w.layout.decks : null;
     const b = data.bounds, span = Math.max(b.maxX - b.minX, b.maxZ - b.minZ);
     const cap = isLowEnd(game.quality) ? (game.quality.name === 'potato' ? 1280 : 1536) : game.isMobile ? 1792 : 2048;
-    try { core.chart = buildChart(data, core.decks, Math.min(1, cap / span)); } catch (e) { core.chart = null; console.error('[minimap] chart failed', e); }
+    // perf (wave 3): the chart is built in slices from idle callbacks (≤ 4 ms each) instead of one block at boot; the
+    // radar draws without it (blips, routes) until it is done
+    try { startChart(buildChartJob(data, core.decks, Math.min(1, cap / span))); } catch (e) { core.chart = null; console.error('[minimap] chart failed', e); }
     // static places (badge icons), highest priority first
     const pois = Array.isArray(w.pois) ? w.pois : [];
     for (const p of pois) {
@@ -175,6 +195,8 @@ export function createMinimap(game, container) {
 
   // ------------------------------------------------------------------ radar
   let W = 0, H = 0, dpr = 1, visible = true, acc = 1, sizeT = 0, range = RANGE_MIN, heading = Math.PI, glass = null;
+  let sinceDraw = 1;
+  const last = { x: NaN, z: NaN, h: NaN, r: NaN };
 
   function resize() {
     const cw = container.clientWidth, ch = container.clientHeight;
@@ -185,7 +207,7 @@ export function createMinimap(game, container) {
       W = w; H = h; canvas.width = w; canvas.height = h;
       glass = makeGlass(w, h);
     }
-    acc = 1;
+    acc = 1; sinceDraw = 1;
     full.resize();
     big.resize();
   }
@@ -370,9 +392,13 @@ export function createMinimap(game, container) {
     acc += step;
     if (visible && big.isOpen) big.tick(dt);
     if (!touchHooked) hookTouch(step);
-    if (!visible || acc < (expanded ? REDRAW_BEHIND : REDRAW)) return;
+    // Perf (wave 3): 15 Hz on the low-end presets (24 Hz otherwise); a radar that would look the same (player,
+    // heading and range unchanged, no routes) is redrawn at most every 0.5 s (moving blips)
+    const lowEnd = isLowEnd(game.quality);
+    if (!visible || acc < (expanded ? REDRAW_BEHIND : lowEnd ? REDRAW_LOW : REDRAW)) return;
     const el = acc > 0.25 ? 0.25 : acc;
     acc = 0;
+    sinceDraw += el;
     sizeT -= el;
     if (sizeT <= 0) { sizeT = 1; if (!W || !H) resize(); }
     if (!W || !H) return;
@@ -386,6 +412,9 @@ export function createMinimap(game, container) {
       const wp = findWaypoint();
       if (wp && resolveTarget(wp.target, tp) && Math.hypot(tp.x - pl.x, tp.z - pl.z) < ARRIVE) clearWaypoint();
     }
+    const hd = cameraHeading();
+    if (sinceDraw < 0.5 && !routes.count && Math.abs(pl.x - last.x) + Math.abs(pl.z - last.z) < 0.15 && Math.abs(hd - last.h) < 0.004 && Math.abs(range - last.r) < 0.3) return;
+    last.x = pl.x; last.z = pl.z; last.h = hd; last.r = range; sinceDraw = 0;
     draw();
   }
 
@@ -523,7 +552,7 @@ export function createMinimap(game, container) {
 
   return {
     update, resize,
-    setVisible(v) { visible = !!v; if (visible) acc = 1; bigEl.style.visibility = visible ? '' : 'hidden'; },
+    setVisible(v) { visible = !!v; if (visible) { acc = 1; sinceDraw = 1; } bigEl.style.visibility = visible ? '' : 'hidden'; },
     expandMap, toggleMap() { return expandMap(); },
     get mapExpanded() { return expanded; },
     get bigMap() { return big; },
@@ -549,7 +578,7 @@ export function createMinimap(game, container) {
       if (typeof offResize === 'function') offResize();
       routes.clear();
       canvas.remove();
-      core.chart = null; core.data = null; core.pois.length = 0; core.districts.length = 0;
+      chartJob = null; core.chart = null; core.data = null; core.pois.length = 0; core.districts.length = 0;
     },
   };
 }

@@ -14,6 +14,11 @@
 // ≥ 45 s at full resolution and ≥ ~52 fps, never above the device default (game.deviceQuality; at least 'low'), and a level that had to
 // be left is not retried for 5 min (doubling up to 40 min).
 //
+// View-distance stage (rendering pass): on the lowest preset (potato) the same "still too slow at the resolution floor"
+// condition shortens game.quality.drawDistance / detailDistance in 12 % steps down to 70 % of the preset (fog, LOD,
+// streaming, culling and props all follow drawDistance every frame), and lengthens them back (same conservative rule
+// as a preset step up: full resolution, high fps for a while). gov.distance = current factor (1 = preset).
+//
 // API: createGovernor(game) → { enabled, scale, fps, phase ('off' | 'warmup' | 'settle' | 'steady' | 'backoff'),
 //                               sample(realDt), setEnabled(bool), reset(), hold(seconds), config,
 //                               preset: { name, lowT, highT, steps, lastChange, blocked: {name: seconds} } }
@@ -77,16 +82,38 @@ export function createGovernor(game) {
   }
 
   /** Preset decisions, from the smoothed fps (steady phases only). */
+  // view-distance stage below the lowest preset
+  const DIST_MIN = 0.7, DIST_STEP = 0.12;
+  let distQ = null, distBase = null;
+  function setDistance(f) {
+    const q = game.quality; if (!q) return false;
+    if (distQ !== q) { distQ = q; distBase = { dd: q.drawDistance, det: q.detailDistance }; }
+    f = Math.max(DIST_MIN, Math.min(1, Math.round(f * 100) / 100));
+    if (Math.abs(f - gov.distance) < 0.005) return false;
+    gov.distance = f;
+    q.drawDistance = Math.round(distBase.dd * f); q.detailDistance = Math.round(distBase.det * Math.max(0.8, f));
+    return true;
+  }
+  function distanceStep(dir) {
+    const q = game.quality || {};
+    if (presetIndex(q.name) !== 0) return false;
+    if (distQ !== q) gov.distance = 1;      // a new preset object: starts at its own distances
+    const ok = setDistance(gov.distance + dir * DIST_STEP);
+    if (ok) { preset.lowT = preset.panicT = preset.highT = 0; warm = Math.max(warm, 2); }
+    return ok;
+  }
+
   function presetSample(realDt, fps) {
     if (!presetActive()) { preset.lowT = preset.panicT = preset.highT = 0; return; }
     preset.name = (game.quality && game.quality.name) || '';
     const atFloor = game.renderScale <= c.minScale + 0.001 || blockT > 0;
     if (fps < c.presetLowFps && atFloor) preset.lowT += realDt; else preset.lowT = Math.max(0, preset.lowT - realDt * 0.5);
-    if (preset.panicT >= c.presetPanicHold || preset.lowT >= c.presetLowHold) { presetStep(-1); return; }
+    if (preset.panicT >= c.presetPanicHold || preset.lowT >= c.presetLowHold) { if (!presetStep(-1) && !distanceStep(-1)) preset.lowT = preset.panicT = 0; return; }
     const high = best > 0 ? Math.min(c.presetHighFps, best * 0.9) : c.presetHighFps;
     if (fps >= high && game.renderScale >= c.maxScale - 0.001) {
       preset.highT += realDt;
-      if (preset.highT >= c.presetHighHold) { if (!presetStep(+1)) preset.highT = 0; }
+      // the view distance comes back before a preset step up is considered
+      if (preset.highT >= c.presetHighHold * (gov.distance < 1 ? 0.5 : 1)) { if (!(gov.distance < 1 && distanceStep(+1)) && !presetStep(+1)) preset.highT = 0; }
     } else preset.highT = 0;
   }
 
@@ -135,6 +162,7 @@ export function createGovernor(game) {
     enabled: !!(game.settings && game.settings.adaptiveResolution),
     scale: game.renderScale,
     fps: 60,
+    distance: 1,
     phase: 'warmup',
 
     /** Feed the real duration of one presented frame (seconds). */
@@ -148,7 +176,11 @@ export function createGovernor(game) {
       // panic tracker on raw frame times: keeps counting through the resolution governor's settle phases
       if (presetActive()) {
         if (realDt > 1 / c.presetPanicFps) preset.panicT += realDt; else preset.panicT = Math.max(0, preset.panicT - realDt);
-        if (preset.panicT >= c.presetPanicHold) { presetStep(-1); return; }
+        if (preset.panicT >= c.presetPanicHold) {
+          // nothing left to give up (lowest preset, shortest view): let the resolution governor keep working
+          if (!presetStep(-1) && !distanceStep(-1)) preset.panicT = 0;
+          else return;
+        }
       }
       if (settle > 0) { settle -= realDt; gov.phase = 'settle'; return; }
       if (!seeded) { avg = realDt; seeded = true; seededFor = 0; } else avg += (realDt - avg) * (1 - Math.exp(-realDt / c.smoothing));
@@ -192,6 +224,7 @@ export function createGovernor(game) {
       raisedAt = -1; raisedFrom = 1; ceiling = Infinity; ceilingT = 0; ceilingBackoff = c.ceilingBackoff;
       stepFps = 0; futile = 0; futileFrom = 1; stepping = false; blockT = 0; futileBackoff = c.futileBackoff;
       gov.scale = game.renderScale; gov.fps = 60; gov.phase = gov.enabled ? 'warmup' : 'off';
+      if (game.quality !== distQ) gov.distance = 1;     // a preset change brings its own distances
     },
 
     /** Turning the governor off hands the full resolution back. */

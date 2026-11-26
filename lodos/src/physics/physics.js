@@ -80,6 +80,7 @@ export function createPhysics(game) {
     if (b.type === CANNON.Body.STATIC) { if (!gridDirty) gridRemove(b); return; }
     const i = movers.indexOf(b); if (i >= 0) { movers[i] = movers[movers.length - 1]; movers.pop(); }
   });
+  world.broadphase._lodosGrid = true;     // marker: aabbQuery is the grid version below (vehicleSimRays.gather uses it)
   world.broadphase.aabbQuery = function (w, aabb, result = []) {
     if (gridDirty) rebuildGrid();
     stamp++;
@@ -134,12 +135,30 @@ export function createPhysics(game) {
   // cannon-es' ArrayCollisionMatrix is a dense N·(N−1)/2 array that World.internalStep zeroes EVERY step: with ~3300
   // static colliders in the city that is 5.4 M writes per fixed step (≈40 ms headless, the single biggest frame cost).
   // Only touching pairs are ever set, so a sparse set keyed by body ids does the same job in O(pairs).
+  // (wave 3 perf) keyed by the larger id → Set of the smaller id: a flat i·2²²+j key is a heap number (> 2³⁰ once
+  // streaming has created a few hundred bodies), i.e. an allocation per get / set of every contact pair every step.
   class SparsePairs {
-    constructor() { this.set_ = new Set(); }
-    _k(bi, bj) { let i = bi.id, j = bj.id; if (j > i) { const t = j; j = i; i = t; } return i * 4194304 + j; }
-    get(bi, bj) { return this.set_.has(this._k(bi, bj)) ? 1 : 0; }
-    set(bi, bj, value) { const k = this._k(bi, bj); if (value) this.set_.add(k); else this.set_.delete(k); }
-    reset() { this.set_.clear(); }
+    constructor() { this.m = new Map(); this.used = []; this.nUsed = 0; this.resets = 0; }
+    get(bi, bj) {
+      let i = bi.id, j = bj.id; if (j > i) { const t = j; j = i; i = t; }
+      const s = this.m.get(i); return s !== undefined && s.has(j) ? 1 : 0;
+    }
+    set(bi, bj, value) {
+      let i = bi.id, j = bj.id; if (j > i) { const t = j; j = i; i = t; }
+      let s = this.m.get(i);
+      if (value) {
+        if (s === undefined) { s = new Set(); this.m.set(i, s); }
+        if (s.size === 0) this.used[this.nUsed++] = s;
+        s.add(j);
+      } else if (s !== undefined) s.delete(j);
+    }
+    reset() {
+      const u = this.used;
+      for (let k = 0; k < this.nUsed; k++) { u[k].clear(); u[k] = null; }
+      this.nUsed = 0;
+      // drop the empty sets of bodies that are gone now and then (ids only grow)
+      if (++this.resets >= 600) { this.resets = 0; if (this.m.size > 256) for (const [k, s] of this.m) if (s.size === 0) this.m.delete(k); }
+    }
     setNumObjects() {}
   }
   world.collisionMatrix = new SparsePairs();

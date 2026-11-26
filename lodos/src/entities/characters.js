@@ -98,6 +98,7 @@ const _cv = new CANNON.Vec3(), _cp = new CANNON.Vec3();
 const _frustum = new THREE.Frustum(), _pm = new THREE.Matrix4(), _sphere = new THREE.Sphere();
 let _cull = null;   // game.culling (core/culling.js): characters hidden behind buildings last frame skip their animation
 let _skinNear2 = 1600, _skinned = 0, _skinOn = true; // squared realistic-skin distance (skins.nearDist()), near skins this frame
+let _full2 = 625, _half2 = 3600; // (wave 3 perf) full-rate / half-rate animation radii² — 14 m / 40 m on potato + low
 let _freeze2 = Infinity; // squared distance beyond which far characters animate at ~4 Hz (game.lod.charFreezeDist())
 const _fallInfo = { type: 'fall' }, _killInfo = { type: 'fall' };
 const _au = { position: null, volume: 1, pitch: 1 };
@@ -1029,7 +1030,7 @@ class Character {
     if (this._phase === DEAD && this._deadT > 1.6) return false;           // settled corpse: pose is final
     _sphere.center.set(this.position.x, this.position.y + 0.9, this.position.z); _sphere.radius = 1.5;
     if (!_frustum.intersectsSphere(_sphere) || (_cull && d2 > 400 && _cull.isOccluded(this.group))) { if (this._adt > 0.25) { this._adt = 0.25; this._adist = 0; } return false; }
-    const every = d2 < 625 ? 1 : d2 < 3600 ? 2 : d2 < _freeze2 ? 4 : 16;
+    const every = (d2 < _full2 || this.kind === 'player') ? 1 : d2 < _half2 ? 2 : d2 < _freeze2 ? 4 : 16;
     if (every > 1 && (frame + this.id) % every !== 0) return false;
 
     const adt = Math.min(this._adt, 0.12);
@@ -1185,6 +1186,7 @@ export function createCharacters(game) {
       const lod = game.lod && !game.lod.isStub && typeof game.lod.charHideDist === 'function' ? game.lod : null;
       const lodFar = lod ? lod.charHideDist() : num(game.quality && game.quality.drawDistance, 480) * 0.6;
       const fz = lod ? lod.charFreezeDist() : Infinity; _freeze2 = fz * fz;
+      const q = game.quality; if (q && (q.lowEnd === true || q.name === 'potato' || q.name === 'low')) { _full2 = 196; _half2 = 1600; } else { _full2 = 625; _half2 = 3600; }
       const frame = game.time.frame | 0;
       const nd = sys.skins ? sys.skins.nearDist() : 40; _skinNear2 = nd * nd; _skinned = 0; _skinOn = !sys.skins || sys.skins.enabled !== false;
       let animated = 0, visible = 0;

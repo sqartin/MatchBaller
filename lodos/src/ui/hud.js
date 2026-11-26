@@ -329,13 +329,20 @@ export function createHud(game, layer) {
     }
 
     const fpsOn = game.settings.showFps === true;
-    if (fpsOn !== st.fpsOn) { st.fpsOn = fpsOn; fpsEl.hidden = !fpsOn; st.fpsT = 0; }
+    if (fpsOn !== st.fpsOn) {
+      st.fpsOn = fpsOn; fpsEl.hidden = !fpsOn; st.fpsT = 0;
+      // per-system CPU profiler (core/profiler.js) runs while the FPS overlay is on; tests may enable it themselves
+      if (game.profiler) { if (fpsOn) { st.profOwn = !game.profiler.enabled; game.profiler.enabled = true; game.profiler.reset(); } else if (st.profOwn) game.profiler.enabled = false; }
+    }
     if (fpsOn) {
       st.fpsT -= realDt;
       if (st.fpsT <= 0) {
         st.fpsT = 0.5;
         const s = game.stats;
-        fpsTxt.set(`${Math.round(num(s.fps, 0))} FPS · ${str(game.quality && game.quality.name, '')} · ${num(s.drawCalls, 0)} çizim · ${Math.round(num(s.triangles, 0) / 1000)}k üçgen`);
+        const pr = game.profiler;
+        let cpu = '';
+        if (pr && pr.enabled && pr.frames > 0) { cpu = ` · CPU ${(pr.frameMs / pr.frames).toFixed(1)} ms: ${pr.top(3)}`; pr.reset(); }
+        fpsTxt.set(`${Math.round(num(s.fps, 0))} FPS · ${str(game.quality && game.quality.name, '')} · ${num(s.drawCalls, 0)} çizim · ${Math.round(num(s.triangles, 0) / 1000)}k üçgen${cpu}`);
       }
     }
 

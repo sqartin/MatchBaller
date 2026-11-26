@@ -190,10 +190,19 @@ export function createAudio(game) {
   for (const key in SFX) bankTotal += SFX[key].variants;
   let sfxSlots = [], uiSlots = [];
 
+  // Perf (wave 3): the offline renders build their graphs and normalise the buffers on the main thread (tens of ms
+  // each on a phone). On the low tier only 2 variants per sound are rendered (the picker already lives with fewer
+  // ready variants) and each render waits for an idle slot (requestIdleCallback) and, during play, at least 120 ms.
+  const idleWait = () => new Promise((res) => {
+    const lowTier = tier === 'low';
+    const go = () => (lowTier && typeof requestIdleCallback === 'function' ? requestIdleCallback(() => res(), { timeout: 1500 }) : res());
+    if (lowTier && game.mode === 'play') setTimeout(go, 120); else setTimeout(go, 0);
+  });
   async function renderBank() {
     bankState = 'rendering';
     let maxVariants = 1;
     for (const key in SFX) maxVariants = Math.max(maxVariants, SFX[key].variants);
+    if (tier === 'low') { maxVariants = Math.min(maxVariants, 2); bankTotal = 0; for (const key in SFX) bankTotal += Math.min(SFX[key].variants, maxVariants); }
     // variant 0 of every sound first, so the whole vocabulary is available quickly
     for (let v = 0; v < maxVariants; v++) {
       for (let i = 0; i < BANK_ORDER.length; i++) {
@@ -205,7 +214,7 @@ export function createAudio(game) {
         if (!buf) { bankState = 'unavailable'; return; }      // no offline rendering here: live synthesis is used instead
         bank[key][bankReady[key]++] = buf;
         bankCount++; bankBytes += buf.length * buf.numberOfChannels * 4;
-        await new Promise((res) => setTimeout(res, 0));       // stay out of the way of the frame loop
+        await idleWait();                                     // stay out of the way of the frame loop
       }
     }
     bankState = 'ready';

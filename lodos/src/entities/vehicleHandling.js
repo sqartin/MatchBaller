@@ -9,7 +9,15 @@
 //   getHandling(def) → Handling        cached per def.id, treat as read-only (schema: see buildHandling)
 //   SURFACES, surfaceIndex(name)       grip / rolling drag / "loose" flags per world surface name
 //   TYRE_A, TYRE_B, TYRE_FALL          shape constants of the normalised tyre force curve
+//   handlingSolveLog                   key → [power, drag] of every power / drag solve done in this session
+//                                      (tools/gen-handling-table.mjs writes it to vehicleHandlingTable.js)
+// Perf (wave 3): the power / drag solve (4 × 26 launch simulations) costs 10–40 ms per type on a desktop and several
+// times that on a phone — a hitch on the first spawn of every type. vehicleHandlingTable.js holds the solved values
+// keyed by EVERY input of the solve (exact JSON of the launch parameters, targets and gear count), so a stale entry is
+// never used: a changed def / character simply misses the table and is solved at runtime as before. The table
+// stores the doubles exactly (JSON round-trips them), so the handling is bit-identical to the runtime solve.
 import { GRAVITY } from '../core/config.js';
+import { HANDLING_TABLE } from './vehicleHandlingTable.js';
 import { DEG, clamp } from '../core/util.js';
 import { RPM_IDLE, buildGears, launchTime, torqueAt } from './vehicleSimEngine.js';
 
@@ -210,16 +218,23 @@ function buildHandling(def) {
     muLong: muLat * tyre.longRatio, tcEff, frontWeight: c.fw, comH: comY * (1 - c.pitchC), wheelBase: L,
     drive: def.drive, frontShare: c.frontShare, drag, roll, target: 27.78,
   };
-  for (let pass = 0; pass < 4; pass++) {
-    let lo = 5e3, hi = m * 520;                              // W; upper bound = 520 W/kg at the wheels
-    for (let i = 0; i < 26; i++) {
-      launch.power = (lo + hi) / 2;
-      if (launchTime(launch) > c.t100) lo = launch.power; else hi = launch.power;
+  const solveKey = JSON.stringify([launch, c.t100, vTop, rpmTop, c.gears, m]);
+  const solved = HANDLING_TABLE[solveKey];
+  if (solved && solved.length === 2 && Number.isFinite(solved[0]) && Number.isFinite(solved[1])) {
+    power = launch.power = solved[0]; drag = launch.drag = solved[1];
+  } else {
+    for (let pass = 0; pass < 4; pass++) {
+      let lo = 5e3, hi = m * 520;                              // W; upper bound = 520 W/kg at the wheels
+      for (let i = 0; i < 26; i++) {
+        launch.power = (lo + hi) / 2;
+        if (launchTime(launch) > c.t100) lo = launch.power; else hi = launch.power;
+      }
+      power = launch.power = (lo + hi) / 2;
+      drag = Math.max(0.05, (power * torqueAt(rpmTop, c.curve) / gears[c.gears - 1] - roll) / (vTop * vTop));
+      launch.drag = drag;
     }
-    power = launch.power = (lo + hi) / 2;
-    drag = Math.max(0.05, (power * torqueAt(rpmTop, c.curve) / gears[c.gears - 1] - roll) / (vTop * vTop));
-    launch.drag = drag;
   }
+  handlingSolveLog[solveKey] = [power, drag];
   const drive = {
     type: def.drive,
     share: def.drive === 'fwd' ? [0.5, 0.5, 0, 0] : def.drive === 'rwd' ? [0, 0, 0.5, 0.5]
@@ -262,6 +277,7 @@ function buildHandling(def) {
   };
 }
 
+export const handlingSolveLog = {};
 const cache = new Map();
 /** Handling data for a catalogue def (cached; read-only). */
 export function getHandling(def) {

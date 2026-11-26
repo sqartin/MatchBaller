@@ -279,12 +279,14 @@ export function createStreaming(game, world) {
   function frame() {
     const t0 = performance.now();
     if (!layers.length) return;
-    gatherFoci();
     const cam = game.camera.position, pl = player();
     const fx = pl ? pl.x : cam.x, fz = pl ? pl.z : cam.z;
     scanT -= game.time.realDt || 0.016;
-    const moved = (fx - lastFx) * (fx - lastFx) + (fz - lastFz) * (fz - lastFz) > 36 || (cam.x - lastCx) * (cam.x - lastCx) + (cam.z - lastCz) * (cam.z - lastCz) > 64;
+    // perf (wave 3): foci (incl. the walk over every physics body for far awake ones) are only needed by scan();
+    // rescans after 10 m of player / 12 m of camera travel (was 6 / 8 m; the layers' rIn → rOut hysteresis is ≥ 60 m)
+    const moved = (fx - lastFx) * (fx - lastFx) + (fz - lastFz) * (fz - lastFz) > 100 || (cam.x - lastCx) * (cam.x - lastCx) + (cam.z - lastCz) * (cam.z - lastCz) > 144;
     if (moved || scanT <= 0 || requests.length) {
+      gatherFoci();
       scan(); scanT = 0.5; lastFx = fx; lastFz = fz; lastCx = cam.x; lastCz = cam.z;
     }
     stats.budgetMs = budget();
