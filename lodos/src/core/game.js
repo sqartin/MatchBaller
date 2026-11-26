@@ -100,6 +100,12 @@ export class Game {
       q.drawDistance = Math.max(20, v);
       q.detailDistance = Math.min(q.detailDistance, Math.max(15, Math.round(v * 0.6)));
       q.viewCap = true;
+      // nothing beyond the fog is seen: fewer cars / people / parked cars to simulate (CPU), fewer particles
+      const k = v <= 60 ? 0.35 : v <= 150 ? 0.6 : v <= 250 ? 0.8 : 1;
+      if (k < 1) {
+        for (const f of ['trafficMax', 'parkedMax', 'pedsMax']) q[f] = Math.max(2, Math.round(q[f] * k));
+        q.particlesMax = Math.round(q.particlesMax * Math.max(0.5, k));
+      }
     }
     return q;
   }

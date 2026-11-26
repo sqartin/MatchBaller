@@ -117,7 +117,10 @@ export function createCameraRig(game) {
   let trauma = 0, traumaDecay = 1, shakeT = 0;
 
   function setFar() {
-    const far = Math.max(FAR_MIN, num(game.quality && game.quality.drawDistance) * 1.6);
+    const q = game.quality, dd = num(q && q.drawDistance);
+    // short user view distance (settings "Görüş mesafesi" ≤ 250 m): clip at the fog wall, so the GPU does not rasterize
+    // the ocean / terrain / sky beyond it (sky.js hides the dome and clears to the fog colour then)
+    const far = q && q.viewCap && dd <= 250 ? dd * 1.08 + 6 : Math.max(FAR_MIN, dd * 1.6);
     if (cam.near !== NEAR || cam.far !== far) { cam.near = NEAR; cam.far = far; cam.updateProjectionMatrix(); }
   }
 

@@ -259,6 +259,9 @@ export function createSky(game) {
     const far = wp.haze > 1e-6 ? Math.min(dd, 1 / wp.haze) : dd;
     const clear = 1 - clamp01(wp.fog);
     fog.far = far;
+    // short user view distance: the camera clips at the fog wall (camera.js), the dome is not drawn, the clear colour
+    // (scene.background = fog.color) is the whiteout behind the fog
+    if (dome && dome.mesh) dome.mesh.visible = !(game.quality.viewCap && (game.quality.drawDistance || 480) <= 250);
     fog.near = far * (0.01 + 0.32 * clear * clear);   // (fog pass: later start, still opaque at far — honest, tone-mapped fog read too milky)
 
     // --- exposure
