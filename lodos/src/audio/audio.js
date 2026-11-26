@@ -16,15 +16,19 @@
 //                           world sound while paused, or every voice is busy with higher priorities).
 //   loop(name, opts)        opts { position?, volume?=1, pitch?=1 }; setPosition(null) makes the loop listener-relative.
 //                           Loops are virtual: only the nearest few of each kind own real nodes.
-//   radio.active            bool;  radio.next()/prev() cycle through the stations and "off" (null);
-//                           the station is persisted in game.save under 'radio'. 'radio:changed' { id, name }.
-//                           The radio also follows 'player:enterVehicle' / 'player:exitVehicle' by itself.
+//   radio                   car radio (radio.js — full API there): stations, list(), current, active, audible, parked,
+//                           set / next / prev (cycle through the stations and "off" = null), setActive, nowPlaying().
+//                           Last chosen station persisted in game.save 'radio'; per-vehicle memory; police scanner;
+//                           volume settings.radioVolume. 'radio:changed' { id, name, freq, genre, color, dj },
+//                           'radio:caption' { … text … } (DJ talk / adverts / news as text). Follows
+//                           'player:enterVehicle' / 'player:exitVehicle' by itself (parked-car stereo after leaving).
 //   music(cue)              the radio has priority over the score while it is audible, except for the 'finale' cue.
 //   cue                     current score cue (string|null)
 //   ready                   Promise resolved when the one-shot bank has finished rendering
 //   names / loopNames       the contract name lists;  has(name) → bool
 //   stats()                 { state, nodes, shots, loopVoices, loopHandles, engines, engineVoices, kits, fading, bank, bankCount, bankTotal,
-//                             bankBytes, tier, latencyHint, sampleRate, baseLatency, ambienceSources, musicSources, engineBuffered, streamed }
+//                             bankBytes, tier, latencyHint, sampleRate, baseLatency, ambienceSources, musicSources, engineBuffered, streamed,
+//                             radio (radio.stats()) }
 //   context                 the live AudioContext (null before unlock) — tests / debug only
 //   tier                    'low' | 'high' audio tier (see AUDIO_TIER below; settings key 'audioQuality': 'auto'|'low'|'high')
 //   meter()                 { peak, rms } of the last ~46 ms of the master output (debug HUD, tests)
@@ -56,8 +60,9 @@ import { AudioContextClass, OfflineContextClass, createRig, measureMakeup, Patch
 import { SFX, SFX_NAMES, BANK_ORDER, resolveSfxName, renderSfx, buildSfx } from './sfx.js';
 import { LOOPS, LOOP_NAMES, prerenderLoops, loopBuffer } from './loops.js';
 import { EngineManager } from './engineSound.js';
-import { STATIONS, CUES, createKit } from './music.js';
+import { CUES, createKit } from './music.js';
 import { MusicStream } from './musicStream.js';
+import { createRadio } from './radio.js';
 import { createAmbience, prerenderBeds } from './ambient.js';
 import { createVoice } from './voice.js';
 import { createBarks } from './voiceBarks.js';
@@ -79,7 +84,6 @@ function tierFor(q, setting) {
   return n === 'potato' || n === 'low' || (q && q.lowEnd) ? 'low' : 'high';
 }
 const LOOKAHEAD = 0.3;            // music scheduling horizon (s)
-const RADIO_OFF_NAME = 'Radyo kapalı';
 
 // ------------------------------------------------------------------------------------------ one-shot voices
 class Shot {
@@ -227,7 +231,7 @@ export function createAudio(game) {
   const graveyard = [];                  // patches / kits fading out: { item, at }
   let ambience = null, ambTimer = 0;
   const env = { sea: 0, city: 0.35, park: 0, night: 0, rain: 0, wind: 2, inCar: 0 };
-  let radioKit = null, scoreKit = null, cue = null;
+  let scoreKit = null, cue = null;
 
   const engines = new EngineManager({
     get rig() { return running ? rig : null; },
@@ -474,11 +478,6 @@ export function createAudio(game) {
   }
 
   // ============================================================================ music (radio + score)
-  const stationIds = STATIONS.map((s) => s.id);
-  const stationName = (id) => { for (let i = 0; i < STATIONS.length; i++) if (STATIONS[i].id === id) return STATIONS[i].name; return RADIO_OFF_NAME; };
-  let savedStation;
-  try { savedStation = game.save && typeof game.save.get === 'function' ? game.save.get('radio', undefined) : undefined; } catch (err) { savedStation = undefined; }
-
   function retireKit(kit, seconds) {
     const t = ctx.currentTime;
     kit.fade(t, 0, seconds);
@@ -504,12 +503,8 @@ export function createAudio(game) {
   /** Reconcile the two decks with what should be audible now. */
   function syncMusic() {
     if (!running) return;
-    const radioOn = radio.active && radio.current !== null && cue !== 'finale';
-    const wantRadio = radioOn ? radio.current : null, wantScore = radioOn ? null : cue;
-    if ((radioKit ? radioKit.id : null) !== wantRadio) {
-      if (radioKit) retireKit(radioKit, 0.35);
-      radioKit = wantRadio ? startKit(wantRadio, true, 0.5) : null;
-    }
+    // the radio (radio.js) owns its own deck; while it is audible the score stays silent
+    const wantScore = radioSys.audible ? null : cue;
     if ((scoreKit ? scoreKit.id : null) !== wantScore) {
       if (scoreKit) retireKit(scoreKit, 1.5);
       scoreKit = wantScore ? startKit(wantScore, false, 1.2) : null;
@@ -518,7 +513,6 @@ export function createAudio(game) {
   function pumpMusic() {
     if (!running) return;
     const t = ctx.currentTime, until = t + LOOKAHEAD;
-    if (radioKit) radioKit.schedule(until, t);
     if (scoreKit) scoreKit.schedule(until, t);
     for (let i = 0; i < graveyard.length; i++) if (graveyard[i].kit) graveyard[i].item.schedule(until, t);
   }
@@ -531,23 +525,11 @@ export function createAudio(game) {
     }
   }
 
-  const radio = {
-    stations: STATIONS,
-    current: stationIds.indexOf(savedStation) >= 0 || savedStation === null ? savedStation : stationIds[0],
-    active: false,
-    set(id) {
-      id = stationIds.indexOf(id) >= 0 ? id : null;
-      if (id === radio.current) return;
-      radio.current = id;
-      try { game.save.set('radio', id); } catch (err) { /* storage is optional */ }
-      if (radio.active) play('radio_tune');
-      syncMusic();
-      game.events.emit('radio:changed', { id, name: stationName(id) });
-    },
-    next() { const i = radio.current === null ? stationIds.length : stationIds.indexOf(radio.current); radio.set(i + 1 > stationIds.length ? stationIds[0] : (stationIds[i + 1] || null)); },
-    prev() { const i = radio.current === null ? stationIds.length : stationIds.indexOf(radio.current); radio.set(i === 0 ? null : stationIds[i - 1]); },
-    setActive(on) { on = !!on; if (on === radio.active) return; radio.active = on; syncMusic(); },
-  };
+  const radioSys = createRadio(game, {
+    ctx: () => ctx, rig: () => rig, running: () => running && !disposed, tier: () => tier, cue: () => cue, listener,
+    play: (name) => play(name), sync: () => syncMusic(),
+  });
+  const radio = radioSys.radio;
 
   function music(next) {
     next = CUES.indexOf(next) >= 0 ? next : null;
@@ -603,17 +585,18 @@ export function createAudio(game) {
       for (let i = 0; i < sfxSlots.length; i++) if (sfxSlots[i].busy) shots++;
       for (let i = 0; i < uiSlots.length; i++) if (uiSlots[i].busy) shots++;
       for (let k = 0; k < LOOP_NAMES.length; k++) { const l = loops[LOOP_NAMES[k]]; loopHandles += l.length; for (let i = 0; i < l.length; i++) if (l[i].voice) loopVoices++; }
-      let kits = (radioKit ? 1 : 0) + (scoreKit ? 1 : 0), musicSources = 0;
+      let kits = (scoreKit ? 1 : 0), musicSources = 0;
       for (let i = 0; i < graveyard.length; i++) if (graveyard[i].kit) kits++;
-      if (radioKit && radioKit.sources !== undefined) musicSources += radioKit.sources;
       if (scoreKit && scoreKit.sources !== undefined) musicSources += scoreKit.sources;
+      const rs = radio.stats();
+      musicSources += rs.sources;
       return {
         state: ctx ? ctx.state : 'locked', nodes: rig ? rig.nodeCount : 0, shots, loopVoices, loopHandles,
         engines: engines.handles.length, engineVoices: engines.voiceCount, kits, fading: graveyard.length,
         bank: bankState, bankCount, bankTotal, bankBytes,
         tier, latencyHint, sampleRate: ctx ? ctx.sampleRate : 0, baseLatency: ctx && ctx.baseLatency !== undefined ? ctx.baseLatency : null,
         ambienceSources: ambience ? ambience.sources : 0, musicSources, engineBuffered: engines.playerBuffered,
-        streamed: !!((radioKit && radioKit.sources !== undefined) || (scoreKit && scoreKit.sources !== undefined)),
+        streamed: !!(scoreKit && scoreKit.sources !== undefined) || rs.parts > 0, radio: rs,
       };
     },
 
@@ -643,8 +626,7 @@ export function createAudio(game) {
       }));
       offs.push(ev.on('app:visibility', (e) => setHidden(e && e.hidden)));
       offs.push(ev.on('game:paused', (e) => setPaused(e && e.paused)));
-      offs.push(ev.on('player:enterVehicle', () => radio.setActive(true)));
-      offs.push(ev.on('player:exitVehicle', () => radio.setActive(false)));
+      offs.push(...radioSys.init());        // radio.js follows 'player:enterVehicle' / 'player:exitVehicle' itself
       if (typeof window !== 'undefined' && AudioContextClass) {
         const o = { capture: true, passive: true };
         for (const type of ['pointerdown', 'touchend', 'keydown']) {
@@ -686,6 +668,7 @@ export function createAudio(game) {
       sweepGraveyard(t);
       updateLoops(realDt, t, params);
       pumpMusic();
+      radioSys.update(realDt);
       if (!paused && ambience) {
         ambTimer -= realDt;
         if (ambTimer <= 0) { ambTimer = 0.2; sampleEnvironment(); }
@@ -704,7 +687,7 @@ export function createAudio(game) {
       offs.length = 0;
       if (pumpTimer) clearInterval(pumpTimer);
       engines.reset();
-      voiceSys.dispose(); if (barks) barks.dispose();
+      voiceSys.dispose(); radioSys.dispose(); if (barks) barks.dispose();
       for (let k = 0; k < LOOP_NAMES.length; k++) loops[LOOP_NAMES[k]].length = 0;
       if (ctx) { ctx.onstatechange = null; try { const p = ctx.close(); if (p && p.catch) p.catch(noop); } catch (err) { /* closed */ } }
     },

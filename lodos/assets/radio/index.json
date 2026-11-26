@@ -1,0 +1,112 @@
+{
+ "version": 1,
+ "chunk": 20,
+ "overlap": 0.05,
+ "sampleRate": 24000,
+ "tracks": {
+  "volatile_reaction": {
+   "title": "Volatile Reaction",
+   "artist": "Kevin MacLeod (incompetech.com)",
+   "licence": "CC BY 4.0",
+   "source": "incompetech.com via github.com/Geigle/TheBattery",
+   "duration": 120,
+   "chunks": 6
+  },
+  "rocket_power": {
+   "title": "Rocket Power",
+   "artist": "Kevin MacLeod (incompetech.com)",
+   "licence": "CC BY 4.0",
+   "source": "incompetech.com via github.com/Geigle/TheBattery",
+   "duration": 119.827,
+   "chunks": 6
+  },
+  "killers": {
+   "title": "Killers",
+   "artist": "Kevin MacLeod (incompetech.com)",
+   "licence": "CC BY 4.0",
+   "source": "incompetech.com via github.com/Geigle/TheBattery",
+   "duration": 120,
+   "chunks": 6
+  },
+  "hard_boiled": {
+   "title": "Hard Boiled",
+   "artist": "Kevin MacLeod (incompetech.com)",
+   "licence": "CC BY 4.0",
+   "source": "incompetech.com via github.com/Geigle/TheBattery",
+   "duration": 120,
+   "chunks": 6
+  },
+  "hitman": {
+   "title": "Hitman",
+   "artist": "Kevin MacLeod (incompetech.com)",
+   "licence": "CC BY 4.0",
+   "source": "incompetech.com via github.com/Geigle/TheBattery",
+   "duration": 120,
+   "chunks": 6
+  },
+  "digya": {
+   "title": "Digya",
+   "artist": "Kevin MacLeod (incompetech.com)",
+   "licence": "CC BY 4.0",
+   "source": "incompetech.com via github.com/Geigle/TheBattery",
+   "duration": 120,
+   "chunks": 6
+  },
+  "cipher": {
+   "title": "Cipher",
+   "artist": "Kevin MacLeod (incompetech.com)",
+   "licence": "CC BY 4.0",
+   "source": "incompetech.com via github.com/danskulmusic/kevin-macleod",
+   "duration": 226.5,
+   "chunks": 12
+  },
+  "club_seamus": {
+   "title": "Club Seamus",
+   "artist": "Kevin MacLeod (incompetech.com)",
+   "licence": "CC BY 4.0",
+   "source": "incompetech.com via github.com/dinglegames/dingle-radio",
+   "duration": 145.789,
+   "chunks": 8
+  },
+  "tabuk": {
+   "title": "Tabuk",
+   "artist": "Kevin MacLeod (incompetech.com)",
+   "licence": "CC BY 4.0",
+   "source": "incompetech.com via github.com/dinglegames/dingle-radio",
+   "duration": 158.563,
+   "chunks": 8
+  },
+  "cloud_dancer": {
+   "title": "Cloud Dancer",
+   "artist": "Kevin MacLeod (incompetech.com)",
+   "licence": "CC BY 4.0",
+   "source": "incompetech.com via github.com/dinglegames/dingle-radio",
+   "duration": 216.6,
+   "chunks": 11
+  },
+  "le_grand_chase": {
+   "title": "Le Grand Chase",
+   "artist": "Kevin MacLeod (incompetech.com)",
+   "licence": "CC BY 4.0",
+   "source": "incompetech.com via github.com/dinglegames/dingle-radio",
+   "duration": 92.4,
+   "chunks": 5
+  },
+  "hillbilly_swing": {
+   "title": "Hillbilly Swing",
+   "artist": "Kevin MacLeod (incompetech.com)",
+   "licence": "CC BY 4.0",
+   "source": "incompetech.com via github.com/dinglegames/dingle-radio",
+   "duration": 167.185,
+   "chunks": 9
+  },
+  "sergios_magic_dustbin": {
+   "title": "Sergio's Magic Dustbin",
+   "artist": "Kevin MacLeod (incompetech.com)",
+   "licence": "CC BY 4.0",
+   "source": "incompetech.com via github.com/dinglegames/dingle-radio",
+   "duration": 151.458,
+   "chunks": 8
+  }
+ }
+}

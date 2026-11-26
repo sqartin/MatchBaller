@@ -141,6 +141,27 @@ export const STYLES = {
     form: ['intro', 'build', 'main', 'peak', 'break', 'peak'], loop: ['main', 'peak', 'break', 'build', 'peak'],
     sections: [S('intro', 4, 'kh', { cut: [0.6, 0.8] }), S('build', 8, 'khdb', { cut: [0.5, 1.5] }), S('main', 8, 'khsdbe', { cut: [1, 1.3] }), S('peak', 8, 'khsdbel', { cut: [1.3, 2.2] }), S('break', 8, 'hpel', { cut: [0.7, 0.7] })],
   },
+  // arabesk-trap (Kaldırım FM): half-time snare, rolling hats, long sine 808, hicaz pluck lead
+  trap: {
+    bpm: 140, swing: 0.08, root: 49, scale: 'hicaz', chordSize: 3, gain: 0.5, fillChance: 0.45, pump: 0.12,
+    progs: [[0, 0, 6, 0], [0, 1, 0, 6], [0, 3, 1, 0], [0, 6, 5, 1]],
+    drums: { ...D808, kickF0: 115, kickF1: 38, kickSweep: 0.05, kickDecay: 0.42, kickClick: 0.15, kickDrive: 2.2, snareF: 1800, snareTone: 200, snareDecay: 0.09, hatF: 8500, hatDecay: 0.011, hatOpen: 0.08, clapF: 1400, clapDecay: 0.08 },
+    mix: { kick: 1, snare: 0.48, hat: 0.1, perc: 0.28, bass: 0.55, pad: 0.12, keys: 0.2, arp: 0, lead: 0.2, delay: 0.3 },
+    pat: {
+      k: ['x.......x.x.....', 'x......x..x.....', 'x.....x.......x.'],
+      s: ['........x.......', '........x......o'],
+      h: ['x.x.x.x.x.x.xxx.', 'x.x.xxx.x.x.x.x.', 'xxx.x.x.x.xxx.x.', 'x.x.x.x.xxxxx.x.'],
+      d: ['................', '......T.......t.'],
+    },
+    fill: { s: ['........x...x.xx', '........x.x.xxxx'], d: ['..........TTtttt'] },
+    bass: { wave: 'sine', base: 37, cut: 900, q: 0.7, env: 0.3, envDecay: 0.3, gate: 0.98, sub: 0.9, pats: ['R-------r-r-----', 'R-----r---r-5---', 'R---------o-----'] },
+    pad: { wave: 'sawtooth', voices: 3, detune: 10, cut: 800, base: 49, drone: true },
+    keys: { partials: [1, 0.5, 0.2, 0.1], cut: 2600, env: 1.4, decay: 0.35, sustain: 0.2, trem: [5, 0.05], base: 61, pats: ['x.....x.....x...', 'x.......x...x...', '................'], delay: 0.5 },
+    lead: { pluck: true, wave: 'sawtooth', wave2: 'square', mix2: 0.3, detune: 4, cut: 2200, env: 0.8, decay: 0.25, base: 73, lo: -3, hi: 7, rhythms: ['call', 'riff', 'drip'], orn: 0.3, stepwise: true, delay: 0.4 },
+    delay: { beats: 0.75, fb: 0.35 },
+    form: ['intro', 'verse', 'hook', 'verse', 'break', 'hook'], loop: ['verse', 'hook', 'break', 'hook2'],
+    sections: [S('intro', 4, 'pe'), S('verse', 8, 'kshbe'), S('hook', 8, 'kshdbel'), S('break', 4, 'pel'), S('hook2', 8, 'kshdbpl')],
+  },
   // ============================================================ SCORE
   menu: {
     bpm: 84, swing: 0, root: 50, scale: 'minor', chordSize: 3, gain: 0.9, fillChance: 0, pump: 0.15,
@@ -235,6 +256,7 @@ export const STATIONS = Object.freeze([
   Object.freeze({ id: 'kordon', name: 'Moda FM', genre: 'Sakin lo-fi' }),
   Object.freeze({ id: 'anadolu', name: 'Anadolu Ekspres', genre: 'Hicaz groove' }),
   Object.freeze({ id: 'gece', name: 'Gece Vardiyası', genre: 'Karanlık tekno' }),
+  Object.freeze({ id: 'trap', name: 'Kaldırım FM', genre: 'Arabesk trap' }),
 ]);
 export const CUES = Object.freeze(['menu', 'tension', 'chase', 'calm', 'finale']);
 

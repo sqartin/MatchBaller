@@ -176,7 +176,7 @@ out.steps.baseline = base;
   await until(() => audio.stats().kits === 0, 8);
   expect(audio.stats().kits === 0, 'music kits leaked: ' + audio.stats().kits);
   out.steps.events = events.slice(0, 8).join(' , ') + ` … (${events.length})`;
-  expect(events.includes('unlocked') && events.some((e) => e.includes('Radyo Lodos')), 'events missing');
+  expect(events.includes('unlocked') && events.some((e) => e.includes('Lodos FM')), 'events missing');
 }
 
 // ---- 8. pause, visibility, settings, quality
