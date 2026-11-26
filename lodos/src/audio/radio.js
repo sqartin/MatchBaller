@@ -228,9 +228,11 @@ export function createRadio(game, host) {
     const vol = ctx.createGain(); vol.gain.value = volumeTarget();
     const g = ctx.createGain(); g.gain.value = 1;
     const p = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
-    deck.connect(muffle); muffle.connect(vol); vol.connect(g);
+    // bass boost (gameplay/modShop.js "Bas" upgrade: vehicle.bassBoost) — a low shelf whose gain follows the radio volume
+    const bass = ctx.createBiquadFilter(); bass.type = 'lowshelf'; bass.frequency.value = 130; bass.gain.value = 0;
+    deck.connect(bass); bass.connect(muffle); muffle.connect(vol); vol.connect(g);
     if (p) { g.connect(p); p.connect(rig.duckGain); } else g.connect(rig.duckGain);
-    out = { deck, muffle, vol, g, p, lastVol: vol.gain.value, lastG: 1, lastPan: 0, lastMuffle: 18000 };
+    out = { deck, bass, muffle, vol, g, p, lastVol: vol.gain.value, lastG: 1, lastPan: 0, lastMuffle: 18000, lastBass: 0 };
     return out;
   }
   let cutDuck = 1;
@@ -572,6 +574,7 @@ export function createRadio(game, host) {
   const memory = new WeakMap();
   function onEnter(e) {
     const v = e && e.vehicle;
+    if (v && v.def && v.def.pedal) return;   // bicycles have no stereo (gear.js)
     radio.vehicle = v || null; radio.parked = false; radio.active = true;
     let id;
     if (v && memory.has(v)) id = memory.get(v);
@@ -735,6 +738,9 @@ export function createRadio(game, host) {
     if (Math.abs(g - out.lastG) > 0.02 * (out.lastG + 0.02)) { out.lastG = g; out.g.gain.setTargetAtTime(g, t, 0.08); }
     if (out.p && Math.abs(pan - out.lastPan) > 0.02) { out.lastPan = pan; out.p.pan.setTargetAtTime(pan, t, 0.08); }
     if (cut !== out.lastMuffle) { out.lastMuffle = cut; out.muffle.frequency.setTargetAtTime(cut, t, 0.12); }
+    // bass boost: up to +11 dB at full radio volume (none for a parked car's muffled stereo)
+    const bv = radio.vehicle && radio.vehicle.bassBoost > 0 && !radio.parked ? 4 + 7 * clamp(num((game.settings || {}).radioVolume, DEFAULT_VOLUME), 0, 1) : 0;
+    if (out.bass && bv !== out.lastBass) { out.lastBass = bv; out.bass.gain.setTargetAtTime(bv, t, 0.15); }
   }
 
   function nowPlaying() {
