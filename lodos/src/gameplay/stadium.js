@@ -5,7 +5,10 @@
 // Events (picked on a card, eventUI.pick):
 //   sekiz    "8 Parkuru"        5 laps of a figure-eight with a crossing in the middle, 3–5 AI cars (TrackDriver)
 //   derbi    "Yıkım Derbisi"    demolition derby: last car still running wins (cars under 25 % health are out);
-//                              rivals ram the nearest car (often you); 3 min limit (then the healthiest car wins)
+//                              rivals ram the nearest car (often you, but they spread out: a car already hunted by
+//                              others counts as farther); the extra derby damage is per crash (the hardest contact
+//                              of a 0.4 s burst, like vehicles.js), not per contact event; 3 min limit (then the
+//                              healthiest car wins)
 //   motokros "Toprak Parkuru"   dirt-bike time trial through 12 gates with three jump ramps; medal times
 // While an event runs: invisible pitch-wall colliders (24 boxes), cones / ramps (one InstancedMesh + one ramp mesh),
 // all removed afterwards. Runs through game.missions.launch (side mission). Save key 'stadium': { [id]: { best, wins } }.
@@ -231,20 +234,29 @@ export function createStadium(game) {
     const mine = seat(m, ev.vehicle, slots[0], 0xd9d9d4);
     m.seatPlayer(mine);
     const cars = [{ v: mine, you: true, name: 'Deniz', out: false, outT: 0, drv: null }];
+    const derbyCars = [mine];                         // TrackDriver avoidance list (filled below)
     const types = ['sedan', 'hatch', 'suv', 'pickup', 'muscle'];
     for (let i = 0; i < n; i++) {
       const v = rivalCar(m, types[i % types.length], slots[i + 1], COLORS[i % COLORS.length], i % 2 ? 'gang_b' : 'gang_a');
-      const drv = new TrackDriver(v, eightPath(), { skill: 0.6 + i * 0.05 });
+      const drv = new TrackDriver(v, eightPath(), { skill: 0.6 + i * 0.05, others: derbyCars });
+      derbyCars.push(v);
       cars.push({ v, you: false, name: ['Kara Murat', 'Hurdacı Necmi', 'Selo', 'Gürbüz', 'Tank Ayhan'][i % 5], out: false, outT: 0, drv, retT: 0 });
     }
     const cam = m.sys('cameraRig'); if (cam && cam.snap) { try { cam.snap(true); } catch (e) { /* optional */ } }
     await m.wait(0.3); m.fade(0, 0.6);
     // derby impacts hurt more
     const isDerby = new Set(cars.map((c) => c.v)), outSet = new Set();
+    const crash = new Map();                           // victim → { t, d }: one crash = a burst of contact events
     m.on('vehicle:collision', (e) => {
       if (!e || !isDerby.has(e.vehicle) || !(num(e.speed) > 3.5)) return;
       const o = e.otherEntity;
-      if (o && isDerby.has(o) && !outSet.has(o) && !outSet.has(e.vehicle)) { try { o.takeDamage(num(e.speed) ** 2 * 1.1, { type: 'vehicle', source: e.vehicle }); } catch (er) { /* optional */ } }
+      if (!o || !isDerby.has(o) || outSet.has(o) || outSet.has(e.vehicle)) return;
+      const now = game.time.elapsed, dmg = num(e.speed) ** 2 * 1.1;
+      let h = crash.get(o);
+      if (!h) { h = { t: -1, d: 0 }; crash.set(o, h); }
+      let add = dmg;
+      if (now - h.t < 0.4) { add = dmg - h.d; if (add <= 0) return; h.d = dmg; } else { h.t = now; h.d = dmg; }
+      try { o.takeDamage(add, { type: 'vehicle', source: e.vehicle }); } catch (er) { /* optional */ }
     });
     m.freeze(true);
     for (let k = 3; k >= 1; k--) { const u = m.sys('ui'); if (u) u.banner({ kind: 'info', title: String(k), seconds: 0.8 }); try { game.audio.play('countdown_beep'); } catch (e) { /* optional */ } await m.wait(1); }
@@ -272,7 +284,13 @@ export function createStadium(game) {
           if (c.retT <= 0 || !c.target || c.target.out) {
             c.retT = 2.5 + Math.random() * 2;
             let best = null, bd = Infinity;
-            for (const o of cars) { if (o === c || o.out) continue; const d = Math.hypot(o.v.position.x - v.position.x, o.v.position.z - v.position.z) * (o.you ? 0.7 : 1); if (d < bd) { bd = d; best = o; } }
+            for (const o of cars) {
+              if (o === c || o.out) continue;
+              let hunted = 0;                            // rivals already after this car: spread out instead of piling on
+              for (const q of cars) if (q !== c && !q.out && q.target === o) hunted++;
+              const d = Math.hypot(o.v.position.x - v.position.x, o.v.position.z - v.position.z) * (o.you ? 0.8 : 1) * (1 + 0.9 * hunted);
+              if (d < bd) { bd = d; best = o; }
+            }
             c.target = best; if (best) c.drv.ram(best.v);
           }
           c.drv.update(dt);
@@ -339,7 +357,7 @@ export function createStadium(game) {
         if (eu) {
           const lines = r.lines.slice(); if (st.best && id !== 'derbi') lines.push(['Rekor', fmtTime(st.best)]);
           eu.results({ kicker: 'Kadıköy Stadyumu', title: ev.name, place: r.place || 0, bigText: r.bigText, lost: !r.win, placeText: r.placeText, rows: r.rows, lines, prize: prize ? lira(prize) : '', record }, 8);
-          await m.until(() => !eu.resultsOpen, { solve: () => eu.closeResults() });
+          await m.until(() => !eu.resultsOpen, { solve: () => (eu.pilotClose ? eu.pilotClose() : eu.closeResults()) });
         }
         await m.fade(1, 0.4);
         if (p.inVehicle) p.exitVehicle({ instant: true, silent: true });

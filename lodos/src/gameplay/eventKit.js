@@ -4,6 +4,10 @@
 //       path.pointAt(s, out) → out {x, z, yaw}        s in metres (wraps on loops)
 //   TrackDriver   off-road AI that writes vehicle.controls: follows a Path (pure pursuit + curvature speed profile,
 //                 stuck → reverse) or rams a target (derby). Works for cars, bikes and boats. speedScale = rubber band.
+//                 opts.others = array of the other event vehicles (read live, may grow): a slower / stopped one in the
+//                 lane ahead is passed on the side with more room (keeps a side for a while), and after a stuck
+//                 reverse the next attempt swings out to alternating sides — a grid slot behind a car that does not
+//                 move (the player still at the line) no longer pins the AI against its bumper.
 //   createCourseRings(game) → { set(points, color), clear(), dispose() }   every upcoming checkpoint as a glowing ground
 //                 ring: ONE InstancedMesh (one draw call) shared by all events
 //   createFlags(game) → { add(x, z, kind), clear(), dispose() }           race-start flags (pole + chequered flag):
@@ -99,6 +103,8 @@ export class TrackDriver {
     this.grip = num(def.grip, 1) * (this.boat ? 0.55 : this.bike ? 0.8 : 1);
     this.idx = -1; this.speedScale = 1; this.active = false; this.target = null; this.mode = 'path';
     this.stuckT = 0; this.revT = 0; this.wobble = (vehicle.id || 1) * 1.37; this.laneOff = num(opts.laneOffset, 0);
+    this.others = Array.isArray(opts.others) ? opts.others : null;
+    this.dodgeT = 0; this.dodgeSide = (vehicle.id | 0) % 2 ? 1 : -1; this.unstuckT = 0;
   }
   start() { this.active = true; if (this.vehicle.mode !== 'physics' && this.vehicle.setMode) this.vehicle.setMode('physics'); this.vehicle.engineOn = true; }
   stop() { this.active = false; const c = this.vehicle.controls; if (c) { c.throttle = 0; c.brake = 1; c.steer = 0; c.handbrake = false; } }
@@ -130,6 +136,35 @@ export class TrackDriver {
       const aLat = 7.5 * this.grip * (0.72 + 0.3 * this.skill);
       const vCorner = Math.sqrt(aLat * (look + 4 * stepD) / Math.max(0.05, turn));
       vt = Math.min(this.top, vCorner) * this.speedScale;
+      // traffic ahead (other event vehicles): swing out past a slower / stopped one
+      if (this.others && !this.boat) {
+        const reach = 6 + asp * 0.9, half = this.bike ? 1.6 : 2.6;
+        let near = Infinity, nearLat = 0, nearSp = 0;
+        for (let i = 0; i < this.others.length; i++) {
+          const o = this.others[i];
+          if (!o || o === v || o.alive === false || !o.position) continue;
+          const ox = o.position.x - px, oz = o.position.z - pz;
+          const lo = ox * fx + oz * fz;
+          if (lo < 0.5 || lo > reach || lo >= near) continue;
+          const la = ox * -fz + oz * fx;
+          if (la > half || la < -half) continue;
+          const ov = o.velocity, os = ov ? ov.x * fx + ov.z * fz : 0;
+          if (os > sp - 1 && os > 2) continue;              // pulling away as fast as we go: just follow
+          near = lo; nearLat = la; nearSp = os;
+        }
+        if (near < Infinity) {
+          if (this.dodgeT <= 0) this.dodgeSide = nearLat > 0.3 ? -1 : nearLat < -0.3 ? 1 : this.dodgeSide;
+          this.dodgeT = 1.2;
+          // nose against a car that does not move: back off first (pushing it along helps nobody), else ease off
+          if (near < 6.5 && nearLat < 1.9 && nearLat > -1.9 && nearSp < 1.5 && asp < 3 && this.revT <= 0) { this.revT = 0.9; this.unstuckT = 2.2; this.stuckT = 0; }
+          else if (near < 8) vt = Math.min(vt, Math.max(3, nearSp + 2.5));
+        }
+      }
+      if (this.dodgeT > 0 || this.unstuckT > 0) {
+        this.dodgeT -= dt; this.unstuckT -= dt;
+        const off = this.dodgeSide * (this.bike ? 2 : 3.4);
+        tx += -fz * off; tz += fx * off;
+      }
     }
     const dx = tx - px, dz = tz - pz;
     const lat = dx * -fz + dz * fx, lon = dx * fx + dz * fz;     // right-hand side = (−fz, fx)
@@ -137,10 +172,14 @@ export class TrackDriver {
     // stuck → reverse out
     if (this.revT > 0) {
       this.revT -= dt;
-      c.throttle = -0.8; c.brake = 0; c.steer = -Math.sign(ang || 1); c.handbrake = false;
+      c.throttle = -0.8; c.brake = 0; c.steer = this.mode === 'path' && Math.abs(ang) < 0.6 ? -this.dodgeSide : -Math.sign(ang || 1); c.handbrake = false;
       return;
     }
-    if (asp < 1.2 && !this.boat) { this.stuckT += dt; if (this.stuckT > 1.6) { this.stuckT = 0; this.revT = 1.1; } } else this.stuckT = 0;
+    if (asp < 1.2 && !this.boat) {
+      this.stuckT += dt;
+      // reverse out, then try again swung out to the other side (alternating, so a blocked slot is left either way)
+      if (this.stuckT > 1.6) { this.stuckT = 0; this.revT = 1.1; this.dodgeSide = -this.dodgeSide; this.unstuckT = 2.2; }
+    } else this.stuckT = 0;
     const steer = clamp(ang * (this.boat ? 1.6 : 2.1), -1, 1);
     c.steer = steer;
     c.handbrake = false;

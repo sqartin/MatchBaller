@@ -6,10 +6,15 @@
 //   nitro plate    setNitro(fraction 0..1 | null, onPress)  (keyboard N / tap)
 //   race panel     race({ place, total, lap, laps, time, best, label }) / race(null)          top-left, beside the radar
 //   results card   results({ kicker, title, place, rows: [{ pos, name, time, you, dnf }], lines: [[k, v]], prize, record })
-//                  → Promise (resolves after `seconds` or on tap / Enter / J)
+//                  → Promise (resolves after `seconds` or on tap / Enter / J); resultsOpen, closeResults()
+//                  pilotClose()  the mission test pilot's shortcut (missions.debug.autopilot): closes the card only once
+//                  it has been up for PILOT_SHOW s of game time, so a test polling resultsOpen (or taking a screenshot)
+//                  sees it — the pilot pushes every 0.2 s, a coarser poll would miss the card and wait out its timeout
 //   picker         pick({ title, sub, items: [{ id, name, desc, meta, disabled }] }) → Promise<id|null>     (1–9 / tap, Esc = null)
 //   isPicking, dispose()
 import { injectCSS } from '../ui/theme.js';
+
+const PILOT_SHOW = 4;        // s of game time the results card stays up under the test pilot (pilotClose)
 
 const CSS = `
 #hud-layer .ev-act { position: absolute; right: var(--edge-r); top: calc(var(--edge-t) + 8.2em); display: none; align-items: stretch;
@@ -117,7 +122,7 @@ export function createEventUI(game) {
   const res = mk('ev-res', '');
   const pick = mk('ev-pick', '');
   const claims = new Map();
-  let shown = null, nitroCb = null, resDone = null, resCompact = false, resT = 0, pickDone = null, pickItems = [];
+  let shown = null, nitroCb = null, resDone = null, resCompact = false, resT = 0, resAt = 0, pickDone = null, pickItems = [];
   const cache = {};
   const set = (el, key, v) => { if (cache[key] !== v) { cache[key] = v; el.textContent = v; } };
   const touch = () => !!(game.input && game.input.scheme === 'touch');
@@ -232,10 +237,12 @@ export function createEventUI(game) {
       res.classList.add('on');
       refresh();
       resT = performance.now() + seconds * 1000;          // wall clock: a UI card, not game time
+      resAt = game.time ? game.time.elapsed : 0;
       return new Promise((r) => { resDone = r; });
     },
     get resultsOpen() { return !!resDone; },
     closeResults,
+    pilotClose() { if (resDone && (!game.time || game.time.elapsed - resAt >= PILOT_SHOW)) closeResults(); },
     pick(o) {
       if (pickDone) choose(-1);
       pickItems = o.items || [];

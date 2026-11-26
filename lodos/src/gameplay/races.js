@@ -4,7 +4,8 @@
 // race's class (car / bike / boat) a race vehicle is provided. Grid, 3-2-1 countdown, checkpoint gates (markers
 // 'checkpoint' with the direction arrow) + the next checkpoints as instanced rings, GPS route on the minimap (roads),
 // AI rivals (aiDrivers.race on roads, eventKit.TrackDriver on water) with rubber banding, positions, lap times, cash
-// prize, results card, records. Rivals: 2 on potato, 3 on low, 4 above (boats max 3). Runs through
+// prize, results card, records. Rivals: 3 on potato / low (traffic is cut to 35 % during a race, so the third rival
+// costs less than the traffic it replaces), 4 above (boats max 3). Runs through
 // game.missions.launch (side mission: retry / cleanup / banners). Independent of activities.js' story-gated races.
 // Save key 'races': { [id]: { best (s), lap (s), wins } } (cleared on a new game).
 // API (game.races): list [{ id, title, kind, laps, prize, best, lap, wins, start {x,z} }], active (bool), current (id),
@@ -141,7 +142,7 @@ export function createRaces(game) {
   const suits = (v, kind) => !!v && v.alive !== false && (kind === 'boat' ? v.isBoat || (v.def && v.def.kind === 'boat') : kind === 'bike' ? v.def && v.def.kind === 'bike' : !v.isBoat && !(v.def && (v.def.kind === 'bike' || v.def.kind === 'boat')) && v.type !== 'tank' && v.type !== 'otobus');
   function rivalCount(kind) {
     const q = game.quality || {};
-    let n = q.name === 'potato' ? 2 : isLowEnd(q) ? 3 : 4;
+    let n = isLowEnd(q) ? 3 : 4;      // potato too: a 2-car grid is no race (see the header)
     if (kind === 'boat') n = Math.min(n, 3);
     return n;
   }
@@ -198,7 +199,7 @@ export function createRaces(game) {
         const eu = eui();
         if (eu) {
           eu.results({ kicker: 'Yarış sonucu', title: d.title, place: res.place, placeText: res.placeText, rows: res.results, lines, prize: prize ? lira(prize) : '', record: record && res.place === 1 }, 8);
-          await m.until(() => !eu.resultsOpen, { solve: () => eu.closeResults() });
+          await m.until(() => !eu.resultsOpen, { solve: () => (eu.pilotClose ? eu.pilotClose() : eu.closeResults()) });
         }
         if (res.place === 1) { m.def.reward = prize; return; }
         if (prize > 0) { try { p.addMoney(prize); } catch (e) { /* optional */ } }

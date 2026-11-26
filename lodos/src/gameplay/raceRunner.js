@@ -72,13 +72,14 @@ export async function runRace(m, spec, kit = {}) {
   // ---- AI on
   const ad = m.sys('aiDrivers');
   const xz = cps.map((c) => ({ x: c.x, z: c.z }));
+  const grid = racers.map((r) => r.v);              // TrackDriver: pass slower cars instead of pushing them
   for (const r of racers) {
     if (r.you) continue;
     if (spec.ai === 'nav' && ad) {
       r.nav = m.driver(r.v);
       if (r.nav) r.nav.race(xz, { skill: r.skill, loop: !!spec.loop, laps: spec.loop ? laps : 0, radius: 12 });
     } else if (spec.path) {
-      r.drv = new TrackDriver(r.v, spec.path, { skill: r.skill, laneOffset: ((racers.indexOf(r) % 3) - 1) * 1.4 });
+      r.drv = new TrackDriver(r.v, spec.path, { skill: r.skill, laneOffset: ((racers.indexOf(r) % 3) - 1) * 1.4, others: grid });
       r.drv.start();
     }
   }
