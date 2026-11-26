@@ -22,6 +22,11 @@ const GLYPHS = {
   ammo: S('<path d="M6 21V9l2-4 2 4v12zM14 21V9l2-4 2 4v12zM6 12h4M14 12h4"/>'),
   shirt: S('<path d="M9 3.5 4 6l1.5 4.5L8 9.6V21h8V9.6l2.5.9L20 6l-5-2.5a3 3 0 0 1-6 0z"/>'),
   shield: ICONS.shield,
+  // leisure venues (gameplay/salon.js)
+  scissors: S('<circle cx="6.5" cy="17.5" r="3"/><circle cx="17.5" cy="17.5" r="3"/><path d="M8.7 15.4 18 3.5M15.3 15.4 6 3.5"/>'),
+  razor: S('<path d="M4 15.5 15.5 4l4.5 4.5L8.5 20zM15.5 4l-2 6M7 13l4 4"/>'),
+  needle: S('<path d="M14 3.5 20.5 10M12 6l6 6-5.5 5.5-6-6zM6.5 11.5 3 21l9.5-3.5"/><path d="M17 2.5v3M21.5 7h-3"/>'),
+  laser: S('<path d="M3 12h10M13 8v8l7-4z"/><path d="M5 7.5 7 9M5 16.5 7 15"/>'),
 };
 const REPEAT_FIRST = 0.38, REPEAT_NEXT = 0.12;
 const hex = (n) => '#' + (n >>> 0).toString(16).padStart(6, '0');
