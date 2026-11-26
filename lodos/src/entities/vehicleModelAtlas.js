@@ -1,5 +1,5 @@
 // Shared 1024×512 canvas atlas for every vehicle "detail" mesh (entities/vehicleModels.js): licence-plate slots,
-// livery lettering (TAKSİ, POLİS, unit number, KERVAN LOJİSTİK), the taxi checker band and two grille patterns.
+// livery lettering (TAKSİ, POLİS, unit number, KERVAN LOJİSTİK, AMBULANS, İTFAİYE), the taxi checker band and two grille patterns.
 // One texture for all vehicles keeps the detail shader program and its sampler shared.
 //   ATLAS            uv rectangles { u0, v0, u1, v1 } (v0 = bottom) of the static regions + WHITE texel
 //   PLATE            plate-slot metrics in uv space (slot 0 origin, size, columns)
@@ -13,11 +13,12 @@ const rect = (x, y, w, h, pad = 1) => ({ u0: (x + pad) / W, u1: (x + w - pad) / 
 
 const PLATE_W = 128, PLATE_H = 32, PLATE_COLS = 8, PLATE_ROWS = 6;
 const R_LOGO = [0, 192, 512, 224], R_POLICE = [512, 192, 320, 80], R_TAXI = [512, 272, 192, 64], R_UNIT = [704, 272, 128, 64];
+const R_AMB = [512, 368, 320, 72], R_FIRE = [512, 440, 320, 72];   // job liveries (gameplay/jobs.js vehicles)
 const R_CHECK = [512, 336, 256, 32], R_MESH = [832, 192, 128, 128], R_SLATS = [832, 320, 128, 128], R_WHITE = [984, 472, 32, 32];
 
 export const ATLAS = {
   logo: rect(...R_LOGO), police: rect(...R_POLICE, 2), taxi: rect(...R_TAXI, 2), unit: rect(...R_UNIT, 2),
-  checker: rect(...R_CHECK, 0.5), mesh: rect(...R_MESH, 2), slats: rect(...R_SLATS, 2),
+  checker: rect(...R_CHECK, 0.5), ambulance: rect(...R_AMB, 2), fire: rect(...R_FIRE, 2), mesh: rect(...R_MESH, 2), slats: rect(...R_SLATS, 2),
   white: { u: (R_WHITE[0] + 16) / W, v: 1 - (R_WHITE[1] + 16) / H },
 };
 /** Plate quads use uv = (2 + s * PLATE.w, t * PLATE.h); the shader subtracts 2 and adds the per-vehicle slot offset. */
@@ -73,6 +74,20 @@ function drawStatic(g) {
     g.fillStyle = '#ffd21f'; g.fillRect(x, y, w, h);
     g.fillStyle = '#111'; g.font = `700 56px ${FONT}`;
     g.fillText('TAKSİ', x + w / 2, y + h / 2 + 3, w - 20);
+  }
+  // --- AMBULANS (red on white, red rule) / İTFAİYE (white on red, yellow reflective rule): job vehicle side panels
+  {
+    const [x, y, w, h] = R_AMB;
+    g.fillStyle = '#f6f6f3'; g.fillRect(x, y, w, h);
+    g.fillStyle = '#c8102e'; g.fillRect(x, y + h - 12, w, 12);
+    g.fillRect(x + 14, y + 14, 12, 34); g.fillRect(x + 3, y + 25, 34, 12);
+    g.font = `700 58px ${FONT}`; g.fillText('AMBULANS', x + w / 2 + 18, y + h / 2 - 4, w - 70);
+  }
+  {
+    const [x, y, w, h] = R_FIRE;
+    g.fillStyle = '#b3121a'; g.fillRect(x, y, w, h);
+    g.fillStyle = '#f2d21b'; g.fillRect(x, y + h - 12, w, 12);
+    g.fillStyle = '#ffffff'; g.font = `700 48px ${FONT}`; g.fillText('İTFAİYE', x + w / 2, y + h / 2 + 1, w - 30);
   }
   // --- checker band (2 rows × 16 columns)
   {

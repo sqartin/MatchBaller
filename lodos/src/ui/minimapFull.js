@@ -374,7 +374,7 @@ export function createFullMap(core, opts) {
         c.beginPath(); c.arc(x, y, size * (0.55 + ph * 0.9), 0, Math.PI * 2);
         c.strokeStyle = color; c.globalAlpha = 0.75 * (1 - ph); c.lineWidth = 2 * dpr; c.stroke(); c.globalAlpha = 1;
       }
-      c.drawImage(sprite(kind, color), x - size / 2, y - size / 2, size, size);
+      c.drawImage(bl.badge && PLACE[bl.badge] ? badge(bl.badge) : sprite(kind, color), x - size / 2, y - size / 2, size, size);
     }
 
     // ---- 9. player

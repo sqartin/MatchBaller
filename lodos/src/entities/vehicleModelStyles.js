@@ -503,6 +503,7 @@ function van(def) {
   s.mirror = { z: cowl - 0.36, y: 1.3, size: 1.3, tall: true };
   s.interior = { seat: 0x34363a, rows: 1, seatZ: [bp + 0.22], seatX: 0.42, floor: 0.5, bulkhead: bp - 0.2 };
   s.exhaust = { x: [-0.6], y: 0.3, r: 0.035 };
+  if (def.livery === 'ambulance') s.extras.police = { z: bp - 0.3, uv: 'ambulance' };   // procedural fallback of 'ambulans'
   if (def.livery === 'police') {                       // 'swat' armoured van: light bar, push bar, lettering, steel wheels
     s.extras.police = { z: bp - 0.3 };
     s.extras.pushbar = true;
@@ -560,6 +561,7 @@ function truck(def) {
   s.interior = { seat: 0x2e3034, rows: 1, seatZ: [fa + 0.42], seatX: 0.62, floor: 1.05, high: true };
   s.exhaust = { x: [-0.8], y: 0.55, r: 0.06, side: true };
   s.visor = true;
+  if (def.livery === 'fire') s.extras.police = { z: (cabR + header) / 2, uv: 'fire' };      // 'itfaiye': light bar + door panels
   return s;
 }
 

@@ -26,6 +26,7 @@ const DECAL = [[1, 1, 1], 0, 0.45];
 const SATIN = [lin(0x0b0b0c), 0.2, 0.42];
 const DASH = [lin(0x1c1d20), 0, 0.85];
 const BOXWHITE = [lin(0xeeede6), 0, 0.5];
+const BOXRED = [lin(0xb3121a), 0, 0.45];
 const ALU = [lin(0xa9adb2), 0.85, 0.38];
 const SIREN_R = [[1, 0.03, 0.02], 0, 0.15];
 const SIREN_B = [[0.03, 0.14, 1], 0, 0.15];
@@ -275,8 +276,8 @@ export function buildDetails(sh, sinks, lod) {
     anchors.siren = V3(0, y + 0.14, z);
     setMat(b, DECAL);
     const zc = st.cowl - 0.52;
-    for (const side of [1, -1]) patchSide(sh, b, side, zc - 0.42, zc + 0.42, 0.5, 0.71, { uv: ATLAS.police, offset: O1, nu: far ? 2 : 4 });
-    if (!far) patchTop(sh, b, -0.3, 0.3, st.header - 0.2, st.header - 0.5, { roof: true, uv: ATLAS.unit, offset: O1, nu: 2, nv: 2 });
+    for (const side of [1, -1]) patchSide(sh, b, side, zc - 0.42, zc + 0.42, 0.5, 0.71, { uv: ATLAS[ex.police.uv || 'police'], offset: O1, nu: far ? 2 : 4 });
+    if (!far && !ex.police.uv) patchTop(sh, b, -0.3, 0.3, st.header - 0.2, st.header - 0.5, { roof: true, uv: ATLAS.unit, offset: O1, nu: 2, nv: 2 });
     if (ex.pushbar && !far) {
       setMat(b, SATIN);
       const zb = F + 0.07, y0 = sh.bottomF(F) + 0.02, y1 = 0.74;
@@ -529,15 +530,17 @@ export function buildDetails(sh, sinks, lod) {
     if (!bx) return;
     const w = bx.w / 2, len = bx.z1 - bx.z0, zc = (bx.z0 + bx.z1) / 2, hy = (bx.y0 + bx.y1) / 2, h = bx.y1 - bx.y0;
     const rW = def.wheelRadius;
-    setMat(b, BOXWHITE);
+    const fire = def.livery === 'fire';                       // 'itfaiye' (gameplay/jobs.js): red box, İTFAİYE panels
+    setMat(b, fire ? BOXRED : BOXWHITE);
     b.box(0, hy, zc, bx.w, h, len, far ? 8 : 0);
     // livery on both sides (text reads front-to-rear) and the rear doors
     setMat(b, DECAL);
-    const lh = Math.min(h * 0.62, len * 0.4 * (224 / 512)), lw = lh * (512 / 224), ly = hy + h * 0.06, lz = zc + len * 0.06;
+    const asp = fire ? 72 / 320 : 224 / 512;
+    const lh = fire ? len * 0.8 * asp : Math.min(h * 0.62, len * 0.4 * (224 / 512)), lw = lh / asp, ly = hy + h * 0.06, lz = zc + len * 0.06;
     for (const side of [1, -1]) {
       const x = side * (w + 0.004 * K);
       // seen from outside the left side (+X) the front of the truck is on the viewer's left
-      quadUV(b, [[x, ly - lh / 2, side > 0 ? lz + lw / 2 : lz - lw / 2], [x, ly - lh / 2, side > 0 ? lz - lw / 2 : lz + lw / 2], [x, ly + lh / 2, side > 0 ? lz - lw / 2 : lz + lw / 2], [x, ly + lh / 2, side > 0 ? lz + lw / 2 : lz - lw / 2]], ATLAS.logo);
+      quadUV(b, [[x, ly - lh / 2, side > 0 ? lz + lw / 2 : lz - lw / 2], [x, ly - lh / 2, side > 0 ? lz - lw / 2 : lz + lw / 2], [x, ly + lh / 2, side > 0 ? lz - lw / 2 : lz + lw / 2], [x, ly + lh / 2, side > 0 ? lz + lw / 2 : lz - lw / 2]], fire ? ATLAS.fire : ATLAS.logo);
     }
     // tail lamps on the underride beam
     const yl = bx.y0 - 0.2, zl = bx.z0 - 0.012 * K;
