@@ -137,4 +137,41 @@ models when the pack is missing.
 - models/vehicles/cektiri.glb — "Çektiri" fishing skiff. Source: "Rowboat" from weeeha/previs-props
   (models/vehicles/rowboat), **CC0 1.0**. Changes: simplified; the outboard motor is added procedurally by the game.
 
-The jet ski (Yunus), the scooter (Serçe), the stand-in traffic riders and every other vehicle are procedural.
+### Traffic cars (packed by tools/pack-cars.mjs: `<id>.glb` + texture atlas `<id>.webp` / `<id>@512.webp`)
+
+Real-world brand logos, badges, emblems and lettering were painted out of the textures or dropped from the geometry, and
+every car carries the game's fictional make / model names and fictional licence plates. Textures were re-packed into one
+atlas per car (paint mask in the alpha channel), geometry re-oriented to the game frame, re-scaled and simplified.
+
+- models/vehicles/sardalya.* — "Sardalya" hatchback (def `hatch`). Source: **"Hatchback"** from the Gazebo model database
+  (github.com/osrf/gazebo_models, `hatchback/`), author **Nate Koenig / Open Source Robotics Foundation**, licensed
+  **CC-BY 3.0** (creativecommons.org/licenses/by/3.0/; repository LICENSE "Copyright 2012 Nathan Koenig"). Wheel texture
+  `wheels3.png` from the same model (hub emblems painted out).
+- models/vehicles/taksi.* — "Meltem Taksi" (def `taxi`). Source: **"Prius Hybrid"** from osrf/gazebo_models
+  (`prius_hybrid/`), author **Ian Chen / Open Source Robotics Foundation**, **CC-BY 3.0**. Roof sign, checker band and
+  plates are added by the game.
+- models/vehicles/bozkir.* — "Bozkır" SUV (defs `suv`, `police_suv`). Source: **"SUV"** from osrf/gazebo_models (`suv/`),
+  author **Nate Koenig / OSRF**, **CC-BY 3.0** (model badges and wheel-cap emblems painted out). Police light bar and
+  POLİS lettering added by the game.
+- models/vehicles/yoruk.* — "Yörük" pickup (def `pickup`). Source: **"Pickup"** from osrf/gazebo_models (`pickup/`,
+  COLLADA), author **Nate Koenig / OSRF**, **CC-BY 3.0** (grille / tailgate emblems and wheel emblems painted out).
+- models/vehicles/otobus.* — "Belediye Otobüsü" city bus (def `otobus`). Source: **"Bus"** from osrf/gazebo_models
+  (`bus/`), author **Nate Koenig / OSRF**, **CC-BY 3.0**; wheels textured with `suv/materials/textures/wheels_01.png`
+  (same author / licence).
+- models/vehicles/meltem.* — "Meltem" sedan (defs `sedan`, `police`). Source: the **Tesla Model 3** mesh and texture
+  files of the Webots robot simulator (github.com/cyberbotics/webots, `projects/vehicles/protos/tesla/`:
+  TeslaModel3Coachwork / Details / Windows / FrontLights / Wheel .proto and `textures/`), © **Cyberbotics Ltd.**, licensed
+  **CC-BY 4.0** (creativecommons.org/licenses/by/4.0/) per the files' headers. Only those CC-BY files are used (not the
+  Webots-only-licensed vehicle protos). Front / rear / steering-wheel emblems painted out; police livery added by the game.
+- models/vehicles/hamal.* — "Hamal" minibus / van (defs `van`, `swat`). Source: the **Mercedes-Benz Sprinter** meshes of
+  Webots (github.com/cyberbotics/webots, `projects/vehicles/protos/mercedes_benz/meshes/`), © **Cyberbotics Ltd.**,
+  licensed **Apache License 2.0** (www.apache.org/licenses/LICENSE-2.0). The front / rear logo meshes are not used; plain
+  colours instead of the Webots appearances; wheels from the gazebo "Bus" (CC-BY 3.0, above).
+- models/vehicles/firtina.glb — "Fırtına" spider (def `super`). Source: **"Ferrari 458 Italia"** by **vicent091036**
+  (sketchfab.com/models/57bf6cc56931426e87494f554df1dab6), licensed **CC-BY 4.0**, as redistributed in the three.js
+  repository (github.com/mrdoob/three.js, `examples/models/gltf/ferrari.glb`, credited in `examples/webgl_materials_car.html`).
+  Changes: yellow shields, wheel-centre caps and steering-wheel badges dropped, textures replaced by vertex colours,
+  simplified (~245k → ~12k triangles near, 1.6k far).
+
+The jet ski (Yunus), the scooter (Serçe), the stand-in traffic riders, the Poyraz GT (`sport`), Karayel (`muscle`),
+Kervan truck (`truck`), the Akbaba pair and the armour are procedural.

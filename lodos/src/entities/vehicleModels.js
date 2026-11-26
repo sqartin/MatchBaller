@@ -35,6 +35,8 @@
 //   vehicles.init loaded them — resetVehicleType(id) drops a fallback built earlier), procedural two-wheelers
 //   ('scooter', 'bike') and boats ('jetski', 'speedboat', 'skiff'). type.wheelMode 'bike' draws the front / rear wheel in
 //   line at x = 0 on pivots 0 / 2 (1 / 3 stay empty), 'none' (boats) no wheels; boats have no contact blob.
+//   Textured cars (tools/pack-cars.mjs, type.tex = the car's atlas): everything but the glass is in the detail mesh, which
+//   samples the car atlas (paint mask in its alpha); the wheels share that per-vehicle detail material; paint mesh empty.
 //   VehicleModel.setRider(bool)        stand-in helmeted rider (types with riderGeo: bikes, jet ski) for traffic riders
 //   VehicleModel.refreshMaterials()    re-acquire the paint (vehicleModelMaterials setPaintShading changed: potato = Phong)
 //   resetVehicleType(id)               forget the cached type of a def
@@ -240,7 +242,7 @@ export function buildVehicleModel(def, opts = {}) {
   let colorHex = typeof opts.color === 'number' ? opts.color : PAINT_COLORS[0];
   let wearStep = 0, dentLevel = 0, glassState = 0, damage = 0, lod = 0, disposed = false;
   let paintMat = acquirePaint(colorHex, 0);
-  const detMat = createDetailMaterial();
+  const detMat = createDetailMaterial(type.tex || null);   // textured cars: their own atlas (alpha = paint mask)
   const u = detMat.userData.u, lights = u.uLights.value;
   u.uPaint.value.copy(paintMat.color);
   const plateSlot = allocPlate(opts.plate || randomPlate());
@@ -266,7 +268,7 @@ export function buildVehicleModel(def, opts = {}) {
     const spin = new THREE.Object3D();
     const geo = wheelMode === 'car' ? type.wheelGeo : wheelMode === 'bike' ? (wi === 0 ? type.wheelGeoF : wi === 2 ? type.wheelGeoR : null) : null;
     if (geo) {
-      const m = new THREE.Mesh(geo, wheelMaterial());
+      const m = new THREE.Mesh(geo, type.tex ? detMat : wheelMaterial());
       if (sx < 0 && wheelMode === 'car') m.rotation.y = Math.PI;
       m.castShadow = wheelMode === 'bike';
       spin.add(m); wheelMeshes.push(m);
@@ -375,7 +377,7 @@ export function buildVehicleModel(def, opts = {}) {
       const gs = d >= 0.999 ? 2 : d >= 0.45 ? 1 : 0;
       if (gs !== glassState) {
         glassState = gs; glassMesh.material = glassMaterial(gs);
-        const wm = gs === 2 ? burntWheelMaterial() : wheelMaterial();
+        const wm = type.tex ? detMat : gs === 2 ? burntWheelMaterial() : wheelMaterial();
         for (let i = 0; i < wheelMeshes.length; i++) wheelMeshes[i].material = wm;
       }
       u.uWear.value = d >= 0.999 ? 1 : d * d * 0.55;

@@ -455,3 +455,20 @@ system init. **Every use must keep a procedural fallback** for when `game.assets
   (`vehicleModelMaterials.setPaintShading`), medium+ keep the clearcoat PBR paint with the sky env map.
 - Dev menu "Araç" tab: Motosiklet / Deniz araçları groups; boats spawn on the nearest open water (or the nearest mooring)
   with the player aboard (`devmenu.cheats.spawnBoat`).
+
+## Vehicles v2.13 — downloaded traffic cars (textured packs)
+- `tools/pack-cars.mjs <download dir> [id ...]` packs the traffic cars into `assets/models/vehicles/<id>.glb` + one texture
+  atlas per car `<id>.webp` (1024 high) / `<id>@512.webp` (sources, authors, licences in `assets/CREDITS.md`; logos painted
+  out, fictional names / plates): `sardalya` (hatch), `taksi` (taxi), `meltem` (sedan, police), `bozkir` (suv, police_suv),
+  `yoruk` (pickup), `hamal` (van, swat — a 7 m minibus), `otobus` (new def, 12 m city bus, trafficWeight 0) — gazebo_models
+  CC-BY 3.0 / Webots CC-BY 4.0 + Apache-2.0 — and the vertex-coloured `firtina` (super; three.js "Ferrari 458" CC-BY 4.0, an
+  open spider: `GLB_INFO.open`). The defs follow the models' real dimensions (wheelBase / track / wheelRadius / length).
+- Textured GLB layout: `body` (POSITION, NORMAL, TEXCOORD_0 normalized u16, COLOR_0, _AUX), optional `glass`, `wheel`, `far`.
+  `vehicleModelExtra.texType` builds the type record with `type.tex` (the atlas, 512 variant when `quality.textureSize` <
+  1024); `vehicleModels` then gives the per-vehicle detail material that map (`createDetailMaterial(map)`), uses it for the
+  wheels too and leaves the paint mesh empty → 5–6 draws at LOD0, 1 at LOD1, near ≤ 9k triangles.
+- Detail shader: atlas alpha 0.5..1 = paint mask (tint where `aux.w · (2a − 1) > 0.5`; WebP drops colour under alpha 0);
+  uv.x > 1.5 samples the shared livery / plate atlas (`uAtlas`; > 3.5 without the plate offset) so taxi signs, checker
+  bands, POLİS decals (`sideDecal`, hugging the side surface) and plates work on textured cars; lamp glow is limited to
+  unpainted texels (`uTexd`).
+- Still procedural (and the fallback of every pack): `sport`, `muscle`, `truck`, the Akbaba pair, the armour.

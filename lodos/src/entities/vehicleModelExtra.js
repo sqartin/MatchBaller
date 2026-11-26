@@ -13,6 +13,11 @@
 //                        Character (vehicleModels model.setRider(bool))
 //       type.anchors     as the lofted cars + bars / pegs (bikes)
 //   glbLoaded(id) → bool
+// Textured traffic cars (tools/pack-cars.mjs: GLB meshes body / glass / wheel / far + <id>.webp atlas, alpha = paint
+//   mask): texType(def) → type with type.tex (THREE.Texture; 512 variant below quality.textureSize 1024), the paint
+//   mesh empty; liveries (taxi sign + checker band, police light bar + POLİS side decals) and plates are added from the
+//   shared atlas (uv.x shifted past 3.5). GLB_INFO per pack: seats, plates (dz = offset off the bumper), roofZ (sign /
+//   light bar), polisZ / polisY, checker / checkerY, open (no roof → unlimited headroom), box / bed (LOD2 box shape).
 // Procedural styles (used directly, or as the fallback when a GLB is missing):
 //   bike body 'scooter' (Serçe), 'bike' (Kartal fallback) · hull body 'jetski' (Yunus), 'speedboat' (Lodos 23 fallback),
 //   'skiff' (Çektiri fallback). A procedural outboard motor is added to the downloaded rowboat (Çektiri).
@@ -35,6 +40,15 @@ const GLB_INFO = {
     seats: [[0.42, 0.3, 0.02], [-0.42, 0.3, 0.02]], engine: [0, 0.62, 1.55], exhaust: [],
     plates: [{ y: 0.3, z: 1, w: 0.5, h: 0.112 }, { y: 0.52, z: -1, w: 0.5, h: 0.112 }],
   },
+  // textured traffic cars (tools/pack-cars.mjs); roofZ = roof sign / light bar, polisZ / polisY = POLİS door decal
+  taksi: { seats: [[0.37, 0.4, -0.22], [-0.37, 0.4, -0.22], [0.36, 0.43, -1.08], [-0.36, 0.43, -1.08]], roofZ: -0.45, checker: [-1.5, 0.75], checkerY: [0.62, 0.7], plates: [{ y: 0.36, z: 1, w: 0.48, h: 0.108 }, { y: 0.58, z: -1, w: 0.48, h: 0.108 }] },
+  meltem: { seats: [[0.38, 0.33, -0.18], [-0.38, 0.33, -0.18], [0.37, 0.36, -1.02], [-0.37, 0.36, -1.02]], roofZ: -0.5, polisZ: [-0.95, 0.35], polisY: [0.5, 0.72], plates: [{ y: 0.36, z: 1, w: 0.5, h: 0.112, dz: 0.035 }, { y: 0.62, z: -1, w: 0.5, h: 0.112 }] },
+  bozkir: { seats: [[0.45, 0.78, -0.12], [-0.45, 0.78, -0.12], [0.44, 0.8, -1.0], [-0.44, 0.8, -1.0]], roofZ: -0.4, polisZ: [-0.9, 0.4], polisY: [0.8, 1.1], plates: [{ y: 0.55, z: 1, w: 0.5, h: 0.112 }, { y: 0.66, z: -1, w: 0.5, h: 0.112 }] },
+  yoruk: { seats: [[0.45, 0.72, 0.25], [-0.45, 0.72, 0.25]], bed: true, plates: [{ y: 0.52, z: 1, w: 0.5, h: 0.112 }, { y: 0.66, z: -1, w: 0.5, h: 0.112 }] },
+  otobus: { seats: [[0.75, 1.15, 4.6], [-0.75, 1.15, 3.9]], box: true, plates: [{ y: 0.62, z: 1, w: 0.5, h: 0.112 }, { y: 0.9, z: -1, w: 0.5, h: 0.112 }] },
+  firtina: { open: true, seats: [[0.37, 0.24, 0.0], [-0.37, 0.24, 0.0]], engine: [0, 0.6, -1.0], exhaust: [[0.12, 0.38, -2.08], [-0.12, 0.38, -2.08]], plates: [{ y: 0.32, z: 1, w: 0.5, h: 0.112, dz: 0.02 }, { y: 0.4, z: -1, w: 0.5, h: 0.112 }] },
+  hamal: { seats: [[0.45, 0.95, 1.05], [-0.45, 0.95, 1.05], [0.45, 0.95, 0.05], [-0.45, 0.95, 0.05]], box: true, roofZ: 0.6, polisZ: [-1.6, -0.2], polisY: [1.0, 1.35], engine: [0, 1.0, 2.6], exhaust: [[0.5, 0.35, -3.85]], plates: [{ y: 0.55, z: 1, w: 0.5, h: 0.112, dz: 0.02 }, { y: 0.62, z: -1, w: 0.5, h: 0.112 }] },
+  sardalya: { seats: [[0.37, 0.42, -0.12], [-0.37, 0.42, -0.12], [0.36, 0.44, -0.98], [-0.36, 0.44, -0.98]], plates: [{ y: 0.38, z: 1, w: 0.48, h: 0.108 }, { y: 0.62, z: -1, w: 0.48, h: 0.108 }] },
   kartal: { seats: null, engine: [0, 0.5, 0.1], exhaust: [[-0.16, 0.42, -0.85]], plates: [{ y: 0.62, z: -1, w: 0.2, h: 0.12, tilt: 0.3 }], bars: [0.33, 1.02, 0.46], pegs: [0.2, 0.36, -0.22] },
   lodos23: { seats: [[-0.5, 0.66, 0.15], [0.5, 0.66, 0.15], [-0.45, 0.66, -1.75], [0.45, 0.66, -1.75]], engine: [0, 0.9, -3.0], exhaust: [] },
   cektiri: { seats: [[0, 0.36, -1.2], [0, 0.32, 0.18]], engine: [0, 0.55, -1.9], exhaust: [] },
@@ -58,15 +72,23 @@ export function loadVehicleAssets(game) {
     } catch (e) { return []; }
     const loader = new GLTFLoader();
     const ids = Object.keys(index || {});
+    // textured cars: 1024 atlas on medium+, the 512 variant on the cheap presets
+    const big = !!(game.quality && (game.quality.textureSize || 0) >= 1024);
     await Promise.all(ids.map(async (id) => {
       try {
-        const r = await fetch(base + index[id].file);
+        const e = index[id];
+        const r = await fetch(base + e.file);
         if (!r.ok) return;
         const gltf = await loader.parseAsync(await r.arrayBuffer(), '');
         const meshes = {};
         gltf.scene.updateMatrixWorld(true);
         gltf.scene.traverse((o) => { if (o.isMesh) meshes[o.name] = bake(o); });
-        if (meshes.det && meshes.far) glb.set(id, { meshes, extras: gltf.scene.userData || {} });
+        let tex = null;
+        if (meshes.body && e.tex) {
+          tex = await new THREE.TextureLoader().loadAsync(base + (big ? e.tex[1024] : e.tex[512] || e.tex[1024]));
+          tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = big ? 4 : 2; tex.name = 'vehicle-tex:' + id;
+        }
+        if ((meshes.det || (meshes.body && tex)) && meshes.far) glb.set(id, { meshes, tex, extras: gltf.scene.userData || {} });
       } catch (e) { /* keep the procedural fallback for this one */ }
     }));
     return [...glb.keys()];
@@ -86,8 +108,10 @@ function bake(mesh) {
   }
   if (src.index) g.setIndex(new THREE.BufferAttribute(src.index.array.slice(), 1));
   g.applyMatrix4(mesh.matrixWorld);
-  const n = g.attributes.position.count, uv = new Float32Array(n * 2);
-  for (let i = 0; i < n; i++) { uv[i * 2] = ATLAS.white.u; uv[i * 2 + 1] = ATLAS.white.v; }
+  const n = g.attributes.position.count, su = src.attributes.uv;
+  const uv = new Float32Array(n * 2);
+  if (su) for (let i = 0; i < n; i++) { uv[i * 2] = su.getX(i); uv[i * 2 + 1] = su.getY(i); }       // textured car atlas
+  else for (let i = 0; i < n; i++) { uv[i * 2] = ATLAS.white.u; uv[i * 2 + 1] = ATLAS.white.v; }
   g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   if (!g.attributes.color) g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3).fill(1), 3));
   if (!g.attributes.aux) g.setAttribute('aux', new THREE.BufferAttribute(new Float32Array(n * 4), 4));
@@ -174,9 +198,11 @@ function plateQuad(b, y, z, w, h, dir, tilt = 0) {
 }
 
 /** Merge a GeoBuilder's geometry into a baked GLB detail geometry (same attribute layout). */
-function mergeDet(g, b) {
+function mergeDet(g, b, shiftU = false) {
   if (!b.count) return g;
   const o = b.build();
+  // on a textured car the add-ons sample the shared atlas: move their uv past 3.5 (the shader subtracts 4)
+  if (shiftU) { const U = o.attributes.uv; for (let i = 0; i < U.count; i++) if (U.getX(i) < 1.5) U.setX(i, U.getX(i) + 4); }
   const names = ['position', 'normal', 'color', 'uv', 'aux'];
   const out = new THREE.BufferGeometry();
   const n0 = g.attributes.position.count, n1 = o.attributes.position.count;
@@ -210,6 +236,7 @@ function glbType(def) {
   const key = def.id + ':' + def.glb;
   if (built.has(key)) return built.get(key);
   const src = glb.get(def.glb);
+  if (src.meshes.body) { const t = texType(def, src); built.set(key, t); return t; }
   const info = GLB_INFO[def.glb] || {};
   const M = src.meshes, X = src.extras || {};
   const bike = def.kind === 'bike', boat = def.kind === 'boat';
@@ -221,7 +248,7 @@ function glbType(def) {
   // fictional plates on the bumpers (the source logos / plates are not packed)
   for (const p of info.plates || []) {
     const z = surfaceZ(all, p.y, p.z);
-    if (z !== null) plateQuad(extra, p.y, z + p.z * 0.006, p.w, p.h, p.z, p.tilt || 0);
+    if (z !== null) plateQuad(extra, p.y, z + p.z * (p.dz || 0.006), p.w, p.h, p.z, p.tilt || 0);
   }
   if (def.glb === 'cektiri') outboard(extra, Rz + 0.05, 0.32, 0.6);
   det = mergeDet(det, extra);
@@ -229,7 +256,7 @@ function glbType(def) {
   let seatList = info.seats;
   if (!seatList && X.seat) seatList = [[0, X.seat[1] - 0.02, X.seat[2]], [0, X.seat[1] + 0.02, X.seat[2] - 0.42]];
   if (!seatList) seatList = [[0.4, 0.3, 0]];
-  const { seats, headroom } = seatsFrom(seatList, [M.paint, M.glass], bike || boat);
+  const { seats, headroom } = seatsFrom(seatList, [M.paint, M.glass], bike || boat || !!info.open);
   const anchors = {
     headlights: lampAnchors([det], [LIGHT.head]), taillights: lampAnchors([det], [LIGHT.tail]),
     exhaust: (info.exhaust || []).map((e) => new THREE.Vector3(e[0], e[1], e[2])),
@@ -252,6 +279,122 @@ function glbType(def) {
   };
   built.set(key, t);
   return t;
+}
+
+// ------------------------------------------------------------------------------------------------ textured cars
+/** Ray along x (dir ±1, from outside) at (y, z) → x of the outermost surface (side decals). */
+function surfaceX(geos, y, z, dir) {
+  let best = null;
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  for (const g of geos) {
+    if (!g) continue;
+    const P = g.attributes.position, I = g.index, n = I ? I.count : P.count;
+    for (let t = 0; t < n; t += 3) {
+      a.fromBufferAttribute(P, I ? I.getX(t) : t); b.fromBufferAttribute(P, I ? I.getX(t + 1) : t + 1); c.fromBufferAttribute(P, I ? I.getX(t + 2) : t + 2);
+      if ((a.x > 0) !== (dir > 0) && (b.x > 0) !== (dir > 0)) continue;
+      const d = (b.z - c.z) * (a.y - c.y) + (c.y - b.y) * (a.z - c.z);
+      if (Math.abs(d) < 1e-9) continue;
+      const l1 = ((b.z - c.z) * (y - c.y) + (c.y - b.y) * (z - c.z)) / d, l2 = ((c.z - a.z) * (y - c.y) + (a.y - c.y) * (z - c.z)) / d, l3 = 1 - l1 - l2;
+      if (l1 < 0 || l2 < 0 || l3 < 0) continue;
+      const x = l1 * a.x + l2 * b.x + l3 * c.x;
+      if (best === null || (dir > 0 ? x > best : x < best)) best = x;
+    }
+  }
+  return best;
+}
+/** Decal strip hugging the side surface: nu columns from z0 to z1, rows y0..y1, uv rect r (shared atlas). */
+function sideDecal(b, geos, side, z0, z1, y0, y1, r, nu = 4) {
+  const cols = [];
+  for (let i = 0; i <= nu; i++) {
+    const z = z0 + (z1 - z0) * i / nu, xs = [y0, y1].map((y) => surfaceX(geos, y, z, side));
+    if (xs[0] === null || xs[1] === null) return false;
+    cols.push({ z, x0: xs[0] + side * 0.008, x1: xs[1] + side * 0.008 });
+  }
+  for (let i = 0; i < nu; i++) {
+    const A = cols[i], B = cols[i + 1];
+    // side +1 (left, +X) is seen from +X: text reads towards −Z … keep the decal readable from outside on both sides
+    const ua = side > 0 ? r.u1 + (r.u0 - r.u1) * i / nu : r.u0 + (r.u1 - r.u0) * i / nu, ub = side > 0 ? r.u1 + (r.u0 - r.u1) * (i + 1) / nu : r.u0 + (r.u1 - r.u0) * (i + 1) / nu;
+    const nx = side, p = [[A.x0, y0, A.z, ua, r.v0], [B.x0, y0, B.z, ub, r.v0], [B.x1, y1, B.z, ub, r.v1], [A.x1, y1, A.z, ua, r.v1]];
+    const id = p.map((q) => { b.setUV(q[3], q[4]); return b.vert(q[0], q[1], q[2], nx, 0, 0); });
+    if (side > 0) b.quad(id[0], id[3], id[2], id[1]); else b.quad(id[0], id[1], id[2], id[3]);
+  }
+  return true;
+}
+
+/** Type record of a textured car pack (tools/pack-cars.mjs): body / glass / wheel / far + the car's atlas texture. */
+function texType(def, src) {
+  const info = GLB_INFO[def.glb] || {};
+  const M = src.meshes;
+  const geos = [M.body, M.glass];
+  const bb = extent(M.body);
+  const F = bb.max.z, Rz = bb.min.z, top = bb.max.y;
+  const extra = new GeoBuilder(DET), farX = new GeoBuilder(DET);
+  for (const p of info.plates || []) {
+    const z = surfaceZ(geos, p.y, p.z);
+    if (z !== null) plateQuad(extra, p.y, z + p.z * (p.dz || 0.006), p.w, p.h, p.z, p.tilt || 0);
+  }
+  let siren = null;
+  const roofAt = (z) => { let y = -Infinity; const P = M.body.attributes.position; for (let i = 0; i < P.count; i++) if (Math.abs(P.getZ(i) - z) < 0.25 && Math.abs(P.getX(i)) < 0.3) y = Math.max(y, P.getY(i)); return Number.isFinite(y) ? y : top; };
+  for (const b of [extra, farX]) {
+    const far = b === farX;
+    if (def.livery === 'taxi') {
+      const z = info.roofZ ?? -0.1, y = roofAt(z) - 0.01;
+      setMat(b, [[1, 0.82, 0.12], 0, 0.4], LIGHT.sign); b.taperBox(0, y + 0.075, z, 0.52, 0.15, 0.17, 0.86, 0.6);
+      setMat(b, MAT.plastic); b.box(0, y + 0.012, z, 0.56, 0.024, 0.2, 8);
+      if (!far) {
+        setMat(b, [[1, 1, 1], 0, 0.45], LIGHT.sign);
+        for (const dz of [1, -1]) {
+          const zz = z + dz * 0.071, s = dz * 0.2, r = ATLAS.taxi, id = [];
+          const pts = [[-s, y + 0.03, zz + dz * 0.012], [s, y + 0.03, zz + dz * 0.012], [s, y + 0.135, zz - dz * 0.012], [-s, y + 0.135, zz - dz * 0.012]];
+          const uv = [[r.u0, r.v0], [r.u1, r.v0], [r.u1, r.v1], [r.u0, r.v1]];
+          for (let i = 0; i < 4; i++) { b.setUV(uv[i][0], uv[i][1]); id.push(b.vert(pts[i][0], pts[i][1], pts[i][2], 0, 0, dz)); }
+          b.quad(id[0], id[1], id[2], id[3]);
+        }
+        setMat(b, [[1, 1, 1], 0, 0.45]);
+        for (const side of [1, -1]) sideDecal(b, geos, side, info.checker ? info.checker[0] : -1.2, info.checker ? info.checker[1] : 0.9, info.checkerY ? info.checkerY[0] : 0.6, info.checkerY ? info.checkerY[1] : 0.68, ATLAS.checker, 8);
+      }
+    }
+    if (def.livery === 'police') {
+      const z = info.roofZ ?? -0.1, y = roofAt(z) - 0.01, w = Math.min(1.3, def.width * 0.7);
+      setMat(b, MAT.gloss); b.box(0, y + 0.02, z, w, 0.04, 0.26, 8);
+      setMat(b, [[0.03, 0.14, 1], 0, 0.15], LIGHT.sirenB); b.taperBox(-w * 0.27, y + 0.085, z, w * 0.42, 0.09, 0.22, 0.94, 0.7);
+      setMat(b, [[1, 0.03, 0.02], 0, 0.15], LIGHT.sirenR); b.taperBox(w * 0.27, y + 0.085, z, w * 0.42, 0.09, 0.22, 0.94, 0.7);
+      siren = new THREE.Vector3(0, y + 0.14, z);
+      if (!far) {
+        const pz = info.polisZ || [-0.2, 0.75], py = info.polisY || [0.55, 0.78];
+        setMat(b, [[1, 1, 1], 0, 0.45]);
+        for (const side of [1, -1]) sideDecal(b, geos, side, pz[0], pz[1], py[0], py[1], ATLAS.police, 4);
+      }
+    }
+  }
+  const det = mergeDet(M.body, extra, true);
+  const far = mergeDet(M.far, farX, true);
+  // headroom: the outer roof (highest point over the head path) minus the lining — interior parts (head rests) ignored
+  const seats = [], headroom = [];
+  for (const q of info.seats || [[0.38, 0.35, 0]]) {
+    seats.push(new THREE.Vector3(q[0], q[1], q[2]));
+    let top = -Infinity;
+    for (const g of [M.body, M.glass]) {
+      if (!g) continue;
+      const P = g.attributes.position;
+      for (let i = 0; i < P.count; i++) if (Math.abs(P.getX(i) - q[0]) < 0.2 && P.getZ(i) > q[2] - 0.4 && P.getZ(i) < q[2] + 0.1 && P.getY(i) > top) top = P.getY(i);
+    }
+    headroom.push(info.open || !Number.isFinite(top) ? 2 : Math.max(0.3, top - 0.1 - q[1]));
+  }
+  const anchors = {
+    headlights: lampAnchors([det], [LIGHT.head]), taillights: lampAnchors([det], [LIGHT.tail]),
+    exhaust: (info.exhaust || []).map((e) => new THREE.Vector3(e[0], e[1], e[2])),
+    engine: new THREE.Vector3(...(info.engine || [0, def.height * 0.55, F - 0.8])), siren, seats, headroom,
+  };
+  if (!anchors.headlights.length) anchors.headlights.push(new THREE.Vector3(0.6, def.height * 0.45, F), new THREE.Vector3(-0.6, def.height * 0.45, F));
+  if (!anchors.taillights.length) anchors.taillights.push(new THREE.Vector3(0.6, def.height * 0.5, Rz), new THREE.Vector3(-0.6, def.height * 0.5, Rz));
+  const empty = new THREE.BufferGeometry();
+  return {
+    id: def.id, st: { F, R: Rz, box: !!info.box, bed: !!info.bed }, glb: def.glb, tex: src.tex,
+    paintGeo: empty, glassGeo: M.glass || empty, detGeo: det, farGeo: far,
+    wheelGeo: M.wheel, wheelMode: 'car', riderGeo: null, anchors, castDetail: true,
+    tris0: tris(det) + tris(M.glass) + tris(M.wheel) * 4, tris1: tris(far),
+  };
 }
 
 // ------------------------------------------------------------------------------------------------ procedural parts

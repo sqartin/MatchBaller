@@ -14,6 +14,7 @@ const boot = document.getElementById('boot-screen'); if (boot) boot.style.displa
 const { vehicles, characters } = game;
 const cam = game.camera;
 const R = { fails: [], seats: {} };
+// 'super' is the open spider Fırtına (downloaded model): no roof over the occupants
 const TYPES = ['hatch', 'sedan', 'taxi', 'police', 'police_suv', 'sport', 'muscle', 'super', 'suv', 'pickup', 'van', 'swat', 'truck', 'tank'];
 const rc = new THREE.Raycaster();
 const crown = (c, out) => {
@@ -49,7 +50,7 @@ try {
       const hits = rc.intersectObjects(meshes, false);
       const roof = hits.length ? hits[0].point.y : NaN;
       res[k] = { crown: +C.y.toFixed(3), roof: +roof.toFixed(3), gap: +(roof - C.y).toFixed(3), fit: { ...c.seatFit, recline: +c.seatFit.recline.toFixed(2), scale: +c.seatFit.scale.toFixed(2) }, headroom: +e.v.seatHeadroom(k === 'driver' ? 0 : 1).toFixed(3), visible: c.model.group.visible };
-      if (e.t !== 'tank' && !(roof - C.y > 0.0)) R.fails.push(`${e.t} ${k} head through roof: gap ${(roof - C.y).toFixed(3)}`);
+      if (e.t !== 'tank' && e.t !== 'super' && !(roof - C.y > 0.0)) R.fails.push(`${e.t} ${k} head through roof: gap ${(roof - C.y).toFixed(3)}`);
       if (e.t === 'tank' && c.model.group.visible) R.fails.push('tank occupant visible');
     }
     R.seats[e.t] = res;

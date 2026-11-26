@@ -1,8 +1,11 @@
 // Materials for the procedural vehicles (entities/vehicleModels.js).
-//   createDetailMaterial()      per-vehicle MeshStandardMaterial for the merged "detail" mesh (trim, lamps, liveries,
+//   createDetailMaterial(map?)  per-vehicle MeshStandardMaterial for the merged "detail" mesh (trim, lamps, liveries,
 //                               plates, LOD1 body). All instances share ONE shader program; per-vehicle state lives in
 //                               material.userData.u = { uLights, uPaint, uPlate, uWear } (uniform objects).
 //                               Vertex attribute aux = (metalness, roughness, light id, paint mask).
+//                               map (optional) = a textured car's own atlas (tools/pack-cars.mjs): its alpha (0.5..1) is a
+//                               per-texel paint mask (tint where aux.w · (2·alpha − 1) > 0.5); vertices with uv.x > 1.5 still
+//                               sample the shared livery / plate atlas (uv.x > 3.5: atlas at uv − (4, 0), no plate offset).
 //   LIGHT                       light-id table for the uLights uniform array. LIGHT.lift is not a lamp: vertices tagged
 //                               with it are raised by uLights[lift] metres in the vertex shader (active rear spoiler)
 //   wheelMaterial() / burntWheelMaterial()   shared detail-shader materials for every wheel (no lamps)
@@ -24,31 +27,42 @@ export const WEAR_STEPS = 5;
 function patchDetail(shader) {
   const u = this.userData.u;
   shader.uniforms.uLights = u.uLights; shader.uniforms.uPaint = u.uPaint; shader.uniforms.uPlate = u.uPlate; shader.uniforms.uWear = u.uWear;
+  shader.uniforms.uAtlas = ATLAS_U; shader.uniforms.uTexd = u.uTexd;
   shader.vertexShader = shader.vertexShader
-    .replace('#include <common>', '#include <common>\nattribute vec4 aux;\nvarying vec4 vAux;\nuniform vec2 uPlate;')
+    .replace('#include <common>', '#include <common>\nattribute vec4 aux;\nvarying vec4 vAux;\nvarying float vAtl;\nuniform vec2 uPlate;')
     .replace('#include <common>', `#include <common>\nuniform float uLights[${LIGHT.count}];`)
     .replace('#include <begin_vertex>', `#include <begin_vertex>\nif (abs(aux.z - ${LIGHT.lift}.0) < 0.5) { transformed.y += uLights[${LIGHT.lift}]; transformed.z -= uLights[${LIGHT.lift}] * 0.25; }`)
-    .replace('#include <uv_vertex>', '#include <uv_vertex>\nvAux = aux;\n#ifdef USE_MAP\nif (uv.x > 1.5) vMapUv = uv - vec2(2.0, 0.0) + uPlate;\n#endif');
+    .replace('#include <uv_vertex>', '#include <uv_vertex>\nvAux = aux;\nvAtl = uv.x > 1.5 ? 1.0 : 0.0;\n#ifdef USE_MAP\nif (uv.x > 3.5) vMapUv = uv - vec2(4.0, 0.0);\nelse if (uv.x > 1.5) vMapUv = uv - vec2(2.0, 0.0) + uPlate;\n#endif');
   shader.fragmentShader = shader.fragmentShader
-    .replace('#include <common>', `#include <common>\nvarying vec4 vAux;\nuniform float uLights[${LIGHT.count}];\nuniform vec3 uPaint;\nuniform float uWear;`)
+    .replace('#include <common>', `#include <common>\nvarying vec4 vAux;\nvarying float vAtl;\nuniform sampler2D uAtlas;\nuniform float uTexd;\nuniform float uLights[${LIGHT.count}];\nuniform vec3 uPaint;\nuniform float uWear;`)
+    // textured cars: map = the car's own atlas (alpha = paint mask); uv.x > 1.5 samples the shared livery / plate atlas
+    .replace('#include <map_fragment>', `float vmMask = 1.0;
+      #ifdef USE_MAP
+        vec4 vmTex = vAtl > 0.5 ? texture2D(uAtlas, vMapUv) : texture2D(map, vMapUv);
+        vmMask = vAtl > 0.5 ? 1.0 : clamp(vmTex.a * 2.0 - 1.0, 0.0, 1.0);
+        diffuseColor.rgb *= vmTex.rgb;
+      #endif`)
     .replace('#include <color_fragment>', `#include <color_fragment>
-      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * uPaint, step(0.5, vAux.w));
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * uPaint, step(0.5, vAux.w * vmMask));
       vec3 vmGrime = vec3(0.045, 0.04, 0.035);
       diffuseColor.rgb = mix(diffuseColor.rgb, vmGrime, uWear * (0.6 + 0.4 * uWear));`)
     .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(vAux.y, 1.0, uWear * 0.85);')
     .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = vAux.x * (1.0 - uWear * 0.8);')
     .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
       int vmLight = int(vAux.z + 0.5);
-      if (vmLight > 0 && vmLight != ${LIGHT.lift}) totalEmissiveRadiance += diffuseColor.rgb * uLights[vmLight];`);
+      if (vmLight > 0 && vmLight != ${LIGHT.lift}) totalEmissiveRadiance += diffuseColor.rgb * uLights[vmLight] * (1.0 - uTexd * vmMask * (1.0 - vAtl));`);
 }
 const detailKey = () => 'lodos-vehicle-detail';
+const ATLAS_U = { value: null };
 
 /** @returns {THREE.MeshStandardMaterial} with userData.u (uniform objects) */
-export function createDetailMaterial() {
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, map: getAtlasTexture(), roughness: 1, metalness: 1 });
+export function createDetailMaterial(map = null) {
+  const atlas = getAtlasTexture();
+  ATLAS_U.value = atlas;
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, map: map || atlas, roughness: 1, metalness: 1 });
   m.userData.u = {
     uLights: { value: new Float32Array(LIGHT.count) }, uPaint: { value: new THREE.Color(1, 1, 1) },
-    uPlate: { value: new THREE.Vector2() }, uWear: { value: 0 },
+    uPlate: { value: new THREE.Vector2() }, uWear: { value: 0 }, uTexd: { value: map ? 1 : 0 },
   };
   m.onBeforeCompile = patchDetail;
   m.customProgramCacheKey = detailKey;

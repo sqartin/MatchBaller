@@ -14,8 +14,8 @@ const boot = document.getElementById('boot-screen'); if (boot) boot.style.displa
 const { vehicles, characters } = game;
 const cam = game.camera;
 const R = { fails: [], seats: {} };
-const TYPES = ['yildirim', 'kartal', 'serce', 'yunus', 'lodos23', 'cektiri'];
-const OPEN = { kartal: 1, serce: 1, yunus: 1, lodos23: 1, cektiri: 1 };
+const TYPES = window.__TYPES || ['yildirim', 'kartal', 'serce', 'yunus', 'lodos23', 'cektiri'];
+const OPEN = { kartal: 1, serce: 1, yunus: 1, lodos23: 1, cektiri: 1, super: 1 };   // super = open spider (Fırtına)
 const rc = new THREE.Raycaster();
 const crown = (c, out) => {
   const b = c.model.bones[BONE.HEAD]; b.updateWorldMatrix(true, false);
@@ -25,7 +25,7 @@ const crown = (c, out) => {
 const list = [];
 try {
   TYPES.forEach((t, i) => {
-    const z = (i - TYPES.length / 2) * 9;
+    const z = (i - TYPES.length / 2) * (window.__SPACING || 9);
     const v = vehicles.spawn(t, { position: [0, 0.5, z], yaw: 0, mode: 'parked' });
     const d = characters.create({ preset: 'player', kind: 'npc', position: [3, 0, z] });
     const p = characters.create({ preset: 'civilian', seed: 40 + i * 7, kind: 'npc', position: [-3, 0, z] });
@@ -56,18 +56,22 @@ try {
     }
     R.seats[e.t] = res;
   }
+  // x-ray (window.__XRAY): vehicle meshes see-through so the seated occupants can be checked against the body
+  // (__XRAY): the body meshes (direct children of the vehicle group, not the wheels) are hidden; occupants + wheels stay
+  if (window.__XRAY) for (const e of list) e.v.group.traverse((o) => { if (o.isMesh && o.parent && /^vehicle:/.test(o.parent.name) && o.geometry.attributes.position && o.geometry.attributes.position.count > 8) { o.layers.set(5); R.hidden = (R.hidden || 0) + 1; } });
   // side views (driver side = +X), one per type
   for (const e of list) {
     cam.fov = 40; cam.updateProjectionMatrix();
-    const far = e.t === 'lodos23' ? 9 : e.t === 'yildirim' ? 7 : 5;
+    const far = e.t === 'lodos23' || e.t === 'van' || e.t === 'otobus' ? 9 : e.t === 'yildirim' ? 7 : 5;
     cam.position.set(far, 1.45, e.z - 0.4); cam.lookAt(0, 1.05, e.z - 0.4); cam.updateMatrixWorld();
     game.advance(0.3);
     game.render(1 / 60); game.render(1 / 60);
     await __shot('side_' + e.t);
   }
   // one close 3/4 from above on the sedan and the super (worst cases)
-  for (const t of ['yildirim', 'kartal', 'yunus', 'lodos23']) {
+  for (const t of window.__CLOSE || ['yildirim', 'kartal', 'yunus', 'lodos23']) {
     const e = list.find((q) => q.t === t);
+    if (!e) continue;
     cam.fov = 45; cam.updateProjectionMatrix();
     cam.position.set(4.2, 2.6, e.z + 3.2); cam.lookAt(0.3, 1.0, e.z); cam.updateMatrixWorld();
     game.advance(0.3); game.render(1 / 60); game.render(1 / 60);

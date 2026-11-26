@@ -73,5 +73,227 @@
    0.047,
    -1.8
   ]
+ },
+ "sardalya": {
+  "file": "models/vehicles/sardalya.glb",
+  "bytes": 71016,
+  "tris": {
+   "body": 484,
+   "wheel": 76,
+   "far": 426
+  },
+  "source": "osrf/gazebo_models hatchback (CC-BY 3.0)",
+  "tex": {
+   "512": "models/vehicles/sardalya@512.webp",
+   "1024": "models/vehicles/sardalya.webp",
+   "bytes": 184410,
+   "w": 1536,
+   "h": 1024
+  },
+  "dims": {
+   "length": 4,
+   "width": 2.14,
+   "height": 1.57,
+   "wheelBase": 2.516,
+   "track": 1.575,
+   "wheelRadius": 0.32,
+   "wheelWidth": 0.301,
+   "front": 2.061,
+   "rear": -1.939
+  }
+ },
+ "taksi": {
+  "file": "models/vehicles/taksi.glb",
+  "bytes": 190200,
+  "tris": {
+   "body": 1802,
+   "glass": 70,
+   "wheel": 76,
+   "far": 1029
+  },
+  "source": "osrf/gazebo_models prius_hybrid (CC-BY 3.0)",
+  "tex": {
+   "512": "models/vehicles/taksi@512.webp",
+   "1024": "models/vehicles/taksi.webp",
+   "bytes": 132312,
+   "w": 1536,
+   "h": 1024
+  },
+  "dims": {
+   "length": 4.54,
+   "width": 1.98,
+   "height": 1.51,
+   "wheelBase": 2.816,
+   "track": 1.505,
+   "wheelRadius": 0.3,
+   "wheelWidth": 0.265,
+   "front": 2.248,
+   "rear": -2.292
+  }
+ },
+ "bozkir": {
+  "file": "models/vehicles/bozkir.glb",
+  "bytes": 166140,
+  "tris": {
+   "body": 1204,
+   "wheel": 76,
+   "far": 972
+  },
+  "source": "osrf/gazebo_models suv (CC-BY 3.0)",
+  "tex": {
+   "512": "models/vehicles/bozkir@512.webp",
+   "1024": "models/vehicles/bozkir.webp",
+   "bytes": 167312,
+   "w": 1536,
+   "h": 1024
+  },
+  "dims": {
+   "length": 4.82,
+   "width": 2.5,
+   "height": 2.07,
+   "wheelBase": 3.23,
+   "track": 1.923,
+   "wheelRadius": 0.448,
+   "wheelWidth": 0.327,
+   "front": 2.34,
+   "rear": -2.48
+  }
+ },
+ "yoruk": {
+  "file": "models/vehicles/yoruk.glb",
+  "bytes": 106960,
+  "tris": {
+   "body": 778,
+   "wheel": 76,
+   "far": 688
+  },
+  "source": "osrf/gazebo_models pickup (CC-BY 3.0)",
+  "tex": {
+   "512": "models/vehicles/yoruk@512.webp",
+   "1024": "models/vehicles/yoruk.webp",
+   "bytes": 165832,
+   "w": 1536,
+   "h": 1024
+  },
+  "dims": {
+   "length": 5.66,
+   "width": 2.47,
+   "height": 1.87,
+   "wheelBase": 3.554,
+   "track": 1.838,
+   "wheelRadius": 0.422,
+   "wheelWidth": 0.308,
+   "front": 2.713,
+   "rear": -2.952
+  }
+ },
+ "otobus": {
+  "file": "models/vehicles/otobus.glb",
+  "bytes": 104460,
+  "tris": {
+   "body": 736,
+   "wheel": 76,
+   "far": 668
+  },
+  "source": "osrf/gazebo_models bus (CC-BY 3.0)",
+  "tex": {
+   "512": "models/vehicles/otobus@512.webp",
+   "1024": "models/vehicles/otobus.webp",
+   "bytes": 115768,
+   "w": 1536,
+   "h": 1024
+  },
+  "dims": {
+   "length": 12,
+   "width": 2.6,
+   "height": 3.55,
+   "wheelBase": 5.773,
+   "track": 2.088,
+   "wheelRadius": 0.567,
+   "wheelWidth": 0.33,
+   "front": 5.82,
+   "rear": -6.18
+  }
+ },
+ "meltem": {
+  "file": "models/vehicles/meltem.glb",
+  "bytes": 566800,
+  "tris": {
+   "body": 6500,
+   "glass": 304,
+   "wheel": 519,
+   "far": 1880
+  },
+  "source": "cyberbotics/webots Tesla Model 3 (CC-BY 4.0)",
+  "tex": {
+   "512": "models/vehicles/meltem@512.webp",
+   "1024": "models/vehicles/meltem.webp",
+   "bytes": 142162,
+   "w": 1536,
+   "h": 1024
+  },
+  "dims": {
+   "length": 4.69,
+   "width": 2.12,
+   "height": 1.46,
+   "wheelBase": 2.92,
+   "track": 1.6,
+   "wheelRadius": 0.36,
+   "wheelWidth": 0.235,
+   "front": 2.302,
+   "rear": -2.387
+  }
+ },
+ "firtina": {
+  "file": "models/vehicles/firtina.glb",
+  "bytes": 560912,
+  "tris": {
+   "paint": 3918,
+   "glass": 496,
+   "det": 3654,
+   "wheel": 506,
+   "far": 1973
+  },
+  "source": "three.js ferrari.glb (CC-BY 4.0)",
+  "dims": {
+   "length": 4.52,
+   "width": 2.26,
+   "height": 1.24,
+   "wheelBase": 2.65,
+   "track": 1.685,
+   "wheelRadius": 0.358,
+   "wheelWidth": 0.258,
+   "front": 2.436,
+   "rear": -2.085
+  }
+ },
+ "hamal": {
+  "file": "models/vehicles/hamal.glb",
+  "bytes": 563548,
+  "tris": {
+   "body": 5993,
+   "glass": 500,
+   "wheel": 76,
+   "far": 1476
+  },
+  "source": "cyberbotics/webots Mercedes-Benz Sprinter (Apache-2.0)",
+  "tex": {
+   "512": "models/vehicles/hamal@512.webp",
+   "1024": "models/vehicles/hamal.webp",
+   "bytes": 39400,
+   "w": 1024,
+   "h": 512
+  },
+  "dims": {
+   "length": 7.02,
+   "width": 2.47,
+   "height": 2.67,
+   "wheelBase": 4.325,
+   "track": 1.72,
+   "wheelRadius": 0.38,
+   "wheelWidth": 0.24,
+   "front": 3.125,
+   "rear": -3.893
+  }
  }
 }

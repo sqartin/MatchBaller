@@ -11,7 +11,7 @@ const s = await showroom({ night });
 const ids = await loadVehicleAssets(s.game);
 for (const d of Object.values(VEHICLE_DEFS)) if (d.glb && ids.includes(d.glb)) resetVehicleType(d.id);
 const ONLY = (window.__IDS || 'yildirim,kartal,serce,yunus,lodos23,cektiri').split(',');
-const COLORS = { yildirim: 0xa8201c, kartal: 0xa8201c, serce: 0x2a5f93, yunus: 0xe2601c, lodos23: 0x14284a, cektiri: 0x2a5f93 };
+const COLORS = window.__COLORS || { yildirim: 0xa8201c, kartal: 0xa8201c, serce: 0x2a5f93, yunus: 0xe2601c, lodos23: 0x14284a, cektiri: 0x2a5f93 };
 const base = s.info();
 const stats = {};
 const glow = night ? createVehicleGlow(s.game) : null;
@@ -33,6 +33,10 @@ for (const id of ONLY) {
   await s.shot(`${id}_r34`);
   if (!night) {
     s.look([d * 1.4, H * 0.55, 0.01], [0, H * 0.45, 0], 30); await s.shot(`${id}_side`);
+    if (window.__ENDS) {
+      s.look([0.01, H * 0.6, L / 2 + 3.2], [0, H * 0.45, 0], 34); await s.shot(`${id}_front`);
+      s.look([0.01, H * 0.7, -L / 2 - 3.2], [0, H * 0.5, 0], 34); await s.shot(`${id}_rear`);
+    }
     s.look([0.01, d * 1.6, 0], [0, 0, 0], 34); await s.shot(`${id}_top`);
     m.setLOD(1); s.look([d * 0.75, H * 0.9 + 0.5, d * 0.95], [0, H * 0.45, 0], 34); const f = s.info(); await s.shot(`${id}_lod1`); m.setLOD(0);
     stats[id] = { ...vehicleModelStats(def), calls0: a.calls - base.calls, calls1: f.calls - base.calls, tris0: a.tris - base.tris, tris1: f.tris - base.tris };
