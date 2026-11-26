@@ -3,7 +3,9 @@
 //
 //   createCrosshair(game) → {
 //     set(visible, gapPx, hostile)     four ticks around a centre dot; gap follows the weapon spread
-//     lock(x, y, sizePx) / lock()      bracket around the auto-aim target in CSS pixels; no arguments hides it
+//     lock(x, y, sizePx, hard?) / lock()   bracket around the auto-aim target in CSS pixels; no arguments hides it.
+//                                      hard = the view sits on the head (aim assist converged): the bracket
+//                                      closes in, turns solid and shows a centre pip on the head
 //     kick()                           short outward pulse (a shot was fired)
 //     scope(on)                        sniper scope overlay: black surround + lens vignette + reticle with mil-dots
 //                                      (#player-scope, z-index 9, under the HUD layer; pointer-events none)
@@ -35,6 +37,12 @@ const CSS = `
 #player-lock .c { right: calc(var(--s) / -2); top: calc(var(--s) / -2); border-left: 0; border-bottom: 0; border-top-right-radius: var(--radius); }
 #player-lock .e { left: calc(var(--s) / -2); bottom: calc(var(--s) / -2); border-right: 0; border-top: 0; border-bottom-left-radius: var(--radius); }
 #player-lock .f { right: calc(var(--s) / -2); bottom: calc(var(--s) / -2); border-left: 0; border-top: 0; border-bottom-right-radius: var(--radius); }
+#player-lock i { position: absolute; left: -3px; top: -3px; width: 6px; height: 6px; transform: rotate(45deg) scale(0);
+  background: var(--coral); box-shadow: 0 0 0 1px rgba(0, 0, 0, .55), 0 0 6px rgba(255, 90, 70, .6); transition: transform .12s ease-out; }
+#player-lock.hard i { transform: rotate(45deg) scale(1); }
+#player-lock.hard b { border-width: 2.5px; transition: border-width .1s ease-out; }
+#player-lock.hard { --k: .82; }
+#player-lock b { transform: scale(var(--k, 1)); transition: transform .12s ease-out; }
 @keyframes player-lock-in { from { transform: scale(1.9); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { #player-lock.on b { animation: none; } }
 #player-scope { position: absolute; inset: 0; z-index: 9; pointer-events: none; overflow: hidden; opacity: 0;
@@ -77,11 +85,11 @@ export function createCrosshair(game) {
   injectTheme();
   injectCSS('lodos-player-crosshair', CSS);
   const cross = el('div', 'player-crosshair', '<i class="t"></i><i class="b"></i><i class="l"></i><i class="r"></i><i class="d"></i>');
-  const bracket = el('div', 'player-lock', '<b class="a"></b><b class="c"></b><b class="e"></b><b class="f"></b>');
+  const bracket = el('div', 'player-lock', '<b class="a"></b><b class="c"></b><b class="e"></b><b class="f"></b><i></i>');
   const scopeEl = el('div', 'player-scope', `<div class="lens"></div><i class="h"></i><i class="v"></i><i class="pl"></i><i class="pr"></i><i class="pt"></i><i class="pb"></i>${MIL}<span class="c"></span>`);
   game.uiRoot.append(scopeEl, cross, bracket);
 
-  let visible = false, gap = -1, hostile = false, locked = false, lx = -1, ly = -1, ls = -1, kickT = 0, scoped = false;
+  let visible = false, gap = -1, hostile = false, locked = false, hardOn = false, lx = -1, ly = -1, ls = -1, kickT = 0, scoped = false;
 
   return {
     set(on, gapPx, isHostile) {
@@ -99,9 +107,11 @@ export function createCrosshair(game) {
       if (kickT === 0) cross.classList.add('kick');
       kickT = game.time.realElapsed + 0.05;
     },
-    lock(x, y, size) {
+    lock(x, y, size, hard) {
       const on = typeof x === 'number' && x === x && y === y;
       if (on !== locked) { locked = on; bracket.classList.toggle('on', on); }
+      const h = on && !!hard;
+      if (h !== hardOn) { hardOn = h; bracket.classList.toggle('hard', h); }
       if (!on) return;
       const rx = Math.round(x), ry = Math.round(y), rs = Math.round(size / 2) * 2;
       if (rx !== lx || ry !== ly) { lx = rx; ly = ry; bracket.style.transform = `translate3d(${rx}px, ${ry}px, 0)`; }

@@ -21,7 +21,8 @@
 //              setAim(on, pitch)           pitch in radians, + = up; the aim yaw is the face(yaw) lock
 //              jump() → bool,  enterVehicle() → bool,  exitVehicle() → bool
 //              swimming (bool, state 'swim'), autoSwim (bool, default: every kind but 'player' — while swimming the
-//              character steers itself to the nearest shore and ignores move()), climbing (bool), swimTime (s in water)
+//              character steers itself to the nearest shore and ignores move()), climbing (bool), swimTime (s in water),
+//              climbHint (height of the climbable edge ahead while swimming: 0 none, −1 too high)
 //              seatFit { drop, recline, scale }   how the seated pose was adapted to the cabin (see "Seating")
 //   Events     'character:hitByVehicle' { character, vehicle, speed, runOver }  (speed = closing speed in m/s;
 //              runOver = true when a wheel rolled over a downed body, emitted once per vehicle pass)
@@ -42,8 +43,17 @@
 //   ignored) is deeper than SWIM_DEPTH floats with the head above water (feet SWIM_FEET below the surface), moves at
 //   SWIM_SPEED (SWIM_FAST when asked for sprint speed), never takes fall damage on entry (splash fx + 'splash' audio).
 //   It stands again where the sea bed comes within reach (beaches) and climbs out automatically onto any edge up to
-//   CLIMB_AUTO above the water (all quays, piers, decks); higher edges (up to CLIMB_MAX) are climbed with jump() or
-//   after pushing against them for a moment. A ragdoll that lands in deep water floats and (alive) starts swimming.
+//   CLIMB_AUTO (2.6 m) above the water that it swims into; higher edges (up to CLIMB_MAX, 4 m) are climbed with jump()
+//   or after pushing against them for a moment. A ragdoll that lands in deep water floats and (alive) starts swimming.
+// Climbing / mantling (_ledgeScan → _startClimb → _fixedClimb): physics rays find the wall face ahead (a fan of three
+//   directions, so a diagonal approach climbs straight up the wall), the edge top, and a free standing spot behind it.
+//   Works on every collider: quay walls, promenades, piers / bridge decks, rocks, boat decks (moving platforms: the
+//   path follows the boat), test blocks. A railing / bollard on the edge: the nearest gap within ±1.8 m (the swimmer
+//   shimmies over during the reach), else it is vaulted. The body follows a scripted path with the collision mask
+//   off (never stuck in a wall, no teleport): reach (move to the wall, arms up) → hand over hand up walls higher than
+//   CLIMB_REACH above the feet → mantle (pull up, knee onto the edge, stand). On land jump() into a wall 0.55..1.95 m
+//   high mantles onto it. character.climbHint = height of the climbable edge ahead while swimming (0 none, −1 too
+//   high; the player's "Tırman" prompt). Event 'character:climb' { character, height, land }.
 //   Animation (characterAnim.js): treading water / breaststroke / front crawl by speed; a small splash where each hand
 //   enters the water (anim.stroke); climbing out plants both hands on the edge (anim.in.climb / in.ledge).
 // Vehicle hits: any vehicle contact above KNOCK_SPEED knocks the character down (small bumps: a short fall and a
@@ -79,8 +89,12 @@ const SWIM_DEPTH = 1.15;         // water column (m) where swimming starts
 const SWIM_EXIT = 0.95;          // ...and ends (the sea bed is within reach again)
 const SWIM_FEET = 1.3;           // feet below the sea surface while floating
 const SWIM_SPEED = 1.8, SWIM_FAST = 2.8, SWIM_ACCEL = 4.5, SWIM_DECEL = 2.5;
-const CLIMB_AUTO = 0.95, CLIMB_MAX = 2.6, CLIMB_TIME = 0.85;
-const LADDER = [0, 1.2, -1.2, 2.4, -2.4, 3.6, -3.6];   // lateral offsets (m) searched for a free landing spot
+const CLIMB_AUTO = 2.6, CLIMB_MAX = 4.0;  // edge height above the sea: climbed on contact / with jump() or after pushing
+const CLIMB_REACH = 1.85;        // hands on an edge this high above the feet start the pull-up (higher: hand over hand)
+const LADDER_SPEED = 1.05;       // m/s up a wall too high to reach from the water
+const MANTLE_LAND_MIN = 0.55, MANTLE_LAND_MAX = 1.95;   // on land: jump() into a wall this high (above the feet) mantles it
+const GAP = [0, 0.6, -0.6, 1.2, -1.2, 1.8, -1.8];       // lateral offsets (m) searched for a gap (railing posts, bollards)
+const TAU = Math.PI * 2;
 const HEAD_SEATED = 0.92;        // head top above the seat cushion (scale 1, default recline) incl. hair
 const HEAD_CLEAR = 0.07;          // incl. ~3 cm the strong recline gives back through the neck / head counter-tilt
 const GETUP_TIME = 1.15;
@@ -160,6 +174,13 @@ class Character {
     this.swimTime = 0;
     this._climbT = -1; this._climbReq = 0; this._push = 0; this._scanT = 0;
     this._c0 = new THREE.Vector3(); this._c1 = new THREE.Vector3(); this._ledge = new THREE.Vector3();
+    this.climbHint = 0;            // height of the climbable edge ahead while swimming (player prompt), 0 = none, -1 = too high
+    this._cand = { ox: 0, oz: 0, cx: 0, cz: 1, hands: 0, edge: 0, apex: 0, rail: 0, vault: false, lx: 0, ly: 0, lz: 0, plat: null, lat: 0 };
+    this._cl = {
+      land: false, vault: false, rail: 0, cw: new THREE.Vector3(), ce: new THREE.Vector3(), face: new THREE.Vector3(), dir: new THREE.Vector3(),
+      yM: 0, yPull: 0, yKnee: 0, tR: 0, tL: 0, tM: 1, dur: 1, rungs: 1, plat: null, platY: 0,
+      l1: new CANNON.Vec3(), lh: new CANNON.Vec3(), lw: new CANNON.Vec3(), le: new CANNON.Vec3(), lf: new CANNON.Vec3(),
+    };
     this._shoreT = 0; this._shoreX = NaN; this._shoreZ = NaN; this._swimStuck = 0;
     this._roVeh = null; this._roMask = 0; this._roEvT = 0;
     this.seatFit = { drop: 0, recline: 0, scale: 1 };
@@ -230,8 +251,15 @@ class Character {
   face(yaw) { this._face = typeof yaw === 'number' && yaw === yaw ? wrapAngle(yaw) : null; }
 
   jump() {
-    if (this.swimming) { if (this._climbT < 0 && this.alive && this._phase === NORMAL) { this._climbReq = 0.5; this._scanT = 0; return true; } return false; }
+    if (this._climbT >= 0) return false;
+    if (this.swimming) { if (this.alive && this._phase === NORMAL) { this._climbReq = 0.5; this._scanT = 0; return true; } return false; }
     if (!this.onGround || this._phase !== NORMAL || this.vehicle || this._jumpT > 0 || !this.alive) return false;
+    // a low wall right ahead (0.55..1.95 m): mantle onto it instead of jumping
+    if (this.body && this.sys.physics) {
+      let dx = this._mx, dz = this._mz;
+      if (!(this._mspeed > 0.3)) { dx = Math.sin(this.yaw); dz = Math.cos(this.yaw); }
+      if (this._ledgeScan(this.body, dx, dz, true) > 0) { this._startClimb(this.body, true); return true; }
+    }
     if (this.body) this.body.velocity.y = JUMP_V + this._pvy; else this.velocity.y = JUMP_V;
     this._jumpT = 0.2;
     this.onGround = false;
@@ -835,7 +863,7 @@ class Character {
     if (on === this.swimming) return;
     this.swimming = on;
     this.anim.in.swim = on;
-    this._push = 0; this._climbReq = 0; this._scanT = 0.15; this._swimStuck = 0;
+    this._push = 0; this._climbReq = 0; this._scanT = 0.15; this._swimStuck = 0; this.climbHint = 0;
     if (on) {
       this.swimTime = 0; this._shoreT = 0; this._shoreX = NaN;
       this.onGround = false; this._jumpT = 0; this._aim = false;
@@ -888,15 +916,19 @@ class Character {
     // pushing against something (a quay wall): counts towards climbing higher edges
     const sp = Math.hypot(v.x, v.z);
     if (want > 0.3 && sp < want * 0.35) this._push += h; else this._push = Math.max(0, this._push - h * 2);
-    if (live && (want > 0.3 || this._climbReq > 0)) {
+    const intent = want > 0.3 || this._climbReq > 0;
+    if (live && (intent || this.kind === 'player')) {
+      // edge scan (the player also scans while idle, for the "Tırman" prompt)
       this._scanT -= h;
       if (this._scanT <= 0) {
-        this._scanT = 0.1;
+        this._scanT = intent ? 0.1 : 0.2;
         let dx = this._mx, dz = this._mz;
         if (!(want > 0.3)) { dx = Math.sin(this.yaw); dz = Math.cos(this.yaw); }
-        if (this._tryClimb(b, dx, dz)) return;
+        const hgt = sys.ray(p.x, sea + 3.3, p.z, p.x, sea + 0.05, p.z, b) ? 0 : this._ledgeScan(b, dx, dz, false);   // not under a deck
+        this.climbHint = hgt;
+        if (hgt > 0 && intent && hgt <= (this._climbReq > 0 || this._push > 0.8 ? CLIMB_MAX : CLIMB_AUTO)) { this._climbReq = 0; this._startClimb(b, false); return; }
       }
-    }
+    } else this.climbHint = 0;
     // an AI swimmer that cannot reach its shore for a long time is put on it (never stuck in the water)
     if (this.autoSwim && live) {
       this._swimStuck = sp < 0.3 ? this._swimStuck + h : Math.max(0, this._swimStuck - h);
@@ -905,60 +937,202 @@ class Character {
     this._px = p.x; this._pz = p.z;
   }
 
-  /** Climb out where the edge ahead is low enough (or higher ones on request / after pushing). */
-  _tryClimb(b, dx, dz) {
-    const sys = this.sys, sea = sys.seaLevel, p = b.position, top = sea + 3.3;
-    let ox = p.x, oz = p.z;
-    if (sys.floorAt(p.x, top, p.z, b) > sea + 0.05) {
-      // under a pier / deck: climb up at its nearest open edge
-      let found = false;
-      for (let r = 1; r <= 4 && !found; r++) {
-        for (let i = 0; i < 8; i++) {
-          const a = i * Math.PI / 4, ex = Math.sin(a), ez = Math.cos(a);
-          if (sys.floorAt(p.x + ex * r, top, p.z + ez * r, b) < sea) { ox = p.x + ex * r; oz = p.z + ez * r; dx = -ex; dz = -ez; found = true; break; }
-        }
+  // --------------------------------------------------------------------------------------------- climbing / mantling
+  /**
+   * Looks for a climbable edge in direction (dx, dz): a wall face within reach, a flat top on it, and a free standing
+   * spot just behind the edge (railings / bollards on the edge: a gap beside them, else vaulted over). land = mantle
+   * from the ground (low walls). Returns the edge height (above the sea; on land above the feet) and keeps the plan in
+   * this._cand, 0 = nothing climbable, -1 = an edge that is too high.
+   */
+  _ledgeScan(b, dx, dz, land) {
+    const sys = this.sys, p = b.position, fy = p.y - H0;
+    const reach = land ? 0.95 : 1.3;
+    let found = false, best = 9, fx = 0, fz = 0, nx = 0, nz = 0;
+    // 1. the wall face: a fan of three directions, a few heights (the first height that hits per direction)
+    for (let a = 0; a < 3 && !(found && a === 1); a++) {
+      const ang = a === 0 ? 0 : a === 1 ? 0.5 : -0.5, c = Math.cos(ang), s = Math.sin(ang);
+      const ux = dx * c + dz * s, uz = -dx * s + dz * c;
+      for (let k = 0; k < 3; k++) {
+        const y = fy + (land ? (k === 0 ? 0.45 : k === 1 ? 1.0 : 1.5) : (k === 0 ? 1.2 : k === 1 ? 0.7 : 1.75));
+        const hit = sys.ray(p.x, y, p.z, p.x + ux * reach, y, p.z + uz * reach, b);
+        if (!hit || Math.abs(hit.normal.y) > 0.55) continue;
+        if (hit.distance < best) { best = hit.distance; fx = hit.point.x; fz = hit.point.z; nx = hit.normal.x; nz = hit.normal.z; found = true; }
+        break;
       }
-      if (!found) return false;
     }
-    const limit = this._climbReq > 0 || this._push > 1.0 ? CLIMB_MAX : CLIMB_AUTO;
-    for (let i = 0; i < 4; i++) {
-      const reach = 0.5 + i * 0.3;
-      if (sys.floorAt(ox + dx * reach, top, oz + dz * reach, b) - sea < 0.12) continue;
-      // the edge is here (its top may be a railing / bollard): land 0.55 m behind it, at the nearest free spot along it
-      const nx = -dz, nz = dx, d = reach + 0.55;
-      for (let k = 0; k < LADDER.length; k++) {
-        const off = LADDER[k];
-        _v2.set(ox + dx * d + nx * off, 0, oz + dz * d + nz * off);
-        const fy = _v2.y = sys.floorAt(_v2.x, top, _v2.z, b);
-        if (fy - sea < 0.12) continue;
-        if (fy - sea > limit) { if (k === 0) return false; continue; }
-        _v1.set(ox + nx * off, fy + 1.45, oz + nz * off);
-        if (!sys.spotFree(_v1, _v2, b)) continue;
-        this._climbT = 0;
-        this._c0.set(p.x, p.y - H0, p.z); this._c1.copy(_v2);
-        this._ledge.set(_v2.x - dx * 0.4, fy, _v2.z - dz * 0.4);          // where the hands go on the edge
-        this.yaw = Math.atan2(_v2.x - p.x, _v2.z - p.z); this._prevYaw = this.yaw;
-        b.velocity.set(0, 0, 0);
-        this._setMask();
-        this.anim.in.swim = false;
-        sys.splash(this, 1.2);
-        return true;
+    if (!found) return 0;
+    const nl = Math.hypot(nx, nz);
+    if (nl < 0.3) return 0;
+    const cx = -nx / nl, cz = -nz / nl;
+    if (cx * dx + cz * dz < 0.3) return 0;                       // a wall we only brush along
+    // 2. straight up first; else the nearest gap along the edge (railing posts, bollards, benches)
+    const tx = -cz, tz = cx, faceY = fy + (land ? 0.45 : 1.2);
+    let high = false;
+    for (let g = 0; g < GAP.length; g++) {
+      let ox = fx, oz = fz;
+      if (g > 0) {
+        if (land) break;                                           // on land: straight ahead only
+        const qx = fx + tx * GAP[g], qz = fz + tz * GAP[g];
+        const hit = sys.ray(qx - cx * 0.9, faceY, qz - cz * 0.9, qx + cx * 0.4, faceY, qz + cz * 0.4, b);
+        if (!hit || Math.abs(hit.normal.y) > 0.55) continue;
+        ox = hit.point.x; oz = hit.point.z;
       }
-      return false;
+      const r = this._ledgeAt(b, ox, oz, cx, cz, fy, land);
+      if (r > 0) { this._cand.lat = GAP[g]; return r; }
+      if (r < 0) high = true;
+      if (r < 0 && g === 0) return -1;
     }
-    return false;
+    return high ? -1 : 0;
+  }
+
+  /** One edge position (face point ox, oz; climb direction cx, cz). See _ledgeScan for the result. */
+  _ledgeAt(b, ox, oz, cx, cz, fy, land) {
+    const sys = this.sys, sea = sys.seaLevel, ref = land ? fy : sea;
+    const maxTop = ref + (land ? MANTLE_LAND_MAX : CLIMB_MAX);
+    // a wall still standing above the highest edge we could ever climb
+    if (sys.ray(ox - cx * 0.6, maxTop + 0.15, oz - cz * 0.6, ox + cx * 0.3, maxTop + 0.15, oz + cz * 0.3, b)) return -1;
+    // what stands right behind the face (edge top, or railing / bollard tops on it) — rays from above
+    let s0 = NaN, lo = Infinity, obst = -Infinity, plat = null;
+    for (let k = 0; k < 3; k++) {
+      const d = k === 0 ? 0.07 : k === 1 ? 0.22 : 0.4;
+      const hit = sys.ray(ox + cx * d, maxTop + 0.4, oz + cz * d, ox + cx * d, fy + 0.25, oz + cz * d, b);
+      if (!hit) { if (k === 0) return -1; continue; }              // started inside something taller
+      if (k === 0) { if (hit.normal.y < 0.5) return 0; s0 = hit.point.y; plat = hit.body; }
+      if (hit.point.y > obst) obst = hit.point.y;
+      if (hit.point.y < lo) lo = hit.point.y;
+    }
+    if (!(s0 === s0) || obst - ref < (land ? MANTLE_LAND_MIN : 0.12)) return 0;
+    // the outer face just under the top (a coping / slab that overhangs the wall below)
+    { const y = s0 - 0.12, hit = sys.ray(ox - cx * 1.0, y, oz - cz * 1.0, ox + cx * 0.05, y, oz + cz * 0.05, b);
+      if (hit && Math.abs(hit.normal.y) < 0.55) { ox = hit.point.x; oz = hit.point.z; } }
+    // the standing spot behind the edge
+    let ly = NaN, lx = 0, lz = 0;
+    for (let k = 0; k < 4; k++) {
+      const d = k === 0 ? 0.55 : k === 1 ? 0.8 : k === 2 ? 1.1 : 1.45;
+      const x = ox + cx * d, z = oz + cz * d;
+      const hit = sys.ray(x, obst + 2.1, z, x, lo - 1.0, z, b);
+      if (!hit || hit.normal.y < 0.7) continue;
+      const y = hit.point.y;
+      if (y > lo + 0.45 || y < lo - 0.6) continue;
+      if (!this._standFree(b, x, y, z, cx, cz)) continue;
+      ly = y; lx = x; lz = z;
+      if (!plat || plat.type === CANNON.Body.STATIC) plat = hit.body;
+      break;
+    }
+    if (!(ly === ly)) return 0;
+    const edge = s0 > ly + 0.3 ? Math.max(lo, ly) : s0;          // a railing right on the edge: the deck is the edge
+    if (edge - ref < (land ? MANTLE_LAND_MIN : 0.12) && ly - ref < (land ? MANTLE_LAND_MIN : 0.12)) return 0;
+    const vault = obst - Math.max(edge, ly) > 0.3;
+    if (vault && obst - ly > 1.45) return 0;                       // a wall behind the edge, not a railing
+    const hands = edge, apex = Math.max(vault ? obst : edge, ly);
+    if (apex > maxTop) return -1;
+    // the way over the edge (no wall / sign at body height) and no overhang above the climber
+    const py = (vault ? obst : apex) + 0.55;
+    if (sys.ray(ox - cx * 0.25, py, oz - cz * 0.25, lx + cx * 0.3, py, lz + cz * 0.3, b)) return 0;
+    if (sys.ray(ox - cx * 0.4, fy + 1.0, oz - cz * 0.4, ox - cx * 0.4, apex + 1.9, oz - cz * 0.4, b)) return 0;
+    const C = this._cand;
+    C.ox = ox; C.oz = oz; C.cx = cx; C.cz = cz; C.hands = hands; C.edge = edge; C.apex = apex; C.vault = vault; C.rail = obst;
+    C.lx = lx; C.ly = ly; C.lz = lz; C.plat = plat && plat.type !== CANNON.Body.STATIC ? plat : null;
+    return apex - ref;
+  }
+
+  /** Room for a standing character at feet point (x, y, z) entered along (cx, cz). */
+  _standFree(b, x, y, z, cx, cz) {
+    const sys = this.sys, tx = -cz * 0.3, tz = cx * 0.3;
+    if (sys.ray(x, y + 0.2, z, x, y + 1.8, z, b)) return false;
+    for (let k = 0; k < 2; k++) {
+      const yy = y + (k === 0 ? 0.5 : 1.35);
+      if (sys.ray(x - tx, yy, z - tz, x + tx, yy, z + tz, b) || sys.ray(x + tx, yy, z + tz, x - tx, yy, z - tz, b)) return false;
+      if (sys.ray(x - cx * 0.1, yy, z - cz * 0.1, x + cx * 0.32, yy, z + cz * 0.32, b)) return false;
+    }
+    return true;
+  }
+
+  /** Start the climb planned by the last successful _ledgeScan (this._cand). */
+  _startClimb(b, land) {
+    const C = this._cand, P = this._cl, p = b.position, fy = p.y - H0;
+    P.land = land; P.vault = C.vault;
+    this._c0.set(p.x, fy, p.z);
+    const off = land ? 0.38 : 0.36;
+    P.cw.set(C.ox - C.cx * off, 0, C.oz - C.cz * off);
+    P.ce.set(C.ox + C.cx * 0.1, 0, C.oz + C.cz * 0.1);
+    this._c1.set(C.lx, C.ly, C.lz);
+    this._ledge.set(C.ox + C.cx * 0.07, C.hands, C.oz + C.cz * 0.07);
+    P.rail = C.vault ? C.rail - C.hands : 0;                        // railing top above the hands (vault)
+    P.face.set(C.ox, C.edge, C.oz);
+    P.dir.set(C.cx, 0, C.cz);
+    P.yM = Math.max(fy, C.hands - CLIMB_REACH);
+    P.yPull = Math.max(P.yM, C.hands - (land ? 0.85 : 1.0));
+    P.yKnee = Math.max(P.yPull, C.apex - (C.vault ? 0.2 : 0.42));
+    const lat = Math.hypot(P.cw.x - p.x, P.cw.z - p.z);
+    P.tR = land ? 0.14 + lat * 0.3 : 0.26 + Math.max(0, lat - 0.3) * 0.4;
+    const rise = P.yM - fy;
+    P.tL = rise > 0.05 ? rise / LADDER_SPEED : 0;
+    P.rungs = Math.max(1, Math.round(rise / 0.5));
+    P.tM = (land ? 0.72 : 0.92) + 0.14 * clamp((C.hands - P.yM) / 1.8, 0, 1) + (C.vault ? 0.3 : 0);
+    P.dur = P.tR + P.tL + P.tM;
+    // a moving platform (boat deck): keep the plan in its frame
+    P.plat = C.plat;
+    if (P.plat) {
+      const q = P.plat, toL = (v, out, y) => { _cp.set(v.x, y === undefined ? v.y : y, v.z); q.pointToLocalFrame(_cp, out); };
+      toL(this._c1, P.l1); toL(this._ledge, P.lh); toL(P.cw, P.lw, 0); toL(P.ce, P.le, 0); toL(P.face, P.lf);
+      P.platY = q.position.y;
+    }
+    this._climbT = 0;
+    this.climbHint = 0;
+    this.yaw = Math.atan2(C.cx, C.cz); this._prevYaw = this.yaw; this._face = null;
+    b.velocity.set(0, 0, 0);
+    this._setMask();
+    this.anim.in.swim = false;
+    if (!land) this.sys.splash(this, 1.2);
+    this.sys.game.events.emit('character:climb', { character: this, height: C.apex - (land ? fy : this.sys.seaLevel), land });
+  }
+
+  /** Feet position along the climb path at time t (written to out). */
+  _climbPose(t, out) {
+    const P = this._cl, c0 = this._c0, c1 = this._c1, cw = P.cw, ce = P.ce;
+    if (t < P.tR) {
+      const u = sstep(0, 1, t / P.tR);
+      out.set(c0.x + (cw.x - c0.x) * u, c0.y + (P.land ? 0 : 0.06 * Math.sin(Math.PI * u)), c0.z + (cw.z - c0.z) * u);
+      return out;
+    }
+    t -= P.tR;
+    if (t < P.tL) {
+      // hand over hand: each re-grip surges the body up by one rung
+      const u = t / P.tL, n = P.rungs, e = u - Math.sin(TAU * n * u) / (TAU * n);
+      out.set(cw.x, c0.y + (P.yM - c0.y) * e, cw.z);
+      return out;
+    }
+    const m = clamp((t - P.tL) / P.tM, 0, 1);
+    if (m < 0.42) { out.set(cw.x, P.yM + (P.yPull - P.yM) * sstep(0, 0.42, m), cw.z); return out; }
+    if (m < 0.72) {
+      const u = sstep(0.42, 0.72, m), f = sstep(0.5, 0.72, m);
+      out.set(cw.x + (ce.x - cw.x) * f, P.yPull + (P.yKnee - P.yPull) * u, cw.z + (ce.z - cw.z) * f);
+      return out;
+    }
+    const u = sstep(0.72, 1, m);
+    out.set(ce.x + (c1.x - ce.x) * u, P.yKnee + (c1.y - P.yKnee) * (P.vault ? u : sstep(0.72, 0.9, m)), ce.z + (c1.z - ce.z) * u);
+    return out;
   }
 
   _fixedClimb(h, b) {
+    const P = this._cl;
     this._climbT += h;
-    const u = clamp(this._climbT / CLIMB_TIME, 0, 1), c0 = this._c0, c1 = this._c1;
-    const up = sstep(0, 0.6, u), fw = sstep(0.3, 1, u);
-    const x = c0.x + (c1.x - c0.x) * fw, z = c0.z + (c1.z - c0.z) * fw;
-    const y = c0.y + (c1.y - c0.y) * up + 0.1 * Math.sin(Math.PI * u);
-    this.sys.physics.setPose(b, x, y + H0, z, b.quaternion);
-    b.velocity.set(0, 0, 0);
-    this._px = x; this._pz = z;
-    if (u >= 1) this._endClimb(b);
+    if (P.plat) {
+      const q = P.plat;
+      if (!q.world) P.plat = null;                                  // the boat is gone: finish where we are
+      else {
+        const toW = (l, out, keepY) => { q.pointToWorldFrame(l, _cp); out.set(_cp.x, keepY ? out.y : _cp.y, _cp.z); };
+        toW(P.l1, this._c1); toW(P.lh, this._ledge); toW(P.lf, P.face); toW(P.lw, P.cw, true); toW(P.le, P.ce, true);
+        const dy = q.position.y - P.platY; P.platY = q.position.y;
+        this._c0.y += dy; P.yM += dy; P.yPull += dy; P.yKnee += dy;
+      }
+    }
+    this._climbPose(this._climbT, _v3);
+    this.sys.physics.setPose(b, _v3.x, _v3.y + H0, _v3.z, b.quaternion);
+    if (P.plat) { _cp.set(_v3.x, _v3.y, _v3.z); P.plat.getVelocityAtWorldPoint(_cp, _cv); b.velocity.set(_cv.x, _cv.y, _cv.z); } else b.velocity.set(0, 0, 0);
+    this._px = _v3.x; this._pz = _v3.z;
+    if (this._climbT >= P.dur) this._endClimb(b);
   }
 
   _endClimb(b) {
@@ -968,7 +1142,8 @@ class Character {
     if (this.swimming) this._setSwim(false);
     this.onGround = true;
     this._peakY = this._c1.y + H0;
-    const I = this.anim.in; I.getup = -1; I.crouch = 0;
+    this._cl.plat = null;
+    const I = this.anim.in; I.getup = -1; I.crouch = 0; I.climb = -1; I.ledge = null;
     this._setMask();
   }
 
@@ -998,6 +1173,7 @@ class Character {
         // ---- facing
         let target = this._face;
         if (target === null && this._mspeed > 0.05 && this.alive) target = Math.atan2(this._mx, this._mz);
+        if (this._climbT >= 0) target = null;                      // climbing: facing the wall
         if (target !== null) {
           const d = angleDelta(this.yaw, target);
           this.yaw = wrapAngle(this.yaw + clamp(d * (1 - Math.exp(-TURN_LAMBDA * dt)), -TURN_MAX * dt, TURN_MAX * dt));
@@ -1043,8 +1219,10 @@ class Character {
     I.swim = this.swimming && this._climbT < 0 && this._phase === NORMAL;
     I.climb = -1; I.ledge = null;
     if (this._climbT >= 0) {
-      const u = clamp(this._climbT / CLIMB_TIME, 0, 1);
-      I.getup = 0.12 + 0.88 * u; I.crouch = 0.5 * (1 - sstep(0.45, 1, u)); I.onGround = true; I.climb = u; I.ledge = this._ledge;
+      const P = this._cl, t = this._climbT;
+      I.onGround = true; I.climb = clamp(t / P.dur, 0, 0.999); I.ledge = this._ledge; I.climbFace = P.face;
+      I.climbVault = P.vault; I.climbLand = P.land; I.climbRail = P.rail;
+      if (t < P.tR) { I.climbStage = 0; I.climbU = t / P.tR; } else if (t < P.tR + P.tL) { I.climbStage = 1; I.climbU = (t - P.tR) / P.tL; I.climbRungs = P.rungs; } else { I.climbStage = 2; I.climbU = clamp((t - P.tR - P.tL) / P.tM, 0, 1); }
     }
     I.vy = this.velocity.y - this._pvy;
     I.ragdoll = this._phase === RAG;
@@ -1211,6 +1389,16 @@ export function createCharacters(game) {
       const hit = sys.physics.raycast(_s1, _s2, sys.spotRay);
       sys.spotRay.ignoreBody = null;
       return hit ? hit.point.y : sys.groundAt(x, z);
+    },
+
+    /** Ray cast between two points against STATIC | VEHICLE | PROP (ignoring `ignore`); the shared physics hit or null. */
+    ray(ax, ay, az, bx, by, bz, ignore) {
+      if (!sys.physics) return null;
+      _s1.set(ax, ay, az); _s2.set(bx, by, bz);
+      sys.spotRay.ignoreBody = ignore || null;
+      const hit = sys.physics.raycast(_s1, _s2, sys.spotRay);
+      sys.spotRay.ignoreBody = null;
+      return hit;
     },
 
     /** True when a character can step from `from` (chest height) to the feet point `to` without crossing anything. */

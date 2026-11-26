@@ -31,8 +31,9 @@
 //   anim.stroke                             0 | 1 (left hand entered the water) | 2 (right hand) | 3 (breaststroke hands
 //                                           shoot forward) during the last update; anim.strokePos = that hand (world)
 //   anim.swimMode {tread, breast, crawl}    current swim style weights (sum 1)
-//   anim.in.climb / anim.in.ledge           climbing out of the water: progress 0..1 (-1 = none) and the world point
-//                                           on the edge where both hands are planted (arm IK)
+//   anim.in.climb / anim.in.ledge           climbing out of the water / mantling: progress 0..1 (-1 = none) and the world
+//                                           point on the edge where both hands are planted (arm IK); in.climbStage /
+//                                           climbU / climbRungs / climbFace / climbVault / climbLand: see _climbBody
 //
 // Motion-capture clips (wave 4): anim.setClips(clipSet) (characterSkins ClipSet: baked walk / run / idle / talk in this
 //   skeleton's local Euler angles) replaces the synthesised base pose by mocap where it fits: grounded, upright, moving
@@ -188,7 +189,8 @@ export class Animator {
       swim: false,       // floating in deep water (speed = swim speed)
       steer: 0,          // -1..1 (+ = right) for the 'drive' pose
       ragdoll: false, tumble: 0, dead: false, getup: -1,
-      climb: -1,         // 0..1 progress of climbing out of the water onto an edge (with getup / crouch), -1 = none
+      climb: -1,         // 0..1 progress of climbing out of the water / mantling onto an edge, -1 = none
+      climbStage: 0, climbU: 0, climbRungs: 1, climbFace: null, climbVault: false, climbRail: 0, climbLand: false,
       ledge: null,       // world point on the edge top where the hands are planted while climbing (Vector3 | null)
       lookYaw: null, lookPitch: 0,   // head look target relative to the body, null = none
       stoop: model.look.stoop || 0,
@@ -406,7 +408,7 @@ export class Animator {
     const C = this.clips;
     if (C) {
       const fwdK = speed < 0.4 ? 1 : sstep(0.55, 0.9, mrc);
-      const want = grounded && !(pose && pose.legs) ? fwdK * (1 - sstep(0.02, 0.12, crouch + this.poseDrop)) * (I.getup >= 0 ? 0 : 1) : 0;
+      const want = grounded && !(pose && pose.legs) ? fwdK * (1 - sstep(0.02, 0.12, crouch + this.poseDrop)) * (I.getup >= 0 || I.climb >= 0 ? 0 : 1) : 0;
       this.clipW += (want - this.clipW) * dampK(want > this.clipW ? 7 : 10, dt);
       const cw = this.clipW;
       if (cw > 0.002) {
@@ -531,14 +533,7 @@ export class Animator {
 
     // ---- get-up: hands and torso towards the ground while the controller raises the hips
     if (I.climb >= 0 && !limp) {
-      // climbing out of the water: hands up onto the edge → press down beside the hips while the body rises → step up
-      const u = I.climb, up = sstep(0.05, 0.3, u) * (1 - sstep(0.3, 0.62, u)), push = sstep(0.3, 0.55, u) * (1 - sstep(0.7, 0.95, u));
-      const g = 1 - sstep(0.8, 1, u);
-      this._blend(B.SPINE, 0.25 + 0.4 * push, 0, 0, g); this._blend(B.CHEST, 0.1 + 0.2 * push, 0, 0, g); this._blend(B.NECK, -0.3 - 0.2 * push, 0, 0, g); this._blend(B.HEAD, -0.15, 0, 0, g);
-      const ax = -0.55 - 1.6 * up + 0.35 * push, ez = -0.5 * up - 0.12 * push - 0.6 * (1 - up - push);
-      this._blend(B.UAL, ax, 0, 0.22 - 0.06 * push, g); this._blend(B.UAR, ax, 0, -0.22 + 0.06 * push, g);
-      this._blend(B.LAL, ez, 0, 0, g); this._blend(B.LAR, ez, 0, 0, g);
-      this._blend(B.HAL, -0.9 * push, 0, 0, g); this._blend(B.HAR, -0.9 * push, 0, 0, g);
+      hipsY = this._climbBody(t, hipsY);
     } else if (I.getup >= 0 && !limp) {
       const g = 1 - sstep(0.25, 1, I.getup);
       this._blend(B.SPINE, 0.7, 0, 0, g); this._blend(B.CHEST, 0.35, 0, 0, g); this._blend(B.NECK, -0.45, 0, 0, g);
@@ -567,7 +562,7 @@ export class Animator {
     bones[B.HIPS].position.x = hipsX;
     bones[B.HIPS].position.z = hipsZ * (1 - W.rag);
     if (W.swim > 0.002) this._swimArms();
-    if (I.climb >= 0 && I.ledge && !limp) this._ledgeHands(I.climb, I.ledge);
+    if (I.climb >= 0 && I.ledge && !limp) this._climbHands();
     this._weaponHold(dt, limp);
     // finger curl for skinned hands (characterSkins reads model.handCurl): relaxed, gripping a gun / the wheel, fist
     const hc = this.model.handCurl || (this.model.handCurl = { L: 0.3, R: 0.3 });
@@ -608,7 +603,7 @@ export class Animator {
     }
     const bw = bk > 0 && bk < 1 ? Math.sin(Math.PI * sstep(0.12, 0.92, bk)) : 0;
     this.drawK = clamp(this.drawK + (this.holstering ? -dt : dt) / g.draw, 0, 1);
-    const blocked = limp || I.seated || I.getup >= 0 || this.punchT >= 0 || (this.w.pose > 0.5 && !!this.poseName);
+    const blocked = limp || I.seated || I.getup >= 0 || I.climb >= 0 || this.punchT >= 0 || (this.w.pose > 0.5 && !!this.poseName);
     this.holdW += ((blocked ? 0 : 1) - this.holdW) * dampK(blocked ? 14 : 10, dt);
     this.holdIn = Math.min(1, this.holdIn + dt / 0.05);
     const w = this.holdW * this.holdIn;
@@ -826,21 +821,94 @@ export class Animator {
     return tr * (-0.12 + 0.035 * Math.sin(2 * q)) + br * (0.15 + 0.06 * rise) + cr * (0.21 + 0.015 * Math.sin(2 * P)) + sway;
   }
 
-  /** Climbing out: both hands planted on the edge (arm IK) while the body rises past them, released at the end. */
-  _ledgeHands(u, ledge) {
-    const w = sstep(0, 0.14, u) * (1 - sstep(0.6, 0.85, u));
+  // ------------------------------------------------------------------ climbing out / mantling
+  // Driven by the character (characters.js _fixedClimb): in.climbStage 0 = reach (swim up to the wall, both arms up),
+  // 1 = hand over hand up a wall too high to reach (in.climbRungs re-grips, alternate knees against the wall),
+  // 2 = mantle: pull up on straight-then-pressing arms (0..0.42) → right knee up onto the edge, body over the hands
+  // (0.42..0.72; vault: both knees tucked over the railing) → stand up, hands released (0.72..1). in.climbU = stage
+  // progress; the hands are placed by the arm IK (_climbHands) on in.ledge / the wall face (in.climbFace).
+  /** FK part of the climb (spine, neck, legs, arm pre-pose); returns the new hips offset. */
+  _climbBody(t, hipsY) {
+    const I = this.in, st = I.climbStage | 0, u = I.climbU === I.climbU ? clamp(I.climbU, 0, 1) : 0;
+    const kick = Math.sin(t * 7.5 + (this.seed % 5));
+    if (st === 0) {
+      const r = sstep(0, 1, u), land = !!I.climbLand;
+      this._blend(B.SPINE, 0.06 + 0.08 * r, 0, 0, 1); this._blend(B.CHEST, 0.05, 0, 0, 1);
+      this._blend(B.NECK, -0.35 * r, 0, 0, 1); this._blend(B.HEAD, -0.2 * r, 0, 0, 1);
+      this._blend(B.UAL, -0.6 - 1.5 * r, 0, 0.25, 1); this._blend(B.UAR, -0.6 - 1.5 * r, 0, -0.25, 1);
+      this._blend(B.LAL, -0.4 * (1 - r), 0, 0, 1); this._blend(B.LAR, -0.4 * (1 - r), 0, 0, 1);
+      if (land) {
+        // a little crouch before springing up
+        this._blend(B.ULL, -0.55 * r, 0, 0.06, 1); this._blend(B.LLL, 0.95 * r, 0, 0, 1); this._blend(B.FTL, -0.4 * r, 0, 0, 1);
+        this._blend(B.ULR, -0.55 * r, 0, -0.06, 1); this._blend(B.LLR, 0.95 * r, 0, 0, 1); this._blend(B.FTR, -0.4 * r, 0, 0, 1);
+        return hipsY - 0.22 * r;
+      }
+      this._blend(B.ULL, -0.2 + 0.25 * kick, 0, 0.06, 1); this._blend(B.LLL, 0.35 + 0.2 * Math.max(0, kick), 0, 0, 1); this._blend(B.FTL, 0.6, 0, 0, 1);
+      this._blend(B.ULR, -0.2 - 0.25 * kick, 0, -0.06, 1); this._blend(B.LLR, 0.35 + 0.2 * Math.max(0, -kick), 0, 0, 1); this._blend(B.FTR, 0.6, 0, 0, 1);
+      return hipsY * 0.3;
+    }
+    if (st === 1) {
+      // hand over hand: the knee on the side of the lower hand comes up, foot pushing against the wall
+      const n = Math.max(1, I.climbRungs | 0), q = u * n, ph = q * TAU;
+      const sl = Math.sin(ph), sr = -sl;
+      this._blend(B.SPINE, 0.12, 0, 0.05 * sl, 1); this._blend(B.CHEST, 0.06, 0.06 * sl, 0, 1);
+      this._blend(B.NECK, -0.4, 0, 0, 1); this._blend(B.HEAD, -0.25, 0.05 * sl, 0, 1);
+      this._blend(B.UAL, -2.2, 0, 0.25, 1); this._blend(B.UAR, -2.2, 0, -0.25, 1);
+      this._blend(B.ULL, -0.75 - 0.45 * sl, 0, 0.12, 1); this._blend(B.LLL, 1.15 + 0.45 * sl, 0, 0, 1); this._blend(B.FTL, -0.25, 0, 0, 1);
+      this._blend(B.ULR, -0.75 - 0.45 * sr, 0, -0.12, 1); this._blend(B.LLR, 1.15 + 0.45 * sr, 0, 0, 1); this._blend(B.FTR, -0.25, 0, 0, 1);
+      return 0;
+    }
+    // mantle
+    const pull = sstep(0, 0.42, u), knee = sstep(0.42, 0.66, u), stand = sstep(0.72, 1, u), g = 1 - stand;
+    const vault = !!I.climbVault;
+    const lean = 0.12 + 0.3 * pull + 0.3 * knee - 0.15 * stand;
+    this._blend(B.SPINE, lean, 0, 0, g); this._blend(B.CHEST, 0.06 + 0.22 * knee, 0, 0, g);
+    this._blend(B.NECK, -0.35 + 0.15 * pull + 0.1 * knee, 0, 0, g); this._blend(B.HEAD, -0.15 + 0.1 * knee, 0, 0, g);
+    // arm pre-pose (the IK takes over while the hands are on the edge): overhead → beside the body, pressing down
+    const ua = -2.1 + 1.75 * pull + 0.2 * knee;
+    this._blend(B.UAL, ua, 0, 0.22, g); this._blend(B.UAR, ua, 0, -0.22, g);
+    this._blend(B.LAL, -0.9 * pull * (1 - knee), 0, 0, g); this._blend(B.LAR, -0.9 * pull * (1 - knee), 0, 0, g);
+    // legs: hanging (a kick or two) → right knee up onto the edge (vault: both knees tucked) → step through, stand
+    const hang = 1 - knee, kk = kick * hang * (1 - pull * 0.6);
+    const kneeR = knee * (1 - stand), kneeL = vault ? kneeR : sstep(0.6, 0.85, u) * (1 - sstep(0.85, 1, u)) * 0.7;
+    this._blend(B.ULR, -0.15 - 0.2 * kk - 1.65 * kneeR, 0, -0.06, g); this._blend(B.LLR, 0.3 + 1.9 * kneeR, 0, 0, g); this._blend(B.FTR, 0.55 - 0.3 * kneeR, 0, 0, g);
+    this._blend(B.ULL, -0.15 + 0.2 * kk + 0.25 * knee * (vault ? 0 : 1) - 1.65 * kneeL, 0, 0.06, g);
+    this._blend(B.LLL, 0.3 + 0.3 * knee + 1.9 * kneeL, 0, 0, g); this._blend(B.FTL, 0.55, 0, 0, g);
+    const drop = (vault ? 0.3 : 0.38) * knee * (1 - stand);
+    return hipsY * (1 - g) + (-0.04 * hang - drop) * g;
+  }
+
+  /** Climb arm IK: both hands on the edge (reach / mantle) or gripping the wall face (hand over hand). */
+  _climbHands() {
+    const I = this.in, st = I.climbStage | 0, u = I.climbU === I.climbU ? clamp(I.climbU, 0, 1) : 0, ledge = I.ledge;
+    let w = st === 0 ? sstep(0.35, 0.95, u) : st === 1 ? 1 : 1 - sstep(0.7, 0.84, u);
     if (w < 0.01) return;
     const bones = this.bones;
     bones[B.CHEST].updateWorldMatrix(true, false);
     const e = this.model.group.matrixWorld.elements;
     setV(_bx, e, 0); setV(_by, e, 4); setV(_bz, e, 8);
-    const sc = _bx.length() || 1;
+    const sc = _bx.length() || 1, feetY = e[13];
     _bx.divideScalar(sc); _by.normalize(); _bz.normalize();
+    const face = I.climbFace;
+    const n = Math.max(1, I.climbRungs | 0);
     for (let side = 0; side < 2; side++) {
       const sg = side === 0 ? 1 : -1, sh = side === 0 ? B.SHL : B.SHR, ua = side === 0 ? B.UAL : B.UAR;
       bones[sh].updateWorldMatrix(false, false); bones[ua].updateWorldMatrix(false, false);
-      _W.copy(ledge).addScaledVector(_bx, sg * 0.24 * sc); _W.y += 0.06 * sc;
-      _p.set(0, 0, 0).addScaledVector(_bz, -0.7).addScaledVector(_bx, sg * 0.5).addScaledVector(_by, -0.2);
+      _W.copy(ledge).addScaledVector(_bx, sg * 0.25 * sc); _W.y += 0.05 * sc;
+      if (st === 1 && face) {
+        // grip points on the wall face, one rung (≈ 0.5 m) apart, the two hands half a rung out of step
+        const q = u * n + side * 0.5, f = q - Math.floor(q), rung = 0.5 * sc;
+        let gy = feetY + 1.95 * sc - f * rung, out = 0;             // held still in the world while the body rises
+        if (f > 0.72) { const m = sstep(0.72, 1, f); gy += m * rung; out = 0.12 * Math.sin(Math.PI * m); }   // re-grip one rung up
+        if (gy > ledge.y + 0.05 * sc) gy = ledge.y + 0.05 * sc;
+        _W.set(face.x + _bx.x * sg * 0.26 * sc - _bz.x * (0.05 + out), gy, face.z + _bx.z * sg * 0.26 * sc - _bz.z * (0.05 + out));
+      } else if (st === 2) {
+        // pressing on the edge: hands a little wider; vaulting: hands move up onto the railing
+        if (u > 0.42) _W.addScaledVector(_bx, sg * 0.04 * sc);
+        const rail = I.climbVault && I.climbRail > 0 ? sstep(0.3, 0.5, u) : 0;
+        if (rail > 0) { _W.y += I.climbRail * rail; _W.addScaledVector(_bz, 0.1 * rail); }
+      }
+      _p.set(0, 0, 0).addScaledVector(_bz, st === 2 && u > 0.3 ? -0.9 : -0.6).addScaledVector(_bx, sg * 0.6).addScaledVector(_by, st === 2 && u > 0.3 ? 0.3 : -0.2);
       this._arm(sh, ua, side === 0 ? B.LAL : B.LAR, side === 0 ? B.HAL : B.HAR, _W, null, _p, sc, w);
     }
   }

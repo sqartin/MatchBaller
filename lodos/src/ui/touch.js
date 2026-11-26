@@ -295,6 +295,7 @@ export function createTouchControls(game, bridge) {
   }
   const mkCap = (c, cls) => { const e = document.createElement('span'); e.className = 'tc-cap ' + cls; c.el.appendChild(e); c.cap = e; };
   mkCap(byId.exit, 'side');
+  mkCap(byId.jump, 'side');
   const ctxKey = byId.interact.el.firstChild, ctxTxt = byId.interact.el.lastChild;
   let ctxText = '', ctxIco = 'enter';
 
@@ -567,6 +568,9 @@ export function createTouchControls(game, bridge) {
     stickEl.classList.toggle('h', stick.horizontal);
     byId.exit.cap.textContent = it || '';
     byId.exit.cap.classList.toggle('vis', !!it && byId.exit.vis);
+    const jt = prompts.jump || null;                       // e.g. "Tırman" while a swimmer can climb out
+    if (byId.jump.cap.textContent !== (jt || '')) byId.jump.cap.textContent = jt || '';
+    byId.jump.cap.classList.toggle('vis', !!jt && byId.jump.vis);
     for (let i = 0; i < ctls.length; i++) {
       const c = ctls[i];
       if (c.action && c.id !== 'interact' && c.id !== 'skip') c.el.classList.toggle('hint', !!prompts[c.action]);

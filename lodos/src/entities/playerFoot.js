@@ -19,9 +19,19 @@
 // after IDLE_HOLSTER seconds without aiming / shooting. The model is in the hand only while drawn.
 //
 // Swimming (character.swimming): weapons are put away and no weapon action works; the stick swims (sprint = faster
-// stroke), jump climbs out at a high quay edge (low edges are climbed automatically by the character).
+// stroke). Swimming into any edge up to 2.6 m above the water climbs out by itself; while a climbable edge is ahead
+// (character.climbHint) the jump action shows the prompt "Tırman" and climbs it (also higher walls, up to 4 m).
+// On land, jump into a low wall (0.55..1.95 m) mantles onto it (characters.js).
 //
-// Targeting: on every shot the screen-centre ray picks the target — a living character under the crosshair, else the
+// Aim assist (settings.autoAim, on by default; firearms except the rocket launcher): while aiming or firing the
+// best head is locked — inside a cone around the view (wider on touch / gamepad and when hip-firing), in range, in
+// sight; priority: characters that shot the player in the last 8 s > hostiles (gangs, police while wanted) > police >
+// civilians. The camera view is eased onto the locked head (fast snap, then tracking; never an instant jump), so
+// the crosshair sits on it; the bracket closes on the head with a pip once the view is on it ("hard" lock). A swipe
+// (look input) switches to the next target on that side; dragging the view far off breaks the lock; when the target
+// dies the next one is locked at once. Shots go at the locked head (first shot after a pause exactly). Sniper scope:
+// a narrow cone, a slow pull that the player's own look input always overrides (fine aim), shots along the reticle.
+// Targeting: on every shot the locked head, else the screen-centre ray picks the target — a living character under the crosshair, else the
 // closest one whose head / chest lies inside a cone around the ray (generous on touch / gamepad / with autoAim,
 // tight on mouse), else (autoAim) the hostile auto-aim lock. With a target the bullet is fired from the real muzzle
 // straight at target.head(); the first shot after a pause is perfectly accurate. Without one the classic third-
@@ -37,7 +47,7 @@
 //   api.scoped (bool), api.scopeK (0..1 steadiness)
 import * as THREE from 'three';
 import { GROUPS } from '../core/config.js';
-import { DEG, angleDelta, clamp, clamp01, dampAngle, remap } from '../core/util.js';
+import { DEG, angleDelta, clamp, clamp01, dampAngle, remap, wrapAngle } from '../core/util.js';
 import { createCrosshair } from './playerCrosshair.js';
 import { BONE } from './characterModel.js';
 import { createWeaponModel, WEAPON_MUZZLE } from '../gameplay/weaponModels.js';
@@ -58,6 +68,11 @@ const LONG = { smg: true, shotgun: true, rifle: true, sniper: true, rocket: true
 const BLOOM = { shotgun: 0.5, rifle: 0.3, sniper: 0.7, rocket: 0.9 };
 const SCOPE_STEADY = 1.0;       // s holding the scope until the spread reaches ~0
 const SWAY = 0.0035, SWAY_MOVE = 0.007;   // rad view sway in the scope (still / moving)
+const CLIMB_TEXT = 'Tırman';
+const SNAP_RATE = 16, TRACK_RATE = 11;     // 1/s camera ease onto a new lock / while tracking it
+const SWIPE = 0.07;                         // rad of decayed look input that switches the lock to the next target
+const SWITCH_CONE = 1.0;                    // rad around the view searched for the next target when switching
+const ATTACKER_MEMORY = 8;                  // s a character that hurt the player stays top lock priority
 
 const num = (v, d = 0) => (typeof v === 'number' && v === v && v !== Infinity && v !== -Infinity ? v : d);
 const speedOf = (name, d) => { const v = CH[name]; return typeof v === 'number' && v > 0 ? v : d; };
@@ -82,6 +97,9 @@ export function createFootControl(game, player, state) {
   let target = null;                       // head target under / near the crosshair (sampled)
   let drawn = false, drawT = 0, holsterT = 0, idleT = 0, fireQueue = 0, lastShot = -10;
   let cycleT = 0, cyclePending = false, shownHolster = null, lastFirearm = null, lastCurrent = null, wasSwimming = false;
+  let climbShown = false, climbHud = false;
+  let lockAge = 0, lockErr = 1, swipe = 0, switchCd = 0, losT = 0, lastDead = null;
+  const attackers = [];                    // [entity, time, ...] who hurt the player recently (lock priority)
 
   const offShot = game.events.on('combat:shot', (e) => {
     if (!e || e.owner !== state.character) return;
@@ -89,10 +107,26 @@ export function createFootControl(game, player, state) {
     cross.kick();
   });
   const offPause = game.events.on('game:paused', (e) => { if (e && e.paused) { cross.set(false, 0, false); cross.lock(); } });
+  const offHurt = game.events.on('player:damaged', (e) => {
+    const src = e && e.info && e.info.source;
+    const c = src && src.character ? src.character : src;
+    if (!c || c === state.character || typeof c.head !== 'function') return;
+    let i = attackers.indexOf(c);
+    if (i < 0) { if (attackers.length >= 16) attackers.splice(0, 2); attackers.push(c, 0); i = attackers.length - 2; }
+    attackers[i + 1] = game.time.elapsed;
+  });
+  const offDied = game.events.on('character:died', (e) => {
+    const c = e && e.character;
+    if (!c) return;
+    if (c === lock) { lastDead = c; lock = null; lockT = 0; }           // the next target is picked at once
+    const i = attackers.indexOf(c); if (i >= 0) attackers.splice(i, 2);
+  });
   const offRemoved = game.events.on('character:removed', (e) => {
     const c = e && e.character;
     if (!c) return;
     if (c === lock) lock = null;
+    if (c === lastDead) lastDead = null;
+    const i = attackers.indexOf(c); if (i >= 0) attackers.splice(i, 2);
     if (c === target) { target = null; centreT = 0; }
   });
 
@@ -257,7 +291,137 @@ export function createFootControl(game, player, state) {
     shownHolster = id;
   }
 
+  // ------------------------------------------------------------------ aim assist lock
+  /** Recent attacker of the player (hit us within ATTACKER_MEMORY s). */
+  function attacker(c) {
+    for (let i = 0; i < attackers.length; i += 2) if (attackers[i] === c) return game.time.elapsed - attackers[i + 1] < ATTACKER_MEMORY;
+    return false;
+  }
+  /** Priority bonus (subtracted from the score): attackers > hostiles (gangs, police while wanted) > police > civilians. */
+  function priority(c) {
+    if (attacker(c)) return 0.55;
+    if (isHostile(c)) return 0.32;
+    return c.team === 'police' ? 0.05 : 0;
+  }
+  function losTo(ch, c) {
+    const physics = game.physics;
+    if (!physics || typeof physics.raycast !== 'function') return true;
+    headOf(ch, _a); headOf(c, _h);
+    losOpts.ignoreBody = ch.body || null;
+    const block = physics.raycast(_a, _h, losOpts);
+    losOpts.ignoreBody = null;
+    return !block;
+  }
+  /**
+   * Best head to lock: inside `cone` around the camera view, within range, in sight. dirSign ≠ 0: only targets on
+   * that side (sign of the view-yaw difference) of the current lock (swipe switch), nearest first. Returns a character or null.
+   */
+  function bestLock(ch, range, cone, exclude, dirSign) {
+    const list = game.characters && !game.characters.isStub ? game.characters.list : null;
+    if (!Array.isArray(list)) return null;
+    const cam = game.camera.position;
+    const rig = game.cameraRig;
+    if (typeof rig.aimRay === 'function') rig.aimRay(_ro, _rd); else _rd.set(Math.sin(num(ch.yaw)), 0, Math.cos(num(ch.yaw)));
+    _rd.normalize();
+    let ref = 0;
+    if (dirSign && lock) { headOf(lock, _h); ref = Math.atan2(_h.x - cam.x, _h.z - cam.z); }
+    let best = null, bestScore = Infinity;
+    for (let i = 0; i < list.length; i++) {
+      const c = list[i];
+      if (c === exclude || c === lock && dirSign || !isTargetable(c)) continue;
+      const px = c.position.x - ch.position.x, pz = c.position.z - ch.position.z;
+      const flat = Math.hypot(px, pz);
+      if (flat > range || flat < 0.4) continue;
+      headOf(c, _h);
+      const vx = _h.x - cam.x, vy = _h.y - cam.y, vz = _h.z - cam.z, len = Math.hypot(vx, vy, vz) || 1;
+      const ang = Math.acos(clamp((vx * _rd.x + vy * _rd.y + vz * _rd.z) / len, -1, 1));
+      const lim = flat < 4 ? cone * 1.6 : cone;
+      let score;
+      if (dirSign) {
+        const d = angleDelta(ref, Math.atan2(vx, vz));                // + = larger view yaw than the lock
+        if (d * dirSign <= 0.01 || ang > SWITCH_CONE) continue;
+        score = Math.abs(d) - priority(c) * 0.3;
+      } else {
+        if (ang > lim) continue;
+        score = ang / lim + (flat / range) * 0.3 - priority(c);
+      }
+      if (score >= bestScore || !losTo(ch, c)) continue;
+      best = c; bestScore = score;
+    }
+    return best;
+  }
+  function dropLock() { lock = null; lockT = 0; lockAge = 0; lockErr = 1; swipe = 0; losT = 0; }
+  /** Keep / pick / switch the lock and ease the camera onto its head (rotate the view, never a jump). */
+  function updateLock(ch, dt, range, aiming, scope, scheme, firing) {
+    const inp = game.input, rig = game.cameraRig;
+    const r = Math.min(range, scope ? 220 : 70);
+    const touchy = scheme === 'touch' || scheme === 'gamepad';
+    const cone = scope ? 0.1 : (aiming ? 0.3 : 0.45) + (touchy ? 0.1 : 0);
+    // swipe (look input) while locked → next target on that side
+    const lx = num(inp.lookX);
+    swipe = swipe * Math.exp(-dt / 0.15) + lx;
+    switchCd = Math.max(0, switchCd - dt);
+    if (lock && !scope && Math.abs(swipe) > SWIPE && switchCd <= 0) {
+      // the side the view was dragged towards (camera yaw grows with −lookX × lookXSign, see core/camera.js)
+      const yawDir = swipe * (game.settings && game.settings.invertX === false ? -1 : 1);
+      const next = bestLock(ch, r, cone, null, yawDir > 0 ? 1 : -1);
+      if (next) { lock = next; lockAge = 0; lockErr = 1; }
+      switchCd = 0.35; swipe = 0;
+    }
+    // validity: alive, in range, in sight, not looked away from
+    if (lock) {
+      let ok = isTargetable(lock) && Math.hypot(lock.position.x - ch.position.x, lock.position.z - ch.position.z) < r * 1.1;
+      if (ok) {
+        losT -= dt;
+        if (losT <= 0) { losT = 0.15; ok = losTo(ch, lock); }
+      }
+      if (ok && lockErr > (scope ? 0.25 : 0.75) && Math.abs(swipe) > SWIPE * 0.5) ok = false;   // dragged the view off it
+      if (!ok) { const dead = lock.alive === false; lock = null; lockT = dead ? 0 : LOCK_REFRESH; }
+    }
+    if (!lock) {
+      lockT -= dt;
+      if (lockT <= 0) { lockT = LOCK_REFRESH; lock = bestLock(ch, r, cone, lastDead, 0); lockAge = 0; lockErr = 1; losT = 0.15; }
+    }
+    if (!lock) { lockErr = 1; return; }
+    lockAge += dt;
+    // ease the view so the crosshair sits on the head: fast at first, gentle tracking after; the player's own look
+    // input (fine aim, scope) wins over the pull
+    headOf(lock, _h);
+    const cam = game.camera.position;
+    const dx = _h.x - cam.x, dy = _h.y - cam.y, dz = _h.z - cam.z, flat = Math.hypot(dx, dz) || 1e-3;
+    const wantYaw = Math.atan2(dx, dz), wantPitch = Math.atan2(dy, flat);
+    const camYaw = num(rig.yaw), camPitch = num(rig.pitch);
+    const ey = angleDelta(camYaw, wantYaw), ep = wantPitch - camPitch;
+    lockErr = Math.hypot(ey * Math.cos(wantPitch), ep);
+    if (rig.mode !== 'character') return;
+    const looking = Math.abs(swipe) > SWIPE * 0.35;
+    if (looking && (scope || !touchy)) return;
+    let rate = lockAge < 0.3 ? SNAP_RATE : TRACK_RATE;
+    if (scope) rate = 4;
+    if (!firing && !aiming) rate *= 0.6;
+    const k = 1 - Math.exp(-rate * dt);
+    rig.yaw = wrapAngle(camYaw + ey * k);
+    rig.pitch = clamp(camPitch + ep * k, -1.1, 0.9);
+  }
+
+  /** "Tırman" prompt on the jump action while a climbable edge is ahead of the swimmer (touch caption / HUD key hint). */
+  function climbPrompt(on) {
+    const inp = game.input;
+    if (!inp || inp.isStub || typeof inp.setPrompt !== 'function') return;
+    if (on === climbShown) { if (on && inp.getPrompt('jump') !== CLIMB_TEXT) inp.setPrompt('jump', CLIMB_TEXT); return; }
+    climbShown = on;
+    const ui = game.ui && !game.ui.isStub && typeof game.ui.prompt === 'function' ? game.ui : null;
+    if (on) {
+      if (ui && !inp.getPrompt('interact')) { ui.prompt('jump', CLIMB_TEXT); climbHud = true; } else inp.setPrompt('jump', CLIMB_TEXT);
+    } else {
+      if (climbHud && ui && !inp.getPrompt('interact')) ui.prompt(null);
+      climbHud = false;
+      inp.setPrompt('jump', null);
+    }
+  }
+
   function rest() {
+    climbPrompt(false);
     const ch = state.character;
     if (inStance && ch) { ch.face(null); ch.setAim(false, 0); }
     inStance = false; aiming = false; aimToggle = false; stanceT = 0; lock = null; target = null; cyclePending = false;
@@ -307,6 +471,7 @@ export function createFootControl(game, player, state) {
       // ---- swimming: holstered, move + climb only
       if (ch.swimming) {
         if (!wasSwimming) { wasSwimming = true; rest(); }
+        climbPrompt(!busy && num(ch.climbHint) > 0 && !ch.climbing);
         if (!busy) {
           const mx = num(inp.moveX), my = num(inp.moveY), mag = Math.min(1, Math.hypot(mx, my));
           if (mag > DEAD) {
@@ -320,6 +485,7 @@ export function createFootControl(game, player, state) {
         return;
       }
       wasSwimming = false;
+      climbPrompt(false);
 
       // ---- weapon selection: tap nextWeapon cycles (fists included), hold it to holster
       let selected = false;
@@ -379,19 +545,13 @@ export function createFootControl(game, player, state) {
         if (inp.pressed('jump') && !stance) ch.jump();
       }
 
-      // ---- auto-aim lock (hostiles only)
+      // ---- aim assist (settings.autoAim): head lock on the best target, camera eased onto it (see header)
       const assistOn = game.settings.autoAim !== false;
       const scopeWeapon = !!(W && W.scope > 0);
-      const assisted = armed && stance && assistOn && !(scopeWeapon && aiming) && (scheme === 'touch' || scheme === 'gamepad' || !aiming);
-      if (assisted) {
-        lockT -= dt;
-        if (lockT <= 0 || (lock && !isTargetable(lock))) {
-          aimOpts.range = Math.min(range, 60); aimOpts.cone = aiming ? 0.32 : 0.6;
-          lock = game.combat.autoAim(ch, aimOpts) || null;
-          if (lock && !isTargetable(lock)) lock = null;
-          lockT = LOCK_REFRESH;
-        }
-      } else { lock = null; lockT = 0; }
+      const projWeapon = !!(W && W.projectile);
+      const assisted = armed && stance && assistOn && !projWeapon && !downed && !busy;
+      if (assisted) updateLock(ch, dt, range, aiming, scopeWeapon && aiming, scheme, firePressed || fireHeld);
+      else dropLock();
 
       // ---- crosshair target sampling (also feeds the facing below)
       const cone = assistOn || scheme === 'touch' || scheme === 'gamepad' ? CONE_ASSIST : CONE_MOUSE;
@@ -405,23 +565,17 @@ export function createFootControl(game, player, state) {
           hostile = !!(target || lock);
         }
       } else { target = null; hostile = false; }
-      const aimAt = target || lock;
+      const aimAt = lock || target;
 
       // ---- facing
       const camYaw = num(rig.yaw, num(ch.yaw)), camPitch = num(rig.pitch, 0);
       if (stance) {
         muzzleOf(ch, _o);
-        if (lock && !target) {
+        if (lock) {
           headOf(lock, _tgt);
           const dx = _tgt.x - ch.position.x, dz = _tgt.z - ch.position.z;
-          const yawT = Math.atan2(dx, dz);
-          ch.face(yawT);
+          ch.face(Math.atan2(dx, dz));
           ch.setAim(true, Math.atan2(_tgt.y - _o.y, Math.hypot(dx, dz) || 1));
-          // nudge the camera towards the target unless the player is steering it
-          if (lookIdle > 0.35 && rig.mode === 'character') {
-            const off = angleDelta(camYaw, yawT);
-            if (Math.abs(off) < 1.35) rig.yaw = dampAngle(camYaw, yawT, aiming ? 3.2 : 1.5, dt);
-          }
         } else { ch.face(camYaw); ch.setAim(true, camPitch); }
         inStance = true;
       } else if (inStance) { ch.face(null); ch.setAim(false, 0); inStance = false; }
@@ -451,7 +605,7 @@ export function createFootControl(game, player, state) {
           const hit = centreRay(ch, range);
           const scope = scopeWeapon && scoped;
           const proj = !!(W && W.projectile);
-          const t = scope ? null : pickTarget(ch, range, cone, hit) || (lock && isTargetable(lock) ? lock : null);
+          const t = scope ? null : (lock && isTargetable(lock) ? lock : pickTarget(ch, range, cone, hit));
           let lead = null;
           if (proj) {
             lead = t;
@@ -498,12 +652,12 @@ export function createFootControl(game, player, state) {
         cross.set(drawT <= 0 && !scoped, clamp(gap, 6, 64), hostile);
         if (aimAt && !scoped) {
           headOf(aimAt, _p);
-          _p.y -= 0.12;                                                     // centre the bracket on head + shoulders
+          if (aimAt !== lock) _p.y -= 0.12;                                 // centre the bracket on head + shoulders (a hard lock: on the head)
           const dist = _p.distanceTo(game.camera.position);
           _p.project(game.camera);
           if (_p.z < 1 && Math.abs(_p.x) < 1.1 && Math.abs(_p.y) < 1.1) {
             const px = vp.height / (2 * Math.tan(game.camera.fov * DEG * 0.5) * Math.max(dist, 1));   // pixels per metre at the target
-            cross.lock((_p.x * 0.5 + 0.5) * vp.width, (-_p.y * 0.5 + 0.5) * vp.height, clamp(px * 0.6, 22, 90));
+            cross.lock((_p.x * 0.5 + 0.5) * vp.width, (-_p.y * 0.5 + 0.5) * vp.height, clamp(px * 0.6, 22, 90), aimAt === lock && lockErr < 0.04);
           } else cross.lock();
         } else cross.lock();
       } else { cross.set(false, 0, false); cross.lock(); hostile = false; }
@@ -512,7 +666,7 @@ export function createFootControl(game, player, state) {
 
     dispose() {
       setScope(false, 0);
-      offShot(); offPause(); offRemoved(); cross.dispose();
+      offShot(); offPause(); offRemoved(); offHurt(); offDied(); cross.dispose();
       for (const id of Object.keys(holsterMeshes)) { holsterMeshes[id].removeFromParent(); delete holsterMeshes[id]; }
     },
   };
