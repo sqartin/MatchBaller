@@ -3,6 +3,7 @@
 // (fps, draw calls, triangles, clock) are refreshed twice a second while open, text only.
 //   createDevMenuView(game, dev, { VEHICLE_DEFS, VEHICLE_IDS }) → { root, show(), hide(), sync(), tick(realDt), dispose() }
 import { injectTheme, injectCSS } from './theme.js';
+import { runPerfTest } from '../debug/perfTest.js';
 
 const CSS = `
 #dev-menu { position: absolute; inset: 0; z-index: 28; display: none; pointer-events: auto; font-family: var(--font-body); color: var(--text); }
@@ -135,6 +136,7 @@ export function createDevMenuView(game, dev, { VEHICLE_DEFS, VEHICLE_IDS }) {
     </section>
     <section data-sec="perf"><h3>Performans</h3>
       <div class="dv-stats"><div>FPS <b data-st="fps">–</b></div><div>Kare <b data-st="ms">–</b></div><div>Çizim çağrısı <b data-st="calls">–</b></div><div>Üçgen <b data-st="tris">–</b></div><div>Kalite <b data-st="q">–</b></div><div>Ölçek <b data-st="scale">–</b></div></div>
+      <div class="dv-row">${btn('perftest', 'Performans testi<small>30 sn · sonucu ekranda gösterir</small>', '', 'sun')}</div>
       ${tog('showFps', 'FPS göstergesi', 's')}
       ${tog('culling', 'Örtme ayıklaması (culling)', 'c')}
       <div class="dv-lbl">Kalite önayarı</div>
@@ -254,6 +256,7 @@ export function createDevMenuView(game, dev, { VEHICLE_DEFS, VEHICLE_IDS }) {
           case 'time': C.setTime(+v); break;
           case 'waypoint': if (C.teleportWaypoint()) dev.close(); return;
           case 'poi': if (C.teleportPoi(v)) dev.close(); return;
+          case 'perftest': dev.close(); runPerfTest(game); return;
           case 'unlock': C.unlockAllMissions(); buildMissions(); break;
           case 'skipstep': C.skipMissionStep(); break;
           case 'finish': C.finishMission(); return;

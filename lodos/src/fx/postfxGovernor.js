@@ -167,6 +167,7 @@ export function createGovernor(game) {
 
     /** Feed the real duration of one presented frame (seconds). */
     sample(realDt) {
+      if (game.perfLock) return;   // debug/perfTest.js measures with a fixed resolution / preset
       if (!gov.enabled) { gov.phase = 'off'; return; }
       if (!(realDt > 0) || realDt > 1 || game.paused || (typeof document !== 'undefined' && document.hidden)) return;
       clock += realDt; wallClock += realDt;
