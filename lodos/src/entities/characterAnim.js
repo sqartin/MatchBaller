@@ -196,6 +196,7 @@ export class Animator {
     this.phase = ((seed * 0.6180339) % 1 + 1) % 1;
     this.clips = null; this.clipW = 0; this.cph = this.phase;
     this._ca = new Float32Array(N3 + 3); this._cb = new Float32Array(N3 + 3); this._cc = new Float32Array(N3 + 3);
+    this._la = new Float64Array(6);           // _legV arguments
     this.time = (seed % 97) * 0.37;
     this.seed = (seed >>> 0) || 1;
     this.step = 0;
@@ -234,6 +235,12 @@ export class Animator {
 
   /** Two-bone leg IK in the (rotated) sagittal plane. fz forward, fx lateral (+ = left), hipH hip height above the ankle. */
   _leg(ul, ll, ft, fz, fx, lift, hipH, pitch, w) {
+    const a = this._la; a[0] = fz; a[1] = fx; a[2] = lift; a[3] = hipH; a[4] = pitch; a[5] = w;
+    this._legV(ul, ll, ft, a);
+  }
+  /** _leg with the doubles in a Float64Array [fz, fx, lift, hipH, pitch, w] (no boxed arguments: allocation-free). */
+  _legV(ul, ll, ft, a) {
+    const fz = a[0], fx = a[1], lift = a[2], hipH = a[3], pitch = a[4], w = a[5];
     const T = this.T;
     const down = Math.max(0.12, hipH - lift);
     let d = Math.sqrt(fz * fz + fx * fx + down * down);
@@ -362,10 +369,10 @@ export class Animator {
     const strike = mix(0.32, 0.05, run) * w * (1 - backK), push = mix(0.55, 0.9, run) * w * (1 - 0.6 * backK);
     const kexp = mix(1, 0.72, run);
     const cr = Math.cos(I.moveRel), sr = Math.sin(I.moveRel);
-    let fzL, fzR, liftL, liftR, pitL, pitR;
+    let fzL = 0, fzR = 0, liftL = 0, liftR = 0, pitL = 0, pitR = 0;     // (initialised: an undefined start makes them boxed numbers)
     for (let side = 0; side < 2; side++) {
       const p = side === 0 ? ph : (ph + 0.5) % 1;
-      let fz, lift, pit;
+      let fz = 0, lift = 0, pit = 0;
       if (p < stance) {
         const u = p / stance;
         fz = Af - travel * u;
@@ -388,8 +395,11 @@ export class Animator {
     hipH = Math.max(hipH, 0.22);
     const sway = shift * 0.018 - 0.012 * w * s2;      // lateral hip shift over the supporting foot
     const outK = Math.abs(sr) * travel * 0.4;          // side-steps: each foot works on its own side, legs never cross
-    this._leg(B.ULL, B.LLL, B.FTL, fzL * cr, fzL * sr + outK - sway, liftL, hipH, pitL, 1);
-    this._leg(B.ULR, B.LLR, B.FTR, fzR * cr, fzR * sr - outK - sway, liftR, hipH, pitR, 1);
+    const LA = this._la;
+    LA[0] = fzL * cr; LA[1] = fzL * sr + outK - sway; LA[2] = liftL; LA[3] = hipH; LA[4] = pitL; LA[5] = 1;
+    this._legV(B.ULL, B.LLL, B.FTL, LA);
+    LA[0] = fzR * cr; LA[1] = fzR * sr - outK - sway; LA[2] = liftR; LA[3] = hipH; LA[4] = pitR; LA[5] = 1;
+    this._legV(B.ULR, B.LLR, B.FTR, LA);
     let hipsY = hipH - LEG, hipsX = sway, hipsZ = 0;
 
     // ---- mocap clips (see header)

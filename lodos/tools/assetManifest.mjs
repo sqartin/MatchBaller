@@ -53,7 +53,8 @@ export async function serveWithAssets(pageDir, assetsSrc) {
       if (p === '/assets/manifest.json') { res.writeHead(manifest === 'null' ? 404 : 200, { 'content-type': 'application/json' }); res.end(manifest); return; }
       if (p.startsWith('/assets/')) file = path.join(assetsSrc, path.normalize(p.slice(8)).replace(/^(\.\.[/\\])+/, ''));
       else file = path.join(pageDir, path.normalize(p).replace(/^(\.\.[/\\])+/, ''));
-      const buf = await readFile(file);
+      // generated build assets (dist/assets/world/world.bin) are not in the source folder: fall back to <page>/assets/
+      const buf = await readFile(file).catch((err) => (p.startsWith('/assets/') ? readFile(path.join(pageDir, path.normalize(p).replace(/^(\.\.[/\\])+/, ''))) : Promise.reject(err)));
       res.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' });
       res.end(buf);
     } catch (e) { res.writeHead(404); res.end('not found'); }

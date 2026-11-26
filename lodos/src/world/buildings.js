@@ -67,6 +67,7 @@ import { isLowEnd } from '../core/config.js';
 import { createFacadeTexture, createSurfaceArrays, SLOTS, SLOT_FALLBACK, LAYER_COUNT } from './buildingAtlas.js';
 import { MeshWriter, genBuilding, colliderHeight } from './buildingGeom.js';
 import { planVariety } from './buildingVariety.js';
+import { jsonExact } from './worldBake.js';
 
 const CHUNK = 200;
 
@@ -384,6 +385,31 @@ export function buildingContexts(list, data, variety = true, chunkOf = null, bud
   return out;
 }
 
+/** The contexts of every layout building as createBuildings uses them (variety + per-chunk budget). */
+export function cityContexts(data, bud) {
+  const list = data.layout.buildings, b0 = data.layout.bounds;
+  return buildingContexts(list, data, true, (b) => Math.floor((b.x - b0.minX) / CHUNK) + 1000 * Math.floor((b.z - b0.minZ) / CHUNK), bud);
+}
+/** Build-time bake of buildingContexts (tools/bakeWorld.mjs): JSON text { plain, rows } with one row per list index
+ *  (null for skipped buildings): the context record without the lazy `subs` cache (genBuilding re-plans it). */
+export function contextsToJSON(list, ctxs, plain) {
+  const rows = list.map((b) => { const c = ctxs.get(b); if (!c) return null; const o = {}; for (const k in c) if (k !== 'subs') o[k] = c[k]; return o; });
+  return jsonExact({ n: list.length, plain, rows });
+}
+/** The baked contexts as buildingContexts() returns them (Map building → ctx), or null when the bake does not fit. */
+export function contextsFromBake(list, bake, budget = null) {
+  const j = bake && bake.json ? bake.json('ctx') : null;
+  if (!j || j.n !== list.length || !Array.isArray(j.rows)) return null;
+  const out = new Map();
+  for (let i = 0; i < list.length; i++) {
+    const r = j.rows[i]; if (!r) continue;
+    if (r.v) r.subs = null;
+    out.set(list[i], r);
+  }
+  if (budget) budget.plain = j.plain;
+  return out;
+}
+
 // ---------------------------------------------------------------- per-chunk triangle budget for the variety plan
 /** MeshWriter that only counts (budget pass): same generators, no vertex data. */
 class CountWriter extends MeshWriter {
@@ -647,7 +673,7 @@ export function createBuildings(game, data) {
       const st = streamer(), reg = st ? st.colliders : null;
       const tc = performance.now();
       const bud = { plain: 0 };
-      ctxs = buildingContexts(list, data, true, (b) => Math.floor((b.x - b0.minX) / CHUNK) + 1000 * Math.floor((b.z - b0.minZ) / CHUNK), bud);
+      ctxs = (data.bake && contextsFromBake(list, data.bake, bud)) || cityContexts(data, bud);
       stats.varietyPlain = bud.plain;
       try { spill = buildSpill(list); } catch (e) { spill = null; }
       for (const cx of ctxs.values()) if (cx.v) stats.variety[cx.v.mass] = (stats.variety[cx.v.mass] || 0) + 1;

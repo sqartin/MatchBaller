@@ -150,14 +150,24 @@ export function createShape(def, st) {
   }
 
   const tmp = new Float64Array(NP * 3);
+  // perf: endPoint() bisects with surfX (15 sections per call, thousands of calls per vehicle type) and the bisection
+  // stations repeat between calls — sections are cached by station (exact key) with the info flags ring() would leave
+  const secCache = new Map();
   /** Outer half-width of the body at station z and height y (−1 when y is outside the section). */
   function surfX(z, y) {
-    ring(z, tmp, true);
+    let e = secCache.get(z);
+    if (e === undefined) {
+      ring(z, tmp, true);
+      e = { r: tmp.slice(I_B1 * 3), p: info.p, zu: info.zu, arch: info.arch, bed: info.bed, xs: info.xs, belt: info.belt, top: info.top };
+      if (secCache.size > 4096) secCache.clear();
+      secCache.set(z, e);
+    } else { info.p = e.p; info.zu = e.zu; info.arch = e.arch; info.bed = e.bed; info.xs = e.xs; info.belt = e.belt; info.top = e.top; }
+    const T = e.r;
     let best = -1;
-    for (let k = I_B1; k < NP - 1; k++) {
-      const y0 = tmp[k * 3 + 1], y1 = tmp[k * 3 + 4];
+    for (let k = 0; k < NP - 1 - I_B1; k++) {
+      const y0 = T[k * 3 + 1], y1 = T[k * 3 + 4];
       if ((y0 - y) * (y1 - y) > 0 || y0 === y1) continue;
-      const x = tmp[k * 3] + (tmp[k * 3 + 3] - tmp[k * 3]) * (y - y0) / (y1 - y0);
+      const x = T[k * 3] + (T[k * 3 + 3] - T[k * 3]) * (y - y0) / (y1 - y0);
       if (x > best) best = x;
     }
     return best;

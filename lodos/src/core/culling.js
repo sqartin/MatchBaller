@@ -427,9 +427,10 @@ export function createCulling(game) {
   // its horizon haze band (skyDome.js skyHaze: weight exp(−dir.y / band)). So a fogged box is skipped only when its top
   // stays inside that band seen from the camera (elevation < band): far domes, sites, boats, low roofs go; tall
   // silhouettes above the haze (bridge towers, minarets, TV tower, turbines) stay as faint ghosts, as designed.
-  let fogFar2 = Infinity, skyFar2 = Infinity, camPX = 0, camPY = 0, camPZ = 0, hazeK = 0.03;
+  let viewCap = false, fogFar2 = Infinity, skyFar2 = Infinity, camPX = 0, camPY = 0, camPZ = 0, hazeK = 0.03;
   function updateFog() {
     const f = game.scene.fog;
+    viewCap = !!(game.quality && game.quality.viewCap);
     const far = f && f.isFog && f.far > 0 ? f.far + 2 : Infinity;
     fogFar2 = api.fogCull && far < Infinity ? far * far : Infinity;
     const sy = ATMO.sky.y > ATMO.sky.x + 1 ? ATMO.sky.y + 4 : Infinity;
@@ -448,6 +449,7 @@ export function createCulling(game) {
     const dz = camPZ < z0 ? z0 - camPZ : camPZ > z1 ? camPZ - z1 : 0;
     const h2 = dx * dx + dz * dz;
     if (h2 + dy * dy <= lim) return false;
+    if (viewCap) return true;                // user view distance: nothing beyond the fog, tall silhouettes included
     const top = y1 - camPY;
     return top <= 0 || top * top < hazeK * hazeK * h2;
   }

@@ -52,11 +52,6 @@ const CCD_STEP = 0.5;           // travel per step (m) above which the continuou
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const num = (v) => (typeof v === 'number' && v === v ? v : 0);
 
-function gripAt(rho, slide) {
-  if (rho <= TYRE_A) return rho;
-  if (rho < TYRE_B) { const u = TYRE_B - rho; return 1 - u * u / BLEND; }
-  return slide + (1 - slide) * Math.exp(-(rho - TYRE_B) * TYRE_FALL);
-}
 
 export class VehicleSim {
   constructor(physics, rays, def, handling, entity) {
@@ -102,6 +97,7 @@ export class VehicleSim {
     this._cands = [];
     this._safe = new Float64Array(4);  // x, y (road level), z, yaw
     this._ccdV = new Float64Array(5);  // unit velocity, true speed, applied scale
+    this._ra = new Float64Array(7);    // ray origin, direction, length for rays.castV
     this._ccd = false;
     this._ccdCool = 0;
     this._hasSafe = false;
@@ -285,7 +281,8 @@ export class VehicleSim {
       const hs = H.shapes[0].half, ho = H.shapes[0].offset;
       const dl = dx * lx + dy * ly + dz * lz, du = dx * ux + dy * uy + dz * uz, df = dx * fx + dy * fy + dz * fz;
       const reach = dl * ho[0] + du * ho[1] + df * ho[2] + Math.abs(dl) * hs[0] + Math.abs(du) * hs[1] + Math.abs(df) * hs[2];
-      const d = rays.cast(cands, p.x, p.y, p.z, dx, dy, dz, reach + speed * h);
+      const RA = this._ra; RA[0] = p.x; RA[1] = p.y; RA[2] = p.z; RA[3] = dx; RA[4] = dy; RA[5] = dz; RA[6] = reach + speed * h;
+      const d = rays.castV(cands, RA) ? rays.hitD : -1;
       if (d >= 0 && rays.hitBody.type === STATIC && rays.hitNX * dx + rays.hitNY * dy + rays.hitNZ * dz < -0.5) {
         const travel = d - reach + 0.04;
         if (travel > 0 && travel < speed * h) {
@@ -309,7 +306,8 @@ export class VehicleSim {
       const ox = p.x + lx * wl[0] + ux * oyL + fx * wl[2];
       const oy = p.y + ly * wl[0] + uy * oyL + fy * wl[2];
       const oz = p.z + lz * wl[0] + uz * oyL + fz * wl[2];
-      const d = rays.cast(cands, ox, oy, oz, dnx, dny, dnz, rayLen);
+      const RA = this._ra; RA[0] = ox; RA[1] = oy; RA[2] = oz; RA[3] = dnx; RA[4] = dny; RA[5] = dnz; RA[6] = rayLen;
+      const d = rays.castV(cands, RA) ? rays.hitD : -1;     // (array in, field out: no boxed numbers per ray)
       let hit = false;
       if (d >= 0) {
         const nx = rays.hitNX, ny = rays.hitNY, nz = rays.hitNZ;
@@ -491,7 +489,13 @@ export class VehicleSim {
         const sy = vs / ((avl > V_MIN ? avl : V_MIN) * T.sigmaY);
         rho = Math.sqrt(sx * sx + sy * sy);
         let g = 1;
-        if (rho > 1e-9) { g = gripAt(rho, T.slide); fxN = g * sx / rho; fyN = -g * sy / rho; }
+        if (rho > 1e-9) {
+          // tyre grip curve g(rho), written out here (as a call it boxed its double argument and result, 4× per step)
+          if (rho <= TYRE_A) g = rho;
+          else if (rho < TYRE_B) { const u = TYRE_B - rho; g = 1 - u * u / BLEND; }
+          else g = T.slide + (1 - T.slide) * Math.exp(-(rho - TYRE_B) * TYRE_FALL);
+          fxN = g * sx / rho; fyN = -g * sy / rho;
+        }
         FxT = fxN * FmaxX; FyT = fyN * FmaxY;
         if (avl < STICK_HI) {
           // static friction at crawling speed: exactly what stops the patch, bounded by the remaining grip

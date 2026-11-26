@@ -93,7 +93,15 @@ export class Game {
   _resolveQuality() {
     let name = this.settings.quality;
     if (!QUALITY[name]) name = QUALITY[this.settings.autoQuality] ? this.settings.autoQuality : (this.deviceQuality || detectQualityName(this.gpuInfo));
-    return { ...QUALITY[name] };
+    const q = { ...QUALITY[name] };
+    // user view distance (settings "Görüş mesafesi"): full fog at v metres, nothing drawn beyond (q.viewCap)
+    const v = Number(this.settings.viewDistance);
+    if (v > 0) {
+      q.drawDistance = Math.max(20, v);
+      q.detailDistance = Math.min(q.detailDistance, Math.max(15, Math.round(v * 0.6)));
+      q.viewCap = true;
+    }
+    return q;
   }
 
   get autoQuality() { return !QUALITY[this.settings.quality]; }
@@ -157,6 +165,7 @@ export class Game {
     this.settings[key] = value;
     this._settingsStore.set(key, value);
     if (key === 'quality') this.setQuality(value);
+    if (key === 'viewDistance') this.setQuality(this.settings.quality);
     this.events.emit('settings:changed', { key, value });
   }
 

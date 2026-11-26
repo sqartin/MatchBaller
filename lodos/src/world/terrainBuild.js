@@ -25,17 +25,33 @@ export function createBuilder(chunkSize) {
   const chunks = new Map();
   let triangles = 0;
   const b = { group: null };
+  // per chunk: growable typed arrays in the final vertex format (perf: no JS number arrays of ~1M vertices to convert;
+  // storing straight into Float32 / Int8 / Uint8 rounds exactly like the conversion at build() did)
   function chunkAt(x, z) {
     const key = b.group || (Math.floor(x / chunkSize) + ',' + Math.floor(z / chunkSize));
     let c = chunks.get(key);
-    if (!c) { c = { pos: [], nrm: [], tint: [], mat: [], idx: [], n: 0 }; chunks.set(key, c); }
+    if (!c) { const cap = 256; c = { pos: new Float32Array(cap * 3), nrm: new Int8Array(cap * 4), tint: new Uint8Array(cap * 4), mat: new Uint8Array(cap * 4), idx: new Uint32Array(cap * 2), cap, n: 0, ni: 0 }; chunks.set(key, c); }
     return c;
   }
+  function growV(c) {
+    const cap = c.cap * 2;
+    let a = new Float32Array(cap * 3); a.set(c.pos); c.pos = a;
+    a = new Int8Array(cap * 4); a.set(c.nrm); c.nrm = a;
+    a = new Uint8Array(cap * 4); a.set(c.tint); c.tint = a;
+    a = new Uint8Array(cap * 4); a.set(c.mat); c.mat = a;
+    c.cap = cap;
+  }
+  function pushIdx(c, a, b2, d) {
+    if (c.ni + 3 > c.idx.length) { const n = new Uint32Array(c.idx.length * 2); n.set(c.idx); c.idx = n; }
+    const I = c.idx; I[c.ni++] = a; I[c.ni++] = b2; I[c.ni++] = d;
+  }
   function vert(c, p, nx, ny, nz, m, mix, flags) {
-    c.pos.push(p[0], p[1], p[2]);
-    c.nrm.push(Math.round(nx * 127), Math.round(ny * 127), Math.round(nz * 127), 0);
-    c.tint.push(m.tint[0], m.tint[1], m.tint[2], m.tint[3]);
-    c.mat.push(m.mat[0], m.mat[1], mix, flags === undefined ? m.mat[2] : flags);
+    if (c.n >= c.cap) growV(c);
+    const n = c.n, i3 = n * 3, i4 = n * 4;
+    c.pos[i3] = p[0]; c.pos[i3 + 1] = p[1]; c.pos[i3 + 2] = p[2];
+    c.nrm[i4] = Math.round(nx * 127); c.nrm[i4 + 1] = Math.round(ny * 127); c.nrm[i4 + 2] = Math.round(nz * 127); c.nrm[i4 + 3] = 0;
+    c.tint[i4] = m.tint[0]; c.tint[i4 + 1] = m.tint[1]; c.tint[i4 + 2] = m.tint[2]; c.tint[i4 + 3] = m.tint[3];
+    c.mat[i4] = m.mat[0]; c.mat[i4 + 1] = m.mat[1]; c.mat[i4 + 2] = mix; c.mat[i4 + 3] = flags === undefined ? m.mat[2] : flags;
     return c.n++;
   }
   function normalOf(a, p, q, hint) {
@@ -53,7 +69,7 @@ export function createBuilder(chunkSize) {
     const c = chunkAt((p0[0] + p2[0]) * 0.5, (p0[2] + p2[2]) * 0.5);
     const i0 = vert(c, p0, n[0], n[1], n[2], m, mixes ? mixes[0] : 0), i1 = vert(c, p1, n[0], n[1], n[2], m, mixes ? mixes[1] : 0);
     const i2 = vert(c, p2, n[0], n[1], n[2], m, mixes ? mixes[2] : 0), i3 = vert(c, p3, n[0], n[1], n[2], m, mixes ? mixes[3] : 0);
-    if (n[3]) c.idx.push(i0, i2, i1, i0, i3, i2); else c.idx.push(i0, i1, i2, i0, i2, i3);
+    if (n[3]) { pushIdx(c, i0, i2, i1); pushIdx(c, i0, i3, i2); } else { pushIdx(c, i0, i1, i2); pushIdx(c, i0, i2, i3); }
     triangles += 2;
   };
   b.tri = (p0, p1, p2, m, hint = UP, mixes = null, normals = null, flags = null) => {
@@ -63,7 +79,7 @@ export function createBuilder(chunkSize) {
     const nn = (k) => (normals ? normals[k] : n);
     const fl = (k) => (flags ? flags[k] : undefined);
     const i0 = vert(c, p0, nn(0)[0], nn(0)[1], nn(0)[2], m, mixes ? mixes[0] : 0, fl(0)), i1 = vert(c, p1, nn(1)[0], nn(1)[1], nn(1)[2], m, mixes ? mixes[1] : 0, fl(1)), i2 = vert(c, p2, nn(2)[0], nn(2)[1], nn(2)[2], m, mixes ? mixes[2] : 0, fl(2));
-    if (n[3]) c.idx.push(i0, i2, i1); else c.idx.push(i0, i1, i2);
+    if (n[3]) pushIdx(c, i0, i2, i1); else pushIdx(c, i0, i1, i2);
     triangles++;
   };
   /** Up-facing triangle fan around `centre` over the polyline pts (closed = also last → first). */
@@ -76,7 +92,7 @@ export function createBuilder(chunkSize) {
       const p = pts[k], q = pts[(k + 1) % n];
       const cr = (p[2] - centre[2]) * (q[0] - centre[0]) - (p[0] - centre[0]) * (q[2] - centre[2]);
       if (Math.abs(cr) < 1e-7) continue;
-      if (cr > 0) c.idx.push(ic, first + k, first + (k + 1) % n); else c.idx.push(ic, first + (k + 1) % n, first + k);
+      if (cr > 0) pushIdx(c, ic, first + k, first + (k + 1) % n); else pushIdx(c, ic, first + (k + 1) % n, first + k);
       triangles++;
     }
   };
@@ -92,26 +108,31 @@ export function createBuilder(chunkSize) {
   b.build = (materialOf) => {
     const out = [];
     for (const [key, c] of chunks) {
-      if (!c.idx.length) continue;
+      if (!c.ni) continue;
       // markings last (flags === 4: bias 0 + paint on all three corners)
-      const idx = c.idx, keep = [], marks = [];
-      for (let t = 0; t < idx.length; t += 3) {
+      const idx = c.idx, ni = c.ni, M = c.mat, out16 = c.n <= 65535;
+      const index = out16 ? new Uint16Array(ni) : new Uint32Array(ni);
+      let k = 0, nm = 0;
+      for (let t = 0; t < ni; t += 3) {
         const a = idx[t], b2 = idx[t + 1], d = idx[t + 2];
-        if (c.mat[a * 4 + 3] === 4 && c.mat[b2 * 4 + 3] === 4 && c.mat[d * 4 + 3] === 4) marks.push(a, b2, d); else keep.push(a, b2, d);
+        if (M[a * 4 + 3] === 4 && M[b2 * 4 + 3] === 4 && M[d * 4 + 3] === 4) nm += 3; else { index[k++] = a; index[k++] = b2; index[k++] = d; }
       }
-      const farCount = keep.length;
-      c.idx = marks.length ? keep.concat(marks) : idx;
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(c.pos), 3));
-      g.setAttribute('normal', new THREE.BufferAttribute(new Int8Array(c.nrm), 4, true));
-      g.setAttribute('aTint', new THREE.BufferAttribute(new Uint8Array(c.tint), 4, true));
-      g.setAttribute('aMat', new THREE.BufferAttribute(new Uint8Array(c.mat), 4, false));
-      g.setIndex(new THREE.BufferAttribute(c.n > 65535 ? new Uint32Array(c.idx) : new Uint16Array(c.idx), 1));
+      const farCount = k;
+      if (nm) for (let t = 0; t < ni; t += 3) {
+        const a = idx[t], b2 = idx[t + 1], d = idx[t + 2];
+        if (M[a * 4 + 3] === 4 && M[b2 * 4 + 3] === 4 && M[d * 4 + 3] === 4) { index[k++] = a; index[k++] = b2; index[k++] = d; }
+      }
+      const g = new THREE.BufferGeometry(), n = c.n;
+      g.setAttribute('position', new THREE.BufferAttribute(c.pos.slice(0, n * 3), 3));
+      g.setAttribute('normal', new THREE.BufferAttribute(c.nrm.slice(0, n * 4), 4, true));
+      g.setAttribute('aTint', new THREE.BufferAttribute(c.tint.slice(0, n * 4), 4, true));
+      g.setAttribute('aMat', new THREE.BufferAttribute(c.mat.slice(0, n * 4), 4, false));
+      g.setIndex(new THREE.BufferAttribute(index, 1));
       g.computeBoundingSphere(); g.computeBoundingBox();
       const mesh = new THREE.Mesh(g, materialOf(key));
       mesh.name = 'terrain:' + key; mesh.receiveShadow = true; mesh.matrixAutoUpdate = false;
       const s = g.boundingSphere;
-      out.push({ mesh, cx: s.center.x, cy: s.center.y, cz: s.center.z, radius: s.radius, triangles: c.idx.length / 3, farCount });
+      out.push({ mesh, cx: s.center.x, cy: s.center.y, cz: s.center.z, radius: s.radius, triangles: ni / 3, farCount });
     }
     chunks.clear();
     return out;

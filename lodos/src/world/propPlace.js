@@ -20,6 +20,23 @@ const PARASOL_TINTS = [0xd9412f, 0x2d6fb8, 0xf2c230, 0xf5f2ea, 0x2f9a78, 0xe8793
 const LEAF_TINTS = [0xffffff, 0xe6f0d8, 0xf4f0cc, 0xd8e8d0, 0xeef6e0];
 export const ROAD_LAMP_SCALE = 1.6;
 
+/** Shore-walk lattice (the sahil pass of placeProps): bit i set when lattice point i has offshore() in [−16, −5]. */
+export function sahilMask(B) {
+  const out = new Uint8Array(sahilBytes(B));
+  let li = -1;
+  for (let z = B.minZ + 20; z < B.maxZ - 20; z += 9) for (let x = B.minX + 20; x < B.maxX - 20; x += 9) {
+    li++;
+    const u = offshore(x, z);
+    if (!(u < -16 || u > -5)) out[li >> 3] |= 1 << (li & 7);
+  }
+  return out;
+}
+function sahilBytes(B) {
+  let n = 0;
+  for (let z = B.minZ + 20; z < B.maxZ - 20; z += 9) for (let x = B.minX + 20; x < B.maxX - 20; x += 9) n++;
+  return Math.ceil(n / 8);
+}
+
 export function placeProps(data, opts = {}) {
   const { layout, nav } = data;
   const density = opts.density ?? 1, vegDensity = opts.vegetation ?? 1;
@@ -40,8 +57,20 @@ export function placeProps(data, opts = {}) {
     if (l) for (const b of l) if (pointInRect(x, z, b, grow)) return true;
     return false;
   };
+  // landmarks by 64 m cell (bounds grown by LMPAD): the same tests on the few landmarks near (x, z) (exact for pad ≤ LMPAD)
+  const LMC = 64, LMPAD = 8, lmGrid = new Map();
+  for (const l of landmarks) {
+    const hx = (l.w ? l.w / 2 : l.radius) + LMPAD, hz = (l.w ? l.d / 2 : l.radius) + LMPAD;
+    if (!(hx >= 0 && hz >= 0 && hx + hz < 1e5)) { lmGrid.clear(); lmGrid.set('all', true); break; }
+    for (let cx = Math.floor((l.x - hx) / LMC); cx <= Math.floor((l.x + hx) / LMC); cx++) for (let cz = Math.floor((l.z - hz) / LMC); cz <= Math.floor((l.z + hz) / LMC); cz++) {
+      const k = cx * 4096 + cz; let li = lmGrid.get(k); if (!li) lmGrid.set(k, li = []); li.push(l);
+    }
+  }
+  const lmAll = lmGrid.has('all');
   const nearLandmark = (x, z, pad = 1.5) => {
-    for (const l of landmarks) {
+    const list = lmAll || pad > LMPAD || !(x === x && z === z) ? landmarks : lmGrid.get(Math.floor(x / LMC) * 4096 + Math.floor(z / LMC));
+    if (!list) return false;
+    for (const l of list) {
       if (l.w) { if (Math.abs(x - l.x) < l.w / 2 + pad && Math.abs(z - l.z) < l.d / 2 + pad) return true; }
       else if ((x - l.x) * (x - l.x) + (z - l.z) * (z - l.z) < (l.radius + pad) * (l.radius + pad)) return true;
     }
@@ -694,7 +723,12 @@ export function placeProps(data, opts = {}) {
   // seaside walk — a tree row, benches facing the water, old lanterns, the odd çay table and fisherman's chair / bucket.
   {
     const B = layout.bounds, ST = 9, rng = root.fork(9100);
+    // (build-time bake: bit set of the lattice points inside the band — the others are skipped without evaluating offshore)
+    const mask = data.bake && data.bake.bytes ? data.bake.bytes('sahil') : null, M = mask && mask.length === sahilBytes(B) ? mask : null;
+    let li = -1;
     for (let z = B.minZ + 20; z < B.maxZ - 20; z += ST) for (let x = B.minX + 20; x < B.maxX - 20; x += ST) {
+      li++;
+      if (M && !(M[li >> 3] & (1 << (li & 7)))) continue;
       const u = offshore(x, z);
       if (u < -16 || u > -5) continue;
       const px = x + rng.range(-1.5, 1.5), pz = z + rng.range(-1.5, 1.5);

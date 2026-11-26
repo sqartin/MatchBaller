@@ -219,6 +219,7 @@ import { buildAirports, buildMilitaryBases, createAreaIndex } from './layoutAirb
 import { BRIDGES } from './layoutSites.js';
 import { buildWalkGraph, buildParking, buildSignals, traceBlocks } from './layoutWalk.js';
 import { createRelief, OFFROAD, TRAILHEAD, FOREST_TRAILS, FOREST_CLEARINGS } from './layoutForest.js';
+import { jsonExact } from './worldBake.js';
 
 export { DISTRICTS, SEA_LEVEL };
 
@@ -431,6 +432,102 @@ function anatolianWaterline(b) {
   return out;
 }
 
+/**
+ * Terrain / road queries of a layout from its data (edges, decks, bridges). `prev` reuses already built parts.
+ * Shared by generateLayout and layoutFromData (the build-time bake, tools/bakeWorld.mjs).
+ */
+function terrainQueries(edges, decks, bridges, prev) {
+  const coastQ = createCoastQueries(decks, bridges);
+  const edgeGrid = buildSegmentGrid(edges, 40, (e) => e.width * 0.5 + e.sidewalk + 7);
+  const relief = (prev && prev.relief) || createRelief();
+  const heightAt = (x, z) => (relief.inside(x, z) ? relief.heightAt(x, z) : coastQ.heightAt(x, z));
+  const groundAt = (x, z) => (relief.inside(x, z) ? relief.heightAt(x, z) : coastQ.groundAt(x, z));
+  const roadClass = (x, z) => {            // 2 = carriageway, 3 = unpaved carriageway, 1 = sidewalk, 0 = neither
+    if (!(x >= edgeGrid.minX && x < edgeGrid.maxX && z >= edgeGrid.minZ && z < edgeGrid.maxZ)) return 0;
+    const c = Math.floor((z - edgeGrid.minZ) / edgeGrid.cell) * edgeGrid.nx + Math.floor((x - edgeGrid.minX) / edgeGrid.cell);
+    let walk = 0;
+    for (let k = edgeGrid.cellStart[c]; k < edgeGrid.cellStart[c + 1]; k++) {
+      const e = edges[edgeGrid.cells[k]], d2 = distSqToSeg(x, z, e.ax, e.az, e.bx, e.bz), h = e.width * 0.5;
+      if (d2 <= h * h) return e.unpaved ? 3 : 2;
+      if (e.sidewalk > 0 && d2 <= (h + e.sidewalk) * (h + e.sidewalk)) walk = 1;
+    }
+    return walk;
+  };
+  const isRoad = (x, z) => roadClass(x, z) >= 2 && !coastQ.isWater(x, z);
+  return { coastQ, edgeGrid, relief, heightAt, groundAt, roadClass, isRoad };
+}
+
+/** Adds the pure query functions (heightAt … getMinimapData) and the non-enumerable relief to a layout data object. */
+function attachQueries(layout, Q, poiByName) {
+  const { coastQ, relief, roadClass } = Q;
+  const { buildings, areas, landmarks, coast, edges } = layout;
+  const T = TRAILHEAD;
+  const DEFAULT_SURFACE = { merkez: 'sidewalk', eski_carsi: 'sidewalk', liman: 'asphalt', sanayi: 'dirt', yamaclar: 'grass', kordon: 'grass' };
+  const areaIndex = createAreaIndex(areas);
+  const promRuns = PROMENADES.map(([side, z0, z1, w]) => ({ an: side === 'an', z0, z1, w }));
+  const surfaceAt = (x, z) => {
+    if (coastQ.isWater(x, z)) return 'water';
+    const rc = roadClass(x, z);
+    if (rc === 2) return 'asphalt';
+    if (rc === 3) return 'dirt';
+    if (rc === 1 || coastQ.onDeck(x, z)) return 'sidewalk';
+    const u = offshore(x, z);
+    if (u > -60) {                          // shore strip: promenades, the Moda beach, paved quays, the islet
+      if (onIsland(x, z)) return 'sidewalk';
+      if (u > -BEACH_WIDTH && quayFactor(z, x) < 0.5) return 'sand';
+      for (const r of promRuns) if (z >= r.z0 && z <= r.z1 && u > -r.w && (x > 0) === r.an) return 'sidewalk';
+      if (u > -14) return 'sidewalk';
+    }
+    const rs = relief.surfaceAt(x, z);
+    if (rs) return rs;
+    if (Math.abs(x - T.x) <= T.w / 2 && Math.abs(z - T.z) <= T.d / 2) return 'dirt';
+    return areaIndex.surfaceAt(x, z) || DEFAULT_SURFACE[districtAt(x, z).id];
+  };
+  const island = coast.island;
+  let minimap = null;
+  Object.assign(layout, {
+    heightAt: Q.heightAt, isWater: coastQ.isWater, waterDepthAt: coastQ.waterDepthAt, groundAt: Q.groundAt, isSea: coastQ.isSea,
+    surfaceAt, isRoad: Q.isRoad, districtAt,
+    poi: (name) => poiByName.get(name) || null,
+    getMinimapData() {
+      if (!minimap) {
+        minimap = {
+          bounds: { ...BOUNDS },
+          roads: edges.map((e) => ({ ax: e.ax, az: e.az, bx: e.bx, bz: e.bz, width: e.width, kind: e.kind })),
+          blocks: buildings.map((b) => ({ x: b.x, z: b.z, w: b.w, d: b.d, yaw: b.yaw, district: districtAt(b.x, b.z).key })),
+          water: coast.water,
+          // (power-line pylons and wind turbines are scenery, not map landmarks)
+          landmarks: landmarks.filter((l) => l.type !== 'pylon' && l.type !== 'wind_turbine').map((l) => ({ type: l.type, name: l.name, x: l.x, z: l.z, yaw: l.yaw, size: l.size })),
+          islands: [island, ...coast.adalar, coast.buyukada],
+          areas: areas.map((a) => ({ type: a.type, shape: a.shape, x: a.x, z: a.z, w: a.w, d: a.d, yaw: a.yaw, radius: a.radius, points: a.points })),
+        };
+      }
+      return minimap;
+    },
+  });
+  // the relief grid + queries (not JSON data: non-enumerable)
+  Object.defineProperty(layout, 'relief', { value: relief, enumerable: false, configurable: true });
+  return layout;
+}
+
+/** JSON text of a layout's data part (what layoutFromData restores). -0 values (yaw, bridge profiles) are written as the
+ *  JSON number -0, which JSON.parse restores as -0 (JSON.stringify alone would write 0). */
+export function layoutToJSON(layout) {
+  return jsonExact(layout);
+}
+/**
+ * Rebuilds a full layout (data + query functions) from layoutToJSON text or the parsed object — the build-time bake
+ * (tools/bakeWorld.mjs → dist/assets/world/). Identical to generateLayout(seed) except stats.generationMs and object
+ * identity of coast.island (a copy of the island area's points).
+ */
+export function layoutFromData(src) {
+  const layout = typeof src === 'string' ? JSON.parse(src) : src;
+  const Q = terrainQueries(layout.edges, layout.decks, layout.bridges, null);
+  const poiByName = new Map(layout.pois.map((p) => [p.name, p]));
+  // key order as generateLayout (stats / warnings before the functions)
+  return attachQueries(layout, Q, poiByName);
+}
+
 export function generateLayout(seed = WORLD_SEED) {
   const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
   const rng = new RNG(seed);
@@ -447,23 +544,8 @@ export function generateLayout(seed = WORLD_SEED) {
   // ---- terrain queries
   const decks = authorDecks();
   const bridges = buildBridges(edges);
-  const coastQ = createCoastQueries(decks, bridges);
-  const edgeGrid = buildSegmentGrid(edges, 40, (e) => e.width * 0.5 + e.sidewalk + 7);
-  const relief = createRelief();
-  const heightAt = (x, z) => (relief.inside(x, z) ? relief.heightAt(x, z) : coastQ.heightAt(x, z));
-  const groundAt = (x, z) => (relief.inside(x, z) ? relief.heightAt(x, z) : coastQ.groundAt(x, z));
-  const roadClass = (x, z) => {            // 2 = carriageway, 3 = unpaved carriageway, 1 = sidewalk, 0 = neither
-    if (!(x >= edgeGrid.minX && x < edgeGrid.maxX && z >= edgeGrid.minZ && z < edgeGrid.maxZ)) return 0;
-    const c = Math.floor((z - edgeGrid.minZ) / edgeGrid.cell) * edgeGrid.nx + Math.floor((x - edgeGrid.minX) / edgeGrid.cell);
-    let walk = 0;
-    for (let k = edgeGrid.cellStart[c]; k < edgeGrid.cellStart[c + 1]; k++) {
-      const e = edges[edgeGrid.cells[k]], d2 = distSqToSeg(x, z, e.ax, e.az, e.bx, e.bz), h = e.width * 0.5;
-      if (d2 <= h * h) return e.unpaved ? 3 : 2;
-      if (e.sidewalk > 0 && d2 <= (h + e.sidewalk) * (h + e.sidewalk)) walk = 1;
-    }
-    return walk;
-  };
-  const isRoad = (x, z) => roadClass(x, z) >= 2 && !coastQ.isWater(x, z);
+  const Q = terrainQueries(edges, decks, bridges, null);
+  const { coastQ, edgeGrid, relief, isRoad } = Q;
 
   // ---- city content
   const areas = authorAreas();
@@ -493,29 +575,6 @@ export function generateLayout(seed = WORLD_SEED) {
   const signals = buildSignals({ nodes, edges });
   const walkGraph = buildWalkGraph({ nodes, edges, areas, decks, buildings });
   const blocks = traceBlocks({ nodes, edges, districtAt });
-
-  // ---- surfaces
-  const DEFAULT_SURFACE = { merkez: 'sidewalk', eski_carsi: 'sidewalk', liman: 'asphalt', sanayi: 'dirt', yamaclar: 'grass', kordon: 'grass' };
-  const areaIndex = createAreaIndex(areas);
-  const promRuns = PROMENADES.map(([side, z0, z1, w]) => ({ an: side === 'an', z0, z1, w }));
-  const surfaceAt = (x, z) => {
-    if (coastQ.isWater(x, z)) return 'water';
-    const rc = roadClass(x, z);
-    if (rc === 2) return 'asphalt';
-    if (rc === 3) return 'dirt';
-    if (rc === 1 || coastQ.onDeck(x, z)) return 'sidewalk';
-    const u = offshore(x, z);
-    if (u > -60) {                          // shore strip: promenades, the Moda beach, paved quays, the islet
-      if (onIsland(x, z)) return 'sidewalk';
-      if (u > -BEACH_WIDTH && quayFactor(z, x) < 0.5) return 'sand';
-      for (const r of promRuns) if (z >= r.z0 && z <= r.z1 && u > -r.w && (x > 0) === r.an) return 'sidewalk';
-      if (u > -14) return 'sidewalk';
-    }
-    const rs = relief.surfaceAt(x, z);
-    if (rs) return rs;
-    if (Math.abs(x - T.x) <= T.w / 2 && Math.abs(z - T.z) <= T.d / 2) return 'dirt';
-    return areaIndex.surfaceAt(x, z) || DEFAULT_SURFACE[districtAt(x, z).id];
-  };
 
   // ---- coast + boundary
   const island = areas.find((a) => a.id === 'island').points;
@@ -563,7 +622,6 @@ export function generateLayout(seed = WORLD_SEED) {
     }
   }
 
-  let minimap = null;
   const layout = {
     seed, name: 'İstanbul',
     bounds: { ...BOUNDS },
@@ -572,27 +630,8 @@ export function generateLayout(seed = WORLD_SEED) {
     offroad: relief.meta, forest: { trails: FOREST_TRAILS.map((t) => t.map((p) => p.slice())), clearings: FOREST_CLEARINGS.map((c) => ({ ...c })) },
     walk: { nodes: walkGraph.nodes, edges: walkGraph.edges },
     stats: null, warnings,
-    heightAt, isWater: coastQ.isWater, waterDepthAt: coastQ.waterDepthAt, groundAt, isSea: coastQ.isSea,
-    surfaceAt, isRoad, districtAt,
-    poi: (name) => poiByName.get(name) || null,
-    getMinimapData() {
-      if (!minimap) {
-        minimap = {
-          bounds: { ...BOUNDS },
-          roads: edges.map((e) => ({ ax: e.ax, az: e.az, bx: e.bx, bz: e.bz, width: e.width, kind: e.kind })),
-          blocks: buildings.map((b) => ({ x: b.x, z: b.z, w: b.w, d: b.d, yaw: b.yaw, district: districtAt(b.x, b.z).key })),
-          water: coast.water,
-          // (power-line pylons and wind turbines are scenery, not map landmarks)
-          landmarks: landmarks.filter((l) => l.type !== 'pylon' && l.type !== 'wind_turbine').map((l) => ({ type: l.type, name: l.name, x: l.x, z: l.z, yaw: l.yaw, size: l.size })),
-          islands: [island, ...coast.adalar, coast.buyukada],
-          areas: areas.map((a) => ({ type: a.type, shape: a.shape, x: a.x, z: a.z, w: a.w, d: a.d, yaw: a.yaw, radius: a.radius, points: a.points })),
-        };
-      }
-      return minimap;
-    },
   };
-  // the relief grid + queries (not JSON data: non-enumerable)
-  Object.defineProperty(layout, 'relief', { value: relief, enumerable: false });
+  attachQueries(layout, Q, poiByName);
   layout.stats = {
     nodes: nodes.length, edges: edges.length, buildings: buildings.length, blocks: blocks.length, parkingSpots: parkingSpots.length,
     signals: signals.length, walkNodes: walkGraph.nodes.length, walkEdges: walkGraph.edges.length, roadLength: Math.round(roadLength),

@@ -3,6 +3,8 @@
 //   index.html     standalone page that loads ./game.js
 //   lodos.html     single self-contained file (JS inlined) — works from file:// and offline
 //   artifact.html  page fragment for publishing (loads ./game.js as a sibling file)
+//   assets/world/world.bin  build-time world bake (tools/bakeWorld.mjs, src/world/worldBake.js); --no-bake skips it
+//   --names        minified whitespace/syntax but readable function names (CPU profiles)
 import { build } from 'esbuild';
 import { mkdir, writeFile, readFile, stat, cp, readdir, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -11,11 +13,18 @@ import path from 'node:path';
 import { artifactHTML, standaloneHTML } from './tools/shell.mjs';
 import { inlineFontCSS } from './tools/fonts.mjs';
 import { buildAssetManifest } from './tools/assetManifest.mjs';
+import { bakeWorld } from './tools/bakeWorld.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const dev = process.argv.includes('--dev');
+const names = process.argv.includes('--names');   // minified but readable function names (CPU profiles)
 const dist = path.join(root, 'dist');
 await mkdir(dist, { recursive: true });
+
+// ---- world bake (tools/bakeWorld.mjs → dist/assets/world/world.bin): layout, building contexts, prop lattice masks.
+// Its content id is compiled into the bundle, so a game.js only ever uses the bake it was built with.
+const bake = process.argv.includes('--no-bake') ? null : bakeWorld();
+if (bake) console.log(`[build] world bake ${bake.id}: ${(bake.gz.length / 1024).toFixed(0)} KB (raw ${(bake.raw / 1024).toFixed(0)} KB) in ${bake.ms} ms`);
 
 const t0 = Date.now();
 await build({
@@ -23,12 +32,12 @@ await build({
   bundle: true,
   format: 'iife',
   target: 'es2020',
-  minify: !dev,
+  ...(names ? { minifyWhitespace: true, minifySyntax: true } : { minify: !dev }),
   sourcemap: dev ? 'linked' : false,
   legalComments: 'none',
   outfile: path.join(dist, 'game.js'),
   logLevel: 'warning',
-  define: { __DEV__: dev ? 'true' : 'false' },
+  define: { __DEV__: dev ? 'true' : 'false', ...(bake ? { __WORLD_BAKE__: JSON.stringify(bake.id) } : {}) },
 });
 const js = await readFile(path.join(dist, 'game.js'), 'utf8');
 const fontCSS = await inlineFontCSS();
@@ -51,4 +60,8 @@ if (manifest) {
   if (existsSync(path.join(assetsSrc, 'CREDITS.md'))) await cp(path.join(assetsSrc, 'CREDITS.md'), path.join(assetsOut, 'CREDITS.md'));
   await writeFile(path.join(assetsOut, 'manifest.json'), JSON.stringify(manifest));
   console.log(`[build] assets: ${Object.keys(manifest.textures).length} texture sets, ${manifest.skies.length} skies, ${Object.keys(manifest.models).length} models, ${manifest.voice ? manifest.voice.count : 0} voice lines`);
+}
+if (bake) {
+  await mkdir(path.join(assetsOut, 'world'), { recursive: true });
+  await writeFile(path.join(assetsOut, 'world', 'world.bin'), bake.gz);
 }

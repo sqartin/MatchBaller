@@ -93,7 +93,7 @@ await page.exposeFunction('__heapProfile', async (phase, topN) => {
   const { profile } = await cdp.send('HeapProfiler.stopSampling');
   const agg = new Map();
   const walk = (n, chain) => {
-    const cf = n.callFrame; const k = `${cf.functionName || '(anon)'} :${cf.lineNumber + 1}`;
+    const cf = n.callFrame; const k = `${cf.functionName || '(anon)'} :${cf.lineNumber + 1}:${cf.columnNumber}`;
     if (n.selfSize) { const key = chain ? `${k} <- ${chain}` : k; agg.set(key, (agg.get(key) || 0) + n.selfSize); }
     for (const c of n.children || []) walk(c, k);
   };

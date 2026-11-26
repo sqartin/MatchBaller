@@ -177,6 +177,10 @@ The world (not physics) decides what the ground is. Static geometry is boxes/cyl
 ✱ getMinimapData() → { bounds, roads: [{ ax, az, bx, bz, width, kind }], blocks: [{ x, z, w, d, district }], water: [polygon [[x,z]..]], landmarks: [...] }
 ✱ findSpawn(near: Vector3, { kind: 'car'|'foot', min, max }) → { x, z, yaw } | null
 ```
+Build-time world bake (perf): `node build.mjs` runs tools/bakeWorld.mjs → `dist/assets/world/world.bin` (gzip, ~1.1 MB: layout data,
+building variety contexts, the shore-walk prop lattice mask; see src/world/worldBake.js). Its id is compiled into game.js
+(`__WORLD_BAKE__`); bootWith() fetches it before the systems are created and createWorldData() / buildings / props use it
+(identical results). Harness bundles (no id), file:// pages or a missing / stale file fall back to generating at runtime.
 
 ### sky — `world/sky.js` (sky dome, sun/moon/stars, clouds, lighting, weather, ocean, environment map)
 ```

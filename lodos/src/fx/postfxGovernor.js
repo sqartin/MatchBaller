@@ -86,7 +86,7 @@ export function createGovernor(game) {
   const DIST_MIN = 0.7, DIST_STEP = 0.12;
   let distQ = null, distBase = null;
   function setDistance(f) {
-    const q = game.quality; if (!q) return false;
+    const q = game.quality; if (!q || q.viewCap) return false;   // the user fixed the view distance
     if (distQ !== q) { distQ = q; distBase = { dd: q.drawDistance, det: q.detailDistance }; }
     f = Math.max(DIST_MIN, Math.min(1, Math.round(f * 100) / 100));
     if (Math.abs(f - gov.distance) < 0.005) return false;

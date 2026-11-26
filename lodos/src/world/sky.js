@@ -255,7 +255,7 @@ export function createSky(game) {
       fc.r += (lum - fc.r) * k; fc.g += (lum - fc.g) * k; fc.b += (lum - fc.b) * k;
     }
     fog.color.add(uniforms.cityGlow.value);
-    const dd = Math.max(60, game.quality.drawDistance || 480);
+    const dd = Math.max(game.quality.viewCap ? 20 : 60, game.quality.drawDistance || 480);
     const far = wp.haze > 1e-6 ? Math.min(dd, 1 / wp.haze) : dd;
     const clear = 1 - clamp01(wp.fog);
     fog.far = far;
@@ -379,7 +379,7 @@ export function createSky(game) {
     uniforms.cloudShadow.value = A.cloud.z;
     // skyline proxies (core/lod.js): fully fogged before they are dropped, bases sink into the ground haze
     const lod = game.lod, pr = lod && !lod.isStub && lod.profile ? lod.profile : null;
-    const skyEnd = Math.max(fog.far * 1.6, (pr && pr.skyline ? Math.max(pr.skyline, q.drawDistance || 0) : 1700) * 0.85);
+    const skyEnd = q.viewCap ? fog.far + 3 : Math.max(fog.far * 1.6, (pr && pr.skyline ? Math.max(pr.skyline, q.drawDistance || 0) : 1700) * 0.85);
     A.sky.x = atmoOn ? fog.far : 0; A.sky.y = atmoOn ? skyEnd : 0;
     A.sky.z = SKYLINE_CAP; A.sky.w = 18 + 60 * Math.max(wp.fog, wp.rain * 0.5);
     // sky dome horizon haze band (skyDome.js skyHaze): as high as the far silhouettes, thicker in rain / fog banks

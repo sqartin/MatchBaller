@@ -1,5 +1,5 @@
 // Global constants. Keep this file dependency-free.
-export const VERSION = '2.14.0';
+export const VERSION = '2.15.0';
 export const GAME_TITLE = 'LODOS İstanbul';
 export const SAVE_KEY = 'lodos.save.v1';
 export const SETTINGS_KEY = 'lodos.settings.v1';
@@ -142,6 +142,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   cameraShake: true,
   audioQuality: 'auto',     // 'auto' | 'low' | 'high' (audio tier: low = lighter reverb / fewer voices)
   occlusion: true,          // CPU occlusion culling (core/culling.js): skip what buildings hide
+  viewDistance: 'auto',     // 'auto' = preset draw distance, else metres (string): full fog there, nothing rendered beyond
 });
 
 /**

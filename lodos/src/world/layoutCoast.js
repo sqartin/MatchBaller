@@ -178,15 +178,16 @@ function polySdf(P, x, z) {
   return inside ? -Math.sqrt(d2) : Math.sqrt(d2);
 }
 /** Signed distance to Büyükada (− on the island): exact within 120 m of the shore, a lower bound farther out. */
-export function buyukadaSdf(x, z) {
+export function buyukadaSdf(x, z, cut = Infinity) {
   const B = BUYUKADA, dx = (x - B.x) / (B.rx * 1.07), dz = (z - B.z) / (B.rz * 1.07), dc = (Math.sqrt(dx * dx + dz * dz) - 1) * B.rz * 1.07;
-  if (dc > 120) return dc;
+  if (dc > 120 || dc > cut) return dc;          // (dc lower-bounds the distance: beyond `cut` the caller's minimum stands)
   return polySdf(B.pts, x, z);
 }
-/** Signed distance to the nearest Adalar island polygon (− on the island), or 1e9 far from them. Allocation-free. */
-export function adalarSdf(x, z) {
+/** Signed distance to the nearest Adalar island polygon (− on the island), or 1e9 far from them (min(cut, distance) with
+ *  `cut`: islands whose lower bound exceeds it are not evaluated). Allocation-free. */
+export function adalarSdf(x, z, cut = 1e9) {
   if (z < 780 || x > 0) return 1e9;
-  let best = 1e9;
+  let best = cut;                                                   // (cut: islands farther than this are skipped)
   for (let i = 0; i < ADALAR.length; i++) {
     const a = ADALAR[i], dc = Math.sqrt((x - a.x) * (x - a.x) + (z - a.z) * (z - a.z)) - a.r * 1.1;
     if (dc > best) continue;                                         // lower bound of this island's distance
@@ -204,20 +205,36 @@ export function adalarSdf(x, z) {
   return best;
 }
 
+// offshore / groundAt are pure: a one-entry memo (exact argument match) serves the repeated queries of one point
+// (surfaceY → heightAt + surfaceAt + isRoad → isWater … each ask offshore(x, z) again; ≈ 3× fewer evaluations at boot).
+let _ofX = NaN, _ofZ = NaN, _ofV = 0, _gX = NaN, _gZ = NaN, _gV = 0;
 /** Signed distance to the nearest waterline (+ at sea, − inland). */
 export function offshore(x, z) {
-  let eu = euroOff(x, z);
-  if (z > 380) { const m = marmaraOff(x, z); if (m > eu) eu = m; }
+  if (x === _ofX && z === _ofZ) return _ofV;
+  const v = offshoreRaw(x, z);
+  _ofX = x; _ofZ = z; _ofV = v;
+  return v;
+}
+// the bank curves depend on z only (marmara / black-sea curves on x only): lattice scans keep one row (z) or column (x)
+// fixed for many calls, so the curve values + slope norms of the last z / x are reused (same arithmetic → exact).
+let _zK = NaN, _euX = 0, _euN = 1, _anX = 0, _anN = 1, _xK = NaN, _maZ = 0, _maN = 1, _amZ = 0, _amN = 1;
+function offshoreRaw(x, z) {
+  if (z !== _zK) { _euX = euroX(z); _euN = slopeN(euroX, z); _anX = coastX(z); _anN = slopeN(coastX, z); _zK = z; }
+  let eu = (x - _euX) / _euN;
+  const mz = z > 380, am = (z > 760 && x > 300) || z > 1100;
+  if ((mz || am) && x !== _xK) { _maZ = marmaraZ(x); _maN = slopeN(marmaraZ, x); _amZ = anMarmaraZ(x); _amN = slopeN(anMarmaraZ, x); _xK = x; }
+  if (mz) { const m = (z - _maZ) / _maN; if (m > eu) eu = m; }
   if (eu < 300) { const h = -halicSdf(x, z); if (h > eu) eu = h; }
-  let an = anatolOff(x, z);
-  if ((z > 760 && x > 300) || z > 1100) { const m = anMarOff(x, z); if (m > an) an = m; }    // (z > 1100: the strait bank's
+  let an = (_anX - x) / _anN;
+  if (am) { const m = (z - _amZ) / _amN; if (m > an) an = m; }    // (z > 1100: the strait bank's
   // extrapolation south of the Fenerbahçe point must not leave a strip of land in the open Marmara of the square map)
   if (z < BLACK_Z_GUARD) { const k = blackOff(x, z); if (k > eu) eu = k; if (k > an) an = k; }
   if (z > 860 && x > 2500) { const p = pendOff(x, z); if (p < an) an = p; }
   const dx = x - ISLAND.x, dz = z - ISLAND.z;
   let isl = Math.sqrt(dx * dx + dz * dz) - ISLAND.rx;
-  const ad = adalarSdf(x, z); if (ad < isl) isl = ad;
-  if (z > 1000 && x > 1300 && x < 2600) { const bk = buyukadaSdf(x, z); if (bk < isl) isl = bk; }
+  // Adalar: islands whose lower bound already exceeds the current minimum cannot change the result (exact)
+  if (!(z < 780 || x > 0)) { const cut = eu < an ? (eu < isl ? eu : isl) : (an < isl ? an : isl); const ad = adalarSdf(x, z, cut); if (ad < isl) isl = ad; }
+  if (z > 1000 && x > 1300 && x < 2600) { const cut = eu < an ? (eu < isl ? eu : isl) : (an < isl ? an : isl); const bk = buyukadaSdf(x, z, cut); if (bk < isl) isl = bk; }
   return eu < an ? (eu < isl ? eu : isl) : (an < isl ? an : isl);
 }
 
@@ -262,6 +279,12 @@ function islandHeight(x, z) {
 /** Ground height ignoring decks and spans. */
 export function groundAt(x, z) {
   if (!(x === x) || !(z === z)) return 0;
+  if (x === _gX && z === _gZ) return _gV;
+  const v = groundRaw(x, z);
+  _gX = x; _gZ = z; _gV = v;
+  return v;
+}
+function groundRaw(x, z) {
   const u = offshore(x, z);
   if (u <= -BEACH_TOP) return 0;
   const dx = x - ISLAND.x, dz = z - ISLAND.z;

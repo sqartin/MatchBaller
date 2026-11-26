@@ -8,6 +8,9 @@
 //   gather(out, cx, cy, cz, radius, down, self)     fill `out` with candidate bodies around a sphere extended downwards
 //   cast(bodies, ox, oy, oz, dx, dy, dz, len) → distance | -1     (dx,dy,dz) must be unit length
 //       after a hit: hitNX/hitNY/hitNZ (world normal), hitBody
+//   castV(bodies, a) → bool    the same with a = Float64Array [ox, oy, oz, dx, dy, dz, len]; distance in hitD (−1 = miss).
+//       Allocation-free also where the call is not inlined (8 double arguments + a double result were 9 boxed numbers
+//       per wheel ray — most of VehicleSim.step's garbage).
 import * as CANNON from 'cannon-es';
 
 const BOX = CANNON.Shape.types.BOX;
@@ -19,7 +22,8 @@ export class WheelRaycaster {
     this.world = physics.world;
     const G = physics.groups;
     this.mask = G.STATIC | G.PROP | G.VEHICLE;
-    this.hitNX = 0; this.hitNY = 1; this.hitNZ = 0;
+    this.hitNX = 0.5; this.hitNY = 1.5; this.hitNZ = 0.5; this.hitD = -1.5;     // (double fields from the start)
+    this.hitNX = 0; this.hitNY = 1; this.hitNZ = 0; this.hitD = -1;
     this.hitBody = null;
     this._fresh = new WeakSet();
     this._ray = new CANNON.Ray();
@@ -31,6 +35,7 @@ export class WheelRaycaster {
     this._ray.result = this._res;
     this._aabb = new CANNON.AABB();
     this._tmp = [];
+    this._a7 = new Float64Array(7);
   }
 
   /** Candidate bodies whose AABB touches the query volume (sphere of `radius` around c, extended `down` metres below). */
@@ -65,6 +70,14 @@ export class WheelRaycaster {
   }
 
   cast(bodies, ox, oy, oz, dx, dy, dz, len) {
+    const a = this._a7;
+    a[0] = ox; a[1] = oy; a[2] = oz; a[3] = dx; a[4] = dy; a[5] = dz; a[6] = len;
+    this.castV(bodies, a);
+    return this.hitD;
+  }
+
+  castV(bodies, a) {
+    const ox = a[0], oy = a[1], oz = a[2], dx = a[3], dy = a[4], dz = a[5], len = a[6];
     let best = len, found = false;
     const ex = ox + dx * len, ey = oy + dy * len, ez = oz + dz * len;
     const minX = ox < ex ? ox : ex, maxX = ox < ex ? ex : ox;
@@ -178,6 +191,7 @@ export class WheelRaycaster {
         this.hitBody = body;
       }
     }
-    return found ? best : -1;
+    this.hitD = found ? best : -1;
+    return found;
   }
 }

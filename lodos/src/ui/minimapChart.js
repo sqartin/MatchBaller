@@ -123,7 +123,7 @@ export function* drawCitySteps(ctx, data, decks, px, detail) {
     else if (ok(a.w) && ok(a.d)) traceRect(ctx, a.x, a.z, a.w, a.d, a.yaw);
     ctx.fillStyle = col;
     ctx.fill();
-    if ((++nAreas & 63) === 0) yield;
+    if ((++nAreas & 15) === 0) yield;
   }
   yield;
 
@@ -145,12 +145,13 @@ export function* drawCitySteps(ctx, data, decks, px, detail) {
 
   // building footprints (subtle)
   if (detail && Array.isArray(data.blocks)) {
-    // batches of 1500 footprints (a fill each; footprints of neighbouring batches practically never overlap)
+    // batches of 250 footprints (a fill each; same opaque colour, so batching does not change the pixels; one batch is
+    // ≈ 15 ms of path work on a weak phone — 1500 made 90 ms long tasks right after the start)
     const bl = data.blocks;
     ctx.fillStyle = PAL.building;
-    for (let i0 = 0; i0 < bl.length; i0 += 1500) {
+    for (let i0 = 0; i0 < bl.length; i0 += 250) {
       ctx.beginPath();
-      const i1 = Math.min(bl.length, i0 + 1500);
+      const i1 = Math.min(bl.length, i0 + 250);
       for (let i = i0; i < i1; i++) { const k = bl[i]; traceRect(ctx, k.x, k.z, k.w, k.d, k.yaw); }
       ctx.fill();
       yield;

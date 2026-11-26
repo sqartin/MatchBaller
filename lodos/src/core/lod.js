@@ -11,7 +11,7 @@
 //     (vertex clustering on a grid scaled to the landmark size, normals bucketed per octant so flat faces stay flat:
 //     domes / minarets keep their silhouette with a fraction of the segments), swapped in when the landmark covers
 //     fewer than profile.lmPx pixels (and at the latest at the HLOD distance).
-//   · HLOD (hierarchy of 400 m → 800 m → 1600 m nodes, built lazily at load time, time-boxed to a few ms per frame):
+//   · HLOD (hierarchy of 400 m → 800 m → 1600 m nodes, built lazily at load time, time-sliced to 2–4 ms per frame):
 //     every node owns merged proxies of what lies in it — bld = the far shells of its building chunks (same facade
 //     material), ter = its terrain without markings (terrain material; 400 m level only), lm = its simplified
 //     landmarks (landmark material, world space). Because a proxy is exactly the far version of its members, a node
@@ -54,8 +54,14 @@
 //   fxFactor(x, y, z)             0..1 particle spawn multiplier by camera distance
 //   vehLod2Dist(), charHideDist(), charFreezeDist(), treeImpostorDist()   per-profile distances (metres)
 //   levels                        HLOD nodes per level [L1[], L2[], L3[]] (read-only, diagnostics)
+//   invalidate()                  re-evaluate every level on the next frame (camera jumps are caught by the 1.5 m rule)
 //   → event 'lod:changed' (api) after setEnabled (props re-apply their radii / impostors)
-// Helpers: simplifyCluster(geometry, cellSize) → BufferGeometry (position / normal / color / aux kept), mergeGeometries.
+// Helpers: simplifyCluster(geometry, cellSize) → BufferGeometry (position / normal / color / aux kept), mergeGeometries;
+//   simplifyClusterGen / mergeGeometriesGen: the same as generators (yield every few thousand vertices).
+// CPU (perf pass): the HLOD build and the on-demand terrain proxies run as generator jobs sliced into ≈ 0.2 ms steps under
+//   a per-quality frame budget (BUILD_MS: potato 2 ms … ultra 4 ms; no single 30–50 ms merge on a phone any more); the
+//   per-frame level evaluation (apply) only runs when the camera moved ≥ 1.5 m, every 8th frame (streamed chunk versions)
+//   or after invalidate() / quality / resize / lod changes. stats.applies counts evaluations.
 import * as THREE from 'three';
 
 export const LOD_PROFILES = Object.freeze({
@@ -69,7 +75,7 @@ export function lodProfile(q) { return LOD_PROFILES[q && q.name] || LOD_PROFILES
 
 const LEVELS = [400, 800, 1600];   // HLOD node sizes (m)
 const TYPES = ['bld', 'ter', 'lm'];
-const BUILD_MS = 5;               // time box per frame while proxies are built
+const BUILD_MS = { potato: 2, low: 2.5, medium: 3, high: 4, ultra: 4 };   // time box per frame (ms) while proxies are built (jobs are generators sliced into ≈ 0.2 ms steps)
 
 // ------------------------------------------------------------------------------------------- geometry helpers
 /**
@@ -77,13 +83,19 @@ const BUILD_MS = 5;               // time box per frame while proxies are built
  * faces of a box or the facets of a minaret do not average into one smooth blob); triangles that collapse are dropped.
  * Keeps position, normal, color, aux (whichever exist). Returns a new indexed BufferGeometry.
  */
-export function simplifyCluster(g, cell) {
+export function simplifyCluster(g, cell) { return drain(simplifyClusterGen(g, cell)); }
+/** Drive a generator job to completion; returns its return value. */
+function drain(it) { for (;;) { const r = it.next(); if (r.done) return r.value; } }
+const SLICE = 6000;                 // vertices / indices per generator step (≈ 0.1–0.3 ms on a phone)
+/** simplifyCluster as a generator: yields every SLICE vertices / triangles (time-sliced HLOD build), returns the geometry. */
+export function* simplifyClusterGen(g, cell) {
   const P = g.attributes.position, N = g.attributes.normal, Cc = g.attributes.color, A = g.attributes.aux;
   const n = P.count, inv = 1 / cell;
   const map = new Map(), rep = new Int32Array(n);
   let m = 0;
   const acc = { p: [], n: [], c: [], a: [], k: [] };
   for (let i = 0; i < n; i++) {
+    if (i % SLICE === SLICE - 1) yield;
     const x = P.getX(i), y = P.getY(i), z = P.getZ(i);
     const nx = N ? N.getX(i) : 0, ny = N ? N.getY(i) : 1, nz = N ? N.getZ(i) : 0;
     const oct = (nx > 0.2 ? 1 : nx < -0.2 ? 2 : 0) + (ny > 0.2 ? 3 : ny < -0.2 ? 6 : 0) + (nz > 0.2 ? 9 : nz < -0.2 ? 18 : 0);
@@ -110,6 +122,7 @@ export function simplifyCluster(g, cell) {
   const out = [];
   const seen = new Set();
   for (let t = 0; t < tn; t++) {
+    if (t % SLICE === SLICE - 1) yield;
     const a = rep[idx ? idx[t * 3] : t * 3], b = rep[idx ? idx[t * 3 + 1] : t * 3 + 1], c = rep[idx ? idx[t * 3 + 2] : t * 3 + 2];
     if (a === b || b === c || a === c) continue;
     // drop exact duplicates (same three clusters, any rotation)
@@ -125,7 +138,7 @@ export function simplifyCluster(g, cell) {
   if (col) res.setAttribute('color', new THREE.BufferAttribute(col, 3));
   if (aux) res.setAttribute('aux', new THREE.BufferAttribute(aux, 1));
   res.setIndex(new THREE.BufferAttribute(m > 65535 ? new Uint32Array(out) : new Uint16Array(out), 1));
-  res.computeBoundingBox(); res.computeBoundingSphere();
+  yield* boundsGen(res);
   return res;
 }
 
@@ -134,7 +147,22 @@ export function simplifyCluster(g, cell) {
  * (count = number of index entries to take from the start, default all). Attributes keep their array type /
  * normalisation; positions (and normals, when float) are transformed by matrix. Returns null when empty.
  */
-export function mergeGeometries(parts, names) {
+const _bv = new THREE.Vector3();
+/** computeBoundingBox + computeBoundingSphere of a (position-only, non-morphed) geometry, sliced: same results. */
+function* boundsGen(g) {
+  const P = g.attributes.position, n = P.count;
+  const box = g.boundingBox || (g.boundingBox = new THREE.Box3());
+  box.makeEmpty();
+  for (let i = 0; i < n; i++) { if (i % (SLICE * 2) === SLICE * 2 - 1) yield; box.expandByPoint(_bv.fromBufferAttribute(P, i)); }
+  const sph = g.boundingSphere || (g.boundingSphere = new THREE.Sphere());
+  box.getCenter(sph.center);
+  let maxSq = 0;
+  for (let i = 0; i < n; i++) { if (i % (SLICE * 2) === SLICE * 2 - 1) yield; maxSq = Math.max(maxSq, sph.center.distanceToSquared(_bv.fromBufferAttribute(P, i))); }
+  sph.radius = Math.sqrt(maxSq);
+}
+export function mergeGeometries(parts, names) { return drain(mergeGeometriesGen(parts, names)); }
+/** mergeGeometries as a generator (yields every ~SLICE vertices / indices), returns the geometry (or null). */
+export function* mergeGeometriesGen(parts, names) {
   let nv = 0, ni = 0;
   for (const p of parts) { nv += p.geometry.attributes.position.count; ni += p.count ?? (p.geometry.index ? p.geometry.index.count : p.geometry.attributes.position.count); }
   if (!nv || !ni) return null;
@@ -143,8 +171,10 @@ export function mergeGeometries(parts, names) {
   for (const nm of names) {
     const a = g0.attributes[nm]; if (!a) continue;
     arrays[nm] = { arr: new a.array.constructor(nv * a.itemSize), size: a.itemSize, norm: a.normalized };
+    yield;                                            // (big HLOD merges: tens of MB zero-filled per attribute)
   }
   const index = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
+  yield;
   const _v = new THREE.Vector3(), _n = new THREE.Matrix3();
   let vo = 0, io = 0;
   for (const p of parts) {
@@ -154,19 +184,20 @@ export function mergeGeometries(parts, names) {
       const src = g.attributes[nm], dst = arrays[nm];
       if (!src) continue;
       if (M && nm === 'position') {
-        for (let i = 0; i < cnt; i++) { _v.fromBufferAttribute(src, i).applyMatrix4(M); dst.arr[(vo + i) * 3] = _v.x; dst.arr[(vo + i) * 3 + 1] = _v.y; dst.arr[(vo + i) * 3 + 2] = _v.z; }
+        for (let i = 0; i < cnt; i++) { if (i % SLICE === SLICE - 1) yield; _v.fromBufferAttribute(src, i).applyMatrix4(M); dst.arr[(vo + i) * 3] = _v.x; dst.arr[(vo + i) * 3 + 1] = _v.y; dst.arr[(vo + i) * 3 + 2] = _v.z; }
       } else if (M && nm === 'normal' && !src.normalized) {
-        for (let i = 0; i < cnt; i++) { _v.fromBufferAttribute(src, i).applyMatrix3(_n).normalize(); dst.arr[(vo + i) * 3] = _v.x; dst.arr[(vo + i) * 3 + 1] = _v.y; dst.arr[(vo + i) * 3 + 2] = _v.z; }
-      } else dst.arr.set(src.array.subarray(0, cnt * dst.size), vo * dst.size);
+        for (let i = 0; i < cnt; i++) { if (i % SLICE === SLICE - 1) yield; _v.fromBufferAttribute(src, i).applyMatrix3(_n).normalize(); dst.arr[(vo + i) * 3] = _v.x; dst.arr[(vo + i) * 3 + 1] = _v.y; dst.arr[(vo + i) * 3 + 2] = _v.z; }
+      } else { dst.arr.set(src.array.subarray(0, cnt * dst.size), vo * dst.size); if (cnt > SLICE * 4) yield; }
     }
     const take = p.count ?? (g.index ? g.index.count : cnt);
-    if (g.index) { const ia = g.index.array; for (let i = 0; i < take; i++) index[io + i] = ia[i] + vo; }
+    if (g.index) { const ia = g.index.array; for (let i = 0; i < take; i++) { if (i % (SLICE * 4) === SLICE * 4 - 1) yield; index[io + i] = ia[i] + vo; } }
     else for (let i = 0; i < take; i++) index[io + i] = i + vo;
     vo += cnt; io += take;
+    yield;
   }
   for (const nm in arrays) out.setAttribute(nm, new THREE.BufferAttribute(arrays[nm].arr, arrays[nm].size, arrays[nm].norm));
   out.setIndex(new THREE.BufferAttribute(index, 1));
-  out.computeBoundingBox(); out.computeBoundingSphere();
+  yield* boundsGen(out);
   return out;
 }
 
@@ -208,7 +239,7 @@ const triCount = (g) => (g ? (g.index ? g.index.count : g.attributes.position.co
 export function createLod(game) {
   const stats = {
     ms: 0, buildMs: 0, nodes: [0, 0, 0], shown: { bld: [0, 0, 0], ter: [0, 0, 0], lm: [0, 0, 0] },
-    bldNear: 0, bldMid: 0, bldFar: 0, lmNear: 0, lmFar: 0, terNear: 0, terFar: 0, proxyTris: 0, lmFarTris: 0, lmNearTris: 0, ready: false, terProxies: 0, terBuildMs: 0,
+    bldNear: 0, bldMid: 0, bldFar: 0, lmNear: 0, lmFar: 0, terNear: 0, terFar: 0, proxyTris: 0, lmFarTris: 0, lmNearTris: 0, ready: false, terProxies: 0, terBuildMs: 0, applies: 0, stepMax: 0, stepAt: 0,
   };
   const levels = [[], [], []], maps = [new Map(), new Map(), new Map()];
   const bChunks = [], tChunks = [], lmItems = [], hills = [];   // hills: { mesh (merged), parts: [original meshes] }
@@ -305,8 +336,8 @@ export function createLod(game) {
           const it = { mesh: m, far: null, cell, x0: bb.min.x, z0: bb.min.z, x1: bb.max.x, z1: bb.max.z, r: s.radius, level: -1, farD: 0 };
           cell.lm.push(it); grow(cell, bb.min.x, bb.min.z, bb.max.x, bb.max.z); lmItems.push(it);
           stats.lmNearTris += triCount(g);
-          list.push(() => {
-            const fg = simplifyCluster(g, Math.min(3, Math.max(0.5, s.radius / 22)));
+          list.push(function* () {
+            const fg = yield* simplifyClusterGen(g, Math.min(3, Math.max(0.5, s.radius / 22)));
             const fm = new THREE.Mesh(fg, skylineMaterial(m.material, 'lm'));
             fm.name = 'lm-far'; fm.matrixAutoUpdate = false; fm.matrix.copy(m.matrix); fm.matrixWorld.copy(m.matrixWorld);
             fm.castShadow = false; fm.receiveShadow = true; fm.visible = false; fm.userData.skyline = true;
@@ -324,7 +355,7 @@ export function createLod(game) {
           c.parent = p; p.kids.push(c); grow(p, c.x0, c.z0, c.x1, c.z1);
         }
       }
-      for (let lv = 0; lv < LEVELS.length; lv++) for (const n of levels[lv]) list.push(() => buildNode(n));
+      for (let lv = 0; lv < LEVELS.length; lv++) for (const n of levels[lv]) list.push(() => buildNode(n, false));
       list.push(finish);
     });
     return list;
@@ -332,9 +363,20 @@ export function createLod(game) {
 
   /** Geometry that stands for node k: its own proxy, else its children's (a parent covers every descendant). */
   function collect(k, type) { return k.mesh[type] ? [k.mesh[type].geometry] : k.kids.flatMap((c) => collect(c, type)); }
-  function buildNode(n) {
+  /** Generator job: the proxies of node n (terOnly: just the on-demand L1 terrain proxy, see terJobs). */
+  /** Can a level-lv node's bld / lm proxy ever be shown with the current profile? (apply: active only when
+   *  d + size/2 < skyline and d beyond the far threshold — big nodes never qualify on the short potato / low skylines) */
+  function canShow(lv, type) {
+    if (lv === 0) return true;
+    const Q = q(), pr = P(), dd = Q.drawDistance || 480, detail = Q.detailDistance || 130, sky = Q.viewCap ? dd : Math.max(pr.skyline, dd);
+    const t = type === 'bld' ? detail * pr.mid : 60;
+    return t * (1 - pr.hyst) < sky - LEVELS[lv] * 0.5;
+  }
+  function* buildNode(n, terOnly, only = null) {
     for (const type of TYPES) {
-      if (buildingTer && type !== 'ter') continue;    // on-demand terrain proxy (terBuild)
+      if (terOnly && type !== 'ter') continue;        // on-demand terrain proxy (terBuild)
+      if (only && type !== only) continue;
+      if (!terOnly && n.lv > 0 && type !== 'ter' && !canShow(n.lv, type)) { n.skip = n.skip || {}; n.skip[type] = true; continue; }   // built later if the quality changes (lateJobs)
       if (type === 'ter' && n.lv > 0) continue;       // terrain: 400 m nodes only (bigger ones drew too much off-screen / beyond-fog ground)
       let parts;
       if (n.lv === 0) {
@@ -342,15 +384,17 @@ export function createLod(game) {
         else if (type === 'ter') {
           // full terrain incl. markings: all marking-free parts first, then every chunk's markings → farCount
           if (!n.ter.length) continue;
-          if (!buildingTer) { n.terLazy = true; continue; }      // merged on demand near the camera (see terJobs)
-          const g = mergeGeometries(n.ter.map((it) => ({ geometry: it.chunk.mesh.geometry })), ATTRS.ter);
+          if (!terOnly) { n.terLazy = true; continue; }      // merged on demand near the camera (see terJobs)
+          const g = yield* mergeGeometriesGen(n.ter.map((it) => ({ geometry: it.chunk.mesh.geometry })), ATTRS.ter);
+          if (!g) continue;
           const ia = g.index.array, keep = [], marks = [];
           let off = 0, vo = 0;
           for (const it of n.ter) {
             const gc = it.chunk.mesh.geometry, cnt = gc.index.count;
-            for (let k = 0; k < cnt; k++) (k < it.chunk.farCount ? keep : marks).push(ia[off + k]);
+            for (let k = 0; k < cnt; k++) { if (k % (SLICE * 4) === SLICE * 4 - 1) yield; (k < it.chunk.farCount ? keep : marks).push(ia[off + k]); }
             off += cnt; vo += gc.attributes.position.count;
           }
+          yield;
           n.terFarCount = keep.length; n.terFar = false; g.userData.farCount = keep.length;
           ia.set(keep, 0); ia.set(marks, keep.length);
           n.mesh.ter = proxy(g, 'ter', 0);
@@ -359,22 +403,46 @@ export function createLod(game) {
         else parts = n.lm.filter((it) => it.far).map((it) => ({ geometry: it.far.geometry, matrix: it.mesh.matrixWorld }));
       } else parts = n.kids.flatMap((k) => collect(k, type)).map((g) => ({ geometry: g, count: type === 'ter' && g.userData.farCount >= 0 ? g.userData.farCount : undefined }));
       if (n.lv > 0 && parts.length < 2) continue;          // a parent with one child would just duplicate it
-      if (parts.length) n.mesh[type] = proxy(mergeGeometries(parts, ATTRS[type]), type, n.lv);
+      if (parts.length) n.mesh[type] = proxy(yield* mergeGeometriesGen(parts, ATTRS[type]), type, n.lv);
+      if (n.skip) n.skip[type] = false;
+    }
+  }
+  /** After a quality change: build the skipped big-node proxies that can now be shown (bottom-up, time-sliced). */
+  const lateJobs = [];
+  function planLate() {
+    for (let lv = 1; lv < LEVELS.length; lv++) for (const n of levels[lv]) {
+      if (!n.skip) continue;
+      for (const type of ['bld', 'lm']) if (n.skip[type] && !n.mesh[type] && canShow(lv, type)) {
+        n.skip[type] = false;
+        lateJobs.push(function* () {
+          yield* buildNode(n, false, type);
+          const m = n.mesh[type], cul = game.culling && !game.culling.isStub && typeof game.culling.addStatic === 'function' ? game.culling : null;
+          if (m && cul) cul.addStatic(m, { kind: 'hlod' });
+          dirty = true;
+        });
+      }
+    }
+  }
+  let lateCur = null;
+  function lateStep(B) {
+    const t0 = performance.now();
+    while (performance.now() - t0 < B) {
+      if (!lateCur) { if (!lateJobs.length) return; lateCur = lateJobs.shift()(); }
+      if (lateCur.next().done) lateCur = null;
     }
   }
 
-  // ---- on-demand L1 terrain proxies
-  let buildingTer = false;
+  // ---- on-demand L1 terrain proxies (generator jobs: sliced into the per-frame build budget like the initial build)
   const terQueue = [];
-  function terBuild(n) {
-    buildingTer = true;
-    try { buildNode(n); } finally { buildingTer = false; }
+  let terJob = null, terNode = null;
+  function terDone(n) {
     const m = n.mesh.ter;
     if (m) {
       n.terFar = false;
       const cul = game.culling && !game.culling.isStub && typeof game.culling.addStatic === 'function' ? game.culling : null;
       if (cul && ready) cul.addStatic(m, { kind: 'hlod' });
       stats.terProxies++;
+      dirty = true;
     }
   }
   function terRelease(n) {
@@ -391,14 +459,26 @@ export function createLod(game) {
     const L = levels[0];
     for (let i = 0; i < L.length; i++) {
       const n = L[i];
-      if (!n.terLazy) continue;
+      if (!n.terLazy || n === terNode) continue;
       if (!n.mesh.ter && !n.terQ && n.d < terMax + 60) { n.terQ = true; terQueue.push(n); }
       else if (n.mesh.ter && n.d > terMax + 300) terRelease(n);
     }
-    if (terQueue.length) {
-      let bi = 0; for (let i = 1; i < terQueue.length; i++) if (terQueue[i].d < terQueue[bi].d) bi = i;
-      const n = terQueue[bi]; terQueue[bi] = terQueue[terQueue.length - 1]; terQueue.pop(); n.terQ = false;
-      if (!n.mesh.ter && n.d < terMax + 120) { const t0 = performance.now(); terBuild(n); stats.terBuildMs = Math.max(stats.terBuildMs || 0, performance.now() - t0); }
+  }
+  /** Advance the on-demand terrain proxy builds within `budget` ms (nearest queued node first). */
+  function terStep(budget, terMax) {
+    const t0 = performance.now();
+    while (performance.now() - t0 < budget) {
+      if (!terJob) {
+        if (!terQueue.length) return;
+        let bi = 0; for (let i = 1; i < terQueue.length; i++) if (terQueue[i].d < terQueue[bi].d) bi = i;
+        const n = terQueue[bi]; terQueue[bi] = terQueue[terQueue.length - 1]; terQueue.pop(); n.terQ = false;
+        if (n.mesh.ter || n.d >= terMax + 120) continue;
+        terNode = n; terJob = buildNode(n, true); stats.terBuildT0 = performance.now(); stats.terBuildWork = 0;
+      }
+      const a = performance.now();
+      const r = terJob.next();
+      stats.terBuildWork += performance.now() - a;
+      if (r.done) { const n = terNode; terJob = null; terNode = null; terDone(n); stats.terBuildMs = Math.max(stats.terBuildMs || 0, stats.terBuildWork); }
     }
   }
 
@@ -413,22 +493,32 @@ export function createLod(game) {
     ready = true; stats.ready = true;
   }
 
+  let cur = null;                  // generator job in progress
+  // menu backdrop (before play): hitches do not matter there, so the HLOD build gets a bigger slice and the skyline is
+  // complete sooner; in play the per-quality budget keeps every frame smooth
+  const budget = () => (game.mode === 'menu' || game.mode === 'boot' ? 8 : BUILD_MS[q().name] || 3);
   function buildStep() {
     if (!jobs) {
       const w = W();
       if (!w || !w.buildings || w.buildings.isStub || !w.buildings.chunks) { failed = true; return; }
       jobs = planJobs();
     }
-    const t0 = performance.now();
-    while (jobs.length && performance.now() - t0 < BUILD_MS) {
-      const j = jobs.shift();
-      try { j(); } catch (err) { failed = true; game._report && game._report('lod', 'build', err); jobs.length = 0; return; }
+    const t0 = performance.now(), B = budget();
+    while (performance.now() - t0 < B) {
+      try {
+        const a = performance.now();
+        if (cur) { if (cur.next().done) cur = null; }
+        else if (!jobs.length) break;
+        else { const r = jobs.shift()(); if (r && typeof r.next === 'function') cur = r; }
+        const d = performance.now() - a; if (d > stats.stepMax) { stats.stepMax = d; stats.stepAt = jobs.length; }
+      } catch (err) { failed = true; cur = null; game._report && game._report('lod', 'build', err); jobs.length = 0; return; }
     }
     stats.buildMs += performance.now() - t0;
   }
 
   // ------------------------------------------------------------------------------------------- per frame
-  let camX = 0, camY = 0, camZ = 0;
+  let camX = 0, camY = 0, camZ = 0, dirty = true, lastApply = -1e9;
+  const APPLY_MOVE = 1.5, APPLY_FRAMES = 8;
   function boxDist(o) {
     const dx = camX < o.x0 ? o.x0 - camX : camX > o.x1 ? camX - o.x1 : 0;
     const dz = camZ < o.z0 ? o.z0 - camZ : camZ > o.z1 ? camZ - o.z1 : 0;
@@ -457,7 +547,7 @@ export function createLod(game) {
   function apply() {
     const Q = q(), pr = P(), h = pr.hyst;
     const dd = Q.drawDistance || 480, detail = Q.detailDistance || 130;
-    const hl = Math.max(dd * pr.hlod, detail * pr.mid * 1.15), sky = Math.max(pr.skyline, dd);
+    const hl = Math.max(dd * pr.hlod, detail * pr.mid * 1.15), sky = Q.viewCap ? dd : Math.max(pr.skyline, dd);
     const Tb = detail * pr.mid, Tt = Math.max(60, dd * pr.mark), Tt1 = pr.terMerge ? -1 : Math.max(40, dd * 0.15), terMax = dd + 10;
     // landmark far distances (screen size, at the latest hl) → node thresholds = the largest inside
     for (let i = 0; i < lmItems.length; i++) { const it = lmItems[i]; it.farD = it.far ? Math.min(hl, Math.max(60, distForPx(it.r * 2, pr.lmPx))) : Infinity; }
@@ -577,6 +667,7 @@ export function createLod(game) {
       api.enabled = on;
       if (!on && ready) release();
       else for (const it of bChunks) it.level = -1;
+      dirty = true;
       if (game.events) game.events.emit('lod:changed', api);
     },
     select(prev, d, edges) { return select(prev, d, edges); },
@@ -588,26 +679,38 @@ export function createLod(game) {
       return d <= n ? 1 : d >= f ? 0 : 1 - (d - n) / (f - n);
     },
     vehLod2Dist() { return api.enabled ? P().veh2 : Infinity; },
-    charHideDist() { return (q().drawDistance || 480) * (api.enabled ? P().charHide : 0.6); },
+    charHideDist() { const Q = q(); return (Q.drawDistance || 480) * (Q.viewCap ? 1 : api.enabled ? P().charHide : 0.6); },
     charFreezeDist() { return api.enabled ? P().charFreeze : Infinity; },
     treeImpostorDist() { return api.enabled ? P().treeImp : Infinity; },
     tinyPropDist(size) { return api.enabled ? distForPx(size, P().pxMin) : Infinity; },
 
-    init() { updatePx(); },
+    init() {
+      updatePx();
+      if (game.events) for (const ev of ['quality:changed', 'lod:changed', 'resize']) game.events.on(ev, () => { dirty = true; if (ready && ev === 'quality:changed') planLate(); });
+    },
     lateUpdate() {
       if (!game.ready && game.ready !== undefined) return;
       const t0 = performance.now();
       frame++;
-      if ((frame & 31) === 1) updatePx();
+      if ((frame & 31) === 1) { const o = pxPerRad; updatePx(); if (o !== pxPerRad) dirty = true; }
       try {
         if (!ready) { if (!failed) buildStep(); }
         if (ready && api.enabled) {
-          const p = game.camera.position; camX = p.x; camY = p.y; camZ = p.z;
-          apply();
+          // every level choice is distance-based with ≥ 8 % hysteresis on edges of tens of metres: re-evaluate when the
+          // camera moved ≥ APPLY_MOVE m, every APPLY_FRAMES frames (streamed chunks: chunk.ver) or when invalidated
+          const p = game.camera.position, dx = p.x - camX, dy = p.y - camY, dz = p.z - camZ;
+          if (dirty || dx * dx + dy * dy + dz * dz >= APPLY_MOVE * APPLY_MOVE || frame - lastApply >= APPLY_FRAMES) {
+            camX = p.x; camY = p.y; camZ = p.z; dirty = false; lastApply = frame;
+            apply(); stats.applies++;
+          }
+          if (terJob || terQueue.length) terStep(Math.max(1, budget() * 0.75), (q().drawDistance || 480) + 10);
+          else if (lateCur || lateJobs.length) lateStep(budget());
         }
       } catch (err) { failed = true; game._report && game._report('lod', 'lateUpdate', err); }
       stats.ms = performance.now() - t0;
     },
+    /** Re-evaluate every LOD level on the next frame (the camera jumped, a mesh was swapped …). */
+    invalidate() { dirty = true; },
     dispose() {
       for (const m of proxyMeshes) m.geometry.dispose();
       for (const it of lmItems) if (it.far) { it.far.geometry.dispose(); if (it.far.parent) it.far.parent.remove(it.far); }

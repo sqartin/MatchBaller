@@ -6,6 +6,7 @@ import { Game } from '../core/game.js';
 import { makeStub } from '../core/stub.js';
 import { SYSTEM_NAMES } from '../systemNames.js';
 import { createDebug } from './debug.js';
+import { loadWorldBake } from '../world/worldBake.js';
 
 /**
  * @param {Object<string, function>} factories  e.g. { physics: createPhysics, world: createWorld }
@@ -15,9 +16,14 @@ export async function bootWith(factories, opts = {}) {
   const canvas = document.getElementById('game-canvas');
   const uiRoot = document.getElementById('ui-root');
   const root = document.getElementById('game-root');
+  // build-time world bake (world/worldBake.js): fetched in parallel with the Game set-up, needed by createWorldData()
+  const bakeP = loadWorldBake();
   const game = new Game({ canvas, uiRoot, root });
   window.__LODOS = game;
   const all = { debug: createDebug, ...factories };
+  const tB = performance.now();
+  await bakeP;
+  game.profiler.initMs.bake = Math.round(performance.now() - tB);
   for (const name of SYSTEM_NAMES) {
     let sys = null;
     if (all[name]) { try { sys = all[name](game); } catch (err) { game._report(name, 'create', err); } }

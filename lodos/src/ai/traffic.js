@@ -433,6 +433,7 @@ export function createTraffic(game) {
     return !!c;
   }
 
+  let disposedT = false;
   const sys = {
     name: 'traffic',
     enabled: true,
@@ -443,7 +444,16 @@ export function createTraffic(game) {
     get budget() { return { moving: budgetMoving(), parked: budgetParked() }; },
 
     init() {
-      try { prewarmVehicleModels(TYPES); } catch (err) { /* models are then built on first spawn */ }
+      // perf: the shared model geometry of the traffic types is built after the boot, one type per idle slot (it was ~1 s
+      // of the boot on a weak phone); a type spawned before its turn is simply built on that first spawn, as before
+      const pend = TYPES.slice();
+      const warm = () => {
+        if (disposedT || !pend.length) return;
+        try { prewarmVehicleModels([pend.shift()]); } catch (err) { /* built on first spawn */ }
+        if (pend.length) idle();
+      };
+      const idle = () => (typeof requestIdleCallback === 'function' ? requestIdleCallback(warm, { timeout: 600 }) : setTimeout(warm, 40));
+      if (game.ready) idle(); else offs.push(game.events.once('game:ready', idle));
       const ev = game.events;
       offs.push(ev.on('vehicle:mode', (e) => {
         if (selfSwitch || !e || e.mode !== 'physics' || e.prev !== 'kinematic') return;
@@ -543,6 +553,7 @@ export function createTraffic(game) {
     },
 
     dispose() {
+      disposedT = true;
       sys.clearArea(null, Infinity, 0);
       if (real(game.characters)) for (let i = walkers.length - 1; i >= 0; i--) game.characters.remove(walkers[i].character);
       walkers.length = 0;

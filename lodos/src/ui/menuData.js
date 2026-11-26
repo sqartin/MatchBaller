@@ -7,6 +7,7 @@ import { QUALITY_ORDER, QUALITY_LABELS } from '../core/config.js';
 export const SETTINGS_TABS = [
   { id: 'gfx', label: 'Grafik', icon: 'display', rows: [
     { key: 'quality', label: 'Grafik kalitesi', type: 'seg', options: ['auto', ...QUALITY_ORDER].map((q) => [q, QUALITY_LABELS[q] || q]), hint: 'Otomatik: cihazına göre seçer, kare hızı düşerse kendiliğinden bir kademe iner.' },
+    { key: 'viewDistance', label: 'Görüş mesafesi', hint: 'Bu mesafede tam sis başlar, ötesi hiç çizilmez. Kısa mesafe = daha yüksek FPS.', type: 'seg', options: [['auto', 'Otomatik'], ['30', '30 m'], ['60', '60 m'], ['100', '100 m'], ['150', '150 m'], ['250', '250 m'], ['400', '400 m'], ['700', '700 m']], def: 'auto' },
     { key: 'adaptiveResolution', label: 'Uyarlanabilir çözünürlük', hint: 'Kare hızı düşünce çözünürlüğü kendiliğinden azaltır.', type: 'toggle' },
     { key: 'occlusion', label: 'Gizli nesneleri çizme', hint: 'Binaların arkasında kalanları çizmeyerek kare hızını artırır.', type: 'toggle' },
     { key: 'showFps', label: 'FPS göstergesi', type: 'toggle' },
