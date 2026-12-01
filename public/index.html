@@ -7,7 +7,7 @@
   <title>Match Baller</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <meta name="description" content="Online futbol bilgi düellosu. İki kulüpte de oynamış futbolcuyu rakibinden önce bul.">
+  <meta name="description" content="Online futbol bilgi düellosu. Kulüp – Kulüp, Ülke – Kulüp, Liste Savaşı, Kariyer Yolu ve 3x3 Izgara modlarında rakibinden önce bul.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Russo+One&display=swap" rel="stylesheet">
@@ -120,6 +120,24 @@
           </span>
           <span class="mode-text"><strong data-i18n="mode_nc"></strong><small data-i18n="mode_nc_desc"></small></span>
         </button>
+        <button class="mode-card" data-mode="ls">
+          <span class="mode-art" aria-hidden="true">
+            <span class="mode-chip mode-club"></span><span class="mode-list-art">1<br>2<br>3</span><span class="mode-chip mode-club"></span>
+          </span>
+          <span class="mode-text"><strong data-i18n="mode_ls"></strong><small data-i18n="mode_ls_desc"></small><em class="mode-new" data-i18n="new_badge"></em></span>
+        </button>
+        <button class="mode-card" data-mode="cp">
+          <span class="mode-art" aria-hidden="true">
+            <span class="mode-path"><i></i><i></i><i></i><b>?</b></span>
+          </span>
+          <span class="mode-text"><strong data-i18n="mode_cp"></strong><small data-i18n="mode_cp_desc"></small><em class="mode-new" data-i18n="new_badge"></em></span>
+        </button>
+        <button class="mode-card" data-mode="gr">
+          <span class="mode-art" aria-hidden="true">
+            <span class="mode-grid-art"><i class="x"></i><i></i><i class="o"></i><i></i><i class="x"></i><i></i><i class="o"></i><i></i><i class="x"></i></span>
+          </span>
+          <span class="mode-text"><strong data-i18n="mode_gr"></strong><small data-i18n="mode_gr_desc"></small><em class="mode-new" data-i18n="new_badge"></em></span>
+        </button>
       </div>
     </section>
 
@@ -184,7 +202,7 @@
         <button class="btn btn-white" id="logout-btn" data-i18n="logout"></button>
         <button class="link-danger" id="delete-account-btn" type="button" data-i18n="delete_account"></button>
       </div>
-      <p class="version"><a href="/privacy.html" target="_blank" rel="noopener" data-i18n="privacy"></a> · Match Baller v1.0</p>
+      <p class="version"><a href="/privacy.html" target="_blank" rel="noopener" data-i18n="privacy"></a> · Match Baller v1.1</p>
     </section>
 
     <!-- Rakip aranıyor -->
@@ -220,8 +238,23 @@
         </div>
         <div class="side side-opp" id="side-opp"></div>
       </div>
+      <!-- Kariyer Yolu: gizli futbolcunun kulüpleri -->
+      <div class="career" id="career" hidden>
+        <ol class="career-path" id="career-path"></ol>
+        <div class="career-hints" id="career-hints" aria-live="polite"></div>
+        <div class="center-circle center-circle-sm">
+          <svg viewBox="0 0 100 100" aria-hidden="true"><circle class="ring-bg" cx="50" cy="50" r="44"/><circle class="ring" id="ring-cp" cx="50" cy="50" r="44"/></svg>
+          <span id="game-count-cp">90</span>
+        </div>
+      </div>
       <p class="hint" id="game-hint"></p>
-      <div class="guess-wrap">
+      <!-- Liste Savaşı: anlık skor ve bulunan futbolcular -->
+      <div class="list-board" id="list-board" hidden>
+        <div class="lb-col lb-col-me"><b id="list-me">0</b><ul id="list-me-names"></ul></div>
+        <div class="lb-col lb-col-opp"><b id="list-opp">0</b><ul id="list-opp-names"></ul></div>
+      </div>
+      <p class="list-left" id="list-left" aria-live="polite"></p>
+      <div class="guess-wrap" id="guess-wrap">
         <form id="guess-form" class="guess">
           <input id="guess-input" data-i18n-ph="guess_ph" autocomplete="off" autocapitalize="words" spellcheck="false"
                  role="combobox" aria-autocomplete="list" aria-controls="suggest" aria-expanded="false" disabled>
@@ -235,6 +268,22 @@
       </div>
       <p class="opp-attempts" id="opp-attempts"></p>
       <ul class="tries" id="tries"></ul>
+    </section>
+
+    <!-- 3x3 Izgara -->
+    <section class="screen" id="screen-grid" hidden>
+      <div class="grid-head" aria-live="polite">
+        <p class="grid-turn" id="grid-turn"></p>
+        <div class="board"><span class="board-count" id="grid-count">25</span></div>
+      </div>
+      <div class="timebar"><span id="grid-bar"></span></div>
+      <div class="ttt" id="ttt" role="grid"></div>
+      <p class="hint" id="grid-hint"></p>
+      <div id="grid-guess-slot"></div>
+      <div class="pass-row">
+        <button class="btn btn-white btn-pass" id="grid-pass" type="button" disabled data-i18n="grid_skip"></button>
+        <p class="pass-status" id="grid-status" aria-live="polite"></p>
+      </div>
     </section>
 
     <!-- Sonuç -->

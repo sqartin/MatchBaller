@@ -1,7 +1,6 @@
 # Match Baller
 
-Online, 1'e 1 futbol bilgi düellosu (mobil web / PWA).
-İki oyuncu 25 saniyede birer kulüp seçer. İki kulüpte de oynamış bir futbolcuyu ilk yazan kazanır.
+Online, 1'e 1 futbol bilgi düellosu (mobil web / PWA). Beş mod: Kulüp – Kulüp, Ülke – Kulüp, Liste Savaşı, Kariyer Yolu ve 3x3 Izgara.
 
 ## Çalıştırma
 
@@ -17,7 +16,7 @@ Tarayıcıda http://localhost:3000 adresini aç. Test için iki sekme aç ya da 
 - `data/teams.json`: Wikidata'dan indirilen ~5500 aktif futbol kulübü. Güncellemek için `npm run fetch-teams` komutunu çalıştır (`-- --min-sitelinks=3` ile daha küçük kulüpler de gelir).
 - Ortak futbolcular maç başında Wikidata'dan (P54 "oynadığı takım") canlı sorgulanır, sonuç önbelleğe alınır.
 - `data/teams.json` armaları: önce Wikidata, eksikler Wikipedia makalesinin ana görselinden (`npm run fetch-logos`). 5506 kulübün 5216'sında arma var, kalanlarda baş harfli forma gösterilir.
-- `data/players.json`: otomatik tamamlama için ~92 bin futbolcu, ünlülüğe göre sıralı, fotoğraflı olanlar Commons'tan (`npm run fetch-players`).
+- `data/players.json`: otomatik tamamlama için ~117 bin futbolcu (en az 5 Wikipedia dilinde makalesi olanlar), ünlülüğe göre sıralı, fotoğraflı olanlar Commons'tan (`npm run fetch-players`).
 - `data/users.json`: oyuncu profilleri ve G/B/M istatistikleri.
 - Sunucu kulüp, arma ve futbolcu listelerini günde bir kez kendisi yeniler (`server/refresh.js`). Kapatmak için `AUTO_REFRESH=0`.
 - Maç cevapları her maçta Wikidata'dan canlı çekilir (6 saat önbellek). Wikidata topluluk tarafından güncellenir; çok yeni transferler birkaç gün gecikebilir.
@@ -26,7 +25,7 @@ Tarayıcıda http://localhost:3000 adresini aç. Test için iki sekme aç ya da 
 
 - Maç **ilk 3 raundu alan** tarafından kazanılır (en fazla 9 raund; sonra skora bakılır). Skor maç boyunca üstte görünür.
 - Her raund: 25 sn seçim → ikisi de seçince **3-2-1** geri sayım → 90 sn tahmin → 5 sn raund sonucu.
-- Ülke-Kulüp modunda roller her raund yer değiştirir. Maç sırasında çıkan oyuncu hükmen kaybeder.
+- Ülke-Kulüp modunda roller her raund yer değiştirir. 3x3 Izgara'da maçı 2 raund alan kazanır, Liste Savaşı'nda raund 60 sn sürer. Maç sırasında çıkan oyuncu hükmen kaybeder.
 - Ses efektleri (`public/sfx.js`) Web Audio ile anında üretilir; ses dosyası yoktur. Ayarlardan kapatılabilir.
 
 ## Sıralama, kupa ve ligler
@@ -41,6 +40,10 @@ Tarayıcıda http://localhost:3000 adresini aç. Test için iki sekme aç ya da 
 
 - **Kulüp – Kulüp:** iki oyuncu da kulüp seçer; iki kulüpte de oynamış futbolcu aranır.
 - **Ülke – Kulüp:** biri ülke, diğeri kulüp seçer (roller rastgele). O ülkenin vatandaşı ya da o ülke adına oynayan (Wikidata P27/P1532) ve o kulüpte oynamış futbolcu aranır.
+- **Liste Savaşı:** iki oyuncu birer kulüp seçer. 60 saniyede iki kulüpte de oynamış futbolcuları yazarsınız; her futbolcu bir kez sayılır (önce yazan alır). Daha çok bulan raundu alır. Raund sonunda kimsenin bulamadığı cevaplar gösterilir.
+- **Kariyer Yolu:** seçim yok. Gizli bir futbolcunun kulüp kariyeri (yıllar, kiralıklar) gösterilir; adını ilk yazan raundu alır. Her 20 saniyede bir ipucu açılır: mevki, doğum yılı, ülke, baş harfler. Futbolcular en tanınmış ~1200 kişiden seçilir; kariyer en az 3 farklı kulüp içermeli, altyapı/B takımları gösterilmez (`server/career.js`).
+- **3x3 Izgara:** satırlarda 3 kulüp, sütunlarda 3 kulüp ya da ülke. Oyuncular sırayla (25 sn) bir hücre seçip satıra ve sütuna uyan futbolcuyu yazar; doğruysa hücre onundur. Bir futbolcu ızgarada bir kez kullanılabilir. Yatay, dikey ya da çapraz 3'lü yapan raundu alır; 20 hamlede kimse yapamazsa çok hücre alan kazanır. Maç 2 raund alan tarafından kazanılır. Her hücrede en az 2 cevap olacak şekilde üretilir (`server/grid.js`).
+- Kariyer bulmacaları ve ızgaralar sunucu açılınca arka planda hazırlanır (havuz), böylece maç başında Wikidata beklenmez. Kapatmak için `PREWARM=0`.
 - `data/countries.json`: bağımsız devletler + İngiltere, İskoçya, Galler, Kuzey İrlanda, Hollanda, Danimarka (`npm run fetch-countries`).
 
 ## Bot rakip
@@ -66,6 +69,10 @@ Client ID yoksa sadece misafir girişi görünür.
 ## Test
 
 `node scripts/e2e.mjs`: iki sahte oyuncuyla eşleşme, aynı takım engeli, yanlış ve doğru tahmin. Sunucu açık olmalı.
+
+`node scripts/e2e-modes.mjs`: Liste Savaşı, Kariyer Yolu ve 3x3 Izgara (sıra, pas, 3'lü, maç sonu). `node scripts/e2e-bot-modes.mjs`: botun yeni modlarda oynadığını kontrol eder (sunucu `BOT_AFTER_MS=2000` ile).
+
+> Kurumsal proxy arkasında veri betiklerini çalıştırırken Node'un `fetch`'i proxy'yi kullansın diye `NODE_USE_ENV_PROXY=1` ver (Node 22.21+).
 
 ## Play Store
 

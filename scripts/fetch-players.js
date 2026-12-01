@@ -1,10 +1,10 @@
 // Otomatik tamamlama için futbolcu dizini: ad, fotoğraf, ünlülük (Wikipedia dil sayısı).
 // Doğru cevapları sızdırmaz: tüm ünlü futbolcular listede, seçilen takımlardan bağımsız.
-// Kullanım: npm run fetch-players [-- --min-sitelinks=6]
+// Kullanım: npm run fetch-players [-- --min-sitelinks=5]
 import { readFile, writeFile } from 'node:fs/promises';
 
 const minArg = process.argv.find(a => a.startsWith('--min-sitelinks='));
-const MIN = minArg ? Number(minArg.split('=')[1]) : 6;
+const MIN = minArg ? Number(minArg.split('=')[1]) : 5;
 const UA = 'MatchBallerGame/0.1 (football trivia game)';
 
 // Ünlülüğe göre dilimler: tek sorguda zaman aşımı olmasın

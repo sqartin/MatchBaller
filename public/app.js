@@ -35,10 +35,11 @@ const settings = {
   vibration: store.get('vibration') !== '0',
 };
 setLang(pickInitialLang(store.get('lang')));
-state.mode = store.get('mode') === 'nc' ? 'nc' : 'cc';
+const MODES = ['cc', 'nc', 'ls', 'cp', 'gr'];
+state.mode = MODES.includes(store.get('mode')) ? store.get('mode') : 'cc';
 
 function translatePage() {
-  applyI18n(document, { pick: PICK_SEC, round: ROUND_SEC, wins: WINS_NEEDED });
+  applyI18n(document, { pick: PICK_SEC, round: ROUND_SEC, wins: state.winsNeeded || WINS_NEEDED });
   if (state.user) renderUser(state.user);
 }
 
@@ -387,11 +388,26 @@ function setInMatch(on) {
   document.body.classList.toggle('in-match', on);
   $('scorebar').hidden = !on;
 }
+// Ekranın düzeni moda göre değişir (Kariyer Yolu'nda kulüp kartları yerine kariyer listesi)
+function setModeLayout(mode) {
+  for (const m of MODES) document.body.classList.toggle(`mode-${m}`, m === mode);
+  $('career').hidden = mode !== 'cp';
+  $('list-board').hidden = mode !== 'ls';
+  $('list-left').textContent = '';
+  // Tahmin kutusu: ızgarada ızgara ekranına, diğer modlarda maç ekranına taşınır
+  const wrap = $('guess-wrap');
+  if (mode === 'gr') $('grid-guess-slot').appendChild(wrap);
+  else if (wrap.parentElement.id === 'grid-guess-slot') $('list-left').after(wrap);
+  wrap.hidden = false;
+}
 
-socket.on('match:found', ({ mode, opponent }) => {
+socket.on('match:found', ({ mode, opponent, winsNeeded }) => {
   clearTimers();
   state.mode = mode;
   state.opponent = opponent;
+  state.winsNeeded = winsNeeded || WINS_NEEDED;
+  document.querySelector('#scorebar [data-i18n="first_to"]').textContent = t('first_to', { wins: state.winsNeeded });
+  setModeLayout(mode);
   $('sb-me-name').textContent = state.user.name;
   setAvatar($('sb-me-avatar'), state.user);
   $('sb-opp-name').textContent = opponent.name;
@@ -434,24 +450,71 @@ socket.on('round:pick', async ({ round, role, opponentRole, pickMs, score }) => 
 });
 socket.on('opponent:picked', () => { $('opp-picked').hidden = false; sfx('oppPicked'); });
 
+function resetGameInputs() {
+  $('tries').innerHTML = '';
+  $('opp-attempts').textContent = '';
+  $('guess-input').value = '';
+  $('guess-input').disabled = $('guess-btn').disabled = true;
+  $('list-me').textContent = $('list-opp').textContent = '0';
+  $('list-me-names').innerHTML = $('list-opp-names').innerHTML = '';
+  $('list-left').textContent = '';
+  resetPass();
+}
+
 socket.on('match:teams', ({ mode, teams }) => {
   clearTimers();
-  $('game-hint').textContent = t(mode === 'nc' ? 'game_hint_nc' : 'game_hint');
+  $('game-hint').textContent = t(mode === 'nc' ? 'game_hint_nc' : mode === 'ls' ? 'game_hint_ls' : 'game_hint');
   const mine = teams.find(x => x.userId === state.user.id);
   const theirs = teams.find(x => x.userId !== state.user.id);
   const side = (s, who) => `${crest(s.team)}<span>${esc(s.team.name)}<small>${esc(s.kind === 'country' ? t('country') : s.team.country)}</small></span><span class="who">${esc(who)}${s.random ? ` (${esc(t('random'))})` : ''}</span>`;
   $('side-me').innerHTML = side(mine, t('you'));
   $('side-opp').innerHTML = side(theirs, state.opponent.name);
-  $('game-count').textContent = String(ROUND_SEC);
+  $('game-count').textContent = String(mode === 'ls' ? 60 : ROUND_SEC);
   $('ring').style.strokeDashoffset = 0;
   $('ring').style.stroke = '';
-  $('tries').innerHTML = '';
-  $('opp-attempts').textContent = '';
-  $('guess-input').value = '';
-  $('guess-input').disabled = $('guess-btn').disabled = true;
-  resetPass();
+  resetGameInputs();
   show('game');
 });
+
+// ---------- Kariyer Yolu ----------
+// 2015–2019 → "2015–19", tek yıl → "2015", devam ediyor → "2023–"
+const yrs = c => (c.to === c.from ? String(c.from) : `${c.from}–${c.to ? String(c.to).slice(-2) : ''}`);
+socket.on('career:clues', ({ round, clubs, score }) => {
+  clearTimers();
+  hideOverlays();
+  renderScore(score, round);
+  $('career-path').innerHTML = clubs.map((c, i) => `<li style="animation-delay:${i * 60}ms">
+    <span class="yrs">${esc(yrs(c))}</span>${crest(c)}<span>${esc(c.name)}${c.loan ? `<em class="loan">${esc(t('loan'))}</em>` : ''}${c.country ? `<small>${esc(c.country)}</small>` : ''}</span></li>`).join('');
+  $('career-hints').innerHTML = '';
+  $('game-hint').textContent = t('game_hint_cp');
+  $('game-count-cp').textContent = String(ROUND_SEC);
+  $('ring-cp').style.strokeDashoffset = 0;
+  $('ring-cp').style.stroke = '';
+  resetGameInputs();
+  show('game');
+});
+socket.on('career:hint', ({ kind, value }) => {
+  const text = kind === 'birth' ? t('hint_birth', { y: value })
+    : kind === 'position' ? t(`pos_${value}`)
+      : kind === 'country' ? (getLang() === 'tr' ? value.name : value.en || value.name)
+        : value;
+  const flag = kind === 'country' && value.flag ? `<img src="${esc(value.flag)}" alt="">` : '';
+  $('career-hints').insertAdjacentHTML('beforeend', `<span>${flag}${esc(text)}</span>`);
+  sfx('oppPicked'); buzz(30);
+});
+
+// ---------- Liste Savaşı ----------
+socket.on('list:claim', ({ by, player, counts, left }) => {
+  $('list-me').textContent = counts.me;
+  $('list-opp').textContent = counts.opp;
+  $(by === 'me' ? 'list-me-names' : 'list-opp-names').insertAdjacentHTML('afterbegin', `<li>${esc(player.name)}</li>`);
+  $('list-left').textContent = left > 0 && left <= 5 ? t('list_left', { n: left }) : '';
+  if (by === 'opp') { sfx('oppPicked'); bumpList('list-opp'); } else bumpList('list-me');
+});
+function bumpList(id) {
+  const el = $(id);
+  el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump');
+}
 
 // 3 - 2 - 1 - Başla!
 socket.on('round:countdown', ({ ms }) => {
@@ -506,14 +569,17 @@ socket.on('round:start', ({ roundMs }) => {
   $('guess-input').focus();
   const end = Date.now() + roundMs;
   const C = 276.5;
+  const cp = state.mode === 'cp';
+  const count = $(cp ? 'game-count-cp' : 'game-count');
+  const ring = $(cp ? 'ring-cp' : 'ring');
   const tick = () => {
     const left = Math.max(0, end - Date.now());
     const sec = Math.ceil(left / 1000);
     if (sec !== tick.last && sec <= 5 && sec > 0) sfx('tick');
     tick.last = sec;
-    $('game-count').textContent = sec;
-    $('ring').style.strokeDashoffset = C * (1 - left / roundMs);
-    $('ring').style.stroke = left < 10000 ? 'var(--red)' : '';
+    count.textContent = sec;
+    ring.style.strokeDashoffset = C * (1 - left / roundMs);
+    ring.style.stroke = left < 10000 ? 'var(--red)' : '';
   };
   tick();
   state.timers.push(setInterval(tick, 250));
@@ -588,11 +654,22 @@ async function sendGuess(pick) {
   closeSuggest();
   // Cevap listesi henüz yükleniyorsa sunucu bekletir; bu sırada butonda durum göster
   const btn = $('guess-btn');
+  if (state.mode === 'gr') return sendGridGuess(text, pick?.id);
   const slow = setTimeout(() => { btn.textContent = t('checking'); btn.disabled = true; }, 400);
   const r = await emit('guess', { text, id: pick?.id });
   clearTimeout(slow);
   btn.textContent = t('send'); btn.disabled = false;
   if (!r.ok) return;
+  if (state.mode === 'ls' && (r.correct || r.taken)) {
+    // Liste Savaşı: doğru cevap raundu bitirmez, yazmaya devam
+    if (r.taken) {
+      $('tries').insertAdjacentHTML('beforeend', `<li class="taken">${esc(t(r.taken === 'me' ? 'taken_me' : 'taken_opp', { p: r.player }))}</li>`);
+      buzz(60);
+    } else { sfx('pick'); buzz(30); }
+    input.value = '';
+    input.focus();
+    return;
+  }
   if (!r.correct) {
     $('tries').insertAdjacentHTML('beforeend', `<li>${esc(text)}</li>`);
     sfx('wrong'); buzz(120);
@@ -608,9 +685,15 @@ socket.on('opponent:attempt', ({ count }) => {
   $('opp-attempts').textContent = t('opp_attempts', { name: state.opponent.name, n: count });
 });
 
-const reasonText = (reason, result, p) =>
-  reason === 'found' ? t(result === 'win' ? 'r_found_win' : 'r_found_loss', { p })
-    : reason === 'none' && state.mode === 'nc' ? t('r_none_nc') : t(`r_${reason}`);
+function reasonText({ reason, result, player, reveal, counts }) {
+  if (reason === 'found') return t(result === 'win' ? 'r_found_win' : 'r_found_loss', { p: player });
+  if (reveal && (reason === 'timeout' || reason === 'pass')) return t('r_cp_reveal', { p: reveal.name });
+  if (reason === 'list') return t(`r_list_${result}`, { me: counts?.me ?? 0, opp: counts?.opp ?? 0 });
+  if (reason === 'grid_line') return t(result === 'win' ? 'r_grid_line_win' : 'r_grid_line_loss');
+  if (reason === 'grid_count') return t(result === 'draw' ? 'r_grid_draw' : 'r_grid_count', { name: result === 'win' ? t('you') : state.opponent.name });
+  if (reason === 'none' && state.mode === 'nc') return t('r_none_nc');
+  return t(`r_${reason}`);
+}
 
 function hideOverlays() {
   $('countdown').hidden = true;
@@ -618,21 +701,22 @@ function hideOverlays() {
 }
 
 // Raund sonucu: oyun ekranının üstünde kart, birkaç saniye sonra sıradaki raund
-socket.on('round:end', ({ reason, result, player, playerImage, sample, answerCount, score, matchOver }) => {
+socket.on('round:end', ({ reason, result, player, playerImage, sample, answerCount, score, matchOver, reveal, counts }) => {
   clearTimers();
   closeSuggest();
   $('guess-input').disabled = $('guess-btn').disabled = true;
   $('pass-btn').disabled = true;
+  $('grid-pass').disabled = true;
   $('countdown').hidden = true;
   const card = $('round-result');
   card.className = `round-result ${result}`;
   $('rr-title').textContent = t(`round_${result}`);
-  $('rr-text').textContent = reasonText(reason, result, player);
+  $('rr-text').textContent = reasonText({ reason, result, player, reveal, counts });
   const photo = $('rr-photo');
   photo.hidden = !playerImage;
   photo.onerror = () => { photo.hidden = true; };
   if (playerImage) photo.src = playerImage; else photo.removeAttribute('src');
-  $('rr-sample').innerHTML = answerCount && reason !== 'found'
+  $('rr-sample').innerHTML = answerCount && reason !== 'found' && !reveal && state.mode !== 'gr' && sample.length
     ? `${esc(t('sample_list', { n: answerCount }))} <strong>${sample.slice(0, 6).map(esc).join(', ')}</strong>`
     : '';
   $('rr-next').textContent = matchOver ? '' : t('next_round');
@@ -665,6 +749,7 @@ socket.on('match:end', ({ result, forfeit, score, me, progress }) => {
   closeSuggest();
   hideOverlays();
   setInMatch(false);
+  setModeLayout(null);
   renderUser(me);
   $('result-photo').hidden = true;
   $('result-title').textContent = t(result);
@@ -693,6 +778,102 @@ socket.on('match:end', ({ result, forfeit, score, me, progress }) => {
   show('result');
 });
 
+// ---------- 3x3 Izgara ----------
+const grid = { cell: null, myTurn: false, owners: Array(9).fill(null) };
+function gridHead(side) {
+  const team = side.team || { name: '?', id: 'Q0' };
+  return `<div class="ttt-head">${crest(team)}<span>${esc(team.name)}</span></div>`;
+}
+function renderGrid() {
+  const cells = $('ttt').querySelectorAll('.ttt-cell');
+  cells.forEach((b, i) => {
+    const own = grid.owners[i];
+    b.disabled = !!own || !grid.myTurn;
+    b.setAttribute('aria-pressed', grid.cell === i);
+    b.classList.toggle('own-me', own?.by === 'me');
+    b.classList.toggle('own-opp', own?.by === 'opp');
+    b.innerHTML = own ? `${face(own.player)}<span class="cell-name">${esc(own.player.name)}</span>` : '<span class="cell-plus">+</span>';
+  });
+  $('grid-turn').textContent = t(grid.myTurn ? 'grid_your_turn' : 'grid_opp_turn', { name: state.opponent?.name || '' });
+  $('grid-turn').classList.toggle('mine', grid.myTurn);
+  $('grid-pass').disabled = !grid.myTurn;
+  const canType = grid.myTurn && grid.cell !== null;
+  $('guess-input').disabled = $('guess-btn').disabled = !canType;
+  $('grid-hint').textContent = grid.myTurn ? t(grid.cell === null ? 'grid_hint_pick' : 'grid_hint_type') : '';
+}
+function gridTimer(ms) {
+  clearTimers();
+  const end = Date.now() + ms;
+  const tick = () => {
+    const left = Math.max(0, end - Date.now());
+    const sec = Math.ceil(left / 1000);
+    if (grid.myTurn && sec !== tick.last && sec <= 5 && sec > 0) sfx('tick');
+    tick.last = sec;
+    $('grid-count').textContent = sec;
+    $('grid-bar').style.transform = `scaleX(${left / ms})`;
+    document.querySelector('#screen-grid .board').classList.toggle('urgent', left < 5000);
+  };
+  tick();
+  state.timers.push(setInterval(tick, 100));
+}
+socket.on('grid:start', ({ round, rows, cols, myTurn, turnMs, score }) => {
+  clearTimers();
+  hideOverlays();
+  renderScore(score, round);
+  grid.cell = null; grid.myTurn = myTurn; grid.owners = Array(9).fill(null);
+  const ttt = $('ttt');
+  ttt.innerHTML = '<div></div>' + cols.map(gridHead).join('')
+    + rows.map((r, ri) => gridHead(r) + [0, 1, 2].map(ci => `<button class="ttt-cell" type="button" data-cell="${ri * 3 + ci}"></button>`).join('')).join('');
+  $('guess-input').value = '';
+  $('grid-status').textContent = '';
+  closeSuggest();
+  renderGrid();
+  show('grid');
+  gridTimer(turnMs);
+  if (myTurn) { sfx('go'); buzz(40); }
+});
+$('ttt').addEventListener('click', e => {
+  const b = e.target.closest('.ttt-cell');
+  if (!b || b.disabled) return;
+  grid.cell = Number(b.dataset.cell);
+  renderGrid();
+  sfx('click');
+  $('guess-input').focus();
+});
+async function sendGridGuess(text, id) {
+  if (grid.cell === null || !grid.myTurn) return;
+  const cell = grid.cell;
+  $('guess-btn').disabled = true;
+  const r = await emit('grid:guess', { cell, text, id });
+  if (r?.used) $('grid-status').textContent = t('grid_used');
+  $('guess-input').value = '';
+}
+$('grid-pass').addEventListener('click', async () => {
+  if (!grid.myTurn) return;
+  $('grid-pass').disabled = true;
+  await emit('pass', {});
+});
+socket.on('grid:move', ({ by, cell, correct, player, text, timeout, pass: passed, myTurn, turnMs }) => {
+  if (correct) {
+    grid.owners[cell] = { by, player };
+    sfx(by === 'me' ? 'roundWin' : 'oppPicked');
+    buzz(by === 'me' ? [40, 30, 40] : 60);
+  } else if (by === 'me' && !timeout && !passed) { sfx('wrong'); buzz(120); }
+  $('grid-status').textContent = timeout ? t(by === 'me' ? 'grid_timeout_me' : 'grid_timeout_opp', { name: state.opponent.name })
+    : passed ? t(by === 'me' ? 'grid_pass_me' : 'grid_pass_opp', { name: state.opponent.name })
+      : correct ? '' : t(by === 'me' ? 'grid_wrong_me' : 'grid_wrong_opp', { name: state.opponent.name, p: text || '' });
+  grid.myTurn = myTurn;
+  grid.cell = null;
+  closeSuggest();
+  renderGrid();
+  if (cell !== null && cell !== undefined) {
+    const b = $('ttt').querySelector(`[data-cell="${cell}"]`);
+    b?.classList.remove('flash', 'miss'); void b?.offsetWidth; b?.classList.add(correct ? 'flash' : 'miss');
+  }
+  gridTimer(turnMs);
+  if (myTurn) buzz(30);
+});
+
 // ---------- Başlat ----------
 socket.on('connect', async () => {
   const s = savedSession();
@@ -700,7 +881,7 @@ socket.on('connect', async () => {
   // eski sürümden kalan misafir oturumu
   if (s?.guestId) return login({ guestId: s.guestId, name: s.name }, { silent: true });
 });
-socket.on('disconnect', () => { if (state.user) { clearTimers(); hideOverlays(); setInMatch(false); show('home'); } });
+socket.on('disconnect', () => { if (state.user) { clearTimers(); hideOverlays(); setInMatch(false); setModeLayout(null); show('home'); } });
 
 translatePage();
 setupGoogle().catch(() => {});

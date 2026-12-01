@@ -11,12 +11,18 @@ export async function reloadPlayers() {
   index = raw.map(p => {
     const name = fixLabel(p.n);
     const full = normalize(name);
-    return { id: p.id, name, image: p.i || null, full, words: full.split(' ') };
+    return { id: p.id, name, image: p.i || null, s: p.s, full, words: full.split(' ') };
   });
 }
 await reloadPlayers();
 
 export const playerCount = () => index.length;
+
+/** Kariyer Yolu için tanınmış bir futbolcu: en ünlü `top` kişiden rastgele */
+export function randomFamous(top = 1200) {
+  const p = index[Math.floor(Math.random() * Math.min(top, index.length))];
+  return { id: p.id, name: p.name, image: p.image };
+}
 
 /** q: kullanıcının yazdığı metin. Ad, soyad ya da tam adın başı eşleşir. */
 export function suggest(q, limit = 8) {

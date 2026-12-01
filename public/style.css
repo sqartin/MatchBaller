@@ -525,3 +525,99 @@ body.has-banner .screen { padding-bottom: calc(var(--ad-h, 60px) + 16px); }
 .pc-league.down { color: var(--red); }
 .pc-league.up::before { content: '▲ '; }
 .pc-league.down::before { content: '▼ '; }
+
+/* ---------- Yeni modlar: mod kartları ---------- */
+.mode-card[data-mode='ls'] .mode-club:last-child { background: var(--orange); }
+.mode-card[data-mode='cp'] { background: var(--chalk-soft); }
+.mode-card[data-mode='gr'] { background: var(--yellow); }
+.mode-card[data-mode='nc'] { background: var(--chalk); }
+.mode-list-art { font: 400 12px/1.05 var(--display); text-align: center; padding: 0 2px; }
+.mode-path { display: flex; align-items: center; gap: 3px; }
+.mode-path i { width: 14px; height: 18px; background: var(--grass); clip-path: polygon(50% 0, 100% 14%, 100% 58%, 50% 100%, 0 58%, 0 14%); }
+.mode-path i:nth-child(2) { background: var(--red); }
+.mode-path i:nth-child(3) { background: var(--orange); }
+.mode-path b { width: 26px; height: 26px; border-radius: 50%; background: var(--ink); color: var(--chalk); display: grid; place-items: center; font: 400 16px var(--display); }
+.mode-grid-art { display: grid; grid-template-columns: repeat(3, 14px); gap: 3px; padding: 2px; }
+.mode-grid-art i { width: 14px; height: 14px; border-radius: 3px; background: var(--chalk); border: 2px solid var(--ink); }
+.mode-grid-art i.x { background: var(--grass); }
+.mode-grid-art i.o { background: var(--red); }
+.mode-new {
+  display: inline-block; margin-top: 6px; font: 400 11px var(--display); font-style: normal; letter-spacing: .05em;
+  background: var(--red); color: var(--chalk); border-radius: 6px; padding: 2px 7px;
+}
+.mode-list { padding-bottom: 12px; }
+
+/* ---------- Kariyer Yolu ---------- */
+.career {
+  background: var(--chalk); color: var(--ink); border-radius: var(--r);
+  padding: 14px 12px; box-shadow: 0 6px 0 var(--panel-edge);
+  display: grid; grid-template-columns: 1fr auto; gap: 10px 12px; align-items: start;
+}
+.career[hidden] { display: none; }
+.career-path { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; grid-row: span 2; }
+.career-path li { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15px; line-height: 1.15; animation: slide-in .35s both; }
+.career-path li .crest, .career-path li .crest-fallback { width: 30px; height: 30px; font-size: 11px; flex: none; }
+.career-path li .yrs { flex: none; min-width: 74px; font: 400 13px var(--display); color: #3d5a44; font-variant-numeric: tabular-nums; }
+.career-path li small { display: block; color: #5d7a64; font-size: 11px; font-weight: 600; }
+.career-path li .loan { background: var(--chalk-soft); border-radius: 5px; padding: 0 5px; font-size: 11px; margin-left: 4px; }
+@keyframes slide-in { from { transform: translateX(-14px); opacity: 0; } }
+.career-hints { display: flex; flex-direction: column; gap: 6px; align-items: stretch; min-width: 92px; }
+.career-hints span {
+  background: var(--yellow); border: 2px solid var(--ink); border-radius: 8px; padding: 3px 8px;
+  font-weight: 700; font-size: 13px; text-align: center; animation: pop-hint .45s cubic-bezier(.2,1.5,.4,1) both;
+}
+.career-hints span img { width: 22px; vertical-align: -4px; border-radius: 2px; border: 1px solid var(--ink); margin-right: 4px; }
+@keyframes pop-hint { from { transform: scale(.4); opacity: 0; } }
+.center-circle-sm { width: 76px; height: 76px; justify-self: center; }
+#game-count-cp { font: 400 26px var(--display); color: var(--chalk); font-variant-numeric: tabular-nums; position: relative; }
+body.mode-cp .versus { display: none; }
+
+/* ---------- Liste Savaşı ---------- */
+.list-board { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.list-board[hidden] { display: none; }
+.lb-col { background: rgba(14,36,20,.35); border-radius: 12px; padding: 8px 10px; min-height: 70px; }
+.lb-col b { display: block; font: 400 30px var(--display); text-align: center; }
+.lb-col-me b { color: var(--yellow); }
+.lb-col ul { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; }
+.lb-col li { font-size: 12px; font-weight: 700; border-radius: 6px; padding: 2px 7px; animation: pop-hint .4s both; }
+.lb-col-me li { background: var(--yellow); color: var(--ink); }
+.lb-col-opp li { background: var(--ink); color: var(--chalk); }
+.list-left { margin: 0; text-align: center; font-size: 14px; color: var(--chalk-soft); min-height: 1.2em; }
+.list-left:empty { display: none; }
+.tries li.ok { background: var(--yellow); color: var(--ink); text-decoration: none; }
+.tries li.taken { background: var(--chalk-soft); color: var(--ink); text-decoration: none; }
+
+/* ---------- 3x3 Izgara ---------- */
+body.in-match #screen-grid { padding-top: calc(max(8px, env(safe-area-inset-top)) + 78px); }
+.grid-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.grid-turn { margin: 0; font: 400 22px var(--display); text-shadow: 0 3px 0 var(--grass-dark); }
+.grid-turn.mine { color: var(--yellow); }
+.ttt {
+  display: grid; grid-template-columns: 64px repeat(3, 1fr); grid-auto-rows: auto; gap: 6px;
+  background: var(--chalk); border-radius: var(--r); padding: 8px; box-shadow: 0 6px 0 var(--panel-edge); color: var(--ink);
+}
+.ttt-head {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+  font-size: 11px; font-weight: 700; line-height: 1.1; padding: 4px 2px; min-height: 64px;
+  overflow-wrap: anywhere;
+}
+.ttt-head .crest, .ttt-head .crest-fallback { width: 36px; height: 36px; font-size: 12px; margin-bottom: 3px; }
+.ttt-head .crest-flag { width: 40px; height: auto; margin: 4px 0; }
+.ttt-cell {
+  aspect-ratio: 1; border: 3px solid var(--ink); border-radius: 12px; background: #f2f7f3;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  font: 700 11px/1.1 var(--body); color: var(--ink); cursor: pointer; padding: 3px; text-align: center;
+  overflow: hidden; position: relative;
+}
+.ttt-cell:disabled { cursor: default; }
+.ttt-cell[aria-pressed='true'] { background: var(--yellow); box-shadow: inset 0 0 0 3px var(--orange); }
+.ttt-cell.own-me { background: var(--yellow); }
+.ttt-cell.own-opp { background: var(--red); color: var(--chalk); }
+.ttt-cell .face { width: 38px; height: 38px; }
+.ttt-cell.flash { animation: bump .6s cubic-bezier(.2,1.6,.4,1); }
+.ttt-cell.miss { animation: shake .3s; }
+.ttt-cell .cell-name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ttt-cell .cell-plus { font: 400 22px var(--display); color: #9fb6a5; }
+#screen-grid .guess-wrap[hidden] { display: none; }
+.lb-col b.bump { animation: bump .6s cubic-bezier(.2,1.6,.4,1); }
+.mode-art { width: 92px; justify-content: center; }

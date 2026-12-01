@@ -20,8 +20,9 @@ const botName = () => {
  * @param {string} o.mode           'cc' | 'nc'
  * @param {() => {clubs: string[], countries: string[], decoys: string[]}} o.pool  seçilecek kulüp/ülke ve yanlış tahmin isimleri
  * @param {(botUserId: string) => Promise<{id: string, name: string}[] | null>} o.answersFor  botun maçındaki doğru cevaplar
+ * @param {(botUserId: string) => {answers: object[][], owners: (string|null)[], used: Set<string>} | null} o.gridFor  ızgara durumu
  */
-export function spawnBot({ port, secret, mode, pool, answersFor }) {
+export function spawnBot({ port, secret, mode, pool, answersFor, gridFor }) {
   const s = connect(`http://127.0.0.1:${port}`, { reconnection: false, transports: ['websocket'] });
   let roundTimers = [];
   const later = (ms, fn) => roundTimers.push(setTimeout(fn, ms));
@@ -56,10 +57,20 @@ export function spawnBot({ port, secret, mode, pool, answersFor }) {
     if (!willSolve || Math.random() < 0.3) later(rand(1500, 5000), () => s.emit('pass', {}, () => {}));
   });
 
-  s.on('round:start', async () => {
+  s.on('round:start', async ({ roundMs = 90_000 } = {}) => {
     willSolve = Math.random() < 0.65;
     const answers = await answersFor(userId);
     if (!answers?.length) return;
+    if (mode === 'ls') {
+      // Liste Savaşı: süre boyunca birkaç doğru cevap, arada yanlışlar
+      const shuffled = [...answers].sort(() => Math.random() - 0.5);
+      const n = Math.min(shuffled.length, Math.floor(rand(1, 6)));
+      for (let i = 0; i < n; i++) {
+        later(rand(5000, roundMs - 3000), () => s.emit('guess', { text: shuffled[i].name, id: shuffled[i].id }, () => {}));
+      }
+      for (let i = 0; i < 2; i++) later(rand(4000, roundMs - 3000), () => s.emit('guess', { text: pickOne(pool().decoys) }, () => {}));
+      return;
+    }
     const solveAt = rand(20_000, 75_000);
     const wrongCount = Math.floor(rand(1, 4));
     for (let i = 0; i < wrongCount; i++) {
@@ -70,6 +81,29 @@ export function spawnBot({ port, secret, mode, pool, answersFor }) {
       later(solveAt, () => s.emit('guess', { text: p.name, id: p.id }, () => {}));
     }
   });
+
+  // Izgara: sıra bottaysa önce kazandıran, sonra rakibi durduran, yoksa rastgele hücreyi dener
+  const gridTurn = myTurn => {
+    if (!myTurn) return;
+    later(rand(4000, 14000), () => {
+      const g = gridFor(userId);
+      if (!g) return;
+      const free = [0, 1, 2, 3, 4, 5, 6, 7, 8].filter(i => !g.owners[i]);
+      if (!free.length) return;
+      const LINES = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]];
+      const finishing = who => free.find(i => LINES.some(l => l.includes(i) && l.filter(j => j !== i).every(j => g.owners[j] === who)));
+      const cell = finishing('me') ?? finishing('opp') ?? (free.includes(4) && Math.random() < 0.5 ? 4 : pickOne(free));
+      const options = g.answers[cell].filter(p => !g.used.has(p.id));
+      if (options.length && Math.random() < 0.6) {
+        const p = pickOne(options.slice(0, 10));
+        s.emit('grid:guess', { cell, text: p.name, id: p.id }, () => {});
+      } else {
+        s.emit('grid:guess', { cell, text: pickOne(pool().decoys) }, () => {});
+      }
+    });
+  };
+  s.on('grid:start', ({ myTurn }) => { clearRound(); gridTurn(myTurn); });
+  s.on('grid:move', ({ myTurn }) => { clearRound(); gridTurn(myTurn); });
 
   s.on('round:end', clearRound);
   s.on('match:end', () => setTimeout(quit, 500));

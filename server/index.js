@@ -7,8 +7,10 @@ import { join } from 'node:path';
 import { Server } from 'socket.io';
 import { OAuth2Client } from 'google-auth-library';
 import { getAnswers } from './wikidata.js';
-import { findPlayer } from './match.js';
-import { suggest, playerCount, reloadPlayers } from './players.js';
+import { findPlayer, normalize } from './match.js';
+import { suggest, playerCount, reloadPlayers, randomFamous } from './players.js';
+import { createCareerPool } from './career.js';
+import { createGridPool, cellSides, lineWinner } from './grid.js';
 import { scheduleRefresh } from './refresh.js';
 import { spawnBot } from './bot.js';
 import { ensureFields, applyResult, leagueOf, leaderboard } from './progress.js';
@@ -19,9 +21,16 @@ const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
 const PICK_MS = 25_000;
 const COUNTDOWN_MS = 3_000;        // seçimler bitince 3-2-1
 const ROUND_MS = 90_000;
+const LIST_MS = 60_000;            // Liste Savaşı: bu sürede en çok doğru cevabı yazan raundu alır
+const CAREER_HINT_MS = 20_000;     // Kariyer Yolu: her 20 sn'de bir yeni ipucu
+const GRID_TURN_MS = 25_000;       // Izgara: hamle süresi
+const GRID_MAX_TURNS = 20;         // Izgara: kimse 3'lü yapamazsa en çok hücre alan kazanır
 const BETWEEN_ROUNDS_MS = 5_000;   // raund sonucu ekranda kalma süresi
 const WINS_NEEDED = 3;             // 3 raund alan maçı kazanır
 const MAX_ROUNDS = 9;              // beraberliklerle sonsuza gitmesin
+// Izgara raundları uzun sürer: 2 raund alan kazanır
+const winsNeeded = mode => (mode === 'gr' ? 2 : WINS_NEEDED);
+const maxRounds = mode => (mode === 'gr' ? 5 : MAX_ROUNDS);
 const GUESS_COOLDOWN_MS = 700;
 const BOT_AFTER_MS = Number(process.env.BOT_AFTER_MS) || 15_000; // bu kadar beklenince bot rakip gelir
 const BOT_SECRET = randomBytes(16).toString('hex');
@@ -41,9 +50,19 @@ async function loadTeams() {
 }
 await loadTeams();
 
-// Modlar: cc = Kulüp-Kulüp, nc = Ülke-Kulüp (bir oyuncu ülke, diğeri kulüp seçer)
-const MODES = ['cc', 'nc'];
+// Modlar:
+//  cc = Kulüp-Kulüp, nc = Ülke-Kulüp (bir oyuncu ülke, diğeri kulüp seçer)
+//  ls = Liste Savaşı (iki kulüp seçilir, 60 sn'de en çok ortak futbolcuyu yazan kazanır)
+//  cp = Kariyer Yolu (gizli futbolcunun kulüp kariyeri gösterilir, adını ilk yazan kazanır)
+//  gr = 3x3 Izgara (sırayla hücre kapılır, 3'lü yapan kazanır)
+const MODES = ['cc', 'nc', 'ls', 'cp', 'gr'];
+const PICK_MODES = new Set(['cc', 'nc', 'ls']);
 const lookup = kind => (kind === 'country' ? countryById : teamById);
+
+// Hazır Kariyer Yolu bulmacaları ve ızgaralar (maç başlarken Wikidata beklenmesin)
+const careerPool = createCareerPool(() => randomFamous(), () => ({ teamById, countryById }));
+const gridPool = createGridPool(() => ({ clubs: popularTeams.slice(0, 36), countries: popularCountries.slice(0, 24) }));
+if (process.env.PREWARM !== '0') { careerPool.fill(); gridPool.fill(); }
 
 // Kulüp, arma ve futbolcu listelerini her gün Wikidata/Wikipedia'dan yenile
 scheduleRefresh(async () => {
@@ -141,7 +160,7 @@ const http = createServer(app);
 const io = new Server(http, { cors: { origin: '*' } });
 
 // ---------- Sıra ----------
-const queues = { cc: [], nc: [] }; // moda göre ayrı sıra
+const queues = Object.fromEntries(MODES.map(m => [m, []])); // moda göre ayrı sıra
 const rooms = new Map();
 
 function removeFromQueue(socket) {
@@ -177,14 +196,21 @@ function scheduleBot(socket, mode) {
         decoys: ['Lionel Messi', 'Cristiano Ronaldo', 'Neymar', 'Kylian Mbappé', 'Zlatan Ibrahimović', 'Luka Modrić', 'Mohamed Salah', 'Robert Lewandowski'],
       }),
       answersFor: async botId => {
-        const room = [...rooms.values()].find(r => r.players.some(p => p.data.user?.publicId === botId));
+        const room = roomOfPublic(botId);
         return room ? room.answersReady : null;
+      },
+      gridFor: botId => {
+        const room = roomOfPublic(botId);
+        if (!room?.grid) return null;
+        const me = room.players.find(p => p.data.user?.publicId === botId);
+        return { answers: room.grid.answers, owners: room.grid.owners.map(o => (o ? (o === uidOf(me) ? 'me' : 'opp') : null)), used: room.grid.used };
       },
     });
   }, BOT_AFTER_MS);
 }
 
 // ---------- Maç: 3 raund alan kazanır ----------
+const roomOfPublic = publicId => [...rooms.values()].find(r => r.players.some(p => p.data.user?.publicId === publicId));
 const uidOf = s => s.data.user?.id;
 const other = (room, s) => room.players.find(x => x !== s);
 
@@ -202,14 +228,16 @@ function startMatch(a, b, mode) {
   for (const s of room.players) {
     s.data.roomId = room.id;
     s.join(room.id);
-    s.emit('match:found', { mode, opponent: publicUser(other(room, s).data.user), winsNeeded: WINS_NEEDED });
+    s.emit('match:found', { mode, opponent: publicUser(other(room, s).data.user), winsNeeded: winsNeeded(mode) });
   }
   // Ülke-Kulüp: ilk raundda ülkeyi kimin seçeceği rastgele, sonra her raund roller değişir
   room.countryPickerIndex = Math.floor(Math.random() * 2);
+  room.usedCareers = new Set();
   startRound(room);
 }
 
 function startRound(room) {
+  if (room.phase === 'over') return;
   room.round++;
   room.phase = 'pick';
   room.picks = {};
@@ -219,6 +247,11 @@ function startRound(room) {
   room.passes = new Set();   // pas diyenler; ikisi de derse raund biter
   room.answers = null;
   room.answersReady = null;
+  room.claims = null;
+  room.career = null;
+  room.grid = null;
+  if (room.mode === 'cp') return startCareerRound(room);
+  if (room.mode === 'gr') return startGridRound(room);
   const countryPicker = room.mode === 'nc' ? room.players[(room.countryPickerIndex + room.round - 1) % 2] : null;
   for (const s of room.players) room.roles[uidOf(s)] = s === countryPicker ? 'country' : 'club';
 
@@ -277,29 +310,167 @@ function finishPicking(room) {
 
   room.timer = setTimeout(() => {
     room.phase = 'play';
-    io.to(room.id).emit('round:start', { round: room.round, roundMs: ROUND_MS });
+    io.to(room.id).emit('round:start', { round: room.round, roundMs: roundMs(room) });
     if (room.answers && room.answers.length === 0) return endRound(room, { reason: 'none' });
+    room.timer = setTimeout(() => (room.mode === 'ls' ? endListRound(room, 'timeout') : endRound(room, { reason: 'timeout' })), roundMs(room) + 300);
+  }, COUNTDOWN_MS);
+}
+
+const roundMs = room => (room.mode === 'ls' ? LIST_MS : ROUND_MS);
+
+// ---------- Liste Savaşı ----------
+// Her doğru futbolcu bir kez sayılır: önce yazan alır. Süre bitince çok cevap bulan raundu kazanır.
+function endListRound(room, reason) {
+  if (room.phase !== 'play') return;
+  const [a, b] = room.players;
+  const ca = room.claims?.count[uidOf(a)] || 0, cb = room.claims?.count[uidOf(b)] || 0;
+  const winnerSocket = ca === cb ? null : ca > cb ? a : b;
+  endRound(room, { reason: ca + cb === 0 ? reason : 'list', winnerSocket });
+}
+
+// ---------- Kariyer Yolu ----------
+async function startCareerRound(room) {
+  room.phase = 'prep';
+  const round = room.round;
+  const career = await careerPool.take(room.usedCareers);
+  if (room.phase !== 'prep' || room.round !== round) return; // bu arada maç bitti
+  if (!career) {
+    room.phase = 'countdown';
+    return endRound(room, { reason: 'error' });
+  }
+  room.usedCareers.add(career.player.id);
+  room.career = career;
+  room.answers = [career.player];
+  room.answersReady = Promise.resolve(room.answers);
+  room.phase = 'countdown';
+  for (const s of room.players) {
+    s.emit('career:clues', {
+      round: room.round,
+      clubs: career.clubs,
+      score: { me: room.score[uidOf(s)], opp: room.score[uidOf(other(room, s))] },
+      hintEveryMs: CAREER_HINT_MS,
+    });
+  }
+  io.to(room.id).emit('round:countdown', { ms: COUNTDOWN_MS });
+  room.timer = setTimeout(() => {
+    room.phase = 'play';
+    io.to(room.id).emit('round:start', { round: room.round, roundMs: ROUND_MS });
+    const order = ['position', 'birth', 'country', 'initials'].filter(k => career.hints[k]);
+    room.hintTimers = order.map((kind, i) => setTimeout(() => {
+      if (room.phase === 'play' && room.round === round) io.to(room.id).emit('career:hint', { kind, value: career.hints[kind] });
+    }, CAREER_HINT_MS * (i + 1) - (i === order.length - 1 ? 5000 : 0)));
     room.timer = setTimeout(() => endRound(room, { reason: 'timeout' }), ROUND_MS + 300);
   }, COUNTDOWN_MS);
+}
+
+// ---------- 3x3 Izgara ----------
+const sidePayload = side => ({ kind: side.kind, team: lookup(side.kind).get(side.id) });
+
+async function startGridRound(room) {
+  room.phase = 'prep';
+  const round = room.round;
+  const grid = await gridPool.take();
+  if (room.phase !== 'prep' || room.round !== round) return;
+  if (!grid) {
+    room.phase = 'countdown';
+    return endRound(room, { reason: 'error' });
+  }
+  room.grid = { ...grid, owners: Array(9).fill(null), players: Array(9).fill(null), used: new Set(), turns: 0 };
+  // İlk hamle her raund diğer oyuncuya geçer
+  room.turnIndex = (room.round + room.countryPickerIndex) % 2;
+  room.phase = 'play';
+  for (const s of room.players) {
+    s.emit('grid:start', {
+      round: room.round,
+      rows: grid.rows.map(sidePayload),
+      cols: grid.cols.map(sidePayload),
+      myTurn: room.players[room.turnIndex] === s,
+      turnMs: GRID_TURN_MS,
+      maxTurns: GRID_MAX_TURNS,
+      score: { me: room.score[uidOf(s)], opp: room.score[uidOf(other(room, s))] },
+    });
+  }
+  armGridTurn(room);
+}
+
+function armGridTurn(room) {
+  clearTimeout(room.timer);
+  const round = room.round;
+  room.timer = setTimeout(() => {
+    if (room.phase === 'play' && room.round === round) gridMove(room, room.players[room.turnIndex], { timeout: true });
+  }, GRID_TURN_MS + 300);
+}
+
+/** Bir hamlenin sonucunu uygular: doğru cevap hücreyi kapar; her durumda sıra karşıya geçer. */
+function gridMove(room, socket, { cell = null, player = null, text = '', timeout = false, pass = false }) {
+  const g = room.grid;
+  const uid = uidOf(socket);
+  if (player) {
+    g.owners[cell] = uid;
+    g.players[cell] = { name: player.name, image: player.image };
+    g.used.add(player.id);
+  }
+  g.turns++;
+  const lineBy = lineWinner(g.owners);
+  const full = g.owners.every(Boolean);
+  const over = lineBy || full || g.turns >= GRID_MAX_TURNS;
+  if (!over) room.turnIndex = 1 - room.turnIndex;
+  for (const s of room.players) {
+    s.emit('grid:move', {
+      by: s === socket ? 'me' : 'opp',
+      cell,
+      correct: !!player,
+      player: player ? { name: player.name, image: player.image } : null,
+      text: player ? null : String(text).slice(0, 60),
+      timeout,
+      pass,
+      myTurn: !over && room.players[room.turnIndex] === s,
+      turnMs: GRID_TURN_MS,
+      turnsLeft: GRID_MAX_TURNS - g.turns,
+    });
+  }
+  if (!over) return armGridTurn(room);
+  let winnerSocket = null;
+  let reason = 'grid_line';
+  if (lineBy) winnerSocket = room.players.find(s => uidOf(s) === lineBy);
+  else {
+    const count = s => g.owners.filter(o => o === uidOf(s)).length;
+    const [a, b] = room.players;
+    reason = 'grid_count';
+    if (count(a) !== count(b)) winnerSocket = count(a) > count(b) ? a : b;
+  }
+  endRound(room, { reason, winnerSocket });
 }
 
 function endRound(room, { reason, winnerSocket = null, player = null }) {
   if (room.phase !== 'play' && room.phase !== 'countdown') return;
   room.phase = 'roundover';
   clearTimeout(room.timer);
+  (room.hintTimers || []).forEach(clearTimeout);
+  room.hintTimers = [];
   if (winnerSocket) room.score[uidOf(winnerSocket)]++;
 
-  const leader = room.players.find(s => room.score[uidOf(s)] >= WINS_NEEDED);
-  const matchOver = !!leader || room.round >= MAX_ROUNDS;
-  const sample = (room.answers || []).slice(0, 12).map(p => p.name);
+  const leader = room.players.find(s => room.score[uidOf(s)] >= winsNeeded(room.mode));
+  const matchOver = !!leader || room.round >= maxRounds(room.mode);
+  // Liste Savaşı: önce kimsenin bulamadığı cevapları göster
+  const claimed = room.claims ? new Set(room.claims.by.keys()) : new Set();
+  const sample = (room.answers || []).filter(p => !claimed.has(p.id)).slice(0, 12).map(p => p.name);
+  // Kariyer Yolu: cevap her durumda açıklanır
+  const reveal = room.career ? { name: room.career.player.name, image: room.career.player.image } : null;
+  // Izgara: boş kalan hücreler için örnek cevap
+  const gridAnswers = room.grid ? room.grid.answers.map((a, i) => (room.grid.owners[i] ? null : a[0]?.name || null)) : null;
   for (const s of room.players) {
     const opp = other(room, s);
     s.emit('round:end', {
+      mode: room.mode,
+      reveal,
+      gridAnswers,
+      counts: room.claims ? { me: room.claims.count[uidOf(s)] || 0, opp: room.claims.count[uidOf(opp)] || 0 } : null,
       round: room.round,
       reason,
       result: !winnerSocket ? 'draw' : s === winnerSocket ? 'win' : 'loss',
       player: player?.name || null,
-      playerImage: player?.image || null,
+      playerImage: player?.image || reveal?.image || null,
       answerCount: room.answers?.length ?? 0,
       sample,
       score: { me: room.score[uidOf(s)], opp: room.score[uidOf(opp)] },
@@ -313,6 +484,7 @@ function endMatch(room, { forfeitBy = null } = {}) {
   if (room.phase === 'over') return;
   room.phase = 'over';
   clearTimeout(room.timer);
+  (room.hintTimers || []).forEach(clearTimeout);
   const [a, b] = room.players;
   let winner = null;
   if (forfeitBy) winner = other(room, forfeitBy);
@@ -442,7 +614,7 @@ io.on('connection', socket => {
     const kind = room.roles[uidOf(socket)];
     if (!lookup(kind).has(id)) return ack?.({ ok: false, error: kind === 'country' ? 'country_unknown' : 'team_unknown' });
     const opp = other(room, socket);
-    if (room.mode === 'cc' && room.picks[uidOf(opp)]?.id === id) return ack?.({ ok: false, error: 'team_taken' });
+    if (room.mode !== 'nc' && room.picks[uidOf(opp)]?.id === id) return ack?.({ ok: false, error: 'team_taken' });
     room.picks[uidOf(socket)] = { id };
     ack?.({ ok: true });
     opp.emit('opponent:picked');
@@ -463,12 +635,37 @@ io.on('connection', socket => {
     room.lastGuess[uid] = now;
 
     const round = room.round;
+    if (room.mode === 'gr') return ack?.({ ok: false });
     const answers = await room.answersReady; // cevaplar henüz gelmediyse bekle
     if (!answers || room.phase !== 'play' || room.round !== round) return ack?.({ ok: false });
     room.attempts[uid] = (room.attempts[uid] || 0) + 1;
 
     const player = (typeof id === 'string' && answers.find(p => p.id === id))
       || findPlayer(text.slice(0, 60), answers);
+    if (room.mode === 'ls') {
+      room.claims ??= { by: new Map(), count: {} };
+      if (!player) {
+        ack?.({ ok: true, correct: false });
+        return other(room, socket).emit('opponent:attempt', { count: room.attempts[uid] });
+      }
+      if (room.claims.by.has(player.id)) {
+        const mine = room.claims.by.get(player.id) === uid;
+        return ack?.({ ok: true, correct: false, taken: mine ? 'me' : 'opp', player: player.name });
+      }
+      room.claims.by.set(player.id, uid);
+      room.claims.count[uid] = (room.claims.count[uid] || 0) + 1;
+      ack?.({ ok: true, correct: true, player: player.name });
+      for (const s of room.players) {
+        s.emit('list:claim', {
+          by: s === socket ? 'me' : 'opp',
+          player: { name: player.name, image: player.image },
+          counts: { me: room.claims.count[uidOf(s)] || 0, opp: room.claims.count[uidOf(other(room, s))] || 0 },
+          left: answers.length - room.claims.by.size,
+        });
+      }
+      if (room.claims.by.size >= answers.length) endListRound(room, 'list');
+      return;
+    }
     if (player) {
       ack?.({ ok: true, correct: true });
       return endRound(room, { reason: 'found', winnerSocket: socket, player });
@@ -477,14 +674,36 @@ io.on('connection', socket => {
     other(room, socket).emit('opponent:attempt', { count: room.attempts[uid] });
   });
 
-  // Pas: ikisi de pas derse raund puansız biter, yeni raund başlar. Pas diyen yine tahmin yapabilir.
+  // Izgara hamlesi: sırası gelen oyuncu bir hücre ve futbolcu adı gönderir
+  socket.on('grid:guess', ({ cell, text, id } = {}, ack) => {
+    const room = rooms.get(socket.data.roomId);
+    if (!room || room.mode !== 'gr' || room.phase !== 'play' || !room.grid) return ack?.({ ok: false });
+    if (room.players[room.turnIndex] !== socket) return ack?.({ ok: false, error: 'not_your_turn' });
+    if (!Number.isInteger(cell) || cell < 0 || cell > 8 || room.grid.owners[cell]) return ack?.({ ok: false, error: 'cell_taken' });
+    if (typeof text !== 'string' || !text.trim()) return ack?.({ ok: false });
+    const answers = room.grid.answers[cell].filter(p => !room.grid.used.has(p.id));
+    const player = (typeof id === 'string' && answers.find(p => p.id === id)) || findPlayer(text.slice(0, 60), answers);
+    // Aynı futbolcu ızgarada iki kez kullanılamaz
+    const usedAlready = !player && room.grid.answers[cell].some(p => room.grid.used.has(p.id)
+      && ((typeof id === 'string' && p.id === id) || normalize(p.name) === normalize(text)));
+    ack?.({ ok: true, correct: !!player, used: usedAlready });
+    gridMove(room, socket, { cell, player, text });
+  });
+
+  // Pas: ikisi de pas derse raund biter (Liste Savaşı'nda skorlar karşılaştırılır). Pas diyen yine tahmin yapabilir.
+  // Izgarada pas, sırayı rakibe bırakmaktır.
   socket.on('pass', (_p, ack) => {
     const room = rooms.get(socket.data.roomId);
     if (!room || room.phase !== 'play') return ack?.({ ok: false });
+    if (room.mode === 'gr') {
+      if (room.players[room.turnIndex] !== socket) return ack?.({ ok: false });
+      ack?.({ ok: true });
+      return gridMove(room, socket, { pass: true });
+    }
     room.passes.add(uidOf(socket));
     ack?.({ ok: true });
     other(room, socket).emit('opponent:passed');
-    if (room.passes.size === 2) endRound(room, { reason: 'pass' });
+    if (room.passes.size === 2) (room.mode === 'ls' ? endListRound(room, 'pass') : endRound(room, { reason: 'pass' }));
   });
 
   socket.on('disconnect', () => {

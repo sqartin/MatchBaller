@@ -18,12 +18,15 @@ Futbolu gerçekten biliyor musun? Kanıtla.
 
 Match Baller'da dünyanın dört bir yanından rakiplerle 1'e 1 kapışırsın. İkiniz de bir kulüp seçersiniz, ekranda iki arma belirir ve geri sayım başlar: 3… 2… 1… İki kulüpte de forma giymiş bir futbolcuyu ilk yazan raundu alır. İlk 3 raundu kazanan maçı kazanır.
 
-⚽ İKİ OYUN MODU
+⚽ BEŞ OYUN MODU
 • Kulüp – Kulüp: Real Madrid ve Chelsea? Rüdiger! Galatasaray ve Fenerbahçe? Bil bakalım.
 • Ülke – Kulüp: Biriniz ülke, diğeriniz kulüp seçer. Türkiye ve Real Madrid? Arda Güler!
+• Liste Savaşı: İki kulüp, 60 saniye. Ortak futbolcuları say; en çok bulan kazanır.
+• Kariyer Yolu: Gizli futbolcunun kulüpleri yıl yıl dizilir. Kim olduğunu rakibinden önce bil.
+• 3x3 Izgara: Sırayla hücre kap, satıra ve sütuna uyan futbolcuyu yaz. 3'lüyü yapan kazanır.
 
 🌍 DEV VERİTABANI
-• 5.600'den fazla kulüp, 200'den fazla ülke, 90 binden fazla futbolcu
+• 5.600'den fazla kulüp, 200'den fazla ülke, 115 binden fazla futbolcu
 • Kulüp armaları ve futbolcu fotoğrafları
 • Her gün otomatik güncellenen kariyer verisi
 
@@ -62,12 +65,15 @@ Think you know football? Prove it.
 
 Match Baller puts you head-to-head with real opponents. You each pick a club, two crests appear and the countdown starts: 3… 2… 1… The first to type a player who wore both shirts takes the round. First to 3 rounds wins the match.
 
-⚽ TWO GAME MODES
+⚽ FIVE GAME MODES
 • Club – Club: Real Madrid and Chelsea? Rüdiger! Barcelona and Liverpool? Your move.
 • Country – Club: one picks a country, the other a club. England and Real Madrid? Bellingham!
+• List Battle: two clubs, 60 seconds. Name as many shared players as you can.
+• Career Path: a mystery player's clubs, year by year. Name him before your rival.
+• 3x3 Grid: take turns claiming cells with players who fit the row and column. Three in a row wins.
 
 🌍 HUGE DATABASE
-• 5,600+ clubs, 200+ countries, 90,000+ players
+• 5,600+ clubs, 200+ countries, 115,000+ players
 • Club crests and player photos
 • Career data updated automatically every day
 
