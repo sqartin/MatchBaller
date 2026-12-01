@@ -27,6 +27,7 @@
     "@capacitor/core": "^8.6.2",
     "@capacitor/haptics": "^8.0.2",
     "@capacitor/share": "^8.0.3",
-    "@capgo/capacitor-social-login": "^8.7.11"
+    "@capgo/capacitor-social-login": "^8.7.11",
+    "@capgo/native-purchases": "^8.11.2"
   }
 }

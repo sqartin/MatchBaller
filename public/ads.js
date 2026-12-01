@@ -13,11 +13,12 @@ const AdMob = window.Capacitor?.isNativePlatform?.() ? window.Capacitor.Plugins?
 const enabled = !!(AdMob && cfg);
 
 // Bekleme ekranları (rakip aranıyor, oda kodu) da menü sayılır: oyun içeriğini kapatmaz
-const MENU_SCREENS = new Set(['home', 'profile', 'leaderboard', 'settings', 'mode', 'friend', 'search', 'lobby']);
+const MENU_SCREENS = new Set(['home', 'profile', 'leaderboard', 'settings', 'mode', 'friend', 'search', 'lobby', 'store']);
 const INTERSTITIAL_EVERY = 2;
 const INTERSTITIAL_MIN_GAP_MS = 3 * 60 * 1000;
 
 let ready = false;
+let premium = false; // Premium: banner ve geçiş reklamı yok (ödüllü reklam isteğe bağlı kalır)
 let privacyOptionsRequired = false;
 let bannerShown = false;
 let bannerLoaded = false;
@@ -101,9 +102,11 @@ export async function showPrivacyOptions() {
 }
 
 /** Ekran değişince çağrılır: banner sadece menü ekranlarında görünür */
+let lastScreen = 'home';
 export async function onScreen(name) {
+  lastScreen = name;
   if (!ready) return;
-  const want = MENU_SCREENS.has(name);
+  const want = MENU_SCREENS.has(name) && !premium;
   try {
     if (want && !bannerShown) {
       if (bannerLoaded) await AdMob.resumeBanner();
@@ -134,7 +137,7 @@ export function noteRewardWatched() {
 
 /** Sonuç ekranından çıkarken: uygunsa geçiş reklamını göster, sonra devam et */
 export async function maybeInterstitial() {
-  if (!ready || !interstitialReady) return;
+  if (!ready || !interstitialReady || premium) return;
   if (matchesSinceAd < INTERSTITIAL_EVERY || Date.now() - lastInterstitialAt < INTERSTITIAL_MIN_GAP_MS) return;
   try {
     interstitialReady = false;
@@ -143,6 +146,12 @@ export async function maybeInterstitial() {
     lastInterstitialAt = Date.now();
   } catch { /* gösterilemezse sorun değil */ }
   prepareInterstitial();
+}
+
+/** Premium alınınca reklamlar hemen kalkar */
+export function setPremium(on) {
+  premium = !!on;
+  onScreen(lastScreen);
 }
 
 export const adsEnabled = enabled;

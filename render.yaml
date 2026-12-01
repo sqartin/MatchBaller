@@ -29,3 +29,6 @@ services:
       # Ödüllü reklam bonusu sadece AdMob sunucu doğrulamasıyla verilsin: AdMob'da SSV adresini ayarladıktan sonra 1 yaz
       - key: REWARD_SSV
         sync: false
+      # Premium satın almalarını Google Play'den doğrulamak için hizmet hesabı JSON anahtarı (PLAY_STORE.md, 8. adım)
+      - key: GOOGLE_PLAY_SERVICE_ACCOUNT
+        sync: false

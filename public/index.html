@@ -28,6 +28,12 @@
       <rect x="2" y="4" width="20" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="2.4"/>
       <path d="M10 8.5v7l6-3.5z" fill="currentColor"/>
     </symbol>
+    <symbol id="heart" viewBox="0 0 24 24">
+      <path fill="currentColor" d="M12 21.4 10.6 20C5.4 15.4 2 12.3 2 8.5 2 5.4 4.4 3 7.5 3c1.7 0 3.4.8 4.5 2.1C13.1 3.8 14.8 3 16.5 3 19.6 3 22 5.4 22 8.5c0 3.8-3.4 6.9-8.6 11.5z"/>
+    </symbol>
+    <symbol id="crown" viewBox="0 0 24 24">
+      <path fill="currentColor" d="M3 7l4.5 4L12 4l4.5 7L21 7l-2 11H5zm2 13h14v2H5z"/>
+    </symbol>
     <symbol id="gear" viewBox="0 0 24 24">
       <path fill="currentColor" d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3h-4l-.4 2.9a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L4.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1L11 21h4l.4-2.9a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/>
     </symbol>
@@ -81,6 +87,9 @@
           <span class="avatar" id="home-avatar"></span>
           <span id="home-name"></span>
         </button>
+        <button class="chip lives-chip" id="lives-chip" type="button" data-i18n-label="lives">
+          <svg><use href="#heart"/></svg><b id="lives-n">5</b><small id="lives-timer"></small>
+        </button>
         <button class="chip chip-icon" data-go="settings" data-i18n-label="settings"><svg><use href="#gear"/></svg></button>
       </header>
       <div class="home-hero">
@@ -99,7 +108,7 @@
         <div class="btn-row btn-row-3">
           <button class="btn btn-white" id="lb-btn" data-i18n="leaderboard"></button>
           <button class="btn btn-white" id="profile-btn" data-i18n="profile"></button>
-          <button class="btn btn-white" data-go="settings" data-i18n="settings"></button>
+          <button class="btn btn-store" id="store-btn"><svg aria-hidden="true"><use href="#crown"/></svg><span data-i18n="store"></span></button>
         </div>
       </div>
       <details class="panel rules">
@@ -177,6 +186,26 @@
         <button class="btn btn-go" id="invite-btn" data-i18n="invite"></button>
         <button class="btn btn-white" id="cancel-room" data-i18n="cancel"></button>
       </div>
+    </section>
+
+    <!-- Mağaza: Premium -->
+    <section class="screen" id="screen-store" hidden>
+      <header class="topbar"><button class="chip back" data-go="home" data-i18n="back"></button></header>
+      <h2 data-i18n="store"></h2>
+      <div class="premium-card" id="premium-card">
+        <div class="pc-head"><svg aria-hidden="true"><use href="#crown"/></svg><strong>Premium</strong></div>
+        <ul class="premium-perks">
+          <li><span class="perk-ic">🚫</span><span data-i18n="perk_noads"></span></li>
+          <li><span class="perk-ic"><svg><use href="#heart"/></svg></span><span data-i18n="perk_lives"></span></li>
+          <li><span class="perk-ic"><svg><use href="#crown"/></svg></span><span data-i18n="perk_badge"></span></li>
+        </ul>
+        <p class="premium-once" data-i18n="premium_once"></p>
+        <button class="btn btn-play" id="buy-premium" type="button"><span data-i18n="buy"></span> <span id="premium-price"></span></button>
+        <p class="premium-owned" id="premium-owned" hidden data-i18n="premium_owned"></p>
+        <p class="error" id="store-error" role="alert"></p>
+      </div>
+      <button class="btn btn-white" id="restore-btn" type="button" data-i18n="restore"></button>
+      <p class="friend-note" id="store-note"></p>
     </section>
 
     <!-- Profil -->
@@ -355,6 +384,43 @@
         <button class="btn btn-white" data-go="home" data-i18n="home"></button>
       </div>
     </section>
+
+    <!-- Canlar: bitince ya da kalbe dokununca -->
+    <div class="modal" id="lives-modal" hidden role="dialog" aria-modal="true" aria-labelledby="lm-title">
+      <div class="modal-card">
+        <h2 id="lm-title"></h2>
+        <div class="hearts" id="lm-hearts" aria-hidden="true"></div>
+        <p id="lm-text"></p>
+        <div class="stack">
+          <button class="btn btn-bonus" id="lm-ad" type="button" hidden><svg aria-hidden="true"><use href="#play-ad"/></svg><span id="lm-ad-text"></span></button>
+          <button class="btn btn-store" id="lm-premium" type="button"><svg aria-hidden="true"><use href="#crown"/></svg><span data-i18n="get_premium"></span></button>
+          <button class="btn btn-white" id="lm-close" type="button" data-i18n="close"></button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Yanlış cihaz saati -->
+    <div class="modal" id="clock-modal" hidden role="alertdialog" aria-modal="true">
+      <div class="modal-card">
+        <div class="modal-ic">⏰</div>
+        <h2 data-i18n="clock_title"></h2>
+        <p data-i18n="clock_text"></p>
+        <div class="stack">
+          <button class="btn btn-play" id="clock-retry" type="button" data-i18n="clock_retry"></button>
+          <button class="btn btn-white" id="clock-close" type="button" data-i18n="close"></button>
+        </div>
+      </div>
+    </div>
+
+    <!-- İnternet yok: oyun çevrimdışı oynanamaz -->
+    <div class="modal offline" id="offline" hidden role="alertdialog" aria-modal="true">
+      <div class="modal-card">
+        <div class="modal-ic">📡</div>
+        <h2 data-i18n="offline_title"></h2>
+        <p data-i18n="offline_text"></p>
+        <div class="spinner" aria-hidden="true"></div>
+      </div>
+    </div>
 
     <!-- 3-2-1 geri sayım -->
     <div class="countdown" id="countdown" hidden aria-live="assertive">

@@ -16,6 +16,9 @@ import { spawnBot } from './bot.js';
 import { ensureFields, applyResult, leagueOf, leaderboard } from './progress.js';
 import { createUserStore } from './store.js';
 import { createRewards } from './rewards.js';
+import { isCleanName, safeName } from './profanity.js';
+import { livesState, hasLife, useLife } from './lives.js';
+import { createBilling, PREMIUM_PRODUCT } from './billing.js';
 
 const PORT = Number(process.env.PORT) || 3000;
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
@@ -78,6 +81,8 @@ const botIds = new Set();
 // Kalıcı depo: MONGODB_URI varsa MongoDB, yoksa dosya (botlar ve test hesapları kaydedilmez)
 const userStore = await createUserStore({ file: USERS_FILE, mongoUri: process.env.MONGODB_URI, skip: id => botIds.has(id) });
 let users = await userStore.load();
+// Eski kayıtlarda uygunsuz ad kaldıysa nötr bir adla değiştir
+for (const u of Object.values(users)) if (u.name && !isCleanName(u.name)) u.name = safeName(u.name);
 let saveTimer;
 const saveUsers = () => {
   clearTimeout(saveTimer);
@@ -90,8 +95,32 @@ const publicUser = u => {
   return {
     id: u.publicId, name: u.name, picture: u.picture, wins: u.wins, losses: u.losses, draws: u.draws,
     trophies: u.trophies, league: leagueOf(u.trophies), streak: u.streak, bestStreak: u.bestStreak,
+    premium: !!u.premium,
   };
 };
+// Sadece oyuncunun kendisine gönderilen bilgi (canlar, sunucu saati)
+const privateState = u => ({ lives: livesState(u), serverNow: Date.now() });
+
+// ---------- Saat kontrolü ----------
+// Canlar sunucu saatiyle hesaplandığı için telefonun saatini ileri almak can kazandırmaz. Yine de saati
+// oynanmış (ya da çok yanlış) cihazlar algılanır ve saat düzeltilene kadar maça alınmaz.
+const CLOCK_MAX_SKEW_MS = 10 * 60 * 1000;
+function noteClock(socket, clientNow) {
+  const n = Number(clientNow);
+  if (Number.isFinite(n) && n > 0) socket.data.clockSkew = n - Date.now();
+}
+const clockWrong = socket => Math.abs(socket.data.clockSkew || 0) > CLOCK_MAX_SKEW_MS;
+
+/** Maça girebilir mi? Giremiyorsa hata kodu: clock_wrong | no_lives */
+function playBlock(socket) {
+  if (isBot(socket)) return null;
+  if (clockWrong(socket)) return 'clock_wrong';
+  const u = users[uidOf(socket)];
+  if (u && !hasLife(u)) return 'no_lives';
+  return null;
+}
+
+const billing = createBilling();
 // Ödüllü reklam bonusu (bkz. server/rewards.js). REWARD_SSV=1: bonus sadece AdMob'un imzalı doğrulamasıyla verilir.
 const REWARD_SSV = process.env.REWARD_SSV === '1';
 const rewards = createRewards({
@@ -275,7 +304,14 @@ function startMatch(a, b, mode, { friendly = false } = {}) {
     closeHostedRoom(s);
     removeFromQueue(s);
     s.data.rematch = null;
+    // Her maç 1 can (Premium ve botlar hariç)
+    const u = users[uidOf(s)];
+    if (u && !isBot(s)) {
+      useLife(u);
+      s.emit('lives', privateState(u));
+    }
   }
+  saveUsers();
   const room = {
     id: randomUUID(),
     mode,
@@ -602,7 +638,8 @@ io.on('connection', socket => {
         if (!googleClient) throw new Error('Google girişi sunucuda ayarlı değil');
         const ticket = await googleClient.verifyIdToken({ idToken: payload.googleCredential, audience: GOOGLE_CLIENT_ID });
         const p = ticket.getPayload();
-        user = upsertUser(`g:${p.sub}`, p.name || 'Oyuncu', p.picture);
+        // Google adı kullanıcının seçtiği bir ad değil: uygunsuzsa nötr bir adla değiştir
+        user = upsertUser(`g:${p.sub}`, safeName(p.name || 'Oyuncu'), p.picture);
       } else if (payload?.botSecret === BOT_SECRET) {
         const id = `guest:${randomUUID()}`;
         botIds.add(id);
@@ -611,7 +648,8 @@ io.on('connection', socket => {
         // guestId misafirin gizli anahtarıdır (cihazda üretilen rastgele UUID); kısa/tahmin edilebilir olanları reddet
         if (!/^[\w-]{16,64}$/.test(String(payload.guestId))) throw new Error('Geçersiz giriş');
         const id = `guest:${String(payload.guestId)}`;
-        const name = String(payload.name).trim().slice(0, 20) || 'Misafir';
+        const name = String(payload.name).trim().replace(/\s+/g, ' ').slice(0, 20) || 'Misafir';
+        if (!isCleanName(name)) throw Object.assign(new Error('name_bad'), { code: 'name_bad' });
         // Otomatik test hesapları (e2e-…) kaydedilmez ve sıralamada görünmez
         if (String(payload.guestId).startsWith('e2e-')) botIds.add(id);
         user = upsertUser(id, name, null);
@@ -621,9 +659,10 @@ io.on('connection', socket => {
       socket.data.user = user;
       // Bot ve test hesapları dışındaki herkese kalıcı oturum anahtarı ver
       if (!token && !botIds.has(user.id)) token = issueSession(user);
-      ack?.({ ok: true, user: publicUser(user), sessionToken: token });
+      noteClock(socket, payload?.clientNow);
+      ack?.({ ok: true, user: publicUser(user), sessionToken: token, ...privateState(user) });
     } catch (err) {
-      ack?.({ ok: false, error: err.message });
+      ack?.({ ok: false, error: err.code || err.message });
     }
   });
 
@@ -637,7 +676,7 @@ io.on('connection', socket => {
 
   socket.on('profile', (_p, ack) => {
     if (!socket.data.user || !users[uidOf(socket)]) return ack?.({ ok: false });
-    ack?.({ ok: true, user: { ...publicUser(users[uidOf(socket)]), rank: rankOf(uidOf(socket)) } });
+    ack?.({ ok: true, user: { ...publicUser(users[uidOf(socket)]), rank: rankOf(uidOf(socket)) }, ...privateState(users[uidOf(socket)]) });
   });
 
   // Play Store kuralı: kullanıcı hesabını uygulama içinden kalıcı olarak silebilmeli
@@ -667,9 +706,51 @@ io.on('connection', socket => {
     ack?.(leaderboard(users, { period: period === 'week' ? 'week' : 'all', meId: uidOf(socket), exclude: botIds }));
   });
 
-  socket.on('queue:join', ({ mode = 'cc' } = {}) => {
+  // İstemci saati: uygulama açılınca, öne gelince ve maça girmeden önce gönderilir
+  socket.on('clock', ({ now } = {}, ack) => {
+    noteClock(socket, now);
+    ack?.({ ok: !clockWrong(socket), serverNow: Date.now() });
+  });
+
+  socket.on('lives:get', (_p, ack) => {
+    if (!socket.data.user || !users[uidOf(socket)]) return ack?.({ ok: false });
+    ack?.({ ok: true, ...privateState(users[uidOf(socket)]) });
+  });
+
+  // Reklam izleyerek +2 can: önce teklif alınır (reklam bu anahtarla yüklenir), sonra bonus:claim
+  socket.on('lives:adOffer', (_p, ack) => {
+    const u = users[uidOf(socket)];
+    if (!u) return ack?.({ ok: false });
+    const offer = rewards.offerLives(u);
+    ack?.(offer ? { ok: true, offer } : { ok: false, error: u.premium ? 'premium_active' : livesState(u).n >= 5 ? 'lives_full' : 'bonus_limit' });
+  });
+
+  // Premium satın alındı (ya da geri yükleniyor): Google Play'den doğrula
+  socket.on('premium:verify', async ({ productId = PREMIUM_PRODUCT, purchaseToken } = {}, ack) => {
+    const u = users[uidOf(socket)];
+    if (!u) return ack?.({ ok: false, error: 'purchase_invalid' });
+    const r = await billing.verify(productId, purchaseToken);
+    if (!r.ok) return ack?.(r);
+    // Aynı satın alma tek hesapta geçerli: başka hesaptaysa bu hesaba taşınır
+    const tokenHash = hashToken(purchaseToken);
+    for (const other of Object.values(users)) {
+      if (other !== u && other.premium?.tokenHash === tokenHash) { delete other.premium; }
+    }
+    u.premium = { at: u.premium?.at || Date.now(), tokenHash, orderId: r.orderId };
+    saveUsers();
+    console.log('Premium etkinleştirildi');
+    for (const s of io.sockets.sockets.values()) {
+      if (s.data.user?.id === u.id) s.emit('premium', { premium: true, ...privateState(u) });
+    }
+    ack?.({ ok: true, ...privateState(u) });
+  });
+
+  socket.on('queue:join', ({ mode = 'cc', clientNow } = {}) => {
     if (!MODES.includes(mode)) mode = 'cc';
     if (!socket.data.user || socket.data.roomId) return;
+    noteClock(socket, clientNow);
+    const blocked = playBlock(socket);
+    if (blocked) return socket.emit('play:blocked', { reason: blocked, ...privateState(users[uidOf(socket)]) });
     removeFromQueue(socket);
     closeHostedRoom(socket);
     socket.data.rematch = null;
@@ -686,9 +767,12 @@ io.on('connection', socket => {
   socket.on('queue:leave', () => { clearTimeout(socket.data.botTimer); removeFromQueue(socket); });
 
   // ---------- Özel oda ----------
-  socket.on('room:create', ({ mode = 'cc' } = {}, ack) => {
+  socket.on('room:create', ({ mode = 'cc', clientNow } = {}, ack) => {
     if (!socket.data.user || socket.data.roomId) return ack?.({ ok: false });
     if (!MODES.includes(mode)) mode = 'cc';
+    noteClock(socket, clientNow);
+    const blocked = playBlock(socket);
+    if (blocked) return ack?.({ ok: false, error: blocked, ...privateState(users[uidOf(socket)]) });
     clearTimeout(socket.data.botTimer);
     removeFromQueue(socket);
     closeHostedRoom(socket);
@@ -698,12 +782,17 @@ io.on('connection', socket => {
     ack?.({ ok: true, code, mode });
   });
 
-  socket.on('room:join', ({ code } = {}, ack) => {
+  socket.on('room:join', ({ code, clientNow } = {}, ack) => {
     if (!socket.data.user || socket.data.roomId) return ack?.({ ok: false, error: 'room_not_found' });
+    noteClock(socket, clientNow);
+    const blocked = playBlock(socket);
+    if (blocked) return ack?.({ ok: false, error: blocked, ...privateState(users[uidOf(socket)]) });
     const key = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
     const r = privateRooms.get(key);
     if (!r || !r.host.connected || r.host.data.roomId) return ack?.({ ok: false, error: 'room_not_found' });
     if (uidOf(r.host) === uidOf(socket)) return ack?.({ ok: false, error: 'room_self' });
+    // Oda kuranın bu arada canı bitmiş olabilir
+    if (playBlock(r.host)) return ack?.({ ok: false, error: 'room_host_no_lives' });
     privateRooms.delete(key);
     ack?.({ ok: true, mode: r.mode });
     startMatch(r.host, socket, r.mode, { friendly: true });
@@ -725,7 +814,10 @@ io.on('connection', socket => {
     ack?.(r.ok ? { ok: true } : r);
   });
 
-  socket.on('rematch', (_p, ack) => {
+  socket.on('rematch', ({ clientNow } = {}, ack) => {
+    noteClock(socket, clientNow);
+    const blocked = socket.data.user ? playBlock(socket) : null;
+    if (blocked) return ack?.({ ok: false, error: blocked, ...privateState(users[uidOf(socket)]) });
     const rm = socket.data.rematch;
     const opp = rm?.opp;
     if (!rm || socket.data.roomId || !opp?.connected || opp.data.roomId || opp.data.rematch?.opp !== socket) {
@@ -734,7 +826,10 @@ io.on('connection', socket => {
     }
     rm.wants = true;
     ack?.({ ok: true });
-    if (opp.data.rematch.wants) startMatch(opp, socket, rm.mode, { friendly: true });
+    if (opp.data.rematch.wants) {
+      if (playBlock(opp)) { socket.data.rematch = null; return socket.emit('rematch:gone'); }
+      startMatch(opp, socket, rm.mode, { friendly: true });
+    }
     else opp.emit('rematch:offer', { name: socket.data.user.name });
   });
 

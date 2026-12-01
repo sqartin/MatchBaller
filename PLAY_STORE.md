@@ -135,6 +135,37 @@ bölümünden `app-release.aab` dosyasını indir. Her çalıştırmada sürüm 
 - **Arayüz** (ekranlar, tasarım, sesler, metinler): uygulamanın içinde olduğu için 6. adımı tekrar çalıştır
   ve yeni `.aab`'yi Play Console'a yükle.
 
+## 8. Mağaza: Premium (uygulama içi satın alma)
+
+Oyunda **Premium** var: reklamsız oyun + sınırsız can + adının yanında taç. Tek seferlik ödeme (abonelik değil).
+
+**a) Ürünü oluştur** (ilk `.aab` Play Console'a yüklendikten sonra açılır)
+1. Play Console → uygulama → **Para kazanma → Ürünler → Uygulama içi ürünler → Ürün oluştur**
+2. **Ürün kimliği: `premium`** (tam olarak bu; kod bu kimliği arar). Ad: "Premium", açıklama: "Reklamsız oyun ve sınırsız can".
+3. **Fiyat:** varsayılan fiyatı **1,99 USD** yap → "Fiyatları ülkelere göre ayarla"da diğer ülkeler otomatik çevrilir (≈2 $).
+   Listeden **Türkiye**'yi bul → **29,99 TRY** yaz. Kaydet → **Etkinleştir**.
+4. Uygulama fiyatı Google Play'den alır; telefonda Türkiye'de "₺29,99", ABD'de "$1.99" görünür.
+
+**b) Satın almaları sunucuda doğrulama** (zorunlu: yoksa Premium açılmaz, sahte satın alma engellenir)
+1. Google Cloud Console → Play Console'un bağlı olduğu proje → **API'ler → Google Play Android Developer API → Etkinleştir**.
+2. **IAM → Hizmet hesapları → Hesap oluştur** (ör. `play-dogrulama`) → **Anahtarlar → Anahtar ekle → JSON**. Dosya iner.
+3. Play Console → **Kullanıcılar ve izinler → Yeni kullanıcı davet et** → hizmet hesabının e-postası →
+   uygulama izni: **Finansal verileri görüntüle** ve **Siparişleri ve abonelikleri yönet**.
+4. Render → Environment → `GOOGLE_PLAY_SERVICE_ACCOUNT` = indirilen JSON dosyasının **tamamı** (tek satır olarak yapıştır).
+   `ANDROID_PACKAGE` = `com.matchballer.app`.
+5. İzinlerin etkinleşmesi birkaç saat sürebilir. Denemek için Play Console → **Lisans testi**'ne kendi Gmail'ini ekle:
+   test satın almalarında para çekilmez.
+
+**c) Uygulama içeriği:** İçerik derecelendirme anketinde "Dijital satın alma: Evet".
+
+## Can sistemi ve hile koruması (bilgi)
+- 5 can; her maç (dostluk maçları dahil) 1 can. 20 dakikada 1 can dolar. Reklam izleyen +2 can alır (günde en fazla 8 kez). Premium'da sınırsız.
+- Canlar **sunucuda, sunucunun saatiyle** hesaplanır: telefonun saatini ileri almak can kazandırmaz.
+  Ayrıca cihaz saati sunucudan 10 dakikadan fazla saparsa oyun bunu algılar ve saat düzelene kadar maça almaz.
+- Oyun çevrimdışı oynanamaz: bağlantı yoksa "İnternet bağlantısı yok" ekranı çıkar, bağlantı gelince kendiliğinden devam eder.
+- Kullanıcı adlarında küfür filtresi var (Türkçe, İngilizce, İspanyolca, Almanca, Fransızca, İtalyanca, Portekizce, Rusça, Arapça);
+  Google hesabı adı uygunsuzsa "Oyuncu1234" gibi nötr bir ad verilir.
+
 ## Play uyumluluk kontrol listesi (bu sürümde)
 
 | Kural | Durum |
@@ -150,6 +181,8 @@ bölümünden `app-release.aab` dosyasını indir. Her çalıştırmada sürüm 
 | Reklam yerleşimi (AdMob politikası) | Maç sırasında reklam yok; geçiş reklamı sadece doğal duraklamada (maç sonu) ve sıklık sınırlı; ödüllü reklam tamamen isteğe bağlı ve ödülü açıkça yazıyor |
 | Android geri tuşu | Menülerde geri gider, maçta çıkmadan önce sorar, ana ekranda uygulamayı kapatır |
 | Kapalı test (yeni kişisel hesaplar) | 12 test kullanıcısı, 14 gün (7. adım) |
+| Uygulama içi satın alma | Google Play Faturalandırma (Play dışı ödeme yok), satın alma sunucuda doğrulanır ve onaylanır, "Satın alımları geri yükle" var |
+| Kullanıcı tarafından oluşturulan içerik (kullanıcı adları) | Çok dilli küfür filtresi |
 
 ## Reklam geliri için ipuçları
 - Gerçek gelir için AdMob kimliklerini GitHub değişkenlerine girmeyi unutma; girilmezse uygulama **test reklamı** gösterir ve para kazandırmaz.
