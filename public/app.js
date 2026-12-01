@@ -451,13 +451,20 @@ async function loadList(kind) {
     .map(x => ({ ...x, key: norm(`${x.name} ${x.en || ''} ${x.country}`) }));
 }
 
+// Kulüp ülkeleri veride İngilizce ("Spain"); Türkçe arayüzde Türkçe adı göster
+const countryTr = new Map();
+fetch(`${API}/api/countries`).then(r => r.json()).then(list => {
+  for (const c of list) if (c.en) countryTr.set(c.en, c.name);
+}).catch(() => {});
+const countryLabel = en => (getLang() === 'tr' && countryTr.get(en)) || en || '';
+
 function renderTeamList() {
   const isCountry = state.role === 'country';
   const source = isCountry ? state.countries : state.teams;
   const q = norm($('team-search').value.trim());
   const words = q.split(/\s+/).filter(Boolean);
   const list = (words.length ? source.filter(x => words.every(w => x.key.includes(w))) : source).slice(0, 60);
-  const sub = x => (isCountry ? (x.en || '') : x.country);
+  const sub = x => (isCountry ? (x.en || '') : countryLabel(x.country));
   $('team-list').innerHTML = list.length
     ? list.map(x => `<li><button data-id="${x.id}" aria-pressed="${state.myTeam === x.id}">${crest(x)}<span>${esc(x.name)}<small>${esc(sub(x))}</small></span></button></li>`).join('')
     : `<li class="muted">${esc(t(isCountry ? 'no_country' : 'no_team'))}</li>`;
@@ -571,7 +578,7 @@ socket.on('match:teams', ({ mode, teams }) => {
   $('game-hint').textContent = t(mode === 'nc' ? 'game_hint_nc' : mode === 'ls' ? 'game_hint_ls' : 'game_hint');
   const mine = teams.find(x => x.userId === state.user.id);
   const theirs = teams.find(x => x.userId !== state.user.id);
-  const side = (s, who) => `${crest(s.team)}<span>${esc(s.team.name)}<small>${esc(s.kind === 'country' ? t('country') : s.team.country)}</small></span><span class="who">${esc(who)}${s.random ? ` (${esc(t('random'))})` : ''}</span>`;
+  const side = (s, who) => `${crest(s.team)}<span>${esc(s.team.name)}<small>${esc(s.kind === 'country' ? t('country') : countryLabel(s.team.country))}</small></span><span class="who">${esc(who)}${s.random ? ` (${esc(t('random'))})` : ''}</span>`;
   $('side-me').innerHTML = side(mine, t('you'));
   $('side-opp').innerHTML = side(theirs, state.opponent.name);
   $('game-count').textContent = String(mode === 'ls' ? 60 : ROUND_SEC);
@@ -589,7 +596,7 @@ socket.on('career:clues', ({ round, clubs, score }) => {
   hideOverlays();
   renderScore(score, round);
   $('career-path').innerHTML = clubs.map((c, i) => `<li style="animation-delay:${i * 60}ms">
-    <span class="yrs">${esc(yrs(c))}</span>${crest(c)}<span>${esc(c.name)}${c.loan ? `<em class="loan">${esc(t('loan'))}</em>` : ''}${c.country ? `<small>${esc(c.country)}</small>` : ''}</span></li>`).join('');
+    <span class="yrs">${esc(yrs(c))}</span>${crest(c)}<span>${esc(c.name)}${c.loan ? `<em class="loan">${esc(t('loan'))}</em>` : ''}${c.country ? `<small>${esc(countryLabel(c.country))}</small>` : ''}</span></li>`).join('');
   $('career-hints').innerHTML = '';
   $('game-hint').textContent = t('game_hint_cp');
   $('game-count-cp').textContent = String(ROUND_SEC);
