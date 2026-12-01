@@ -214,11 +214,44 @@ const roomOfPublic = publicId => [...rooms.values()].find(r => r.players.some(p 
 const uidOf = s => s.data.user?.id;
 const other = (room, s) => room.players.find(x => x !== s);
 
-function startMatch(a, b, mode) {
-  for (const s of [a, b]) clearTimeout(s.data.botTimer);
+// ---------- Özel oda: arkadaşla oyna ----------
+// Oda kuran bir kod alır (ör. "KX7PM"), arkadaşı bu kodla katılır. Dostluk maçları kupa ve sıralamayı etkilemez.
+const privateRooms = new Map(); // kod -> { host, mode, at }
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // karışan harfler (I, O, 0, 1) yok
+const PRIVATE_ROOM_MS = 30 * 60 * 1000;
+function newRoomCode() {
+  for (;;) {
+    const bytes = randomBytes(5);
+    const code = [...bytes].map(b => CODE_CHARS[b % CODE_CHARS.length]).join('');
+    if (!privateRooms.has(code)) return code;
+  }
+}
+function closeHostedRoom(socket) {
+  const code = socket.data.hostCode;
+  if (code && privateRooms.get(code)?.host === socket) privateRooms.delete(code);
+  socket.data.hostCode = null;
+}
+// Süresi dolan odaları temizle
+setInterval(() => {
+  for (const [code, r] of privateRooms) {
+    if (Date.now() - r.at > PRIVATE_ROOM_MS || !r.host.connected) {
+      privateRooms.delete(code);
+      if (r.host.connected) r.host.emit('room:expired');
+    }
+  }
+}, 60_000).unref();
+
+function startMatch(a, b, mode, { friendly = false } = {}) {
+  for (const s of [a, b]) {
+    clearTimeout(s.data.botTimer);
+    closeHostedRoom(s);
+    removeFromQueue(s);
+    s.data.rematch = null;
+  }
   const room = {
     id: randomUUID(),
     mode,
+    friendly,
     players: [a, b],
     score: { [uidOf(a)]: 0, [uidOf(b)]: 0 },
     round: 0,
@@ -228,7 +261,7 @@ function startMatch(a, b, mode) {
   for (const s of room.players) {
     s.data.roomId = room.id;
     s.join(room.id);
-    s.emit('match:found', { mode, opponent: publicUser(other(room, s).data.user), winsNeeded: winsNeeded(mode) });
+    s.emit('match:found', { mode, opponent: publicUser(other(room, s).data.user), winsNeeded: winsNeeded(mode), friendly });
   }
   // Ülke-Kulüp: ilk raundda ülkeyi kimin seçeceği rastgele, sonra her raund roller değişir
   room.countryPickerIndex = Math.floor(Math.random() * 2);
@@ -490,12 +523,15 @@ function endMatch(room, { forfeitBy = null } = {}) {
   if (forfeitBy) winner = other(room, forfeitBy);
   else if (room.score[uidOf(a)] !== room.score[uidOf(b)]) winner = room.score[uidOf(a)] > room.score[uidOf(b)] ? a : b;
 
+  // Dostluk maçı istatistiğe sayılmaz (arkadaşlar birbirine kupa kazandıramasın)
   const progress = {};
-  for (const s of room.players) {
-    const result = !winner ? 'draw' : s === winner ? 'win' : 'loss';
-    if (users[uidOf(s)]) progress[uidOf(s)] = applyResult(users[uidOf(s)], result);
+  if (!room.friendly) {
+    for (const s of room.players) {
+      const result = !winner ? 'draw' : s === winner ? 'win' : 'loss';
+      if (users[uidOf(s)]) progress[uidOf(s)] = applyResult(users[uidOf(s)], result);
+    }
+    saveUsers();
   }
-  saveUsers();
 
   for (const s of room.players) {
     if (s === forfeitBy) continue;
@@ -506,11 +542,14 @@ function endMatch(room, { forfeitBy = null } = {}) {
       score: { me: room.score[uidOf(s)], opp: room.score[uidOf(opp)] },
       me: users[uidOf(s)] ? { ...publicUser(users[uidOf(s)]), rank: rankOf(uidOf(s)) } : null,
       progress: progress[uidOf(s)],
+      friendly: !!room.friendly,
     });
   }
   for (const s of room.players) {
     s.leave(room.id);
     s.data.roomId = null;
+    // Dostluk maçından sonra ikisi de isterse rövanş
+    s.data.rematch = room.friendly && !forfeitBy ? { opp: other(room, s), mode: room.mode, wants: false } : null;
   }
   rooms.delete(room.id);
 }
@@ -557,6 +596,7 @@ io.on('connection', socket => {
   socket.on('logout', ({ sessionToken } = {}, ack) => {
     if (socket.data.user) revokeSession(users[uidOf(socket)], sessionToken);
     removeFromQueue(socket);
+    closeHostedRoom(socket);
     socket.data.user = null;
     ack?.({ ok: true });
   });
@@ -575,6 +615,7 @@ io.on('connection', socket => {
       if (s.data.user?.id !== id) continue;
       clearTimeout(s.data.botTimer);
       removeFromQueue(s);
+      closeHostedRoom(s);
       const room = rooms.get(s.data.roomId);
       if (room) endMatch(room, { forfeitBy: s });
       s.data.user = null;
@@ -596,6 +637,8 @@ io.on('connection', socket => {
     if (!MODES.includes(mode)) mode = 'cc';
     if (!socket.data.user || socket.data.roomId) return;
     removeFromQueue(socket);
+    closeHostedRoom(socket);
+    socket.data.rematch = null;
     // aynı hesap iki sekmede kendisiyle eşleşmesin
     if (Object.values(queues).some(q => q.some(s => uidOf(s) === uidOf(socket)))) {
       return socket.emit('queue:error', 'already_queued');
@@ -607,6 +650,45 @@ io.on('connection', socket => {
   });
 
   socket.on('queue:leave', () => { clearTimeout(socket.data.botTimer); removeFromQueue(socket); });
+
+  // ---------- Özel oda ----------
+  socket.on('room:create', ({ mode = 'cc' } = {}, ack) => {
+    if (!socket.data.user || socket.data.roomId) return ack?.({ ok: false });
+    if (!MODES.includes(mode)) mode = 'cc';
+    clearTimeout(socket.data.botTimer);
+    removeFromQueue(socket);
+    closeHostedRoom(socket);
+    const code = newRoomCode();
+    privateRooms.set(code, { host: socket, mode, at: Date.now() });
+    socket.data.hostCode = code;
+    ack?.({ ok: true, code, mode });
+  });
+
+  socket.on('room:join', ({ code } = {}, ack) => {
+    if (!socket.data.user || socket.data.roomId) return ack?.({ ok: false, error: 'room_not_found' });
+    const key = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+    const r = privateRooms.get(key);
+    if (!r || !r.host.connected || r.host.data.roomId) return ack?.({ ok: false, error: 'room_not_found' });
+    if (uidOf(r.host) === uidOf(socket)) return ack?.({ ok: false, error: 'room_self' });
+    privateRooms.delete(key);
+    ack?.({ ok: true, mode: r.mode });
+    startMatch(r.host, socket, r.mode, { friendly: true });
+  });
+
+  socket.on('room:cancel', () => closeHostedRoom(socket));
+
+  socket.on('rematch', (_p, ack) => {
+    const rm = socket.data.rematch;
+    const opp = rm?.opp;
+    if (!rm || socket.data.roomId || !opp?.connected || opp.data.roomId || opp.data.rematch?.opp !== socket) {
+      socket.data.rematch = null;
+      return ack?.({ ok: false, error: 'rematch_gone' });
+    }
+    rm.wants = true;
+    ack?.({ ok: true });
+    if (opp.data.rematch.wants) startMatch(opp, socket, rm.mode, { friendly: true });
+    else opp.emit('rematch:offer', { name: socket.data.user.name });
+  });
 
   socket.on('pick', ({ id } = {}, ack) => {
     const room = rooms.get(socket.data.roomId);
@@ -709,6 +791,9 @@ io.on('connection', socket => {
   socket.on('disconnect', () => {
     clearTimeout(socket.data.botTimer);
     removeFromQueue(socket);
+    closeHostedRoom(socket);
+    const rm = socket.data.rematch?.opp;
+    if (rm?.data.rematch?.opp === socket) { rm.data.rematch = null; rm.emit('rematch:gone'); }
     const room = rooms.get(socket.data.roomId);
     if (room) endMatch(room, { forfeitBy: socket });
   });

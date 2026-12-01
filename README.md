@@ -46,6 +46,14 @@ Tarayıcıda http://localhost:3000 adresini aç. Test için iki sekme aç ya da 
 - Kariyer bulmacaları ve ızgaralar sunucu açılınca arka planda hazırlanır (havuz), böylece maç başında Wikidata beklenmez. Kapatmak için `PREWARM=0`.
 - `data/countries.json`: bağımsız devletler + İngiltere, İskoçya, Galler, Kuzey İrlanda, Hollanda, Danimarka (`npm run fetch-countries`).
 
+## Arkadaşla oyna (özel oda)
+
+- Ana ekranda **Arkadaşınla oyna** → **Oda kur** → mod seç. 5 karakterlik bir oda kodu çıkar (karışan I/O/0/1 harfleri yok).
+- Arkadaş aynı ekranda **Odaya katıl** kutusuna kodu yazar ya da davet linkini (`https://…/?room=KOD`) açar; girişten sonra odaya kendiliğinden katılır.
+- Oda 30 dakika açık kalır, kod bir kez kullanılır, oda kuran çıkarsa oda kapanır. Özel odada bot gelmez.
+- Arkadaş maçları **dostluk maçıdır**: kupa, galibiyet serisi ve sıralama değişmez (arkadaşlar birbirine kupa kazandıramasın). Maç sonunda ikisi de **Rövanş** derse aynı modda yeni maç başlar.
+- Test: `node scripts/e2e-room.mjs`.
+
 ## Bot rakip
 
 Sırada 15 saniye içinde insan rakip bulunamazsa bot rakip gelir. Bot sıradan bir oyuncu adıyla görünür; istemci botu ayırt edemez. Bot maçların yaklaşık üçte ikisinde 20-75 sn içinde doğru cevabı bulur. Süreyi değiştirmek için `BOT_AFTER_MS` (ms). Bot maçları da G/B/M istatistiğine sayılır.

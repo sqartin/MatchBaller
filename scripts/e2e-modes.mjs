@@ -115,6 +115,7 @@ async function pair(mode, n1, n2) {
     }
     [first, second] = [a, b];
     const used = new Set();
+    const roundEnd = once(a, 'round:end');
     let last;
     for (const cell of [0, 1, 2]) {
       const answers = (await getAnswers(...sides(cell))).filter(p => !used.has(p.id));
@@ -126,7 +127,7 @@ async function pair(mode, n1, n2) {
       ok(r.correct && last.correct && last.cell === cell, `hücre ${cell}: ${p.name}`);
       if (cell < 2) await call(second, 'pass', {});
     }
-    const re = await once(first, 'round:end');
+    const re = await roundEnd;
     ok(re.reason === 'grid_line' && re.result === 'win', `3'lü: raund ${re.result}, skor ${re.score.me}-${re.score.opp}`);
   }
   await endA;
