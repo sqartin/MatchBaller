@@ -913,8 +913,9 @@ let current = 'tr';
 
 export function pickInitialLang(saved) {
   if (saved && STRINGS[saved]) return saved;
-  const nav = (navigator.language || 'tr').slice(0, 2).toLowerCase();
-  return STRINGS[nav] ? nav : 'tr';
+  // Telefonun dillerinden desteklenen ilki; hiçbiri yoksa İngilizce (Fransız, Rus, Arap… kullanıcılar Türkçe görmesin)
+  const prefs = (navigator.languages?.length ? navigator.languages : [navigator.language || 'en']).map(l => String(l).slice(0, 2).toLowerCase());
+  return prefs.find(l => STRINGS[l]) || 'en';
 }
 
 export function setLang(code) {
