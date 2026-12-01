@@ -3,7 +3,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 
 const topArg = process.argv.find(a => a.startsWith('--top='));
-const TOP = topArg ? Number(topArg.split('=')[1]) : 500;
+const TOP = topArg ? Number(topArg.split('=')[1]) : 300;
 const UA = 'MatchBallerGame/0.1 (football trivia game)';
 const file = new URL('../data/teams.json', import.meta.url);
 const teams = JSON.parse(await readFile(file, 'utf8'));
@@ -25,10 +25,14 @@ const list = teams.slice(0, TOP).filter(t => t.logo);
 for (let i = 0; i < list.length; i++) {
   const t = list[i];
   const s = await status(t.logo);
-  if (s === 404 || s === 410) { console.log(`\n  bozuk arma: ${t.name}`); delete t.logo; removed++; }
+  if (s === 404 || s === 410) {
+    console.log(`\n  bozuk arma: ${t.name}`);
+    delete t.logo;
+    removed++;
+    await writeFile(file, JSON.stringify(teams)); // yarıda kesilse de bulunanlar kaybolmasın
+  }
   process.stdout.write(`\rkontrol: ${i + 1}/${list.length}`);
   await sleep(250);
 }
 console.log();
-if (removed) await writeFile(file, JSON.stringify(teams));
 console.log(`${removed} bozuk arma kaldırıldı`);
