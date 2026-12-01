@@ -1243,5 +1243,5 @@ translatePage();
 setupGoogle().catch(() => {});
 if (!NATIVE && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 // Uygulamada gizlilik sayfası sunucudan açılır
-if (API) document.querySelectorAll('a[href="/privacy.html"]').forEach(a => { a.href = `${API}/privacy.html`; });
+if (API) document.querySelectorAll('a[href="/privacy.html"], a[href="/terms.html"]').forEach(a => { a.href = `${API}${a.getAttribute('href')}`; });
 initAds();
