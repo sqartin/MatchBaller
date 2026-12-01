@@ -949,4 +949,26 @@ process.on('unhandledRejection', err => console.error('Yakalanmamış söz:', er
 http.listen(PORT, () => {
   console.log(`Match Baller çalışıyor: http://localhost:${PORT} (${teams.length} kulüp, ${playerCount()} futbolcu)`);
   if (!GOOGLE_CLIENT_ID) console.log('GOOGLE_CLIENT_ID yok: sadece misafir girişi açık.');
+  keepAwake();
 });
+
+// ---------- Uyumayı önleme (Render ücretsiz planı) ----------
+// Render'ın ücretsiz planı 15 dakika dışarıdan istek gelmezse sunucuyu uyutur; ilk oyuncu ~1 dakika bekler.
+// Sunucu kendi herkese açık adresine (RENDER_EXTERNAL_URL, Render bunu kendisi verir) 10 dakikada bir istek atar:
+// istek Render'ın dış kapısından geçtiği için "gelen trafik" sayılır ve sunucu uyumaz.
+// Ücretli plana geçince gerek kalmaz: KEEP_AWAKE=0 ile kapatılır.
+function keepAwake() {
+  const base = (process.env.KEEP_AWAKE_URL || process.env.RENDER_EXTERNAL_URL || '').replace(/\/+$/, '');
+  if (!base || process.env.KEEP_AWAKE === '0') return;
+  const every = Number(process.env.KEEP_AWAKE_MS) || 10 * 60 * 1000;
+  const ping = async () => {
+    try {
+      const res = await fetch(`${base}/healthz?keepalive=1`, { signal: AbortSignal.timeout(30000) });
+      if (!res.ok) console.warn('Uyanık tutma isteği:', res.status);
+    } catch (err) {
+      console.warn('Uyanık tutma isteği başarısız:', err.message);
+    }
+  };
+  setInterval(ping, every).unref();
+  console.log(`Uyanık tutma açık: ${Math.round(every / 60000)} dakikada bir ${base}/healthz`);
+}
