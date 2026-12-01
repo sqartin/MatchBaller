@@ -1,7 +1,10 @@
 /* global io, google */
 import { LANGS, t, setLang, getLang, pickInitialLang, applyI18n } from './i18n.js';
 import { createSfx } from './sfx.js';
-import { initAds, onScreen as adsOnScreen, onMatchEnd as adsOnMatchEnd, maybeInterstitial } from './ads.js';
+import {
+  initAds, onScreen as adsOnScreen, onMatchEnd as adsOnMatchEnd, maybeInterstitial,
+  rewardedAvailable, prepareRewarded, showRewarded, noteRewardWatched, privacyOptionsAvailable, showPrivacyOptions,
+} from './ads.js';
 const $ = id => document.getElementById(id);
 
 // Web'de sunucu aynı adreste; Android uygulamasında config.js içindeki adrese bağlanılır
@@ -49,6 +52,7 @@ function renderSettings() {
   $('toggle-sound').setAttribute('aria-checked', settings.sound);
   $('toggle-vibration').setAttribute('aria-checked', settings.vibration);
   $('account-group').hidden = !state.user;
+  $('ads-group').hidden = !privacyOptionsAvailable();
   if (state.user) $('account-line').textContent = t('signed_in_as', { name: state.user.name });
 }
 
@@ -58,6 +62,7 @@ document.querySelectorAll('[data-go="settings"]').forEach(b => b.addEventListene
   renderSettings();
   show('settings');
 }));
+$('ads-privacy-btn').addEventListener('click', () => showPrivacyOptions());
 $('settings-back').addEventListener('click', () => (settingsReturn === 'home' ? goHome() : show('login')));
 
 $('lang-grid').addEventListener('click', e => {
@@ -124,7 +129,9 @@ async function login(payload, { silent = false } = {}) {
   }
   state.user = r.user;
   if (r.sessionToken) store.set('session', JSON.stringify({ token: r.sessionToken }));
-  goHome();
+  await goHome();
+  // Davet linkiyle gelindiyse (…/?room=KOD) odaya otomatik katıl
+  if (pendingRoom) { const code = pendingRoom; pendingRoom = null; joinRoom(code); }
   return true;
 }
 
@@ -305,7 +312,72 @@ document.querySelectorAll('[data-go="home"]').forEach(b => b.addEventListener('c
 }));
 
 // ---------- Mod seçimi & rakip arama ----------
-document.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => startSearch(b.dataset.mode)));
+// Mod ekranı iki amaçla açılır: rastgele rakip aramak ya da arkadaş için oda kurmak
+let modeIntent = 'queue';
+function openModes(intent) {
+  modeIntent = intent;
+  $('mode-title').textContent = t(intent === 'friend' ? 'pick_room_mode' : 'mode_title');
+  show('mode');
+}
+document.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => (modeIntent === 'friend' ? createRoom(b.dataset.mode) : startSearch(b.dataset.mode))));
+
+// ---------- Arkadaşla oyna: özel oda ----------
+const ROOM_RE = /^[A-Z0-9]{5}$/;
+let pendingRoom = (() => {
+  try {
+    const code = new URLSearchParams(location.search).get('room')?.toUpperCase();
+    if (code) history.replaceState(null, '', location.pathname);
+    return code && ROOM_RE.test(code) ? code : null;
+  } catch { return null; }
+})();
+const lobby = { code: null, mode: null };
+const inviteUrl = code => `${CFG.shareUrl || API || location.origin}/?room=${code}`;
+
+$('friend-btn').addEventListener('click', () => { $('join-error').textContent = ''; $('join-code').value = ''; show('friend'); });
+$('create-room-btn').addEventListener('click', () => openModes('friend'));
+
+async function createRoom(mode) {
+  const r = await emit('room:create', { mode });
+  if (!r?.ok) return;
+  state.mode = mode;
+  lobby.code = r.code; lobby.mode = mode;
+  $('room-code').textContent = r.code;
+  $('lobby-mode').textContent = t(`mode_${mode}`);
+  show('lobby');
+  sfx('pick');
+}
+$('cancel-room').addEventListener('click', () => { socket.emit('room:cancel'); lobby.code = null; goHome(); });
+socket.on('room:expired', () => {
+  lobby.code = null;
+  if (!$('screen-lobby').hidden) { alert(t('room_expired')); goHome(); }
+});
+$('room-code').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(lobby.code); flashText($('lobby-mode'), t('copied'), t(`mode_${lobby.mode}`)); } catch { /* izin yok */ }
+});
+$('invite-btn').addEventListener('click', async () => {
+  if (!lobby.code) return;
+  const url = inviteUrl(lobby.code);
+  const text = t('invite_text', { code: lobby.code, mode: t(`mode_${lobby.mode}`) });
+  try {
+    if (NATIVE && Plugins.Share) await Plugins.Share.share({ title: 'Match Baller', text, url, dialogTitle: t('invite') });
+    else if (navigator.share) await navigator.share({ title: 'Match Baller', text, url });
+    else { await navigator.clipboard.writeText(`${text} ${url}`); flashText($('invite-btn'), t('copied'), t('invite')); }
+  } catch { /* vazgeçti */ }
+});
+function flashText(el, tmp, back) {
+  el.textContent = tmp;
+  setTimeout(() => { el.textContent = back; }, 1500);
+}
+
+async function joinRoom(code) {
+  code = String(code).toUpperCase().replace(/[^A-Z0-9]/g, '');
+  $('join-error').textContent = '';
+  if (!ROOM_RE.test(code)) { $('join-error').textContent = t('room_not_found'); show('friend'); return; }
+  const r = await emit('room:join', { code });
+  if (!r?.ok) { $('join-code').value = code; $('join-error').textContent = t(r?.error || 'room_not_found'); show('friend'); buzz(80); }
+}
+$('join-code').addEventListener('input', e => { e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''); });
+$('join-form').addEventListener('submit', e => { e.preventDefault(); joinRoom($('join-code').value); });
 
 function startSearch(mode = state.mode) {
   state.mode = mode;
@@ -317,8 +389,31 @@ function startSearch(mode = state.mode) {
   $('search-time').textContent = t('seconds', { n: 0 });
   state.timers.push(setInterval(() => { $('search-time').textContent = t('seconds', { n: Math.floor((Date.now() - t0) / 1000) }); }, 1000));
 }
-$('play-btn').addEventListener('click', () => show('mode'));
-$('again-btn').addEventListener('click', async () => { await maybeInterstitial(); startSearch(state.mode); });
+$('play-btn').addEventListener('click', () => openModes('queue'));
+$('again-btn').addEventListener('click', async () => {
+  // Dostluk maçından sonra: aynı arkadaşa rövanş isteği
+  if (lastMatch?.friendly) {
+    $('again-btn').disabled = true;
+    const r = await emit('rematch', {});
+    if (r?.ok) $('again-btn').textContent = t('rematch_sent');
+    else $('again-btn').textContent = t('rematch_gone');
+    return;
+  }
+  await maybeInterstitial();
+  startSearch(state.mode);
+});
+socket.on('rematch:offer', ({ name }) => {
+  if ($('screen-result').hidden || !lastMatch?.friendly) return;
+  $('result-text').textContent = t('rematch_offer', { name });
+  $('again-btn').textContent = t('rematch_accept');
+  $('again-btn').disabled = false;
+  sfx('matchFound'); buzz([60, 40, 60]);
+});
+socket.on('rematch:gone', () => {
+  if (!lastMatch?.friendly) return;
+  $('again-btn').textContent = t('rematch_gone');
+  $('again-btn').disabled = true;
+});
 
 // Paylaş: telefonun paylaşım menüsü (WhatsApp, Instagram…); yoksa panoya kopyala
 $('share-btn').addEventListener('click', async () => {
@@ -401,12 +496,14 @@ function setModeLayout(mode) {
   wrap.hidden = false;
 }
 
-socket.on('match:found', ({ mode, opponent, winsNeeded }) => {
+socket.on('match:found', ({ mode, opponent, winsNeeded, friendly }) => {
   clearTimers();
+  lobby.code = null;
   state.mode = mode;
   state.opponent = opponent;
   state.winsNeeded = winsNeeded || WINS_NEEDED;
-  document.querySelector('#scorebar [data-i18n="first_to"]').textContent = t('first_to', { wins: state.winsNeeded });
+  state.friendly = !!friendly;
+  document.querySelector('#scorebar [data-i18n="first_to"]').textContent = t('first_to', { wins: state.winsNeeded }) + (friendly ? ` · ${t('friendly')}` : '');
   setModeLayout(mode);
   $('sb-me-name').textContent = state.user.name;
   setAvatar($('sb-me-avatar'), state.user);
@@ -742,9 +839,12 @@ function countUp(el, from, to, ms = 900) {
 }
 let lastMatch = null;
 
-socket.on('match:end', ({ result, forfeit, score, me, progress }) => {
-  adsOnMatchEnd();
-  lastMatch = { result, score, rank: me?.rank, opponent: state.opponent?.name };
+socket.on('match:end', ({ result, forfeit, score, me, progress, friendly, bonus }) => {
+  setupBonus(bonus);
+  if (!friendly) adsOnMatchEnd();
+  lastMatch = { result, score, rank: me?.rank, opponent: state.opponent?.name, friendly: !!friendly && !forfeit, delta: progress?.trophyDelta || 0 };
+  $('again-btn').disabled = false;
+  $('again-btn').textContent = t(lastMatch.friendly ? 'rematch' : 'play_again');
   clearTimers();
   closeSuggest();
   hideOverlays();
@@ -754,7 +854,8 @@ socket.on('match:end', ({ result, forfeit, score, me, progress }) => {
   $('result-photo').hidden = true;
   $('result-title').textContent = t(result);
   $('result-score').textContent = `${score.me} – ${score.opp}`;
-  $('result-text').textContent = forfeit ? t('r_forfeit') : t(`match_${result}`, { name: state.opponent.name });
+  $('result-text').textContent = (forfeit ? t('r_forfeit') : t(`match_${result}`, { name: state.opponent.name }))
+    + (friendly ? ` ${t('friendly_result')}` : '');
   $('result-card').className = `card-flash ${result}`;
   $('result-sample').innerHTML = '';
   const pc = $('progress-card');
@@ -873,6 +974,82 @@ socket.on('grid:move', ({ by, cell, correct, player, text, timeout, pass: passed
   gridTimer(turnMs);
   if (myTurn) buzz(30);
 });
+
+// ---------- Ödüllü reklam: maç sonunda kupa bonusu ----------
+// Galibiyette kazanılan kupa 2 katına çıkar, mağlubiyette kaybedilen kupa geri gelir. Sadece oyuncu isterse.
+let bonusOffer = null;
+function setupBonus(bonus) {
+  const btn = $('bonus-btn');
+  bonusOffer = bonus && rewardedAvailable() ? bonus : null;
+  btn.hidden = !bonusOffer;
+  btn.disabled = false;
+  if (!bonusOffer) return;
+  $('bonus-text').textContent = t(bonus.kind === 'double' ? 'bonus_double' : 'bonus_shield', { n: bonus.amount });
+  prepareRewarded({ customData: bonus.token });
+}
+$('bonus-btn').addEventListener('click', async () => {
+  const offer = bonusOffer;
+  if (!offer) return;
+  const btn = $('bonus-btn');
+  btn.disabled = true;
+  const watched = await showRewarded();
+  if (!watched) {
+    // Reklam yüklenemedi ya da yarıda kapatıldı: yenisini hazırla, tekrar denenebilsin
+    $('bonus-text').textContent = t('bonus_failed');
+    prepareRewarded({ customData: offer.token }).then(okLoad => {
+      if (okLoad && bonusOffer === offer) { btn.disabled = false; $('bonus-text').textContent = t(offer.kind === 'double' ? 'bonus_double' : 'bonus_shield', { n: offer.amount }); }
+    });
+    return;
+  }
+  noteRewardWatched();
+  $('bonus-text').textContent = t('bonus_checking');
+  const r = await emit('bonus:claim', { token: offer.token });
+  if (r && !r.ok) { $('bonus-text').textContent = t(r.error || 'bonus_expired'); bonusOffer = null; }
+  // Başarılıysa sunucu 'bonus:granted' gönderir (SSV açıksa AdMob doğrulayınca)
+});
+socket.on('bonus:granted', ({ amount, trophies, league, prevLeague, me }) => {
+  bonusOffer = null;
+  $('bonus-btn').hidden = true;
+  if (me) renderUser(me);
+  if (!$('screen-result').hidden && !$('progress-card').hidden && lastMatch) {
+    // Kupa kartı: toplam değişim (ör. +30 → +60, -20 → 0) ve yeni toplam
+    lastMatch.delta = (lastMatch.delta || 0) + amount;
+    const d = lastMatch.delta;
+    $('pc-delta').textContent = d >= 0 ? `+${d}` : String(d);
+    $('progress-card').className = `progress-card ${d >= 0 ? 'up' : 'down'}`;
+    $('pc-total').innerHTML = `${esc(t('trophies_total'))}: <b id="pc-total-n">${trophies - amount}</b>${me?.rank ? ` · #${me.rank}` : ''} · ${esc(t('bonus_done', { n: amount }))}`;
+    countUp($('pc-total-n'), trophies - amount, trophies);
+    if (league > prevLeague) {
+      $('pc-league').hidden = false;
+      $('pc-league').className = 'pc-league up';
+      $('pc-league').textContent = t('league_up', { league: t(`league_${league}`) });
+    }
+  }
+  sfx('matchWin'); buzz([60, 40, 120]);
+});
+
+// ---------- Android geri tuşu ----------
+// Menülerde bir önceki ekrana / ana ekrana döner, maçta çıkmadan önce sorar, ana ekranda uygulamayı kapatır.
+if (NATIVE && Plugins.App) {
+  Plugins.App.addListener('backButton', async () => {
+    const screen = document.querySelector('.screen:not([hidden])')?.id?.replace('screen-', '');
+    if (!$('round-result').hidden || !$('countdown').hidden) return;
+    if (screen === 'home' || screen === 'login') return Plugins.App.exitApp();
+    if (screen === 'search') { socket.emit('queue:leave'); return goHome(); }
+    if (screen === 'lobby') { socket.emit('room:cancel'); lobby.code = null; return goHome(); }
+    if (screen === 'pick' || screen === 'game' || screen === 'grid') {
+      if (!confirm(t('leave_match_confirm'))) return;
+      socket.emit('match:leave');
+      // Çıkan oyuncuya maç sonu gönderilmez: ana ekrana dön
+      clearTimers(); closeSuggest(); hideOverlays(); setInMatch(false); setModeLayout(null);
+      return goHome();
+    }
+    if (screen === 'settings') return $('settings-back').click();
+    if (screen === 'result') await maybeInterstitial();
+    if (screen === 'mode' && modeIntent === 'friend') return show('friend');
+    if (state.user) goHome(); else show('login');
+  });
+}
 
 // ---------- Başlat ----------
 socket.on('connect', async () => {

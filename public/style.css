@@ -621,3 +621,41 @@ body.in-match #screen-grid { padding-top: calc(max(8px, env(safe-area-inset-top)
 #screen-grid .guess-wrap[hidden] { display: none; }
 .lb-col b.bump { animation: bump .6s cubic-bezier(.2,1.6,.4,1); }
 .mode-art { width: 92px; justify-content: center; }
+
+/* ---------- Arkadaşla oyna ---------- */
+.btn-friend { font-size: 22px; padding: 12px; }
+.friend-panel { display: flex; flex-direction: column; gap: 10px; }
+.friend-panel h3 { margin: 0; font: 400 22px var(--display); color: var(--ink); }
+.friend-panel p { margin: 0; color: #3d5a44; font-weight: 600; font-size: 15px; }
+.btn-create { font-size: 24px; padding: 12px; }
+.join-form { display: flex; gap: 8px; }
+.join-form input {
+  flex: 1; min-width: 0; height: 56px; text-transform: uppercase; letter-spacing: .3em;
+  font: 400 26px var(--display); text-align: center; border-color: var(--ink); background: #fff;
+}
+.join-form input::placeholder { letter-spacing: .05em; font: 600 16px var(--body); }
+.join-form .btn { height: 56px; }
+#join-error { color: var(--red); }
+.friend-note { margin: 0; text-align: center; font-size: 14px; color: var(--chalk-soft); }
+.lobby-label { margin: 0; font-weight: 700; color: var(--chalk-soft); text-transform: uppercase; letter-spacing: .08em; font-size: 14px; }
+.room-code {
+  font: 400 clamp(44px, 15vw, 64px) var(--display); letter-spacing: .14em; color: var(--ink);
+  background: var(--yellow); border: 4px solid var(--ink); border-radius: 18px; box-shadow: 0 7px 0 var(--ink);
+  padding: 10px 14px 8px 24px; cursor: pointer; margin: 6px 0 4px;
+}
+.room-code:active { transform: translateY(5px); box-shadow: 0 2px 0 var(--ink); }
+.lobby-mode { margin: 6px 0 0; font: 400 20px var(--display); }
+#screen-lobby .lede { margin: 0; max-width: 30ch; }
+#screen-lobby .stack { width: 100%; }
+
+/* ---------- Ödüllü reklam butonu (sonuç ekranı) ---------- */
+.btn-bonus {
+  --face: #7cf2a0; display: flex; align-items: center; justify-content: center; gap: 10px;
+  font-size: 18px; padding: 12px 16px; margin-top: 12px; width: 100%; max-width: 380px;
+  animation: bonus-pulse 1.6s ease-in-out infinite;
+}
+.btn-bonus[hidden] { display: none; }
+.btn-bonus svg { width: 26px; height: 26px; flex: none; }
+.btn-bonus:disabled { animation: none; opacity: .7; }
+@keyframes bonus-pulse { 50% { transform: scale(1.03); } }
+#ads-group[hidden] { display: none; }

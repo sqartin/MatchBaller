@@ -15,6 +15,7 @@ import { scheduleRefresh } from './refresh.js';
 import { spawnBot } from './bot.js';
 import { ensureFields, applyResult, leagueOf, leaderboard } from './progress.js';
 import { createUserStore } from './store.js';
+import { createRewards } from './rewards.js';
 
 const PORT = Number(process.env.PORT) || 3000;
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
@@ -91,6 +92,17 @@ const publicUser = u => {
     trophies: u.trophies, league: leagueOf(u.trophies), streak: u.streak, bestStreak: u.bestStreak,
   };
 };
+// Ödüllü reklam bonusu (bkz. server/rewards.js). REWARD_SSV=1: bonus sadece AdMob'un imzalı doğrulamasıyla verilir.
+const REWARD_SSV = process.env.REWARD_SSV === '1';
+const rewards = createRewards({
+  getUser: id => users[id],
+  onGranted: (u, res) => {
+    saveUsers();
+    for (const s of io.sockets.sockets.values()) {
+      if (s.data.user?.id === u.id) s.emit('bonus:granted', { ...res, me: { ...publicUser(u), rank: rankOf(u.id) } });
+    }
+  },
+});
 const rankOf = id => leaderboard(users, { meId: id, exclude: botIds, limit: 0 }).me?.rank ?? null;
 
 function upsertUser(id, name, picture) {
@@ -153,6 +165,22 @@ app.get('/app-ads.txt', (_req, res) => {
   if (!pub) return res.status(404).send('');
   res.type('text/plain').send(`google.com, ${pub}, DIRECT, f08c47fec0942fa0\n`);
 });
+// AdMob ödüllü reklam sunucu tarafı doğrulaması (SSV). AdMob panelinde reklam biriminin geri çağrı adresi:
+//   https://<sunucu>/api/admob/ssv
+app.get('/api/admob/ssv', async (req, res) => {
+  const raw = req.originalUrl.split('?')[1] || '';
+  if (!raw) return res.send('ok'); // AdMob panelindeki "adresi doğrula" isteği
+  try {
+    const params = await rewards.verifySsv(raw);
+    if (!params) return res.status(400).send('bad signature');
+    const r = rewards.grant(params.get('custom_data'));
+    if (!r.ok) console.log('SSV: bonus verilmedi', r.error);
+    res.send('ok');
+  } catch (err) {
+    console.error('SSV hatası:', err.message);
+    res.status(500).send('error');
+  }
+});
 app.get('/api/teams', (_req, res) => res.sendFile(fileURLToPath(dataUrl('teams.json'))));
 app.get('/api/countries', (_req, res) => res.sendFile(fileURLToPath(dataUrl('countries.json'))));
 
@@ -214,11 +242,44 @@ const roomOfPublic = publicId => [...rooms.values()].find(r => r.players.some(p 
 const uidOf = s => s.data.user?.id;
 const other = (room, s) => room.players.find(x => x !== s);
 
-function startMatch(a, b, mode) {
-  for (const s of [a, b]) clearTimeout(s.data.botTimer);
+// ---------- Özel oda: arkadaşla oyna ----------
+// Oda kuran bir kod alır (ör. "KX7PM"), arkadaşı bu kodla katılır. Dostluk maçları kupa ve sıralamayı etkilemez.
+const privateRooms = new Map(); // kod -> { host, mode, at }
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // karışan harfler (I, O, 0, 1) yok
+const PRIVATE_ROOM_MS = 30 * 60 * 1000;
+function newRoomCode() {
+  for (;;) {
+    const bytes = randomBytes(5);
+    const code = [...bytes].map(b => CODE_CHARS[b % CODE_CHARS.length]).join('');
+    if (!privateRooms.has(code)) return code;
+  }
+}
+function closeHostedRoom(socket) {
+  const code = socket.data.hostCode;
+  if (code && privateRooms.get(code)?.host === socket) privateRooms.delete(code);
+  socket.data.hostCode = null;
+}
+// Süresi dolan odaları temizle
+setInterval(() => {
+  for (const [code, r] of privateRooms) {
+    if (Date.now() - r.at > PRIVATE_ROOM_MS || !r.host.connected) {
+      privateRooms.delete(code);
+      if (r.host.connected) r.host.emit('room:expired');
+    }
+  }
+}, 60_000).unref();
+
+function startMatch(a, b, mode, { friendly = false } = {}) {
+  for (const s of [a, b]) {
+    clearTimeout(s.data.botTimer);
+    closeHostedRoom(s);
+    removeFromQueue(s);
+    s.data.rematch = null;
+  }
   const room = {
     id: randomUUID(),
     mode,
+    friendly,
     players: [a, b],
     score: { [uidOf(a)]: 0, [uidOf(b)]: 0 },
     round: 0,
@@ -228,7 +289,7 @@ function startMatch(a, b, mode) {
   for (const s of room.players) {
     s.data.roomId = room.id;
     s.join(room.id);
-    s.emit('match:found', { mode, opponent: publicUser(other(room, s).data.user), winsNeeded: winsNeeded(mode) });
+    s.emit('match:found', { mode, opponent: publicUser(other(room, s).data.user), winsNeeded: winsNeeded(mode), friendly });
   }
   // Ülke-Kulüp: ilk raundda ülkeyi kimin seçeceği rastgele, sonra her raund roller değişir
   room.countryPickerIndex = Math.floor(Math.random() * 2);
@@ -480,6 +541,9 @@ function endRound(room, { reason, winnerSocket = null, player = null }) {
   room.timer = setTimeout(() => (matchOver ? endMatch(room) : startRound(room)), BETWEEN_ROUNDS_MS);
 }
 
+// Bot rakip hesapları (test hesapları "guest:e2e-…" hariç: onlar oyuncu gibi davranır)
+const isBot = s => botIds.has(uidOf(s)) && !String(uidOf(s)).startsWith('guest:e2e-');
+
 function endMatch(room, { forfeitBy = null } = {}) {
   if (room.phase === 'over') return;
   room.phase = 'over';
@@ -490,27 +554,36 @@ function endMatch(room, { forfeitBy = null } = {}) {
   if (forfeitBy) winner = other(room, forfeitBy);
   else if (room.score[uidOf(a)] !== room.score[uidOf(b)]) winner = room.score[uidOf(a)] > room.score[uidOf(b)] ? a : b;
 
+  // Dostluk maçı istatistiğe sayılmaz (arkadaşlar birbirine kupa kazandıramasın)
   const progress = {};
-  for (const s of room.players) {
-    const result = !winner ? 'draw' : s === winner ? 'win' : 'loss';
-    if (users[uidOf(s)]) progress[uidOf(s)] = applyResult(users[uidOf(s)], result);
+  if (!room.friendly) {
+    for (const s of room.players) {
+      const result = !winner ? 'draw' : s === winner ? 'win' : 'loss';
+      if (users[uidOf(s)]) progress[uidOf(s)] = applyResult(users[uidOf(s)], result);
+    }
+    saveUsers();
   }
-  saveUsers();
 
   for (const s of room.players) {
     if (s === forfeitBy) continue;
     const opp = other(room, s);
+    const result = !winner ? 'draw' : s === winner ? 'win' : 'loss';
     s.emit('match:end', {
+      bonus: room.friendly || isBot(s) ? null : rewards.offer(users[uidOf(s)], progress[uidOf(s)], result),
+      ssv: REWARD_SSV,
       result: !winner ? 'draw' : s === winner ? 'win' : 'loss',
       forfeit: !!forfeitBy,
       score: { me: room.score[uidOf(s)], opp: room.score[uidOf(opp)] },
       me: users[uidOf(s)] ? { ...publicUser(users[uidOf(s)]), rank: rankOf(uidOf(s)) } : null,
       progress: progress[uidOf(s)],
+      friendly: !!room.friendly,
     });
   }
   for (const s of room.players) {
     s.leave(room.id);
     s.data.roomId = null;
+    // Dostluk maçından sonra ikisi de isterse rövanş
+    s.data.rematch = room.friendly && !forfeitBy ? { opp: other(room, s), mode: room.mode, wants: false } : null;
   }
   rooms.delete(room.id);
 }
@@ -557,6 +630,7 @@ io.on('connection', socket => {
   socket.on('logout', ({ sessionToken } = {}, ack) => {
     if (socket.data.user) revokeSession(users[uidOf(socket)], sessionToken);
     removeFromQueue(socket);
+    closeHostedRoom(socket);
     socket.data.user = null;
     ack?.({ ok: true });
   });
@@ -575,6 +649,7 @@ io.on('connection', socket => {
       if (s.data.user?.id !== id) continue;
       clearTimeout(s.data.botTimer);
       removeFromQueue(s);
+      closeHostedRoom(s);
       const room = rooms.get(s.data.roomId);
       if (room) endMatch(room, { forfeitBy: s });
       s.data.user = null;
@@ -596,6 +671,8 @@ io.on('connection', socket => {
     if (!MODES.includes(mode)) mode = 'cc';
     if (!socket.data.user || socket.data.roomId) return;
     removeFromQueue(socket);
+    closeHostedRoom(socket);
+    socket.data.rematch = null;
     // aynı hesap iki sekmede kendisiyle eşleşmesin
     if (Object.values(queues).some(q => q.some(s => uidOf(s) === uidOf(socket)))) {
       return socket.emit('queue:error', 'already_queued');
@@ -607,6 +684,59 @@ io.on('connection', socket => {
   });
 
   socket.on('queue:leave', () => { clearTimeout(socket.data.botTimer); removeFromQueue(socket); });
+
+  // ---------- Özel oda ----------
+  socket.on('room:create', ({ mode = 'cc' } = {}, ack) => {
+    if (!socket.data.user || socket.data.roomId) return ack?.({ ok: false });
+    if (!MODES.includes(mode)) mode = 'cc';
+    clearTimeout(socket.data.botTimer);
+    removeFromQueue(socket);
+    closeHostedRoom(socket);
+    const code = newRoomCode();
+    privateRooms.set(code, { host: socket, mode, at: Date.now() });
+    socket.data.hostCode = code;
+    ack?.({ ok: true, code, mode });
+  });
+
+  socket.on('room:join', ({ code } = {}, ack) => {
+    if (!socket.data.user || socket.data.roomId) return ack?.({ ok: false, error: 'room_not_found' });
+    const key = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+    const r = privateRooms.get(key);
+    if (!r || !r.host.connected || r.host.data.roomId) return ack?.({ ok: false, error: 'room_not_found' });
+    if (uidOf(r.host) === uidOf(socket)) return ack?.({ ok: false, error: 'room_self' });
+    privateRooms.delete(key);
+    ack?.({ ok: true, mode: r.mode });
+    startMatch(r.host, socket, r.mode, { friendly: true });
+  });
+
+  socket.on('room:cancel', () => closeHostedRoom(socket));
+
+  // Maçtan kendi isteğiyle çıkma (Android geri tuşu): rakip hükmen kazanır
+  socket.on('match:leave', () => {
+    const room = rooms.get(socket.data.roomId);
+    if (room) endMatch(room, { forfeitBy: socket });
+  });
+
+  // Ödüllü reklam izlendi. SSV açıksa bonus, AdMob'un doğrulaması gelince 'bonus:granted' ile verilir.
+  socket.on('bonus:claim', ({ token } = {}, ack) => {
+    if (!socket.data.user) return ack?.({ ok: false });
+    if (REWARD_SSV) return ack?.({ ok: true, pending: true });
+    const r = rewards.grant(token, { userId: uidOf(socket) });
+    ack?.(r.ok ? { ok: true } : r);
+  });
+
+  socket.on('rematch', (_p, ack) => {
+    const rm = socket.data.rematch;
+    const opp = rm?.opp;
+    if (!rm || socket.data.roomId || !opp?.connected || opp.data.roomId || opp.data.rematch?.opp !== socket) {
+      socket.data.rematch = null;
+      return ack?.({ ok: false, error: 'rematch_gone' });
+    }
+    rm.wants = true;
+    ack?.({ ok: true });
+    if (opp.data.rematch.wants) startMatch(opp, socket, rm.mode, { friendly: true });
+    else opp.emit('rematch:offer', { name: socket.data.user.name });
+  });
 
   socket.on('pick', ({ id } = {}, ack) => {
     const room = rooms.get(socket.data.roomId);
@@ -709,6 +839,9 @@ io.on('connection', socket => {
   socket.on('disconnect', () => {
     clearTimeout(socket.data.botTimer);
     removeFromQueue(socket);
+    closeHostedRoom(socket);
+    const rm = socket.data.rematch?.opp;
+    if (rm?.data.rematch?.opp === socket) { rm.data.rematch = null; rm.emit('rematch:gone'); }
     const room = rooms.get(socket.data.roomId);
     if (room) endMatch(room, { forfeitBy: socket });
   });

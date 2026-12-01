@@ -109,12 +109,13 @@ async function pair(mode, n1, n2) {
     }
     // Her raundu A kazansın: sıra B'deyse B önce pas der. A üst satırı doldurur, B her seferinde pas der.
     if (first === b) {
-      const mv = once(a, 'grid:move');
+      const mv = once(a, 'grid:move'), mvb = once(b, 'grid:move');
       await call(b, 'pass', {});
-      await mv;
+      await Promise.all([mv, mvb]);
     }
     [first, second] = [a, b];
     const used = new Set();
+    const roundEnd = once(a, 'round:end');
     let last;
     for (const cell of [0, 1, 2]) {
       const answers = (await getAnswers(...sides(cell))).filter(p => !used.has(p.id));
@@ -124,9 +125,13 @@ async function pair(mode, n1, n2) {
       const r = await call(first, 'grid:guess', { cell, text: p.name, id: p.id });
       last = await mv;
       ok(r.correct && last.correct && last.cell === cell, `hücre ${cell}: ${p.name}`);
-      if (cell < 2) await call(second, 'pass', {});
+      if (cell < 2) {
+        const both = Promise.all([once(a, 'grid:move'), once(b, 'grid:move')]);
+        await call(second, 'pass', {});
+        await both;
+      }
     }
-    const re = await once(first, 'round:end');
+    const re = await roundEnd;
     ok(re.reason === 'grid_line' && re.result === 'win', `3'lü: raund ${re.result}, skor ${re.score.me}-${re.score.opp}`);
   }
   await endA;

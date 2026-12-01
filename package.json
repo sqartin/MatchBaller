@@ -22,6 +22,7 @@
   "devDependencies": {
     "@capacitor-community/admob": "^8.4.1",
     "@capacitor/android": "^8.6.2",
+    "@capacitor/app": "^8.1.2",
     "@capacitor/cli": "^8.6.2",
     "@capacitor/core": "^8.6.2",
     "@capacitor/haptics": "^8.0.2",

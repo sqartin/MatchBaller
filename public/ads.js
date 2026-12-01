@@ -1,23 +1,29 @@
 // AdMob reklamları (sadece Android uygulamasında; web sürümünde hiçbir şey yapmaz).
 //
-// Kurallar (AdMob politikalarına uygun ve oyuncuyu bıktırmayacak şekilde):
-//  - Banner sadece menü ekranlarında (ana ekran, profil, sıralama, ayarlar). Maç sırasında asla.
+// Kurallar (AdMob ve Play politikalarına uygun, oyuncuyu bıktırmayacak şekilde):
+//  - Banner sadece menü ekranlarında (ana ekran, profil, sıralama, ayarlar, mod seçimi). Maç sırasında asla.
 //  - Geçiş (tam ekran) reklamı sadece maç bittikten sonra, sonuç ekranından çıkarken;
-//    en sık 2 maçta bir ve en az 3 dakika arayla.
-//  - AB/AEA kullanıcıları için Google'ın onay formu (GDPR) reklamdan önce gösterilir.
+//    en sık 2 maçta bir ve en az 3 dakika arayla. Dostluk maçlarında gösterilmez.
+//  - Ödüllü reklam sadece oyuncu isterse: sonuç ekranındaki "Reklam izle, +N kupa" butonu.
+//  - AB/AEA/İngiltere kullanıcıları için Google'ın onay formu (UMP) reklamdan önce gösterilir;
+//    onay yoksa reklam istenmez. Ayarlar'da "Reklam gizlilik ayarları" ile onay değiştirilebilir.
 
 const cfg = window.MB_CONFIG?.ads;
 const AdMob = window.Capacitor?.isNativePlatform?.() ? window.Capacitor.Plugins?.AdMob : null;
 const enabled = !!(AdMob && cfg);
 
-const MENU_SCREENS = new Set(['home', 'profile', 'leaderboard', 'settings', 'mode']);
+// Bekleme ekranları (rakip aranıyor, oda kodu) da menü sayılır: oyun içeriğini kapatmaz
+const MENU_SCREENS = new Set(['home', 'profile', 'leaderboard', 'settings', 'mode', 'friend', 'search', 'lobby']);
 const INTERSTITIAL_EVERY = 2;
 const INTERSTITIAL_MIN_GAP_MS = 3 * 60 * 1000;
 
 let ready = false;
+let privacyOptionsRequired = false;
 let bannerShown = false;
 let bannerLoaded = false;
 let interstitialReady = false;
+let rewardedReady = false;
+let rewardedLoading = null;
 let matchesSinceAd = 0;
 let lastInterstitialAt = 0;
 
@@ -29,14 +35,48 @@ async function prepareInterstitial() {
   } catch { interstitialReady = false; }
 }
 
+/** Ödüllü reklamı önceden yükler. ssv: sunucunun bonusu doğrulayabilmesi için teklif anahtarı. */
+export function prepareRewarded(ssv) {
+  if (!ready || !cfg.rewarded) return Promise.resolve(false);
+  rewardedReady = false;
+  const options = { adId: cfg.rewarded, isTesting: cfg.testing };
+  if (ssv?.customData) options.ssv = { customData: ssv.customData, ...(ssv.userId ? { userId: ssv.userId } : {}) };
+  rewardedLoading = AdMob.prepareRewardVideoAd(options)
+    .then(() => { rewardedReady = true; return true; })
+    .catch(() => false)
+    .finally(() => { rewardedLoading = null; });
+  return rewardedLoading;
+}
+
+/** Ödüllü reklamı gösterir. Oyuncu sonuna kadar izlerse true. */
+export async function showRewarded() {
+  if (!ready) return false;
+  if (!rewardedReady && rewardedLoading) await rewardedLoading;
+  if (!rewardedReady) return false;
+  rewardedReady = false;
+  try {
+    const reward = await AdMob.showRewardVideoAd();
+    return !!reward;
+  } catch { return false; }
+}
+
+export const rewardedAvailable = () => enabled && ready && !!cfg?.rewarded;
+
+async function refreshConsent() {
+  const info = await AdMob.requestConsentInfo();
+  if (info?.isConsentFormAvailable && info.status === 'REQUIRED') await AdMob.showConsentForm();
+  const after = await AdMob.requestConsentInfo();
+  privacyOptionsRequired = after?.privacyOptionsRequirementStatus === 'REQUIRED';
+  // Onay yoksa (ör. formu reddetti ve hiç reklam izni yok) reklam istenmez
+  return after?.canRequestAds !== false;
+}
+
 export async function initAds() {
   if (!enabled) return;
   try {
     await AdMob.initialize({ initializeForTesting: cfg.testing });
-    // GDPR / onay formu
-    const info = await AdMob.requestConsentInfo();
-    if (info?.isConsentFormAvailable && info.status === 'REQUIRED') await AdMob.showConsentForm();
-    ready = true;
+    ready = await refreshConsent();
+    if (!ready) return;
     // Banner yüksekliği kadar alt boşluk bırak ki içerik reklamın altında kalmasın
     AdMob.addListener('bannerAdSizeChanged', size => {
       document.documentElement.style.setProperty('--ad-h', `${size?.height || 0}px`);
@@ -45,6 +85,19 @@ export async function initAds() {
   } catch (e) {
     console.warn('Reklamlar başlatılamadı', e);
   }
+}
+
+/** Ayarlar ekranı: AB/İngiltere kullanıcıları onaylarını buradan değiştirebilmeli (Google UMP kuralı) */
+export const privacyOptionsAvailable = () => enabled && privacyOptionsRequired;
+export async function showPrivacyOptions() {
+  if (!enabled) return;
+  try {
+    await AdMob.showPrivacyOptionsForm();
+    const wasReady = ready;
+    ready = (await AdMob.requestConsentInfo())?.canRequestAds !== false;
+    if (!ready && bannerShown) { await AdMob.hideBanner(); bannerShown = false; document.body.classList.remove('has-banner'); }
+    if (ready && !wasReady) prepareInterstitial();
+  } catch { /* form açılamadı */ }
 }
 
 /** Ekran değişince çağrılır: banner sadece menü ekranlarında görünür */
@@ -71,6 +124,12 @@ export async function onScreen(name) {
 /** Maç bitince çağrılır */
 export function onMatchEnd() {
   matchesSinceAd++;
+}
+
+/** Ödüllü reklam izleyen oyuncuya hemen geçiş reklamı gösterme */
+export function noteRewardWatched() {
+  matchesSinceAd = 0;
+  lastInterstitialAt = Date.now();
 }
 
 /** Sonuç ekranından çıkarken: uygunsa geçiş reklamını göster, sonra devam et */

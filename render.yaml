@@ -26,3 +26,6 @@ services:
         sync: false
       - key: ADMOB_PUBLISHER_ID
         sync: false
+      # Ödüllü reklam bonusu sadece AdMob sunucu doğrulamasıyla verilsin: AdMob'da SSV adresini ayarladıktan sonra 1 yaz
+      - key: REWARD_SSV
+        sync: false

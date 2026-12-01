@@ -6,7 +6,8 @@
 #
 # Gerekenler (GitHub → Settings → Secrets and variables → Actions):
 #   Variables:  APP_API_BASE (https://...onrender.com), GOOGLE_CLIENT_ID,
-#               ADMOB_APP_ID, ADMOB_BANNER_ID, ADMOB_INTERSTITIAL_ID  (AdMob olmadan TEST reklamları kullanılır)
+#               ADMOB_APP_ID, ADMOB_BANNER_ID, ADMOB_INTERSTITIAL_ID, ADMOB_REWARDED_ID
+#               (AdMob kimlikleri olmadan TEST reklamları kullanılır)
 #   Secrets:    KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD
 name: Android AAB
 
@@ -64,6 +65,7 @@ jobs:
           GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
           ADMOB_BANNER_ID: ${{ env.PAKET == 'aab' && vars.ADMOB_BANNER_ID || '' }}
           ADMOB_INTERSTITIAL_ID: ${{ env.PAKET == 'aab' && vars.ADMOB_INTERSTITIAL_ID || '' }}
+          ADMOB_REWARDED_ID: ${{ env.PAKET == 'aab' && vars.ADMOB_REWARDED_ID || '' }}
 
       - name: Capacitor senkron
         run: npx cap sync android
@@ -87,7 +89,7 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           ADMOB_APP_ID: ${{ vars.ADMOB_APP_ID }}
           VERSION_CODE: ${{ github.run_number }}
-          VERSION_NAME: 1.0.${{ github.run_number }}
+          VERSION_NAME: 1.1.${{ github.run_number }}
 
       - if: env.PAKET == 'aab'
         uses: actions/upload-artifact@v4

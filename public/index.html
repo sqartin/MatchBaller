@@ -24,6 +24,10 @@
     <symbol id="trophy" viewBox="0 0 24 24">
       <path fill="currentColor" d="M7 3h10v2h3v3a4 4 0 0 1-4 4h-.3A5 5 0 0 1 13 14.9V17h3v4H8v-4h3v-2.1A5 5 0 0 1 8.3 12H8a4 4 0 0 1-4-4V5h3zm-1 4v1a2 2 0 0 0 1.2 1.8A5 5 0 0 1 7 8.5V7zm12 0v1.5a5 5 0 0 1-.2 1.3A2 2 0 0 0 19 8V7z"/>
     </symbol>
+    <symbol id="play-ad" viewBox="0 0 24 24">
+      <rect x="2" y="4" width="20" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="2.4"/>
+      <path d="M10 8.5v7l6-3.5z" fill="currentColor"/>
+    </symbol>
     <symbol id="gear" viewBox="0 0 24 24">
       <path fill="currentColor" d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3h-4l-.4 2.9a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L4.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1L11 21h4l.4-2.9a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/>
     </symbol>
@@ -91,6 +95,7 @@
       </div>
       <div class="stack">
         <button class="btn btn-play" id="play-btn" data-i18n="play"></button>
+        <button class="btn btn-go btn-friend" id="friend-btn" data-i18n="play_friend"></button>
         <div class="btn-row btn-row-3">
           <button class="btn btn-white" id="lb-btn" data-i18n="leaderboard"></button>
           <button class="btn btn-white" id="profile-btn" data-i18n="profile"></button>
@@ -106,7 +111,7 @@
     <!-- Mod seçimi -->
     <section class="screen" id="screen-mode" hidden>
       <header class="topbar"><button class="chip back" data-go="home" data-i18n="back"></button></header>
-      <h2 data-i18n="mode_title"></h2>
+      <h2 id="mode-title" data-i18n="mode_title"></h2>
       <div class="mode-list">
         <button class="mode-card" data-mode="cc">
           <span class="mode-art" aria-hidden="true">
@@ -138,6 +143,39 @@
           </span>
           <span class="mode-text"><strong data-i18n="mode_gr"></strong><small data-i18n="mode_gr_desc"></small><em class="mode-new" data-i18n="new_badge"></em></span>
         </button>
+      </div>
+    </section>
+
+    <!-- Arkadaşla oyna: oda kur ya da koda katıl -->
+    <section class="screen" id="screen-friend" hidden>
+      <header class="topbar"><button class="chip back" data-go="home" data-i18n="back"></button></header>
+      <h2 data-i18n="play_friend"></h2>
+      <div class="panel friend-panel">
+        <h3 data-i18n="create_room"></h3>
+        <p data-i18n="create_room_desc"></p>
+        <button class="btn btn-play btn-create" id="create-room-btn" data-i18n="create_room_btn"></button>
+      </div>
+      <div class="panel friend-panel">
+        <h3 data-i18n="join_room"></h3>
+        <form id="join-form" class="join-form">
+          <input id="join-code" maxlength="5" autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="text" data-i18n-ph="code_ph" required>
+          <button class="btn btn-go" data-i18n="join_btn"></button>
+        </form>
+        <p class="error" id="join-error" role="alert"></p>
+      </div>
+      <p class="friend-note" data-i18n="friendly_note"></p>
+    </section>
+
+    <!-- Oda kuruldu: arkadaş bekleniyor -->
+    <section class="screen screen-center" id="screen-lobby" hidden>
+      <p class="lobby-label" data-i18n="room_code"></p>
+      <button class="room-code" id="room-code" type="button" data-i18n-label="copy_code"></button>
+      <p class="lobby-mode" id="lobby-mode"></p>
+      <p class="lede" data-i18n="lobby_wait"></p>
+      <div class="bounce" aria-hidden="true"><svg><use href="#ball"/></svg><span class="shadow"></span></div>
+      <div class="stack">
+        <button class="btn btn-go" id="invite-btn" data-i18n="invite"></button>
+        <button class="btn btn-white" id="cancel-room" data-i18n="cancel"></button>
       </div>
     </section>
 
@@ -194,6 +232,12 @@
           <span><strong data-i18n="vibration"></strong><small data-i18n="vibration_hint"></small></span>
           <span class="switch" aria-hidden="true"></span>
         </button>
+      </div>
+
+      <div class="panel settings-group" id="ads-group" hidden>
+        <h3 data-i18n="ads_privacy"></h3>
+        <p class="account-line" data-i18n="ads_privacy_hint"></p>
+        <button class="btn btn-white" id="ads-privacy-btn" data-i18n="ads_privacy_btn"></button>
       </div>
 
       <div class="panel settings-group" id="account-group" hidden>
@@ -302,6 +346,9 @@
           <p class="pc-league" id="pc-league" hidden></p>
         </div>
       </div>
+      <button class="btn btn-bonus" id="bonus-btn" type="button" hidden>
+        <svg aria-hidden="true"><use href="#play-ad"/></svg><span id="bonus-text"></span>
+      </button>
       <div class="stack">
         <button class="btn btn-play" id="again-btn" data-i18n="play_again"></button>
         <button class="btn btn-go" id="share-btn" data-i18n="share"></button>

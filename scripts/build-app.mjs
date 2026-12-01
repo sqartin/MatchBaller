@@ -6,6 +6,7 @@
 //   GOOGLE_CLIENT_ID      Google girişi için WEB client ID (sunucudakiyle aynı)
 //   ADMOB_BANNER_ID       AdMob banner reklam birimi   (yoksa Google'ın TEST birimi)
 //   ADMOB_INTERSTITIAL_ID AdMob geçiş reklamı birimi   (yoksa Google'ın TEST birimi)
+//   ADMOB_REWARDED_ID     AdMob ödüllü reklam birimi   (yoksa Google'ın TEST birimi)
 import { cp, mkdir, rm, writeFile, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
@@ -23,11 +24,13 @@ if (!/^https:\/\//.test(apiBase) && !(process.env.APP_ALLOW_HTTP === '1' && /^ht
 const TEST = {
   banner: 'ca-app-pub-3940256099942544/6300978111',
   interstitial: 'ca-app-pub-3940256099942544/1033173712',
+  rewarded: 'ca-app-pub-3940256099942544/5224354917',
 };
 const ads = {
   banner: process.env.ADMOB_BANNER_ID || TEST.banner,
   interstitial: process.env.ADMOB_INTERSTITIAL_ID || TEST.interstitial,
-  testing: !process.env.ADMOB_BANNER_ID || !process.env.ADMOB_INTERSTITIAL_ID,
+  rewarded: process.env.ADMOB_REWARDED_ID || TEST.rewarded,
+  testing: !process.env.ADMOB_BANNER_ID || !process.env.ADMOB_INTERSTITIAL_ID || !process.env.ADMOB_REWARDED_ID,
 };
 
 await rm(path('www'), { recursive: true, force: true });

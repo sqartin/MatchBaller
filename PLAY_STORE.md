@@ -79,11 +79,19 @@ Uygulama, giriş için yine **web client ID**'yi kullanır (sunucu bu kimliği d
 
 ## 5. AdMob
 1. https://admob.google.com → hesap aç → **Uygulamalar → Uygulama ekle** → Android, "Play'de yayında değil".
-2. **Uygulama kimliği** (`ca-app-pub-…~…`) ve iki **reklam birimi** oluştur:
-   - **Banner** (menülerde gösterilir)
-   - **Geçiş reklamı / Interstitial** (2 maçta bir, maç bittikten sonra)
-3. **Gizlilik ve mesajlaşma → GDPR** mesajı oluştur ve yayınla (AB kullanıcıları için onay formu; uygulama bunu otomatik gösterir).
-4. Render'a `ADMOB_PUBLISHER_ID=pub-xxxxxxxxxxxxxxxx` ekle → `https://<render-adresin>/app-ads.txt` dosyası otomatik oluşur.
+2. **Uygulama kimliği** (`ca-app-pub-…~…`) ve üç **reklam birimi** oluştur:
+   - **Banner** (menülerde ve bekleme ekranlarında gösterilir)
+   - **Geçiş reklamı / Interstitial** (2 maçta bir, en az 3 dk arayla, maç bittikten sonra)
+   - **Ödüllü / Rewarded** (oyuncu isterse: maç sonunda "Reklam izle: +30 kupa" ya da "kaybettiğin kupayı geri al").
+     Ödül adı ve miktarı önemli değil (ör. "Kupa", 1).
+3. **Gizlilik ve mesajlaşma → Avrupa düzenlemeleri (GDPR)** mesajı oluştur ve yayınla. Uygulama formu ilk açılışta gösterir;
+   AB/İngiltere kullanıcıları için Ayarlar'da **Reklam gizlilik ayarları** butonu otomatik çıkar (Google bunu zorunlu tutar).
+   İstersen **ABD eyalet düzenlemeleri** mesajını da yayınla.
+4. **Ödüllü reklam hile koruması (önerilir):** Ödüllü reklam biriminin ayarlarında **Sunucu tarafı doğrulama (SSV)**'yi aç,
+   geri çağrı adresine `https://<render-adresin>/api/admob/ssv` yaz ve **URL'yi doğrula**. Sonra Render'da `REWARD_SSV=1` ekle.
+   Böylece bonus kupa sadece Google reklamın gerçekten izlendiğini doğrulayınca verilir. (SSV olmadan da çalışır; bonus
+   teklif başına bir kez ve günde en fazla 5 kez verilir.)
+5. Render'a `ADMOB_PUBLISHER_ID=pub-xxxxxxxxxxxxxxxx` ekle → `https://<render-adresin>/app-ads.txt` dosyası otomatik oluşur.
    Play Console'da geliştirici web sitesi olarak Render adresini yaz.
 
 > AdMob kimlikleri verilmeden derlenen uygulama **Google'ın test reklamlarını** gösterir. Bu güvenlidir ama gelir getirmez.
@@ -100,6 +108,7 @@ GitHub deposu → **Settings → Secrets and variables → Actions**:
 | Variable | `ADMOB_APP_ID` | `ca-app-pub-…~…` |
 | Variable | `ADMOB_BANNER_ID` | `ca-app-pub-…/…` |
 | Variable | `ADMOB_INTERSTITIAL_ID` | `ca-app-pub-…/…` |
+| Variable | `ADMOB_REWARDED_ID` | `ca-app-pub-…/…` (ödüllü reklam birimi) |
 | Secret | `KEYSTORE_BASE64` | 3. adımda panoya kopyalanan metin |
 | Secret | `KEYSTORE_PASSWORD` | anahtar deposu şifresi |
 | Secret | `KEY_ALIAS` | `upload` |
@@ -115,7 +124,8 @@ bölümünden `app-release.aab` dosyasını indir. Her çalıştırmada sürüm 
 3. **Mağaza girişi:** metinler ve görseller `store/listing.md` ve `store/` klasöründe.
 4. **Uygulama içeriği:** gizlilik politikası URL'si (`/privacy.html`), **Reklam içerir: Evet**, içerik derecelendirme,
    veri güvenliği (cevaplar `store/listing.md` sonunda), hedef yaş 13+,
-   **Reklam kimliği** beyanı: Evet, reklam için kullanılıyor.
+   **Reklam kimliği** beyanı: Evet, reklam için kullanılıyor,
+   **Hesap silme** URL'si: `https://<render-adresin>/delete-account.html`.
 5. **Test → Kapalı test:** yeni sürüm → `.aab` yükle → test kullanıcılarını ekle.
 6. 4. adımın son maddesi: Play imzalama SHA-1'i ile ikinci Android client'ı oluştur.
 7. Test süresi dolunca **Üretim**'e gönder.
@@ -124,3 +134,26 @@ bölümünden `app-release.aab` dosyasını indir. Her çalıştırmada sürüm 
 - **Sunucu tarafı** (eşleşme, puanlama, veriler): GitHub'a gönder → Render otomatik yayınlar. Uygulamayı güncellemek gerekmez.
 - **Arayüz** (ekranlar, tasarım, sesler, metinler): uygulamanın içinde olduğu için 6. adımı tekrar çalıştır
   ve yeni `.aab`'yi Play Console'a yükle.
+
+## Play uyumluluk kontrol listesi (bu sürümde)
+
+| Kural | Durum |
+|---|---|
+| Hedef API seviyesi (Play: yeni uygulamalar ve güncellemeler güncel API'yi hedeflemeli) | `targetSdkVersion 36` (Android 16) |
+| Kenardan kenara ekran (Android 15+) | Capacitor 8 sistem çubuklarını CSS `safe-area` boşluklarıyla verir; arayüz bunları kullanıyor |
+| 64-bit / 16 KB sayfa boyutu | Uygulamanın kendi yerel kütüphanesi yok; Google/Capacitor kütüphaneleri uyumlu |
+| Uygulama içinden hesap silme | Ayarlar → Hesap → Hesabımı sil |
+| Web'den hesap silme sayfası | `/delete-account.html` |
+| Gizlilik politikası | `/privacy.html` (AdMob, reklam kimliği, ödüllü reklam, onay ayarları anlatılıyor) |
+| Reklam kimliği izni ve beyanı | Manifestte `AD_ID`; Play Console'da "Evet, reklam" |
+| AB/İngiltere reklam onayı (UMP) | İlk açılışta form; onay yoksa reklam istenmez; Ayarlar'da gizlilik seçenekleri |
+| Reklam yerleşimi (AdMob politikası) | Maç sırasında reklam yok; geçiş reklamı sadece doğal duraklamada (maç sonu) ve sıklık sınırlı; ödüllü reklam tamamen isteğe bağlı ve ödülü açıkça yazıyor |
+| Android geri tuşu | Menülerde geri gider, maçta çıkmadan önce sorar, ana ekranda uygulamayı kapatır |
+| Kapalı test (yeni kişisel hesaplar) | 12 test kullanıcısı, 14 gün (7. adım) |
+
+## Reklam geliri için ipuçları
+- Gerçek gelir için AdMob kimliklerini GitHub değişkenlerine girmeyi unutma; girilmezse uygulama **test reklamı** gösterir ve para kazandırmaz.
+- AdMob → **Uygulama ayarları**'nda uygulamayı Play Store kaydına bağla (yayından sonra); bağlanmadan reklam dolumu düşük olur.
+- `app-ads.txt` (5. adım) olmadan bazı reklamverenler teklif vermez; mutlaka ekle ve Play'deki geliştirici web sitesiyle aynı alan adı olsun.
+- AdMob → **Arabuluculuk (mediation)** ve **Optimizasyon** varsayılan ayarlarla kalabilir; trafik büyüyünce ek reklam ağları eklenebilir.
+- Kendi reklamlarına tıklama; test için telefonunu AdMob'da **test cihazı** olarak ekle.
