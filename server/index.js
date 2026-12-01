@@ -15,6 +15,7 @@ import { scheduleRefresh } from './refresh.js';
 import { spawnBot } from './bot.js';
 import { ensureFields, applyResult, leagueOf, leaderboard } from './progress.js';
 import { createUserStore } from './store.js';
+import { createRewards } from './rewards.js';
 
 const PORT = Number(process.env.PORT) || 3000;
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
@@ -91,6 +92,17 @@ const publicUser = u => {
     trophies: u.trophies, league: leagueOf(u.trophies), streak: u.streak, bestStreak: u.bestStreak,
   };
 };
+// Ödüllü reklam bonusu (bkz. server/rewards.js). REWARD_SSV=1: bonus sadece AdMob'un imzalı doğrulamasıyla verilir.
+const REWARD_SSV = process.env.REWARD_SSV === '1';
+const rewards = createRewards({
+  getUser: id => users[id],
+  onGranted: (u, res) => {
+    saveUsers();
+    for (const s of io.sockets.sockets.values()) {
+      if (s.data.user?.id === u.id) s.emit('bonus:granted', { ...res, me: { ...publicUser(u), rank: rankOf(u.id) } });
+    }
+  },
+});
 const rankOf = id => leaderboard(users, { meId: id, exclude: botIds, limit: 0 }).me?.rank ?? null;
 
 function upsertUser(id, name, picture) {
@@ -152,6 +164,22 @@ app.get('/app-ads.txt', (_req, res) => {
   const pub = process.env.ADMOB_PUBLISHER_ID;
   if (!pub) return res.status(404).send('');
   res.type('text/plain').send(`google.com, ${pub}, DIRECT, f08c47fec0942fa0\n`);
+});
+// AdMob ödüllü reklam sunucu tarafı doğrulaması (SSV). AdMob panelinde reklam biriminin geri çağrı adresi:
+//   https://<sunucu>/api/admob/ssv
+app.get('/api/admob/ssv', async (req, res) => {
+  const raw = req.originalUrl.split('?')[1] || '';
+  if (!raw) return res.send('ok'); // AdMob panelindeki "adresi doğrula" isteği
+  try {
+    const params = await rewards.verifySsv(raw);
+    if (!params) return res.status(400).send('bad signature');
+    const r = rewards.grant(params.get('custom_data'));
+    if (!r.ok) console.log('SSV: bonus verilmedi', r.error);
+    res.send('ok');
+  } catch (err) {
+    console.error('SSV hatası:', err.message);
+    res.status(500).send('error');
+  }
 });
 app.get('/api/teams', (_req, res) => res.sendFile(fileURLToPath(dataUrl('teams.json'))));
 app.get('/api/countries', (_req, res) => res.sendFile(fileURLToPath(dataUrl('countries.json'))));
@@ -513,6 +541,9 @@ function endRound(room, { reason, winnerSocket = null, player = null }) {
   room.timer = setTimeout(() => (matchOver ? endMatch(room) : startRound(room)), BETWEEN_ROUNDS_MS);
 }
 
+// Bot rakip hesapları (test hesapları "guest:e2e-…" hariç: onlar oyuncu gibi davranır)
+const isBot = s => botIds.has(uidOf(s)) && !String(uidOf(s)).startsWith('guest:e2e-');
+
 function endMatch(room, { forfeitBy = null } = {}) {
   if (room.phase === 'over') return;
   room.phase = 'over';
@@ -536,7 +567,10 @@ function endMatch(room, { forfeitBy = null } = {}) {
   for (const s of room.players) {
     if (s === forfeitBy) continue;
     const opp = other(room, s);
+    const result = !winner ? 'draw' : s === winner ? 'win' : 'loss';
     s.emit('match:end', {
+      bonus: room.friendly || isBot(s) ? null : rewards.offer(users[uidOf(s)], progress[uidOf(s)], result),
+      ssv: REWARD_SSV,
       result: !winner ? 'draw' : s === winner ? 'win' : 'loss',
       forfeit: !!forfeitBy,
       score: { me: room.score[uidOf(s)], opp: room.score[uidOf(opp)] },
@@ -676,6 +710,20 @@ io.on('connection', socket => {
   });
 
   socket.on('room:cancel', () => closeHostedRoom(socket));
+
+  // Maçtan kendi isteğiyle çıkma (Android geri tuşu): rakip hükmen kazanır
+  socket.on('match:leave', () => {
+    const room = rooms.get(socket.data.roomId);
+    if (room) endMatch(room, { forfeitBy: socket });
+  });
+
+  // Ödüllü reklam izlendi. SSV açıksa bonus, AdMob'un doğrulaması gelince 'bonus:granted' ile verilir.
+  socket.on('bonus:claim', ({ token } = {}, ack) => {
+    if (!socket.data.user) return ack?.({ ok: false });
+    if (REWARD_SSV) return ack?.({ ok: true, pending: true });
+    const r = rewards.grant(token, { userId: uidOf(socket) });
+    ack?.(r.ok ? { ok: true } : r);
+  });
 
   socket.on('rematch', (_p, ack) => {
     const rm = socket.data.rematch;

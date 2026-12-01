@@ -115,6 +115,9 @@ Football data from Wikidata and Wikimedia Commons.
 5. Raund sonucu kartı
 6. Sıralama ekranı (kürsü)
 7. Maç sonu: kupa ve lig atlama
+8. Yeni modlar: Kariyer Yolu, 3x3 Izgara, Liste Savaşı
+9. Arkadaşınla oyna: oda kodu ekranı
+10. Sonuç ekranındaki "Reklam izle: +30 kupa" butonu
 
 ## İçerik derecelendirme anketi için cevaplar
 - Şiddet, cinsellik, kumar, uyuşturucu: Hayır
@@ -130,4 +133,12 @@ Football data from Wikidata and Wikimedia Commons.
 - **Paylaşım:** Reklam kimliği ve ilgili veriler Google AdMob ile paylaşılır; diğer veriler paylaşılmaz
 - **Aktarımda şifreleme:** Evet (HTTPS)
 - **Silme talebi:** Evet, uygulama içinden (Ayarlar → Hesabımı sil) ve e-postayla
-- **Gizlilik politikası URL'si:** `https://<alan-adın>/privacy.html`
+- **Hesap silme URL'si** (formda zorunlu): `https://<render-adresin>/delete-account.html`
+- **Gizlilik politikası URL'si:** `https://<render-adresin>/privacy.html`
+- **Veriler zorunlu mu:** Oyun verileri zorunlu (oyunun çalışması için); reklam verileri AB/İngiltere'de onaya bağlı
+
+## Reklamlar (Play Console → Uygulama içeriği)
+- **Reklam içerir:** Evet
+- **Reklam kimliği:** Evet → amaç: Reklam veya pazarlama (manifestte `AD_ID` izni var)
+- **Hedef kitle:** 13+ (çocuklara yönelik değil; "Aileler" programına katılma)
+- Reklam yerleri: menülerde banner, 2 maçta bir (en az 3 dk arayla) maç sonunda geçiş reklamı, isteğe bağlı ödüllü reklam (maç sonu kupa bonusu). Maç sırasında reklam yok.

@@ -44,4 +44,6 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Reklam kimliği (AdMob). Play Console'daki "Reklam kimliği" beyanı: Evet, reklam için. -->
+    <uses-permission android:name="com.google.android.gms.permission.AD_ID" />
 </manifest>

@@ -24,6 +24,10 @@
     <symbol id="trophy" viewBox="0 0 24 24">
       <path fill="currentColor" d="M7 3h10v2h3v3a4 4 0 0 1-4 4h-.3A5 5 0 0 1 13 14.9V17h3v4H8v-4h3v-2.1A5 5 0 0 1 8.3 12H8a4 4 0 0 1-4-4V5h3zm-1 4v1a2 2 0 0 0 1.2 1.8A5 5 0 0 1 7 8.5V7zm12 0v1.5a5 5 0 0 1-.2 1.3A2 2 0 0 0 19 8V7z"/>
     </symbol>
+    <symbol id="play-ad" viewBox="0 0 24 24">
+      <rect x="2" y="4" width="20" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="2.4"/>
+      <path d="M10 8.5v7l6-3.5z" fill="currentColor"/>
+    </symbol>
     <symbol id="gear" viewBox="0 0 24 24">
       <path fill="currentColor" d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3h-4l-.4 2.9a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L4.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1L11 21h4l.4-2.9a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/>
     </symbol>
@@ -230,6 +234,12 @@
         </button>
       </div>
 
+      <div class="panel settings-group" id="ads-group" hidden>
+        <h3 data-i18n="ads_privacy"></h3>
+        <p class="account-line" data-i18n="ads_privacy_hint"></p>
+        <button class="btn btn-white" id="ads-privacy-btn" data-i18n="ads_privacy_btn"></button>
+      </div>
+
       <div class="panel settings-group" id="account-group" hidden>
         <h3 data-i18n="account"></h3>
         <p class="account-line" id="account-line"></p>
@@ -336,6 +346,9 @@
           <p class="pc-league" id="pc-league" hidden></p>
         </div>
       </div>
+      <button class="btn btn-bonus" id="bonus-btn" type="button" hidden>
+        <svg aria-hidden="true"><use href="#play-ad"/></svg><span id="bonus-text"></span>
+      </button>
       <div class="stack">
         <button class="btn btn-play" id="again-btn" data-i18n="play_again"></button>
         <button class="btn btn-go" id="share-btn" data-i18n="share"></button>

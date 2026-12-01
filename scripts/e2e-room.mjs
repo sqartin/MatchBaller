@@ -34,7 +34,7 @@ for (let round = 1; round <= 3; round++) {
   pick = once(a, 'round:pick');
 }
 const [ea, eb] = await Promise.all([endA, endB]);
-ok(ea.result === 'win' && ea.friendly && !ea.progress && eb.result === 'loss', `maç bitti ${ea.score.me}-${ea.score.opp}, dostluk: kupa değişmedi (${ea.me.trophies})`);
+ok(ea.result === 'win' && ea.friendly && !ea.progress && !ea.bonus && eb.result === 'loss', `maç bitti ${ea.score.me}-${ea.score.opp}, dostluk: kupa değişmedi (${ea.me.trophies})`);
 
 const offer = once(b, 'rematch:offer');
 ok((await call(a, 'rematch', {})).ok, 'A rövanş istedi');

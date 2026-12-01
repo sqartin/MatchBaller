@@ -78,13 +78,15 @@ Client ID yoksa sadece misafir girişi görünür.
 
 `node scripts/e2e.mjs`: iki sahte oyuncuyla eşleşme, aynı takım engeli, yanlış ve doğru tahmin. Sunucu açık olmalı.
 
+`node scripts/test-rewards.mjs`: ödüllü reklam bonusu (tek kullanım, günlük sınır, AdMob SSV imza doğrulaması); sunucu gerekmez.
+
 `node scripts/e2e-modes.mjs`: Liste Savaşı, Kariyer Yolu ve 3x3 Izgara (sıra, pas, 3'lü, maç sonu). `node scripts/e2e-bot-modes.mjs`: botun yeni modlarda oynadığını kontrol eder (sunucu `BOT_AFTER_MS=2000` ile).
 
 > Kurumsal proxy arkasında veri betiklerini çalıştırırken Node'un `fetch`'i proxy'yi kullansın diye `NODE_USE_ENV_PROXY=1` ver (Node 22.21+).
 
 ## Play Store
 
-Android uygulaması Capacitor ile paketlenir, AdMob reklamları içerir ve GitHub Actions'ta derlenir (`.github/workflows/android.yml`). Adım adım yayın rehberi: [PLAY_STORE.md](PLAY_STORE.md). Mağaza metinleri ve görseller: `store/`.
+Android uygulaması Capacitor ile paketlenir, AdMob reklamları (banner, geçiş, isteğe bağlı ödüllü reklam) içerir ve GitHub Actions'ta derlenir (`.github/workflows/android.yml`). Adım adım yayın rehberi: [PLAY_STORE.md](PLAY_STORE.md). Mağaza metinleri ve görseller: `store/`.
 
 Uygulama için web dosyaları: `APP_API_BASE=https://... npm run android:sync`
 

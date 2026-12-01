@@ -1,7 +1,10 @@
 /* global io, google */
 import { LANGS, t, setLang, getLang, pickInitialLang, applyI18n } from './i18n.js';
 import { createSfx } from './sfx.js';
-import { initAds, onScreen as adsOnScreen, onMatchEnd as adsOnMatchEnd, maybeInterstitial } from './ads.js';
+import {
+  initAds, onScreen as adsOnScreen, onMatchEnd as adsOnMatchEnd, maybeInterstitial,
+  rewardedAvailable, prepareRewarded, showRewarded, noteRewardWatched, privacyOptionsAvailable, showPrivacyOptions,
+} from './ads.js';
 const $ = id => document.getElementById(id);
 
 // Web'de sunucu aynı adreste; Android uygulamasında config.js içindeki adrese bağlanılır
@@ -49,6 +52,7 @@ function renderSettings() {
   $('toggle-sound').setAttribute('aria-checked', settings.sound);
   $('toggle-vibration').setAttribute('aria-checked', settings.vibration);
   $('account-group').hidden = !state.user;
+  $('ads-group').hidden = !privacyOptionsAvailable();
   if (state.user) $('account-line').textContent = t('signed_in_as', { name: state.user.name });
 }
 
@@ -58,6 +62,7 @@ document.querySelectorAll('[data-go="settings"]').forEach(b => b.addEventListene
   renderSettings();
   show('settings');
 }));
+$('ads-privacy-btn').addEventListener('click', () => showPrivacyOptions());
 $('settings-back').addEventListener('click', () => (settingsReturn === 'home' ? goHome() : show('login')));
 
 $('lang-grid').addEventListener('click', e => {
@@ -834,9 +839,10 @@ function countUp(el, from, to, ms = 900) {
 }
 let lastMatch = null;
 
-socket.on('match:end', ({ result, forfeit, score, me, progress, friendly }) => {
+socket.on('match:end', ({ result, forfeit, score, me, progress, friendly, bonus }) => {
+  setupBonus(bonus);
   if (!friendly) adsOnMatchEnd();
-  lastMatch = { result, score, rank: me?.rank, opponent: state.opponent?.name, friendly: !!friendly && !forfeit };
+  lastMatch = { result, score, rank: me?.rank, opponent: state.opponent?.name, friendly: !!friendly && !forfeit, delta: progress?.trophyDelta || 0 };
   $('again-btn').disabled = false;
   $('again-btn').textContent = t(lastMatch.friendly ? 'rematch' : 'play_again');
   clearTimers();
@@ -968,6 +974,82 @@ socket.on('grid:move', ({ by, cell, correct, player, text, timeout, pass: passed
   gridTimer(turnMs);
   if (myTurn) buzz(30);
 });
+
+// ---------- Ödüllü reklam: maç sonunda kupa bonusu ----------
+// Galibiyette kazanılan kupa 2 katına çıkar, mağlubiyette kaybedilen kupa geri gelir. Sadece oyuncu isterse.
+let bonusOffer = null;
+function setupBonus(bonus) {
+  const btn = $('bonus-btn');
+  bonusOffer = bonus && rewardedAvailable() ? bonus : null;
+  btn.hidden = !bonusOffer;
+  btn.disabled = false;
+  if (!bonusOffer) return;
+  $('bonus-text').textContent = t(bonus.kind === 'double' ? 'bonus_double' : 'bonus_shield', { n: bonus.amount });
+  prepareRewarded({ customData: bonus.token });
+}
+$('bonus-btn').addEventListener('click', async () => {
+  const offer = bonusOffer;
+  if (!offer) return;
+  const btn = $('bonus-btn');
+  btn.disabled = true;
+  const watched = await showRewarded();
+  if (!watched) {
+    // Reklam yüklenemedi ya da yarıda kapatıldı: yenisini hazırla, tekrar denenebilsin
+    $('bonus-text').textContent = t('bonus_failed');
+    prepareRewarded({ customData: offer.token }).then(okLoad => {
+      if (okLoad && bonusOffer === offer) { btn.disabled = false; $('bonus-text').textContent = t(offer.kind === 'double' ? 'bonus_double' : 'bonus_shield', { n: offer.amount }); }
+    });
+    return;
+  }
+  noteRewardWatched();
+  $('bonus-text').textContent = t('bonus_checking');
+  const r = await emit('bonus:claim', { token: offer.token });
+  if (r && !r.ok) { $('bonus-text').textContent = t(r.error || 'bonus_expired'); bonusOffer = null; }
+  // Başarılıysa sunucu 'bonus:granted' gönderir (SSV açıksa AdMob doğrulayınca)
+});
+socket.on('bonus:granted', ({ amount, trophies, league, prevLeague, me }) => {
+  bonusOffer = null;
+  $('bonus-btn').hidden = true;
+  if (me) renderUser(me);
+  if (!$('screen-result').hidden && !$('progress-card').hidden && lastMatch) {
+    // Kupa kartı: toplam değişim (ör. +30 → +60, -20 → 0) ve yeni toplam
+    lastMatch.delta = (lastMatch.delta || 0) + amount;
+    const d = lastMatch.delta;
+    $('pc-delta').textContent = d >= 0 ? `+${d}` : String(d);
+    $('progress-card').className = `progress-card ${d >= 0 ? 'up' : 'down'}`;
+    $('pc-total').innerHTML = `${esc(t('trophies_total'))}: <b id="pc-total-n">${trophies - amount}</b>${me?.rank ? ` · #${me.rank}` : ''} · ${esc(t('bonus_done', { n: amount }))}`;
+    countUp($('pc-total-n'), trophies - amount, trophies);
+    if (league > prevLeague) {
+      $('pc-league').hidden = false;
+      $('pc-league').className = 'pc-league up';
+      $('pc-league').textContent = t('league_up', { league: t(`league_${league}`) });
+    }
+  }
+  sfx('matchWin'); buzz([60, 40, 120]);
+});
+
+// ---------- Android geri tuşu ----------
+// Menülerde bir önceki ekrana / ana ekrana döner, maçta çıkmadan önce sorar, ana ekranda uygulamayı kapatır.
+if (NATIVE && Plugins.App) {
+  Plugins.App.addListener('backButton', async () => {
+    const screen = document.querySelector('.screen:not([hidden])')?.id?.replace('screen-', '');
+    if (!$('round-result').hidden || !$('countdown').hidden) return;
+    if (screen === 'home' || screen === 'login') return Plugins.App.exitApp();
+    if (screen === 'search') { socket.emit('queue:leave'); return goHome(); }
+    if (screen === 'lobby') { socket.emit('room:cancel'); lobby.code = null; return goHome(); }
+    if (screen === 'pick' || screen === 'game' || screen === 'grid') {
+      if (!confirm(t('leave_match_confirm'))) return;
+      socket.emit('match:leave');
+      // Çıkan oyuncuya maç sonu gönderilmez: ana ekrana dön
+      clearTimers(); closeSuggest(); hideOverlays(); setInMatch(false); setModeLayout(null);
+      return goHome();
+    }
+    if (screen === 'settings') return $('settings-back').click();
+    if (screen === 'result') await maybeInterstitial();
+    if (screen === 'mode' && modeIntent === 'friend') return show('friend');
+    if (state.user) goHome(); else show('login');
+  });
+}
 
 // ---------- Başlat ----------
 socket.on('connect', async () => {

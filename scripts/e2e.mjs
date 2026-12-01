@@ -51,6 +51,16 @@ for (let round = 1; round <= 3; round++) {
 [matchEnd] = await Promise.all([endB, endA]);
 ok(matchEnd.result === 'win' && matchEnd.score.me === 3 && matchEnd.score.opp === 0, `maç sonu: ${matchEnd.result} ${matchEnd.score.me}-${matchEnd.score.opp}`);
 ok(matchEnd.progress?.trophyDelta === 30 && matchEnd.progress.streak === 1, `kupa: +${matchEnd.progress?.trophyDelta}, toplam ${matchEnd.progress?.trophies}, seri ${matchEnd.progress?.streak}, lig ${matchEnd.progress?.league}`);
+// Ödüllü reklam bonusu: kazanana +30 teklifi, istemci "izledim" deyince verilir (SSV kapalıyken)
+ok(matchEnd.bonus?.kind === 'double' && matchEnd.bonus.amount === 30, `bonus teklifi: ${matchEnd.bonus?.kind} +${matchEnd.bonus?.amount}`);
+const granted = once(b, 'bonus:granted');
+const claim = await call(b, 'bonus:claim', { token: matchEnd.bonus.token });
+const gr = await granted;
+ok(claim.ok && gr.trophies === matchEnd.progress.trophies + 30 && gr.me.trophies === gr.trophies, `bonus verildi: ${gr.trophies} kupa`);
+ok(!(await call(b, 'bonus:claim', { token: matchEnd.bonus.token })).ok, 'bonus ikinci kez alınamaz');
+ok(!(await call(a, 'bonus:claim', { token: 'uydurma' })).ok, 'uydurma bonus reddedildi');
+const ssvPing = await fetch(`${URL}/api/admob/ssv`);
+ok(ssvPing.status === 200, 'AdMob SSV adresi doğrulama isteğine 200 dönüyor');
 const lose = await endA;
 ok(lose.progress?.trophyDelta === 0 && lose.result === 'loss', `kaybeden: ${lose.progress?.trophyDelta} kupa (0'ın altına düşmez)`);
 const lb = await call(b, 'leaderboard', { period: 'all' });
