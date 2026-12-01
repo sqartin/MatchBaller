@@ -2,7 +2,9 @@
 # Render → New → Blueprint → bu depoyu seç. Ayarlar buradan otomatik okunur.
 #
 # Ücretsiz planda kalıcı disk yok: kullanıcı verisi MongoDB Atlas'ın ücretsiz veritabanında tutulur (MONGODB_URI).
-# Ücretsiz plan 15 dakika boşta kalınca uyur; ilk giren oyuncu yaklaşık 1 dakika bekleyebilir.
+# Ücretsiz plan 15 dakika boşta kalınca uyur; sunucu bunu önlemek için 10 dakikada bir kendi adresine istek atar
+# (server/index.js, keepAwake). Ücretsiz planın aylık 750 saati tek servisin 7/24 açık kalmasına yeter.
+# Ücretli plana geçince KEEP_AWAKE=0 ile kapatılabilir.
 services:
   - type: web
     name: match-baller
