@@ -123,13 +123,14 @@ Football data from Wikidata and Wikimedia Commons.
 - Şiddet, cinsellik, kumar, uyuşturucu: Hayır
 - Kullanıcılar birbiriyle etkileşir mi: Evet (sadece kullanıcı adı ve oyun içi sonuçlar; sohbet yok)
 - Konum paylaşımı: Hayır
-- Dijital satın alma: Hayır
+- Dijital satın alma: **Evet** (Premium: reklamsız + sınırsız can, tek seferlik)
 - **Reklam içerir: Evet** (Play Console → Uygulama içeriği → Reklamlar)
 
 ## Veri güvenliği formu için cevaplar
 - **Toplanan veriler:**
   - Ad (Google ile girişte), Kullanıcı kimlikleri, Uygulama etkinliği (oyun istatistikleri) → Amaç: Uygulama işlevselliği, Hesap yönetimi
   - **Cihaz veya diğer kimlikler** (reklam kimliği), **Yaklaşık konum**, **Uygulama etkileşimleri** → AdMob SDK toplar. Amaç: Reklam veya pazarlama, Analiz, Dolandırıcılık önleme
+  - **Satın alma geçmişi** (Premium sipariş numarası) → Amaç: Uygulama işlevselliği
 - **Paylaşım:** Reklam kimliği ve ilgili veriler Google AdMob ile paylaşılır; diğer veriler paylaşılmaz
 - **Aktarımda şifreleme:** Evet (HTTPS)
 - **Silme talebi:** Evet, uygulama içinden (Ayarlar → Hesabımı sil) ve e-postayla

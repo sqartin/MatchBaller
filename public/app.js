@@ -3,8 +3,9 @@ import { LANGS, t, setLang, getLang, pickInitialLang, applyI18n } from './i18n.j
 import { createSfx } from './sfx.js';
 import {
   initAds, onScreen as adsOnScreen, onMatchEnd as adsOnMatchEnd, maybeInterstitial,
-  rewardedAvailable, prepareRewarded, showRewarded, noteRewardWatched, privacyOptionsAvailable, showPrivacyOptions,
+  rewardedAvailable, prepareRewarded, showRewarded, noteRewardWatched, privacyOptionsAvailable, showPrivacyOptions, setPremium,
 } from './ads.js';
+import { storeAvailable, loadPremium, buyPremium, findOwnedPremium } from './purchases.js';
 const $ = id => document.getElementById(id);
 
 // Web'de sunucu aynı adreste; Android uygulamasında config.js içindeki adrese bağlanılır
@@ -121,13 +122,15 @@ function setAvatar(el, user) {
 
 // ---------- Giriş ----------
 async function login(payload, { silent = false } = {}) {
-  const r = await emit('auth', payload);
+  const r = await emit('auth', { ...payload, clientNow: Date.now() });
   if (!r.ok) {
     if (payload.sessionToken) store.del('session');            // süresi dolmuş/iptal edilmiş anahtar
-    if (!silent) $('login-error').textContent = t('login_failed');
+    if (!silent) $('login-error').textContent = t(r.error === 'name_bad' ? 'name_bad' : 'login_failed');
     return false;
   }
   state.user = r.user;
+  setLives(r.lives);
+  restorePremium();
   if (r.sessionToken) store.set('session', JSON.stringify({ token: r.sessionToken }));
   await goHome();
   // Davet linkiyle gelindiyse (…/?room=KOD) odaya otomatik katıl
@@ -256,7 +259,7 @@ function renderUser(u) {
 async function goHome() {
   clearTimers();
   const r = await emit('profile');
-  if (r.ok) renderUser(r.user);
+  if (r.ok) { renderUser(r.user); setLives(r.lives); }
   show('home');
 }
 async function goProfile() {
@@ -337,8 +340,8 @@ $('friend-btn').addEventListener('click', () => { $('join-error').textContent = 
 $('create-room-btn').addEventListener('click', () => openModes('friend'));
 
 async function createRoom(mode) {
-  const r = await emit('room:create', { mode });
-  if (!r?.ok) return;
+  const r = await emit('room:create', { mode, clientNow: Date.now() });
+  if (!r?.ok) { if (!handleBlocked(r)) show('friend'); return; }
   state.mode = mode;
   lobby.code = r.code; lobby.mode = mode;
   $('room-code').textContent = r.code;
@@ -373,7 +376,8 @@ async function joinRoom(code) {
   code = String(code).toUpperCase().replace(/[^A-Z0-9]/g, '');
   $('join-error').textContent = '';
   if (!ROOM_RE.test(code)) { $('join-error').textContent = t('room_not_found'); show('friend'); return; }
-  const r = await emit('room:join', { code });
+  const r = await emit('room:join', { code, clientNow: Date.now() });
+  if (!r?.ok && handleBlocked(r)) return;
   if (!r?.ok) { $('join-code').value = code; $('join-error').textContent = t(r?.error || 'room_not_found'); show('friend'); buzz(80); }
 }
 $('join-code').addEventListener('input', e => { e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''); });
@@ -383,7 +387,7 @@ function startSearch(mode = state.mode) {
   state.mode = mode;
   store.set('mode', mode);
   clearTimers();
-  socket.emit('queue:join', { mode });
+  socket.emit('queue:join', { mode, clientNow: Date.now() });
   show('search');
   const t0 = Date.now();
   $('search-time').textContent = t('seconds', { n: 0 });
@@ -394,7 +398,8 @@ $('again-btn').addEventListener('click', async () => {
   // Dostluk maçından sonra: aynı arkadaşa rövanş isteği
   if (lastMatch?.friendly) {
     $('again-btn').disabled = true;
-    const r = await emit('rematch', {});
+    const r = await emit('rematch', { clientNow: Date.now() });
+    if (!r?.ok && handleBlocked(r)) { $('again-btn').disabled = false; return; }
     if (r?.ok) $('again-btn').textContent = t('rematch_sent');
     else $('again-btn').textContent = t('rematch_gone');
     return;
@@ -429,6 +434,8 @@ $('share-btn').addEventListener('click', async () => {
 });
 $('cancel-search').addEventListener('click', () => { socket.emit('queue:leave'); goHome(); });
 socket.on('queue:error', code => { alert(t(code)); goHome(); });
+// Can bitti ya da cihaz saati yanlış: sıraya alınmadı
+socket.on('play:blocked', r => { clearTimers(); goHome().then(() => handleBlocked(r)); });
 
 // ---------- Kulüp / ülke seçimi ----------
 async function loadList(kind) {
@@ -508,6 +515,7 @@ socket.on('match:found', ({ mode, opponent, winsNeeded, friendly }) => {
   $('sb-me-name').textContent = state.user.name;
   setAvatar($('sb-me-avatar'), state.user);
   $('sb-opp-name').textContent = opponent.name;
+  if (opponent.premium) $('sb-opp-name').insertAdjacentHTML('beforeend', '<svg class="premium-badge" aria-label="Premium"><use href="#crown"/></svg>');
   setAvatar($('sb-opp-avatar'), opponent);
   renderScore({ me: 0, opp: 0 }, 1);
   setInMatch(true);
@@ -1007,7 +1015,16 @@ $('bonus-btn').addEventListener('click', async () => {
   if (r && !r.ok) { $('bonus-text').textContent = t(r.error || 'bonus_expired'); bonusOffer = null; }
   // Başarılıysa sunucu 'bonus:granted' gönderir (SSV açıksa AdMob doğrulayınca)
 });
-socket.on('bonus:granted', ({ amount, trophies, league, prevLeague, me }) => {
+socket.on('bonus:granted', ({ kind, amount, trophies, league, prevLeague, me, lives: l }) => {
+  if (kind === 'lives') {
+    const before = lives.n;
+    setLives(l);
+    $('lm-ad-text').textContent = t('lives_ad', { n: 2 });
+    $('lm-ad').disabled = false;
+    if (!$('lives-modal').hidden) renderLivesModal(Math.min(before, lives.max - 1));
+    sfx('matchWin'); buzz([60, 40, 120]);
+    return;
+  }
   bonusOffer = null;
   $('bonus-btn').hidden = true;
   if (me) renderUser(me);
@@ -1033,6 +1050,8 @@ socket.on('bonus:granted', ({ amount, trophies, league, prevLeague, me }) => {
 if (NATIVE && Plugins.App) {
   Plugins.App.addListener('backButton', async () => {
     const screen = document.querySelector('.screen:not([hidden])')?.id?.replace('screen-', '');
+    if (!$('offline').hidden) return;
+    for (const id of ['lives-modal', 'clock-modal']) if (!$(id).hidden) { $(id).hidden = true; return; }
     if (!$('round-result').hidden || !$('countdown').hidden) return;
     if (screen === 'home' || screen === 'login') return Plugins.App.exitApp();
     if (screen === 'search') { socket.emit('queue:leave'); return goHome(); }
@@ -1059,6 +1078,166 @@ socket.on('connect', async () => {
   if (s?.guestId) return login({ guestId: s.guestId, name: s.name }, { silent: true });
 });
 socket.on('disconnect', () => { if (state.user) { clearTimers(); hideOverlays(); setInMatch(false); setModeLayout(null); show('home'); } });
+
+// ---------- Canlar ----------
+// Sunucu canı ve "sıradaki cana kalan süreyi" gönderir. Geri sayım telefonun saatine değil, geçen süreye
+// (performance.now) göre yapılır; saati ileri almak sayacı hızlandırmaz.
+const lives = { n: 5, max: 5, nextInMs: 0, premium: false, at: 0 };
+function setLives(l) {
+  if (!l) return;
+  Object.assign(lives, l, { at: performance.now() });
+  setPremiumUi(!!l.premium);
+  renderLives();
+}
+const livesLeftMs = () => Math.max(0, lives.nextInMs - (performance.now() - lives.at));
+const mmss = ms => { const sec = Math.ceil(ms / 1000); return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`; };
+function renderLives() {
+  const chip = $('lives-chip');
+  chip.classList.toggle('premium', lives.premium);
+  chip.classList.toggle('empty', !lives.premium && lives.n <= 0);
+  $('lives-n').textContent = lives.premium ? '∞' : String(lives.n);
+  $('lives-timer').textContent = !lives.premium && lives.n < lives.max && lives.nextInMs ? mmss(livesLeftMs()) : '';
+  if (!$('lives-modal').hidden) renderLivesModal();
+}
+setInterval(() => {
+  if (!state.user || lives.premium || lives.n >= lives.max || !lives.nextInMs) return;
+  if (livesLeftMs() <= 0) { lives.nextInMs = 0; emit('lives:get').then(r => r?.ok && setLives(r.lives)); }
+  renderLives();
+}, 1000);
+socket.on('lives', setLives);
+
+function renderLivesModal(pop = -1) {
+  const full = lives.premium || lives.n >= lives.max;
+  $('lm-title').textContent = lives.premium ? t('lives_unlimited') : lives.n <= 0 ? t('lives_out') : t('lives');
+  $('lm-hearts').innerHTML = Array.from({ length: lives.max }, (_, i) =>
+    `<svg class="${!lives.premium && i >= lives.n ? 'off' : ''}${i === pop ? ' pop' : ''}"><use href="#heart"/></svg>`).join('');
+  $('lm-text').textContent = lives.premium ? t('premium_lives_text')
+    : full ? t('lives_full_text') : t('lives_next', { t: mmss(livesLeftMs()) });
+  $('lm-ad').hidden = full || !rewardedAvailable();
+  $('lm-premium').hidden = lives.premium;
+}
+function openLivesModal() {
+  $('lm-ad-text').textContent = t('lives_ad', { n: 2 });
+  $('lm-ad').disabled = false;
+  renderLivesModal();
+  $('lives-modal').hidden = false;
+}
+$('lives-chip').addEventListener('click', openLivesModal);
+$('lm-close').addEventListener('click', () => { $('lives-modal').hidden = true; });
+$('lm-premium').addEventListener('click', () => { $('lives-modal').hidden = true; openStore(); });
+$('lm-ad').addEventListener('click', async () => {
+  const btn = $('lm-ad');
+  btn.disabled = true;
+  const o = await emit('lives:adOffer', {});
+  if (!o?.ok) { $('lm-ad-text').textContent = t(o?.error || 'bonus_failed'); return; }
+  $('lm-ad-text').textContent = t('ad_loading');
+  await prepareRewarded({ customData: o.offer.token });
+  const watched = await showRewarded();
+  if (!watched) { $('lm-ad-text').textContent = t('bonus_failed'); btn.disabled = false; return; }
+  noteRewardWatched();
+  $('lm-ad-text').textContent = t('bonus_checking');
+  const r = await emit('bonus:claim', { token: o.offer.token });
+  if (r && !r.ok) { $('lm-ad-text').textContent = t(r.error || 'bonus_expired'); btn.disabled = false; }
+  // Başarılıysa 'bonus:granted' (kind: lives) gelir
+});
+
+/** Maça giriş engellendiyse ilgili pencereyi açar. Engel yoksa false. */
+function handleBlocked(r) {
+  if (r?.lives) setLives(r.lives);
+  if (r?.error === 'no_lives' || r?.reason === 'no_lives') { openLivesModal(); sfx('wrong'); buzz(120); return true; }
+  if (r?.error === 'clock_wrong' || r?.reason === 'clock_wrong') { $('clock-modal').hidden = false; buzz(120); return true; }
+  return false;
+}
+
+// ---------- Saat hilesi ----------
+// Sunucu, telefonun saatini kendi saatiyle karşılaştırır; 10 dakikadan fazla fark varsa maça almaz.
+// Uygulama açıkken saat değiştirilirse (duvar saati ile geçen süre arasındaki fark birden değişirse) hemen bildirilir.
+let clockBase = Date.now() - performance.now();
+function sendClock() { if (socket.connected && state.user) socket.emit('clock', { now: Date.now() }, r => { if (r && !r.ok) $('clock-modal').hidden = false; }); }
+setInterval(() => {
+  const base = Date.now() - performance.now();
+  if (Math.abs(base - clockBase) > 60_000) { clockBase = base; sendClock(); }
+}, 5000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { clockBase = Date.now() - performance.now(); sendClock(); } });
+$('clock-retry').addEventListener('click', () => {
+  socket.emit('clock', { now: Date.now() }, r => { if (r?.ok) $('clock-modal').hidden = true; else buzz(120); });
+});
+$('clock-close').addEventListener('click', () => { $('clock-modal').hidden = true; });
+
+// ---------- Çevrimdışı: oyun internetsiz oynanmaz ----------
+let offlineTimer = null;
+function setOffline(off) {
+  clearTimeout(offlineTimer);
+  if (!off) { $('offline').hidden = true; return; }
+  // Kısa kopmalarda pencere yanıp sönmesin
+  offlineTimer = setTimeout(() => { if (!socket.connected || !navigator.onLine) $('offline').hidden = false; }, 1500);
+}
+socket.on('connect', () => setOffline(false));
+socket.on('disconnect', () => setOffline(true));
+socket.io.on('reconnect_failed', () => setOffline(true));
+window.addEventListener('offline', () => setOffline(true));
+window.addEventListener('online', () => { if (socket.connected) setOffline(false); else socket.connect(); });
+// İlk açılışta sunucuya hiç bağlanılamazsa
+setTimeout(() => { if (!socket.connected) setOffline(true); }, 6000);
+
+// ---------- Mağaza: Premium ----------
+function setPremiumUi(on) {
+  setPremium(on);
+  $('buy-premium').hidden = on;
+  $('premium-owned').hidden = !on;
+  $('restore-btn').hidden = on || !storeAvailable();
+}
+async function openStore() {
+  $('store-error').textContent = '';
+  show('store');
+  if (!storeAvailable()) {
+    $('buy-premium').disabled = true;
+    $('premium-price').textContent = '';
+    $('store-note').textContent = t('store_app_only');
+    return;
+  }
+  $('store-note').textContent = t('store_note');
+  $('buy-premium').disabled = true;
+  const p = await loadPremium();
+  $('premium-price').textContent = p?.priceString || '';
+  $('buy-premium').disabled = !p;
+  if (!p && !lives.premium) $('store-error').textContent = t('store_unavailable');
+}
+$('store-btn').addEventListener('click', openStore);
+async function activatePremium(token) {
+  const r = await emit('premium:verify', { productId: 'premium', purchaseToken: token });
+  if (!r?.ok) { $('store-error').textContent = t(r?.error || 'purchase_invalid'); return false; }
+  setLives(r.lives);
+  sfx('matchWin'); buzz([60, 40, 120]);
+  return true;
+}
+$('buy-premium').addEventListener('click', async () => {
+  $('store-error').textContent = '';
+  $('buy-premium').disabled = true;
+  try {
+    const token = await buyPremium();
+    if (token) await activatePremium(token);
+  } catch (e) {
+    // Kullanıcı vazgeçti ya da zaten sahip: sahipse geri yükle
+    const owned = await findOwnedPremium();
+    if (owned) await activatePremium(owned);
+    else if (!/cancel/i.test(String(e?.message || e))) $('store-error').textContent = t('purchase_failed');
+  }
+  $('buy-premium').disabled = false;
+});
+$('restore-btn').addEventListener('click', async () => {
+  $('store-error').textContent = '';
+  const owned = await findOwnedPremium();
+  if (!owned) { $('store-error').textContent = t('restore_none'); return; }
+  await activatePremium(owned);
+});
+// Uygulama açılınca: bu Google hesabında Premium varsa ve hesapta görünmüyorsa sessizce geri yükle
+async function restorePremium() {
+  if (!storeAvailable() || lives.premium) return;
+  const owned = await findOwnedPremium();
+  if (owned) emit('premium:verify', { productId: 'premium', purchaseToken: owned }).then(r => r?.ok && setLives(r.lives));
+}
+socket.on('premium', r => setLives(r.lives));
 
 translatePage();
 setupGoogle().catch(() => {});

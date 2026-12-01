@@ -54,6 +54,14 @@ Tarayıcıda http://localhost:3000 adresini aç. Test için iki sekme aç ya da 
 - Arkadaş maçları **dostluk maçıdır**: kupa, galibiyet serisi ve sıralama değişmez (arkadaşlar birbirine kupa kazandıramasın). Maç sonunda ikisi de **Rövanş** derse aynı modda yeni maç başlar.
 - Test: `node scripts/e2e-room.mjs`.
 
+## Can sistemi, Premium, filtreler
+
+- **Can:** 5 can, her maç 1 can (`server/lives.js`). 20 dakikada 1 can dolar; reklamla +2 can (günde 8). Canlar sunucu saatiyle hesaplanır, cihaz saati önemsizdir; saati 10 dakikadan fazla sapan cihaz maça alınmaz (`clock_wrong`).
+- **Premium:** Google Play tek seferlik ürün `premium` (reklamsız + sınırsız can). Satın alma sunucuda Google Play Developer API ile doğrulanır (`server/billing.js`, `GOOGLE_PLAY_SERVICE_ACCOUNT`). Test için `PREMIUM_TEST_TOKEN`. Kurulum: PLAY_STORE.md, 8. adım.
+- **Kullanıcı adı filtresi:** 9 dilde küfür/hakaret filtresi, leet ve boşluklu yazımlar dahil (`server/profanity.js`).
+- **Çevrimdışı:** bağlantı yoksa oyun kilitlenir, bağlantı gelince devam eder.
+- Testler: `node scripts/test-lives.mjs`, `node scripts/test-profanity.mjs`, `node scripts/e2e-lives.mjs` (sunucu `PREMIUM_TEST_TOKEN=test-premium-token` ile).
+
 ## Bot rakip
 
 Sırada 15 saniye içinde insan rakip bulunamazsa bot rakip gelir. Bot sıradan bir oyuncu adıyla görünür; istemci botu ayırt edemez. Bot maçların yaklaşık üçte ikisinde 20-75 sn içinde doğru cevabı bulur. Süreyi değiştirmek için `BOT_AFTER_MS` (ms). Bot maçları da G/B/M istatistiğine sayılır.

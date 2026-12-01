@@ -659,3 +659,55 @@ body.in-match #screen-grid { padding-top: calc(max(8px, env(safe-area-inset-top)
 .btn-bonus:disabled { animation: none; opacity: .7; }
 @keyframes bonus-pulse { 50% { transform: scale(1.03); } }
 #ads-group[hidden] { display: none; }
+
+/* ---------- Canlar ---------- */
+.lives-chip { gap: 6px; margin-left: auto; margin-right: 8px; padding: 6px 12px 6px 10px; }
+.lives-chip svg { width: 22px; height: 22px; color: var(--red); filter: drop-shadow(0 2px 0 var(--ink)); }
+.lives-chip b { font: 400 18px var(--display); }
+.lives-chip small { font-size: 12px; font-weight: 700; color: var(--chalk-soft); font-variant-numeric: tabular-nums; }
+.lives-chip small:empty { display: none; }
+.lives-chip.empty svg { color: #8aa892; }
+.lives-chip.premium svg { color: var(--yellow); }
+.hearts { display: flex; justify-content: center; gap: 6px; margin: 14px 0 4px; }
+.hearts svg { width: 40px; height: 40px; color: var(--red); filter: drop-shadow(0 3px 0 var(--ink)); }
+.hearts svg.off { color: #c8d6cb; filter: none; }
+.hearts svg.pop { animation: bump .6s cubic-bezier(.2,1.6,.4,1); }
+
+/* ---------- Pencereler (modal) ---------- */
+.modal { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 20px; background: rgba(14, 36, 20, .72); }
+.modal[hidden] { display: none; }
+.modal-card {
+  width: 100%; max-width: 380px; text-align: center; color: var(--ink);
+  background: var(--chalk); border: 4px solid var(--ink); border-radius: 20px; box-shadow: 0 8px 0 var(--ink);
+  padding: 22px 18px 18px; animation: raise .45s cubic-bezier(.2,1.5,.4,1);
+}
+.modal-card h2 { color: var(--ink); text-shadow: none; font-size: 28px; }
+.modal-card p { margin: 10px 0 14px; font-weight: 600; color: #3d5a44; }
+.modal-ic { font-size: 48px; line-height: 1; margin-bottom: 8px; }
+.modal.offline { z-index: 60; }
+.spinner { width: 36px; height: 36px; margin: 4px auto 0; border-radius: 50%; border: 5px solid #d8e4db; border-top-color: var(--grass); animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ---------- Mağaza ---------- */
+.btn-store { --face: var(--ink); --text: var(--yellow); display: flex; align-items: center; justify-content: center; gap: 6px; box-shadow: 0 6px 0 #000; }
+.btn-store svg { width: 20px; height: 20px; flex: none; }
+.premium-card {
+  background: linear-gradient(160deg, #163d22, var(--ink)); color: var(--chalk); border: 4px solid var(--yellow);
+  border-radius: 22px; padding: 20px 18px; box-shadow: 0 8px 0 var(--yellow-edge); display: flex; flex-direction: column; gap: 12px;
+}
+.pc-head { display: flex; align-items: center; gap: 10px; }
+.pc-head svg { width: 40px; height: 40px; color: var(--yellow); }
+.pc-head strong { font: 400 34px var(--display); color: var(--yellow); }
+.premium-perks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.premium-perks li { display: flex; align-items: center; gap: 12px; font-weight: 700; font-size: 17px; }
+.perk-ic { width: 36px; height: 36px; border-radius: 10px; background: rgba(255,255,255,.1); display: grid; place-items: center; font-size: 20px; flex: none; }
+.perk-ic svg { width: 22px; height: 22px; color: var(--red); }
+.premium-perks li:nth-child(3) .perk-ic svg { color: var(--yellow); }
+.premium-once { margin: 0; font-size: 14px; color: var(--chalk-soft); }
+.premium-owned { margin: 0; font: 400 20px var(--display); color: var(--yellow); text-align: center; }
+#store-error { color: #ff8b94; }
+.premium-badge { width: 16px; height: 16px; color: var(--yellow); vertical-align: -2px; margin-left: 3px; }
+#buy-premium { display: flex; flex-direction: column; align-items: center; line-height: 1.1; padding: 12px; }
+#buy-premium span:first-child { font-size: 20px; }
+#premium-price { font-size: 34px; }
+#premium-price:empty { display: none; }

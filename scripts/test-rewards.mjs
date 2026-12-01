@@ -2,7 +2,8 @@
 //  teklif, tek kullanım, günlük sınır, başkasının teklifini kullanamama, AdMob SSV imza doğrulaması.
 // Kullanım: node scripts/test-rewards.mjs
 import { generateKeyPairSync, createSign } from 'node:crypto';
-import { createRewards, DAILY_LIMIT } from '../server/rewards.js';
+import { createRewards, DAILY_LIMIT, LIVES_DAILY_LIMIT } from '../server/rewards.js';
+import { useLife, livesState } from '../server/lives.js';
 
 const ok = (cond, msg) => { console.log(cond ? 'OK  ' : 'HATA', msg); if (!cond) process.exitCode = 1; };
 const users = { u1: { id: 'u1', trophies: 100 }, u2: { id: 'u2', trophies: 50 } };
@@ -44,3 +45,15 @@ ok(await r.verifySsv(`${forged}&signature=${sign(msg)}&key_id=3335741209`) === n
 ok(await r.verifySsv(`${msg}&signature=${sign(msg)}&key_id=999`) === null, 'SSV: bilinmeyen anahtar reddedildi');
 const g2 = r.grant(good.get('custom_data'));
 ok(g2.ok && users.u2.trophies === 70 && granted.length === DAILY_LIMIT + 1, `SSV sonrası bonus: u2 ${users.u2.trophies} kupa`);
+
+// Can teklifi: canı doluyken yok, eksikken +2 (en fazla 5), kupa bonusundan ayrı günlük sınır
+ok(r.offerLives(users.u1) === null, 'can doluyken reklam teklifi yok');
+useLife(users.u1); useLife(users.u1); useLife(users.u1);
+const lo = r.offerLives(users.u1);
+ok(lo?.kind === 'lives' && lo.amount === 2, `can teklifi: +${lo?.amount} (u1 canı ${livesState(users.u1).n})`);
+const lg = r.grant(lo.token, { userId: 'u1' });
+ok(lg.ok && lg.lives.n === 4, `reklam sonrası can: ${lg.lives?.n}`);
+users.u1.premium = { at: Date.now() };
+ok(r.offerLives(users.u1) === null && livesState(users.u1).premium, 'Premium: sınırsız can, can reklamı yok');
+delete users.u1.premium;
+ok(LIVES_DAILY_LIMIT > 0, `günlük can reklamı sınırı: ${LIVES_DAILY_LIMIT}`);
