@@ -188,6 +188,11 @@ app.use(express.static(fileURLToPath(new URL('../public', import.meta.url)), {
 }));
 app.use('/api', (_req, res, next) => { res.setHeader('Access-Control-Allow-Origin', '*'); next(); });
 app.get('/api/config', (_req, res) => res.json({ googleClientId: GOOGLE_CLIENT_ID }));
+// Tanılama: hangi sunucu ayarlarının yapıldığını gösterir (değerleri değil, sadece var/yok)
+app.get('/api/status', (_req, res) => res.json({
+  billing: billing.configured(), rewardSsv: REWARD_SSV, googleLogin: !!GOOGLE_CLIENT_ID,
+  adsTxt: !!process.env.ADMOB_PUBLISHER_ID, database: process.env.MONGODB_URI ? 'mongodb' : 'dosya',
+}));
 // AdMob: reklam envanteri doğrulaması (ADMOB_PUBLISHER_ID=pub-xxxxxxxxxxxxxxxx)
 app.get('/app-ads.txt', (_req, res) => {
   const pub = process.env.ADMOB_PUBLISHER_ID;

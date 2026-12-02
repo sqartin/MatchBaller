@@ -18,6 +18,9 @@ const INTERSTITIAL_EVERY = 2;
 const INTERSTITIAL_MIN_GAP_MS = 3 * 60 * 1000;
 
 let ready = false;
+// Tanılama (Ayarlar → sürüm yazısına 5 kez dokun): telefonda neyin neden çalışmadığını gösterir
+export const adsDiag = { enabled, testing: !!cfg?.testing, initialized: false, consent: null, canRequestAds: null, banner: null, interstitial: null, rewarded: null, error: null };
+const errText = e => String(e?.message || e?.errorMessage || e?.code || e || '').slice(0, 200);
 let premium = false; // Premium: banner ve geçiş reklamı yok (ödüllü reklam isteğe bağlı kalır)
 let privacyOptionsRequired = false;
 let bannerShown = false;
@@ -33,7 +36,8 @@ async function prepareInterstitial() {
   try {
     await AdMob.prepareInterstitial({ adId: cfg.interstitial, isTesting: cfg.testing });
     interstitialReady = true;
-  } catch { interstitialReady = false; }
+    adsDiag.interstitial = 'yüklendi';
+  } catch (e) { interstitialReady = false; adsDiag.interstitial = `hata: ${errText(e)}`; }
 }
 
 /** Ödüllü reklamı önceden yükler. ssv: sunucunun bonusu doğrulayabilmesi için teklif anahtarı. */
@@ -43,8 +47,8 @@ export function prepareRewarded(ssv) {
   const options = { adId: cfg.rewarded, isTesting: cfg.testing };
   if (ssv?.customData) options.ssv = { customData: ssv.customData, ...(ssv.userId ? { userId: ssv.userId } : {}) };
   rewardedLoading = AdMob.prepareRewardVideoAd(options)
-    .then(() => { rewardedReady = true; return true; })
-    .catch(() => false)
+    .then(() => { rewardedReady = true; adsDiag.rewarded = 'yüklendi'; return true; })
+    .catch(e => { adsDiag.rewarded = `hata: ${errText(e)}`; return false; })
     .finally(() => { rewardedLoading = null; });
   return rewardedLoading;
 }
@@ -64,18 +68,28 @@ export async function showRewarded() {
 export const rewardedAvailable = () => enabled && ready && !!cfg?.rewarded;
 
 async function refreshConsent() {
-  const info = await AdMob.requestConsentInfo();
-  if (info?.isConsentFormAvailable && info.status === 'REQUIRED') await AdMob.showConsentForm();
-  const after = await AdMob.requestConsentInfo();
-  privacyOptionsRequired = after?.privacyOptionsRequirementStatus === 'REQUIRED';
-  // Onay yoksa (ör. formu reddetti ve hiç reklam izni yok) reklam istenmez
-  return after?.canRequestAds !== false;
+  // Onay sistemi (UMP) hata verirse (ör. AdMob'da gizlilik mesajı ayarlı değil) reklamları kapatma:
+  // AB dışındaki kullanıcılar için onay gerekmez, Google zaten bölgeye göre karar verir.
+  try {
+    const info = await AdMob.requestConsentInfo();
+    if (info?.isConsentFormAvailable && info.status === 'REQUIRED') await AdMob.showConsentForm();
+    const after = await AdMob.requestConsentInfo();
+    privacyOptionsRequired = after?.privacyOptionsRequirementStatus === 'REQUIRED';
+    adsDiag.consent = after?.status ?? null;
+    adsDiag.canRequestAds = after?.canRequestAds ?? null;
+    // Onay yoksa (ör. formu reddetti ve hiç reklam izni yok) reklam istenmez
+    return after?.canRequestAds !== false;
+  } catch (e) {
+    adsDiag.consent = `hata: ${errText(e)}`;
+    return true;
+  }
 }
 
 export async function initAds() {
   if (!enabled) return;
   try {
     await AdMob.initialize({ initializeForTesting: cfg.testing });
+    adsDiag.initialized = true;
     ready = await refreshConsent();
     if (!ready) return;
     // Banner yüksekliği kadar alt boşluk bırak ki içerik reklamın altında kalmasın
@@ -84,6 +98,7 @@ export async function initAds() {
     });
     prepareInterstitial();
   } catch (e) {
+    adsDiag.error = errText(e);
     console.warn('Reklamlar başlatılamadı', e);
   }
 }
@@ -113,6 +128,7 @@ export async function onScreen(name) {
       else {
         await AdMob.showBanner({ adId: cfg.banner, adSize: 'ADAPTIVE_BANNER', position: 'BOTTOM_CENTER', margin: 0, isTesting: cfg.testing });
         bannerLoaded = true;
+        adsDiag.banner = 'gösterildi';
       }
       bannerShown = true;
       document.body.classList.add('has-banner');
@@ -121,7 +137,7 @@ export async function onScreen(name) {
       bannerShown = false;
       document.body.classList.remove('has-banner');
     }
-  } catch { /* reklam yüklenemezse oyun etkilenmez */ }
+  } catch (e) { adsDiag.banner = `hata: ${errText(e)}`; /* reklam yüklenemezse oyun etkilenmez */ }
 }
 
 /** Maç bitince çağrılır */

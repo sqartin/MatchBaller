@@ -412,6 +412,18 @@
       </div>
     </div>
 
+    <!-- Tanılama (Ayarlar → sürüm yazısına 5 kez dokun) -->
+    <div class="modal" id="diag-modal" hidden role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <h2>Tanılama</h2>
+        <pre class="diag-text" id="diag-text"></pre>
+        <div class="stack">
+          <button class="btn btn-go" id="diag-copy" type="button" data-i18n="copy_diag"></button>
+          <button class="btn btn-white" id="diag-close" type="button" data-i18n="close"></button>
+        </div>
+      </div>
+    </div>
+
     <!-- İnternet yok: oyun çevrimdışı oynanamaz -->
     <div class="modal offline" id="offline" hidden role="alertdialog" aria-modal="true">
       <div class="modal-card">

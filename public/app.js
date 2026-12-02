@@ -5,7 +5,9 @@ import {
   initAds, onScreen as adsOnScreen, onMatchEnd as adsOnMatchEnd, maybeInterstitial,
   rewardedAvailable, prepareRewarded, showRewarded, noteRewardWatched, privacyOptionsAvailable, showPrivacyOptions, setPremium,
 } from './ads.js';
-import { storeAvailable, loadPremium, buyPremium, findOwnedPremium } from './purchases.js';
+import { storeAvailable, loadPremium, buyPremium, findOwnedPremium, storeDiag } from './purchases.js';
+import { adsDiag } from './ads.js';
+const loginDiag = { mode: null, clientId: null, error: null };
 const $ = id => document.getElementById(id);
 
 // Web'de sunucu aynı adreste; Android uygulamasında config.js içindeki adrese bağlanılır
@@ -153,8 +155,11 @@ $('guest-form').addEventListener('submit', async e => {
 
 async function setupNativeGoogle(clientId) {
   const SocialLogin = Plugins.SocialLogin;
+  loginDiag.mode = SocialLogin ? 'native' : 'eklenti yok';
+  loginDiag.clientId = clientId ? `${clientId.slice(0, 12)}…` : 'yok';
   if (!SocialLogin) { $('or-line').hidden = true; return; }
-  await SocialLogin.initialize({ google: { webClientId: clientId } });
+  try { await SocialLogin.initialize({ google: { webClientId: clientId } }); }
+  catch (e) { loginDiag.error = `initialize: ${String(e?.message || e).slice(0, 200)}`; }
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'btn btn-white btn-google';
@@ -164,8 +169,13 @@ async function setupNativeGoogle(clientId) {
     try {
       const res = await SocialLogin.login({ provider: 'google', options: { scopes: ['profile', 'email'] } });
       const idToken = res?.result?.idToken;
+      if (!idToken) loginDiag.error = 'idToken boş geldi';
       if (idToken) await login({ googleCredential: idToken });
-    } catch { $('login-error').textContent = t('login_failed'); }
+    } catch (e) {
+      // Google'ın hata kodu (ör. 10 = DEVELOPER_ERROR: SHA-1 / paket adı Google Cloud'da kayıtlı değil)
+      loginDiag.error = String(e?.message || e?.code || e).slice(0, 200);
+      $('login-error').textContent = `${t('login_failed')} (${loginDiag.error})`;
+    }
   });
   $('google-btn').replaceChildren(btn);
 }
@@ -1076,6 +1086,44 @@ if (NATIVE && Plugins.App) {
     if (state.user) goHome(); else show('login');
   });
 }
+
+// ---------- Tanılama: Ayarlar'daki sürüm yazısına 5 kez dokun ----------
+// Telefonda reklam / Google girişi / satın alma neden çalışmıyor, ekranda gösterir (gizli bilgi içermez).
+let diagTaps = 0, diagTimer;
+document.querySelectorAll('.version').forEach(v => v.addEventListener('click', e => {
+  if (e.target.closest('a')) return;
+  diagTaps++;
+  clearTimeout(diagTimer);
+  diagTimer = setTimeout(() => { diagTaps = 0; }, 1500);
+  if (diagTaps >= 5) { diagTaps = 0; showDiag(); }
+}));
+async function showDiag() {
+  if (storeAvailable() && storeDiag.billingSupported === null) await loadPremium();
+  let server = {};
+  try { server = await fetch(`${API}/api/status`).then(r => r.json()); } catch (e) { server = { hata: String(e) }; }
+  const ads = window.MB_CONFIG?.ads;
+  const lines = [
+    `Uygulama: ${NATIVE ? 'Android' : 'web'} · sunucu: ${API || location.origin}`,
+    `Reklam: açık=${adsDiag.enabled} test=${adsDiag.testing} başladı=${adsDiag.initialized}`,
+    `  birimler: banner=${ads?.banner ? 'var' : 'yok'} geçiş=${ads?.interstitial ? 'var' : 'yok'} ödüllü=${ads?.rewarded ? 'var' : 'yok'}`,
+    `  onay=${adsDiag.consent} izin=${adsDiag.canRequestAds}`,
+    `  banner: ${adsDiag.banner ?? '-'}`,
+    `  geçiş: ${adsDiag.interstitial ?? '-'}`,
+    `  ödüllü: ${adsDiag.rewarded ?? '-'}`,
+    adsDiag.error ? `  HATA: ${adsDiag.error}` : '',
+    `Google giriş: ${loginDiag.mode ?? 'web'} clientId=${loginDiag.clientId ?? '-'}`,
+    loginDiag.error ? `  HATA: ${loginDiag.error}` : '',
+    `Mağaza: eklenti=${storeDiag.plugin} faturalandırma=${storeDiag.billingSupported} ürünler=${storeDiag.products ?? '-'}`,
+    storeDiag.error ? `  HATA: ${storeDiag.error}` : '',
+    `Sunucu: satın alma doğrulama=${server.billing ?? '?'} reklam doğrulama(SSV)=${server.rewardSsv ?? '?'}`,
+  ].filter(Boolean).join('\n');
+  $('diag-text').textContent = lines;
+  $('diag-modal').hidden = false;
+}
+$('diag-close').addEventListener('click', () => { $('diag-modal').hidden = true; });
+$('diag-copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('diag-text').textContent); $('diag-copy').textContent = t('copied'); } catch { /* izin yok */ }
+});
 
 // ---------- Başlat ----------
 socket.on('connect', async () => {

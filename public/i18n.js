@@ -231,6 +231,7 @@ const STRINGS = {
     purchase_failed: 'Satın alma tamamlanamadı.',
     restore_none: 'Bu Google hesabında Premium bulunamadı.',
     terms: 'Hizmet şartları',
+    copy_diag: 'Kopyala',
   },
   en: {
     tagline: 'Head-to-head football trivia in five modes. Name the right player before your rival.',
@@ -456,6 +457,7 @@ const STRINGS = {
     purchase_failed: 'The purchase couldn\'t be completed.',
     restore_none: 'No Premium found on this Google account.',
     terms: 'Terms of service',
+    copy_diag: 'Copy',
   },
   es: {
     tagline: 'Duelo de fútbol 1 contra 1 en cinco modos. Nombra al jugador correcto antes que tu rival.',
@@ -681,6 +683,7 @@ const STRINGS = {
     purchase_failed: 'No se pudo completar la compra.',
     restore_none: 'No se encontró Premium en esta cuenta de Google.',
     terms: 'Términos del servicio',
+    copy_diag: 'Copiar',
   },
   de: {
     tagline: 'Fußball-Quizduell 1 gegen 1 in fünf Modi. Nenne den richtigen Spieler vor deinem Gegner.',
@@ -906,6 +909,7 @@ const STRINGS = {
     purchase_failed: 'Der Kauf konnte nicht abgeschlossen werden.',
     restore_none: 'Kein Premium in diesem Google-Konto gefunden.',
     terms: 'Nutzungsbedingungen',
+    copy_diag: 'Kopieren',
   },
 };
 

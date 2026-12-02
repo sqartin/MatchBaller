@@ -7,17 +7,20 @@ export const PREMIUM_ID = 'premium';
 export const storeAvailable = () => !!NP;
 
 let product = null;
+export const storeDiag = { plugin: !!NP, billingSupported: null, products: null, error: null };
 
 /** Ürün bilgisi ve yerel fiyat ("₺29,99") */
 export async function loadPremium() {
   if (!NP) return null;
   try {
     const { isBillingSupported } = await NP.isBillingSupported();
+    storeDiag.billingSupported = isBillingSupported;
     if (!isBillingSupported) return null;
     const { products } = await NP.getProducts({ productIdentifiers: [PREMIUM_ID], productType: 'inapp' });
+    storeDiag.products = (products || []).map(p => `${p.identifier} ${p.priceString || ''}`).join(', ') || 'yok';
     product = products?.find(p => p.identifier === PREMIUM_ID) || products?.[0] || null;
     return product;
-  } catch { return null; }
+  } catch (e) { storeDiag.error = String(e?.message || e).slice(0, 200); return null; }
 }
 
 /**
