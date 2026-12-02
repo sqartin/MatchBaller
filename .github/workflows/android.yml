@@ -88,7 +88,9 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           ADMOB_APP_ID: ${{ vars.ADMOB_APP_ID }}
-          VERSION_CODE: ${{ github.run_number }}
+          # Sürüm kodu her yüklemede artmalı. "Re-run" aynı run_number'ı kullandığı için deneme sayısı da eklenir:
+          # 9. çalıştırma → 901, yeniden çalıştırılırsa 902; 10. çalıştırma → 1001 (her zaman öncekinden büyük)
+          VERSION_CODE: ${{ github.run_number }}0${{ github.run_attempt }}
           VERSION_NAME: 1.1.${{ github.run_number }}
 
       - if: env.PAKET == 'aab'
