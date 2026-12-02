@@ -96,6 +96,9 @@ export async function initAds() {
     AdMob.addListener('bannerAdSizeChanged', size => {
       document.documentElement.style.setProperty('--ad-h', `${size?.height || 0}px`);
     });
+    // Tanılama: banner isteği gönderildi ama reklam gelmediyse asıl sebebi kaydet
+    AdMob.addListener('bannerAdLoaded', () => { adsDiag.banner = 'yüklendi'; });
+    AdMob.addListener('bannerAdFailedToLoad', e => { adsDiag.banner = `yüklenemedi: ${errText(e)}`; });
     prepareInterstitial();
   } catch (e) {
     adsDiag.error = errText(e);
@@ -128,7 +131,7 @@ export async function onScreen(name) {
       else {
         await AdMob.showBanner({ adId: cfg.banner, adSize: 'ADAPTIVE_BANNER', position: 'BOTTOM_CENTER', margin: 0, isTesting: cfg.testing });
         bannerLoaded = true;
-        adsDiag.banner = 'gösterildi';
+        adsDiag.banner ??= 'istendi';
       }
       bannerShown = true;
       document.body.classList.add('has-banner');
@@ -137,7 +140,10 @@ export async function onScreen(name) {
       bannerShown = false;
       document.body.classList.remove('has-banner');
     }
-  } catch (e) { adsDiag.banner = `hata: ${errText(e)}`; /* reklam yüklenemezse oyun etkilenmez */ }
+  } catch (e) {
+    // Hiç yüklenememiş banner'ı gizlemeye çalışmak hata verir; asıl sebep (yükleme hatası) zaten kayıtlı
+    if (!/never shown/i.test(errText(e))) adsDiag.banner = `hata: ${errText(e)}`;
+  }
 }
 
 /** Maç bitince çağrılır */
