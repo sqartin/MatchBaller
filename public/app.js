@@ -5,7 +5,9 @@ import {
   initAds, onScreen as adsOnScreen, onMatchEnd as adsOnMatchEnd, maybeInterstitial,
   rewardedAvailable, prepareRewarded, showRewarded, noteRewardWatched, privacyOptionsAvailable, showPrivacyOptions, setPremium,
 } from './ads.js';
-import { storeAvailable, loadPremium, buyPremium, findOwnedPremium } from './purchases.js';
+import { storeAvailable, loadPremium, buyPremium, findOwnedPremium, storeDiag } from './purchases.js';
+import { adsDiag } from './ads.js';
+const loginDiag = { mode: null, clientId: null, error: null };
 const $ = id => document.getElementById(id);
 
 // Web'de sunucu aynı adreste; Android uygulamasında config.js içindeki adrese bağlanılır
@@ -153,8 +155,11 @@ $('guest-form').addEventListener('submit', async e => {
 
 async function setupNativeGoogle(clientId) {
   const SocialLogin = Plugins.SocialLogin;
+  loginDiag.mode = SocialLogin ? 'native' : 'eklenti yok';
+  loginDiag.clientId = clientId ? `${clientId.slice(0, 12)}…` : 'yok';
   if (!SocialLogin) { $('or-line').hidden = true; return; }
-  await SocialLogin.initialize({ google: { webClientId: clientId } });
+  try { await SocialLogin.initialize({ google: { webClientId: clientId } }); }
+  catch (e) { loginDiag.error = `initialize: ${String(e?.message || e).slice(0, 200)}`; }
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'btn btn-white btn-google';
@@ -164,8 +169,13 @@ async function setupNativeGoogle(clientId) {
     try {
       const res = await SocialLogin.login({ provider: 'google', options: { scopes: ['profile', 'email'] } });
       const idToken = res?.result?.idToken;
+      if (!idToken) loginDiag.error = 'idToken boş geldi';
       if (idToken) await login({ googleCredential: idToken });
-    } catch { $('login-error').textContent = t('login_failed'); }
+    } catch (e) {
+      // Google'ın hata kodu (ör. 10 = DEVELOPER_ERROR: SHA-1 / paket adı Google Cloud'da kayıtlı değil)
+      loginDiag.error = String(e?.message || e?.code || e).slice(0, 200);
+      $('login-error').textContent = `${t('login_failed')} (${loginDiag.error})`;
+    }
   });
   $('google-btn').replaceChildren(btn);
 }
@@ -451,13 +461,20 @@ async function loadList(kind) {
     .map(x => ({ ...x, key: norm(`${x.name} ${x.en || ''} ${x.country}`) }));
 }
 
+// Kulüp ülkeleri veride İngilizce ("Spain"); Türkçe arayüzde Türkçe adı göster
+const countryTr = new Map();
+fetch(`${API}/api/countries`).then(r => r.json()).then(list => {
+  for (const c of list) if (c.en) countryTr.set(c.en, c.name);
+}).catch(() => {});
+const countryLabel = en => (getLang() === 'tr' && countryTr.get(en)) || en || '';
+
 function renderTeamList() {
   const isCountry = state.role === 'country';
   const source = isCountry ? state.countries : state.teams;
   const q = norm($('team-search').value.trim());
   const words = q.split(/\s+/).filter(Boolean);
   const list = (words.length ? source.filter(x => words.every(w => x.key.includes(w))) : source).slice(0, 60);
-  const sub = x => (isCountry ? (x.en || '') : x.country);
+  const sub = x => (isCountry ? (x.en || '') : countryLabel(x.country));
   $('team-list').innerHTML = list.length
     ? list.map(x => `<li><button data-id="${x.id}" aria-pressed="${state.myTeam === x.id}">${crest(x)}<span>${esc(x.name)}<small>${esc(sub(x))}</small></span></button></li>`).join('')
     : `<li class="muted">${esc(t(isCountry ? 'no_country' : 'no_team'))}</li>`;
@@ -571,7 +588,7 @@ socket.on('match:teams', ({ mode, teams }) => {
   $('game-hint').textContent = t(mode === 'nc' ? 'game_hint_nc' : mode === 'ls' ? 'game_hint_ls' : 'game_hint');
   const mine = teams.find(x => x.userId === state.user.id);
   const theirs = teams.find(x => x.userId !== state.user.id);
-  const side = (s, who) => `${crest(s.team)}<span>${esc(s.team.name)}<small>${esc(s.kind === 'country' ? t('country') : s.team.country)}</small></span><span class="who">${esc(who)}${s.random ? ` (${esc(t('random'))})` : ''}</span>`;
+  const side = (s, who) => `${crest(s.team)}<span>${esc(s.team.name)}<small>${esc(s.kind === 'country' ? t('country') : countryLabel(s.team.country))}</small></span><span class="who">${esc(who)}${s.random ? ` (${esc(t('random'))})` : ''}</span>`;
   $('side-me').innerHTML = side(mine, t('you'));
   $('side-opp').innerHTML = side(theirs, state.opponent.name);
   $('game-count').textContent = String(mode === 'ls' ? 60 : ROUND_SEC);
@@ -589,7 +606,7 @@ socket.on('career:clues', ({ round, clubs, score }) => {
   hideOverlays();
   renderScore(score, round);
   $('career-path').innerHTML = clubs.map((c, i) => `<li style="animation-delay:${i * 60}ms">
-    <span class="yrs">${esc(yrs(c))}</span>${crest(c)}<span>${esc(c.name)}${c.loan ? `<em class="loan">${esc(t('loan'))}</em>` : ''}${c.country ? `<small>${esc(c.country)}</small>` : ''}</span></li>`).join('');
+    <span class="yrs">${esc(yrs(c))}</span>${crest(c)}<span>${esc(c.name)}${c.loan ? `<em class="loan">${esc(t('loan'))}</em>` : ''}${c.country ? `<small>${esc(countryLabel(c.country))}</small>` : ''}</span></li>`).join('');
   $('career-hints').innerHTML = '';
   $('game-hint').textContent = t('game_hint_cp');
   $('game-count-cp').textContent = String(ROUND_SEC);
@@ -1070,6 +1087,44 @@ if (NATIVE && Plugins.App) {
   });
 }
 
+// ---------- Tanılama: Ayarlar'daki sürüm yazısına 5 kez dokun ----------
+// Telefonda reklam / Google girişi / satın alma neden çalışmıyor, ekranda gösterir (gizli bilgi içermez).
+let diagTaps = 0, diagTimer;
+document.querySelectorAll('.version').forEach(v => v.addEventListener('click', e => {
+  if (e.target.closest('a')) return;
+  diagTaps++;
+  clearTimeout(diagTimer);
+  diagTimer = setTimeout(() => { diagTaps = 0; }, 1500);
+  if (diagTaps >= 5) { diagTaps = 0; showDiag(); }
+}));
+async function showDiag() {
+  if (storeAvailable() && storeDiag.billingSupported === null) await loadPremium();
+  let server = {};
+  try { server = await fetch(`${API}/api/status`).then(r => r.json()); } catch (e) { server = { hata: String(e) }; }
+  const ads = window.MB_CONFIG?.ads;
+  const lines = [
+    `Uygulama: ${NATIVE ? 'Android' : 'web'} · sunucu: ${API || location.origin}`,
+    `Reklam: açık=${adsDiag.enabled} test=${adsDiag.testing} başladı=${adsDiag.initialized}`,
+    `  birimler: banner=${ads?.banner ? 'var' : 'yok'} geçiş=${ads?.interstitial ? 'var' : 'yok'} ödüllü=${ads?.rewarded ? 'var' : 'yok'}`,
+    `  onay=${adsDiag.consent} izin=${adsDiag.canRequestAds}`,
+    `  banner: ${adsDiag.banner ?? '-'}`,
+    `  geçiş: ${adsDiag.interstitial ?? '-'}`,
+    `  ödüllü: ${adsDiag.rewarded ?? '-'}`,
+    adsDiag.error ? `  HATA: ${adsDiag.error}` : '',
+    `Google giriş: ${loginDiag.mode ?? 'web'} clientId=${loginDiag.clientId ?? '-'}`,
+    loginDiag.error ? `  HATA: ${loginDiag.error}` : '',
+    `Mağaza: eklenti=${storeDiag.plugin} faturalandırma=${storeDiag.billingSupported} ürünler=${storeDiag.products ?? '-'}`,
+    storeDiag.error ? `  HATA: ${storeDiag.error}` : '',
+    `Sunucu: satın alma doğrulama=${server.billing ?? '?'} reklam doğrulama(SSV)=${server.rewardSsv ?? '?'}`,
+  ].filter(Boolean).join('\n');
+  $('diag-text').textContent = lines;
+  $('diag-modal').hidden = false;
+}
+$('diag-close').addEventListener('click', () => { $('diag-modal').hidden = true; });
+$('diag-copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('diag-text').textContent); $('diag-copy').textContent = t('copied'); } catch { /* izin yok */ }
+});
+
 // ---------- Başlat ----------
 socket.on('connect', async () => {
   const s = savedSession();
@@ -1243,5 +1298,5 @@ translatePage();
 setupGoogle().catch(() => {});
 if (!NATIVE && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 // Uygulamada gizlilik sayfası sunucudan açılır
-if (API) document.querySelectorAll('a[href="/privacy.html"]').forEach(a => { a.href = `${API}/privacy.html`; });
+if (API) document.querySelectorAll('a[href="/privacy.html"], a[href="/terms.html"]').forEach(a => { a.href = `${API}${a.getAttribute('href')}`; });
 initAds();

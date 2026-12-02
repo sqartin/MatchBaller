@@ -67,7 +67,8 @@ export async function buildCareer(player, { teamById, countryById }) {
     const start = year(r.start?.value);
     if (!start) continue;
     const label = r.en?.value || '';
-    if (RESERVE.test(label) || RESERVE.test(teamById.get(id)?.en || '')) continue;
+    const known = teamById.get(id);
+    if (RESERVE.test(label) || RESERVE.test(known?.en || '') || RESERVE.test(known?.name || '')) continue;
     const key = `${id}:${start}`;
     const prev = seen.get(key);
     const loan = r.how ? qid(r.how.value) === LOAN : false;

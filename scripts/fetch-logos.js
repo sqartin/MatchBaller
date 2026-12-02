@@ -68,7 +68,14 @@ for (const lang of WIKIS) {
   const todo = missing.filter(t => !t.logo && articles.get(t.id)?.[lang]);
   for (let i = 0; i < todo.length; i += 50) {
     const batch = todo.slice(i, i + 50);
-    const imgs = await pageImages(lang, batch.map(t => articles.get(t.id)[lang]));
+    let imgs;
+    try {
+      imgs = await pageImages(lang, batch.map(t => articles.get(t.id)[lang]));
+    } catch (e) {
+      // Wikipedia hız sınırı: bu grubu atla, bulunanları kaybetme
+      console.log(`\n  ${e.message}: grup atlandı`);
+      continue;
+    }
     for (const t of batch) {
       const src = imgs.get(articles.get(t.id)[lang]);
       // Stadyum/kadro fotoğrafı değil arma olsun: svg/png tercih, jpg'yi ele

@@ -9,43 +9,52 @@ Uygulama adı en fazla 30, kısa açıklama en fazla 80, tam açıklama en fazla
 
 **Uygulama adı (29):** Match Baller: Futbol Düellosu
 
-**Kısa açıklama (78):**
-İki kulüpte de oynamış futbolcuyu rakibinden önce bul. Online futbol düellosu!
+**Kısa açıklama (77):**
+Futbol bilgini kanıtla: 5 modda 1'e 1 online futbolcu düellosu, ligde yüksel!
 
 **Tam açıklama:**
 
-Futbolu gerçekten biliyor musun? Kanıtla.
+Futbolu gerçekten biliyor musun? Match Baller'da kanıtla!
 
-Match Baller'da dünyanın dört bir yanından rakiplerle 1'e 1 kapışırsın. İkiniz de bir kulüp seçersiniz, ekranda iki arma belirir ve geri sayım başlar: 3… 2… 1… İki kulüpte de forma giymiş bir futbolcuyu ilk yazan raundu alır. İlk 3 raundu kazanan maçı kazanır.
+Match Baller, rakiplerinle 1'e 1 oynadığın online bir futbol bilgi düellosu. Kulüpler ve ülkeler seçilir, geri sayım başlar: 3… 2… 1… İkisine de uyan futbolcuyu rakibinden önce yazan raundu alır. Raundları toplayan maçı kazanır, kupaları toplayan ligde yükselir.
 
-⚽ BEŞ OYUN MODU
-• Kulüp – Kulüp: Real Madrid ve Chelsea? Rüdiger! Galatasaray ve Fenerbahçe? Bil bakalım.
-• Ülke – Kulüp: Biriniz ülke, diğeriniz kulüp seçer. Türkiye ve Real Madrid? Arda Güler!
+⚽ 5 OYUN MODU
+• Kulüp – Kulüp: İkiniz de birer kulüp seçersiniz. İki takımda da forma giymiş futbolcuyu ilk sen bul.
+• Ülke – Kulüp: Biriniz ülke, diğeriniz kulüp seçer. O ülkeden olup o kulüpte oynamış futbolcuyu yakala.
 • Liste Savaşı: İki kulüp, 60 saniye. Ortak futbolcuları say; en çok bulan kazanır.
-• Kariyer Yolu: Gizli futbolcunun kulüpleri yıl yıl dizilir. Kim olduğunu rakibinden önce bil.
-• 3x3 Izgara: Sırayla hücre kap, satıra ve sütuna uyan futbolcuyu yaz. 3'lüyü yapan kazanır.
+• Kariyer Yolu: Gizli bir futbolcunun kulüpleri yıl yıl dizilir. İpuçları geldikçe kim olduğunu rakibinden önce bil.
+• 3x3 Izgara: Sırayla hücre kap. Satıra ve sütuna uyan futbolcuyu yaz, 3'lüyü yapan kazanır.
 
-🌍 DEV VERİTABANI
-• 5.600'den fazla kulüp, 200'den fazla ülke, 115 binden fazla futbolcu
-• Kulüp armaları ve futbolcu fotoğrafları
-• Her gün otomatik güncellenen kariyer verisi
+👥 ARKADAŞINLA OYNA
+Oda kur, 5 harfli kodu ya da davet linkini arkadaşına gönder. Yanındaki arkadaşınla ya da şehrin öbür ucundakiyle anında kapış. Maç bitince rövanş iste!
 
-🏆 SIRALAMA VE LİGLER
-• Her galibiyet kupa kazandırır; Amatör'den Efsane'ye yüksel
-• Dünya sıralaması ve haftalık sıralama
-• 3 maç üst üste kazan, seri bonusu kap
+🏆 LİGLER VE SIRALAMA
+• Her galibiyet kupa kazandırır; galibiyet serilerinde bonus kupa
+• Amatör'den Efsane'ye 5 lig
+• Dünya sıralaması ve her pazartesi sıfırlanan haftalık sıralama
+• Maç sonucunu arkadaşlarınla paylaş
 
-⚡ HIZLI VE AKICI
-• Harf harf yazdıkça fotoğraflı futbolcu önerileri
-• Rakip bulunamazsa saniyeler içinde maç
-• Pas hakkı: ikiniz de pas derseniz yeni raund
+🌍 DEV FUTBOLCU ARŞİVİ
+• 5.600'den fazla kulüp, 200'den fazla ülke, 115.000'den fazla futbolcu
+• Yazarken fotoğraflı futbolcu önerileri
+• Küçük yazım hataları ve Türkçe karakterler sorun değil
+• Kariyer verileri her gün otomatik güncellenir
 
-🎉 ARKADAŞLARINLA PAYLAŞ
-Galibiyetini tek dokunuşla WhatsApp'a ya da Instagram'a gönder, rövanşa davet et.
+❤️ CAN SİSTEMİ
+Her maç 1 can harcar; 5 canın var ve her 20 dakikada 1 can dolar. Beklemek istemezsen kısa bir reklam izleyip 2 can kazan.
 
-Türkçe, İngilizce, İspanyolca ve Almanca. Maç sırasında asla reklam yok.
+👑 PREMIUM
+Tek seferlik ödemeyle reklamsız oyun, sınırsız can ve adının yanında Premium tacı. Abonelik yok.
 
-Futbol verileri Wikidata ve Wikimedia Commons'tan alınır.
+⚡ HIZLI VE ADİL
+• Rakip saniyeler içinde bulunur; o an kimse yoksa yapay zekâ rakiple oynarsın
+• Doğru cevap sunucuda kontrol edilir
+• Türkçe, İngilizce, İspanyolca ve Almanca dil desteği
+• Ses ve titreşim ayarları
+
+Misafir olarak hemen başla ya da Google hesabınla giriş yapıp istatistiklerini tüm cihazlarında koru.
+
+Not: Oyun internet bağlantısı gerektirir. Futbol verileri topluluk tarafından hazırlanan Wikidata ve Wikimedia Commons'tan alınır. Match Baller hiçbir kulüp, lig, federasyon ya da futbolcuyla bağlantılı değildir.
 
 **Kategori:** Oyun → Bilgi yarışması (Trivia)
 **Etiketler:** futbol, bilgi yarışması, çok oyunculu

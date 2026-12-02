@@ -5,7 +5,7 @@ import { stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 const DAY = 24 * 60 * 60 * 1000;
-const STEPS = ['fetch-teams.js', 'fetch-logos.js', 'fetch-countries.js', 'fetch-players.js'];
+const STEPS = ['fetch-teams.js', 'check-logos.js', 'fetch-logos.js', 'fetch-countries.js', 'fetch-players.js'];
 const scriptPath = f => fileURLToPath(new URL(`../scripts/${f}`, import.meta.url));
 let running = false;
 
