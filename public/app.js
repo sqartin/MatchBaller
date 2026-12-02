@@ -182,7 +182,8 @@ async function setupNativeGoogle(clientId) {
 
 async function setupGoogle() {
   const { googleClientId: serverClientId } = await fetch(`${API}/api/config`).then(r => r.json());
-  const googleClientId = CFG.googleClientId || serverClientId;
+  // Sunucudaki kimlik önce gelir: kimlik değişirse uygulamayı yeniden derlemeye gerek kalmaz
+  const googleClientId = serverClientId || CFG.googleClientId;
   if (!googleClientId) { $('or-line').hidden = true; return; }
   if (NATIVE) return setupNativeGoogle(googleClientId);
   await new Promise((resolve, reject) => {
