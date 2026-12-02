@@ -158,7 +158,8 @@ async function setupNativeGoogle(clientId) {
   loginDiag.mode = SocialLogin ? 'native' : 'eklenti yok';
   loginDiag.clientId = clientId ? `${clientId.slice(0, 12)}…` : 'yok';
   if (!SocialLogin) { $('or-line').hidden = true; return; }
-  try { await SocialLogin.initialize({ google: { webClientId: clientId } }); }
+  // skipAuthOnlyAuthorizationAfterSignIn: sadece kimlik (idToken) lazım; standart ana ekranlı uygulamalarda ek yetkilendirme adımı takılabiliyor
+  try { await SocialLogin.initialize({ google: { webClientId: clientId, skipAuthOnlyAuthorizationAfterSignIn: true } }); }
   catch (e) { loginDiag.error = `initialize: ${String(e?.message || e).slice(0, 200)}`; }
   const btn = document.createElement('button');
   btn.type = 'button';
@@ -167,7 +168,8 @@ async function setupNativeGoogle(clientId) {
   btn.querySelector('span').textContent = t('google_continue');
   btn.addEventListener('click', async () => {
     try {
-      const res = await SocialLogin.login({ provider: 'google', options: { scopes: ['profile', 'email'] } });
+      // Ek izin (scope) istenmez: eklenti zaten e-posta, profil ve openid ister; ek izin ana ekranın değiştirilmesini gerektirir
+      const res = await SocialLogin.login({ provider: 'google', options: {} });
       const idToken = res?.result?.idToken;
       if (!idToken) loginDiag.error = 'idToken boş geldi';
       if (idToken) await login({ googleCredential: idToken });
