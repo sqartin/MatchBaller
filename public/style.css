@@ -712,3 +712,9 @@ body.in-match #screen-grid { padding-top: calc(max(8px, env(safe-area-inset-top)
 #premium-price { font-size: 34px; }
 #premium-price:empty { display: none; }
 .diag-text { text-align: left; font: 500 12px/1.45 ui-monospace, monospace; white-space: pre-wrap; word-break: break-word; background: #f2f7f3; border-radius: 10px; padding: 10px; max-height: 50dvh; overflow: auto; margin: 10px 0 14px; color: var(--ink); }
+
+/* Kariyer Yolu: kulüpler tek tek açılır */
+.career-path li.locked { opacity: .45; animation: none; }
+.career-path li.locked .yrs { letter-spacing: .1em; }
+.lock-crest { width: 30px; height: 30px; font-size: 14px; --kit: 140; filter: grayscale(1); }
+.career-path li.reveal { animation: slide-in .45s cubic-bezier(.2,1.4,.4,1) both; }

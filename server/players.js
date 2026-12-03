@@ -19,7 +19,7 @@ await reloadPlayers();
 export const playerCount = () => index.length;
 
 /** Kariyer Yolu için tanınmış bir futbolcu: en ünlü `top` kişiden rastgele */
-export function randomFamous(top = 1200) {
+export function randomFamous(top = 1500) {
   const p = index[Math.floor(Math.random() * Math.min(top, index.length))];
   return { id: p.id, name: p.name, image: p.image };
 }
