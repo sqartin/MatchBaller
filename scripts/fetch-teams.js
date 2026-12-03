@@ -24,8 +24,9 @@ async function sparql(query, attempts = 4) {
   throw new Error('Wikidata sorgusu başarısız');
 }
 
-const detailQuery = ids => `SELECT ?club ?en ?tr ?countryLabel ?logo WHERE {
+const detailQuery = ids => `SELECT ?club ?en ?tr ?countryLabel ?logo ?sl WHERE {
   VALUES ?club { ${ids.map(x => `wd:${x}`).join(' ')} }
+  OPTIONAL { ?club wikibase:sitelinks ?sl }
   OPTIONAL { ?club rdfs:label ?en FILTER(LANG(?en) = "en") }
   OPTIONAL { ?club rdfs:label ?tr FILTER(LANG(?tr) = "tr") }
   OPTIONAL { ?club wdt:P17 ?country . ?country rdfs:label ?countryLabel FILTER(LANG(?countryLabel) = "en") }
@@ -62,6 +63,31 @@ for (const r of idRows) {
   const id = r.club.value.split('/').pop();
   if (!national.has(id)) pop.set(id, Number(r.sl.value));
 }
+// 1b) Wikidata'da "futbol kulübü" değil "spor kulübü" olarak kayıtlı büyük kulüpler (ör. Boca Juniors) ilk sorguya
+// girmiyor. Ünlü futbolcuların oynadığı kulüpleri de ekle: en ünlü 4000 futbolcudan en az 3'ünün oynadığı her kulüp.
+const extra = new Map(); // kulüp -> ünlü futbolcu sayısı
+try {
+  const players = JSON.parse(await readFile(new URL('../data/players.json', import.meta.url), 'utf8')).slice(0, 4000);
+  for (let i = 0; i < players.length; i += 250) {
+    const rows = await sparql(`SELECT ?club (COUNT(DISTINCT ?p) AS ?n) WHERE {
+      VALUES ?p { ${players.slice(i, i + 250).map(p => `wd:${p.id}`).join(' ')} }
+      ?p p:P54 ?st . ?st ps:P54 ?club .
+      FILTER NOT EXISTS { ?st wikibase:rank wikibase:DeprecatedRank }
+    } GROUP BY ?club`, 3);
+    for (const r of rows) {
+      const id = r.club.value.split('/').pop();
+      extra.set(id, (extra.get(id) || 0) + Number(r.n.value));
+    }
+    process.stdout.write(`\rünlü futbolcuların kulüpleri: ${Math.min(i + 250, players.length)}/${players.length}`);
+  }
+  console.log();
+} catch (e) { console.log(`\nünlü futbolcu kulüpleri atlandı: ${e.message}`); }
+let added = 0;
+for (const [id, n] of extra) {
+  if (n >= 3 && !pop.has(id) && !national.has(id)) { pop.set(id, 0); added++; }
+}
+console.log(`${added} ek kulüp (spor kulübü olarak kayıtlı olanlar dahil)`);
+
 const ids = [...pop.keys()];
 console.log(`${ids.length} kulüp kimliği`);
 
@@ -75,19 +101,26 @@ for (let i = 0; i < ids.length; i += 300) {
     if (!name || /^Q\d+$/.test(name) || byId.has(id)) continue;
     // FIFA dışı bölge seçkileri (Laponya, Tibet…) Wikidata'da milli takım olarak işaretli değil
     if (/mill[iî] futbol takımı|national (association )?football team/i.test(`${name} ${b.en?.value || ''}`)) continue;
+    // Ünlü futbolcu listesinden gelen ek kulüplerde altyapı, B takımı, olimpiyat/karma takımları alma
+    if (pop.get(id) === 0 && /\b(youth|academy|reserves?|under[- ]?\d+|u-?\d{2}|juniors? team|olympic|national|selection|XI|all[- ]stars?)\b|\s(B|C|II|III)$/i.test(`${b.en?.value || ''} ${name}`)) continue;
+    // Kadın takımları (kadın futbolcular da ünlü futbolcu listesinde olduğu için geliyor) ayrı tutulur
+    if (pop.get(id) === 0 && /femen|women|ladies|kadın|fémin|frauen|\bw\.?f\.?c\b/i.test(`${b.en?.value || ''} ${name}`)) continue;
     byId.set(id, {
       id,
       name,
       en: b.en?.value && b.en.value !== name ? b.en.value : undefined,
       country: b.countryLabel?.value || '',
       logo: b.logo ? `${b.logo.value.replace('http://', 'https://')}?width=96` : undefined,
-      pop: pop.get(id),
+      pop: pop.get(id) || Number(b.sl?.value || 0),
     });
   }
   process.stdout.write(`\rayrıntılar: ${Math.min(i + 300, ids.length)}/${ids.length}`);
 }
 console.log();
 
+// Ek kulüplerden, asıl listede aynı adla zaten bulunanları at (aynı kulübün tarihi/eski kaydı, karışıklık yaratmasın)
+const baseNames = new Set([...byId.values()].filter(t => pop.get(t.id) !== 0).map(t => (t.en || t.name).toLowerCase()));
+for (const [id, t] of byId) if (pop.get(id) === 0 && baseNames.has((t.en || t.name).toLowerCase())) byId.delete(id);
 const teams = [...byId.values()].sort((a, b) => b.pop - a.pop);
 const out = new URL('../data/teams.json', import.meta.url);
 let old = [];

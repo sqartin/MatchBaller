@@ -61,20 +61,21 @@ async function pair(mode, n1, n2) {
   const { a, b, found } = await pair('cp', 'Kerem', 'Kader');
   ok(found.mode === 'cp', 'eşleşti');
   const c1 = await once(a, 'career:clues');
-  ok(c1.clubs.length >= 3 && c1.clubs.every(c => c.name && c.from), `kariyer: ${c1.clubs.map(c => `${c.name} ${c.from}${c.loan ? ' (kiralık)' : ''}`).join(' → ')}`);
+  ok(c1.total >= 3 && c1.clubs.length === 1 && c1.clubs[0].from >= 1990, `kariyer: ${c1.total} kulüp, ilk açılan: ${c1.clubs[0].name} ${c1.clubs[0].from}`);
   await once(a, 'round:start');
+  const next = await once(a, 'career:club');
+  ok(next.index === 1 && next.club.name, `kulüpler tek tek açılıyor: 2. kulüp ${next.club.name}`);
   const w = await call(a, 'guess', { text: 'Kimse Bilmez' });
   ok(w.ok && !w.correct, 'yanlış tahmin reddedildi');
   const end = once(a, 'round:end');
   await call(a, 'pass', {}); await call(b, 'pass', {});
   const re = await end;
-  ok(re.reason === 'pass' && re.reveal?.name, `pas sonrası cevap açıklandı: ${re.reveal?.name}`);
+  ok(re.reason === 'pass' && re.reveal?.name && re.reveal.clubs?.length === c1.total, `pas sonrası cevap açıklandı: ${re.reveal?.name} (${re.reveal?.clubs?.map(c => c.name).join(' → ')})`);
   const c2 = await once(b, 'career:clues');
   await once(b, 'round:start');
-  ok(JSON.stringify(c2.clubs) !== JSON.stringify(c1.clubs), `2. raund farklı futbolcu: ${c2.clubs.map(c => c.name).join(' → ')}`);
-  // Doğru cevap: önceki raundun cevabıyla aynı değil; bilinen cevap yok, bu yüzden hint'i bekle
+  ok(JSON.stringify(c2.clubs) !== JSON.stringify(c1.clubs), `2. raund farklı futbolcu, ilk kulüp: ${c2.clubs[0].name}`);
   const hint = await once(a, 'career:hint');
-  ok(['position', 'birth', 'country', 'initials'].includes(hint.kind), `20 sn sonra ipucu: ${hint.kind} = ${JSON.stringify(hint.value)}`);
+  ok(['position', 'birth', 'country', 'initials'].includes(hint.kind), `kulüplerden sonra ipucu: ${hint.kind} = ${JSON.stringify(hint.value)}`);
   const fe = once(a, 'match:end');
   b.disconnect();
   await fe;

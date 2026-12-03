@@ -33,6 +33,8 @@ const store = {
 const norm = s => s.toLocaleLowerCase('tr').replace(/ı/g, 'i').normalize('NFD').replace(/[̀-ͯ]/g, '');
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const emit = (ev, data) => new Promise(res => socket.emit(ev, data, res));
+// Cevap gelmezse (bağlantı koptu, sunucu yavaş) sonsuza kadar beklemesin
+const emitT = (ev, data, ms) => Promise.race([emit(ev, data), new Promise(res => setTimeout(() => res({ ok: false, error: 'timeout' }), ms))]);
 
 // ---------- Ayarlar ----------
 const PICK_SEC = 25, ROUND_SEC = 90, WINS_NEEDED = 3;
@@ -604,12 +606,23 @@ socket.on('match:teams', ({ mode, teams }) => {
 // ---------- Kariyer Yolu ----------
 // 2015–2019 → "2015–19", tek yıl → "2015", devam ediyor → "2023–"
 const yrs = c => (c.to === c.from ? String(c.from) : `${c.from}–${c.to ? String(c.to).slice(-2) : ''}`);
-socket.on('career:clues', ({ round, clubs, score }) => {
+// Kulüpler tek tek açılır: önce ilk kulüp, sonra her birkaç saniyede bir sonraki. Açılmayanlar "?" satırı.
+const careerRow = c => `<span class="yrs">${esc(yrs(c))}</span>${crest(c)}<span>${esc(c.name)}${c.loan ? `<em class="loan">${esc(t('loan'))}</em>` : ''}${c.country ? `<small>${esc(countryLabel(c.country))}</small>` : ''}</span>`;
+function revealCareerClub(index, club) {
+  const li = $('career-path').children[index];
+  if (!li || !li.classList.contains('locked')) return;
+  li.classList.remove('locked');
+  li.innerHTML = careerRow(club);
+  li.classList.remove('reveal'); void li.offsetWidth; li.classList.add('reveal');
+}
+socket.on('career:clues', ({ round, clubs, total, score }) => {
   clearTimers();
   hideOverlays();
   renderScore(score, round);
-  $('career-path').innerHTML = clubs.map((c, i) => `<li style="animation-delay:${i * 60}ms">
-    <span class="yrs">${esc(yrs(c))}</span>${crest(c)}<span>${esc(c.name)}${c.loan ? `<em class="loan">${esc(t('loan'))}</em>` : ''}${c.country ? `<small>${esc(countryLabel(c.country))}</small>` : ''}</span></li>`).join('');
+  const n = total || clubs.length;
+  $('career-path').innerHTML = Array.from({ length: n }, (_, i) => (clubs[i]
+    ? `<li class="reveal">${careerRow(clubs[i])}</li>`
+    : '<li class="locked"><span class="yrs">????</span><span class="crest-fallback lock-crest">?</span><span>?</span></li>')).join('');
   $('career-hints').innerHTML = '';
   $('game-hint').textContent = t('game_hint_cp');
   $('game-count-cp').textContent = String(ROUND_SEC);
@@ -617,6 +630,10 @@ socket.on('career:clues', ({ round, clubs, score }) => {
   $('ring-cp').style.stroke = '';
   resetGameInputs();
   show('game');
+});
+socket.on('career:club', ({ index, club }) => {
+  revealCareerClub(index, club);
+  sfx('click');
 });
 socket.on('career:hint', ({ kind, value }) => {
   const text = kind === 'birth' ? t('hint_birth', { y: value })
@@ -781,10 +798,18 @@ async function sendGuess(pick) {
   const btn = $('guess-btn');
   if (state.mode === 'gr') return sendGridGuess(text, pick?.id);
   const slow = setTimeout(() => { btn.textContent = t('checking'); btn.disabled = true; }, 400);
-  const r = await emit('guess', { text, id: pick?.id });
+  const r = await emitT('guess', { text, id: pick?.id }, 13_000);
   clearTimeout(slow);
   btn.textContent = t('send'); btn.disabled = false;
-  if (!r.ok) return;
+  if (!r.ok) {
+    // Cevaplar hâlâ yükleniyor ya da bağlantı yavaş: yazılanı silme, tekrar göndermesini söyle
+    if (r.error === 'still_loading' || r.error === 'timeout') {
+      $('opp-attempts').textContent = t('still_loading');
+      input.value = text;
+      input.focus();
+    }
+    return;
+  }
   if (state.mode === 'ls' && (r.correct || r.taken)) {
     // Liste Savaşı: doğru cevap raundu bitirmez, yazmaya devam
     if (r.taken) {
@@ -827,6 +852,8 @@ function hideOverlays() {
 
 // Raund sonucu: oyun ekranının üstünde kart, birkaç saniye sonra sıradaki raund
 socket.on('round:end', ({ reason, result, player, playerImage, sample, answerCount, score, matchOver, reveal, counts }) => {
+  // Kariyer Yolu: raund bitince açılmamış kulüpler de gösterilir
+  if (reveal?.clubs) reveal.clubs.forEach((c, i) => revealCareerClub(i, c));
   clearTimers();
   closeSuggest();
   $('guess-input').disabled = $('guess-btn').disabled = true;
@@ -1263,8 +1290,14 @@ async function openStore() {
 }
 $('store-btn').addEventListener('click', openStore);
 async function activatePremium(token) {
-  const r = await emit('premium:verify', { productId: 'premium', purchaseToken: token });
-  if (!r?.ok) { $('store-error').textContent = t(r?.error || 'purchase_invalid'); return false; }
+  const r = await emitT('premium:verify', { productId: 'premium', purchaseToken: token }, 20_000);
+  if (!r?.ok) {
+    // Ödeme Google'da tamam ama sunucu şu an doğrulayamıyor: para kaybolmaz, sonra otomatik açılır
+    const pending = ['store_unavailable', 'timeout', 'purchase_pending'].includes(r?.error);
+    $('store-error').textContent = t(pending ? 'purchase_saved' : (r?.error || 'purchase_invalid'));
+    if (pending) schedulePremiumRetry();
+    return false;
+  }
   setLives(r.lives);
   sfx('matchWin'); buzz([60, 40, 120]);
   return true;
@@ -1293,8 +1326,20 @@ $('restore-btn').addEventListener('click', async () => {
 async function restorePremium() {
   if (!storeAvailable() || lives.premium) return;
   const owned = await findOwnedPremium();
-  if (owned) emit('premium:verify', { productId: 'premium', purchaseToken: owned }).then(r => r?.ok && setLives(r.lives));
+  if (!owned) return;
+  const r = await emitT('premium:verify', { productId: 'premium', purchaseToken: owned }, 20_000);
+  if (r?.ok) setLives(r.lives); else schedulePremiumRetry();
 }
+// Satın alınmış ama henüz doğrulanamamış Premium: uygulama açıkken 3 dakikada bir tekrar dene
+let premiumRetry = null;
+function schedulePremiumRetry() {
+  if (premiumRetry) return;
+  premiumRetry = setInterval(() => {
+    if (lives.premium) { clearInterval(premiumRetry); premiumRetry = null; return; }
+    if (socket.connected && state.user) restorePremium();
+  }, 3 * 60 * 1000);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && state.user) restorePremium(); });
 socket.on('premium', r => setLives(r.lives));
 
 translatePage();

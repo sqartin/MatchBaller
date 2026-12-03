@@ -232,6 +232,8 @@ const STRINGS = {
     restore_none: 'Bu Google hesabında Premium bulunamadı.',
     terms: 'Hizmet şartları',
     copy_diag: 'Kopyala',
+    still_loading: 'Cevaplar hâlâ yükleniyor, birkaç saniye sonra tekrar gönder.',
+    purchase_saved: 'Ödemen alındı. Premium birkaç dakika içinde otomatik açılacak; açılmazsa uygulamayı kapatıp yeniden aç.',
   },
   en: {
     tagline: 'Head-to-head football trivia in five modes. Name the right player before your rival.',
@@ -458,6 +460,8 @@ const STRINGS = {
     restore_none: 'No Premium found on this Google account.',
     terms: 'Terms of service',
     copy_diag: 'Copy',
+    still_loading: 'Answers are still loading, send again in a few seconds.',
+    purchase_saved: 'Your payment went through. Premium will unlock automatically in a few minutes; if not, close and reopen the app.',
   },
   es: {
     tagline: 'Duelo de fútbol 1 contra 1 en cinco modos. Nombra al jugador correcto antes que tu rival.',
@@ -684,6 +688,8 @@ const STRINGS = {
     restore_none: 'No se encontró Premium en esta cuenta de Google.',
     terms: 'Términos del servicio',
     copy_diag: 'Copiar',
+    still_loading: 'Las respuestas aún se están cargando, envíalo de nuevo en unos segundos.',
+    purchase_saved: 'Tu pago se ha realizado. Premium se activará automáticamente en unos minutos; si no, cierra y vuelve a abrir la app.',
   },
   de: {
     tagline: 'Fußball-Quizduell 1 gegen 1 in fünf Modi. Nenne den richtigen Spieler vor deinem Gegner.',
@@ -910,6 +916,8 @@ const STRINGS = {
     restore_none: 'Kein Premium in diesem Google-Konto gefunden.',
     terms: 'Nutzungsbedingungen',
     copy_diag: 'Kopieren',
+    still_loading: 'Die Antworten laden noch, schick es in ein paar Sekunden nochmal.',
+    purchase_saved: 'Deine Zahlung ist eingegangen. Premium wird in ein paar Minuten automatisch freigeschaltet; sonst schließe die App und öffne sie neu.',
   },
 };
 

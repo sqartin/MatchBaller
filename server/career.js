@@ -25,7 +25,7 @@ const qid = v => v.split('/').pop();
 const year = v => (v && /^\d{4}/.test(v) ? Number(v.slice(0, 4)) : null);
 
 // Altyapı, B takımı, rezerv: kariyer yolunda gösterilmez (ipucunu bulandırır)
-const RESERVE = /\b(youth|academy|reserves?|under[- ]?\d+|u-?\d{2}|juniors?|primavera|castilla|atl[eè]tic)\b|\bjong\b|\bsub-?\d+|\s(B|C|II|III)$/i;
+const RESERVE = /\b(youth|academy|reserves?|under[- ]?\d+|u-?\d{2}|juniors? team|juvenil|primavera|castilla|mestalla|promesas|atl[eè]tic)\b|\bjong\b|\bsub-?\d+|\s(B|C|II|III)$/i;
 
 const careerQuery = id => `SELECT ?club ?en ?start ?end ?how WHERE {
   wd:${id} p:P54 ?st . ?st ps:P54 ?club .
@@ -57,7 +57,7 @@ function positionGroup(labels) {
  * @param {{id: string, name: string, image: string|null}} player
  * @param {{teamById: Map, countryById: Map}} lookups
  */
-export async function buildCareer(player, { teamById, countryById }) {
+export async function buildCareer(player, { teamById, countryById, famousIds = null }) {
   const [rows, info] = await Promise.all([sparql(careerQuery(player.id)), sparql(infoQuery(player.id))]);
 
   // Aynı kulüp birden çok kez gelebilir (birden çok "nasıl" niteleyicisi): başlangıç yılına göre tekilleştir
@@ -100,6 +100,14 @@ export async function buildCareer(player, { teamById, countryById }) {
   if (clubs.length < 3) return null;
   // Tek kulüpte geçen kariyerler çok zor; en az 3 farklı kulüp
   if (new Set(clubs.map(c => c.id)).size < 3) return null;
+  // Tanınır olsun: kariyeri 1990'dan sonra başlamış ve en az 2 büyük kulüpte oynamış
+  if (clubs[0].from < 1990) return null;
+  if (famousIds) {
+    const distinct = new Set(clubs.map(c => c.id));
+    const big = [...distinct].filter(id => famousIds.has(id)).length;
+    // En az 2 büyük kulüp ve kulüplerinin en az %40'ı büyük kulüp (çoğu alt lig kulübü olan kariyerler elenir)
+    if (big < 2 || big / distinct.size < 0.4) return null;
+  }
 
   const birth = info.map(r => year(r.birth?.value)).find(Boolean) || null;
   const position = positionGroup(info.map(r => r.posLabel?.value || '').filter(Boolean));
@@ -129,7 +137,7 @@ export function createCareerPool(randomPlayer, lookups, size = 12) {
   let filling = false;
 
   async function makeOne(exclude = new Set()) {
-    for (let tries = 0; tries < 8; tries++) {
+    for (let tries = 0; tries < 25; tries++) {
       const p = randomPlayer();
       if (exclude.has(p.id)) continue;
       try {

@@ -26,7 +26,10 @@ const PICK_MS = 25_000;
 const COUNTDOWN_MS = 3_000;        // seçimler bitince 3-2-1
 const ROUND_MS = 90_000;
 const LIST_MS = 60_000;            // Liste Savaşı: bu sürede en çok doğru cevabı yazan raundu alır
-const CAREER_HINT_MS = 20_000;     // Kariyer Yolu: her 20 sn'de bir yeni ipucu
+// Kariyer Yolu: kulüpler tek tek açılır (hepsi en geç 50. saniyede açık), sonra ipuçları gelir
+const CAREER_REVEAL_ALL_MS = 50_000;
+const CAREER_REVEAL_MAX_STEP_MS = 7_000;
+const CAREER_HINT_AT_MS = [56_000, 64_000, 72_000, 80_000];
 const GRID_TURN_MS = 25_000;       // Izgara: hamle süresi
 const GRID_MAX_TURNS = 20;         // Izgara: kimse 3'lü yapamazsa en çok hücre alan kazanır
 const BETWEEN_ROUNDS_MS = 5_000;   // raund sonucu ekranda kalma süresi
@@ -42,12 +45,22 @@ const BOT_SECRET = randomBytes(16).toString('hex');
 const dataUrl = f => new URL(`../data/${f}`, import.meta.url);
 // Kullanıcı verisi kalıcı bir diskte durmalı (sunucu yeniden kurulunca silinmesin): DATA_DIR=/data
 const USERS_FILE = process.env.DATA_DIR ? pathToFileURL(join(process.env.DATA_DIR, 'users.json')) : dataUrl('users.json');
-let teams, teamById, popularTeams;
+let teams, teamById, popularTeams, famousTeams, famousIds, teamsJson;
 let countries, countryById, popularCountries;
 async function loadTeams() {
   teams = JSON.parse(await readFile(dataUrl('teams.json'), 'utf8'));
   teamById = new Map(teams.map(t => [t.id, t]));
   popularTeams = teams.slice(0, 300);
+  // Ünlü kulüpler (elle seçilmiş): botların seçimi, rastgele kulüp, ızgara ve kariyer modu bunları kullanır.
+  // Wikipedia dil sayısına göre sıralama bazen az bilinen kulüpleri öne çıkarıyor (ör. Litvanya ligi).
+  try {
+    const ids = JSON.parse(await readFile(dataUrl('famous-clubs.json'), 'utf8'));
+    famousTeams = ids.map(id => teamById.get(id)).filter(Boolean);
+  } catch { famousTeams = []; }
+  if (famousTeams.length < 30) famousTeams = teams.slice(0, 60);
+  famousIds = new Set(famousTeams.map(t => t.id));
+  // Seçim ekranı için: ünlü kulüpler en üstte, sonra diğerleri
+  teamsJson = JSON.stringify([...famousTeams, ...teams.filter(t => !famousIds.has(t.id))]);
   countries = JSON.parse(await readFile(dataUrl('countries.json'), 'utf8'));
   countryById = new Map(countries.map(c => [c.id, c]));
   popularCountries = countries.filter(c => c.football);
@@ -64,8 +77,8 @@ const PICK_MODES = new Set(['cc', 'nc', 'ls']);
 const lookup = kind => (kind === 'country' ? countryById : teamById);
 
 // Hazır Kariyer Yolu bulmacaları ve ızgaralar (maç başlarken Wikidata beklenmesin)
-const careerPool = createCareerPool(() => randomFamous(), () => ({ teamById, countryById }));
-const gridPool = createGridPool(() => ({ clubs: popularTeams.slice(0, 36), countries: popularCountries.slice(0, 24) }));
+const careerPool = createCareerPool(() => randomFamous(), () => ({ teamById, countryById, famousIds }));
+const gridPool = createGridPool(() => ({ clubs: famousTeams.slice(0, 48), countries: popularCountries.slice(0, 24) }));
 if (process.env.PREWARM !== '0') { careerPool.fill(); gridPool.fill(); }
 
 // Kulüp, arma ve futbolcu listelerini her gün Wikidata/Wikipedia'dan yenile
@@ -215,7 +228,7 @@ app.get('/api/admob/ssv', async (req, res) => {
     res.status(500).send('error');
   }
 });
-app.get('/api/teams', (_req, res) => res.sendFile(fileURLToPath(dataUrl('teams.json'))));
+app.get('/api/teams', (_req, res) => res.type('json').send(teamsJson));
 app.get('/api/countries', (_req, res) => res.sendFile(fileURLToPath(dataUrl('countries.json'))));
 
 const http = createServer(app);
@@ -253,7 +266,7 @@ function scheduleBot(socket, mode) {
       secret: BOT_SECRET,
       mode,
       pool: () => ({
-        clubs: popularTeams.slice(0, 150).map(t => t.id),
+        clubs: famousTeams.map(t => t.id),
         countries: popularCountries.map(c => c.id),
         decoys: ['Lionel Messi', 'Cristiano Ronaldo', 'Neymar', 'Kylian Mbappé', 'Zlatan Ibrahimović', 'Luka Modrić', 'Mohamed Salah', 'Robert Lewandowski'],
       }),
@@ -371,7 +384,7 @@ function startRound(room) {
 }
 
 function randomPick(kind, excludeId) {
-  const pool = kind === 'country' ? popularCountries : popularTeams;
+  const pool = kind === 'country' ? popularCountries : famousTeams;
   let x;
   do { x = pool[Math.floor(Math.random() * pool.length)]; } while (x.id === excludeId);
   return x.id;
@@ -445,22 +458,29 @@ async function startCareerRound(room) {
   room.answers = [career.player];
   room.answersReady = Promise.resolve(room.answers);
   room.phase = 'countdown';
+  // Kulüpler tek tek açılır: istemciye sadece açılan kulüpler gider (kalanlar önceden görülemesin)
+  const clubs = career.clubs;
   for (const s of room.players) {
     s.emit('career:clues', {
       round: room.round,
-      clubs: career.clubs,
+      total: clubs.length,
+      clubs: clubs.slice(0, 1),
       score: { me: room.score[uidOf(s)], opp: room.score[uidOf(other(room, s))] },
-      hintEveryMs: CAREER_HINT_MS,
     });
   }
   io.to(room.id).emit('round:countdown', { ms: COUNTDOWN_MS });
   room.timer = setTimeout(() => {
     room.phase = 'play';
     io.to(room.id).emit('round:start', { round: room.round, roundMs: ROUND_MS });
+    const live = () => room.phase === 'play' && room.round === round;
+    const step = Math.min(CAREER_REVEAL_MAX_STEP_MS, Math.floor(CAREER_REVEAL_ALL_MS / Math.max(1, clubs.length - 1)));
+    room.hintTimers = clubs.slice(1).map((club, i) => setTimeout(() => {
+      if (live()) io.to(room.id).emit('career:club', { index: i + 1, club });
+    }, step * (i + 1)));
     const order = ['position', 'birth', 'country', 'initials'].filter(k => career.hints[k]);
-    room.hintTimers = order.map((kind, i) => setTimeout(() => {
-      if (room.phase === 'play' && room.round === round) io.to(room.id).emit('career:hint', { kind, value: career.hints[kind] });
-    }, CAREER_HINT_MS * (i + 1) - (i === order.length - 1 ? 5000 : 0)));
+    room.hintTimers.push(...order.map((kind, i) => setTimeout(() => {
+      if (live()) io.to(room.id).emit('career:hint', { kind, value: career.hints[kind] });
+    }, CAREER_HINT_AT_MS[i])));
     room.timer = setTimeout(() => endRound(room, { reason: 'timeout' }), ROUND_MS + 300);
   }, COUNTDOWN_MS);
 }
@@ -558,7 +578,7 @@ function endRound(room, { reason, winnerSocket = null, player = null }) {
   const claimed = room.claims ? new Set(room.claims.by.keys()) : new Set();
   const sample = (room.answers || []).filter(p => !claimed.has(p.id)).slice(0, 12).map(p => p.name);
   // Kariyer Yolu: cevap her durumda açıklanır
-  const reveal = room.career ? { name: room.career.player.name, image: room.career.player.image } : null;
+  const reveal = room.career ? { name: room.career.player.name, image: room.career.player.image, clubs: room.career.clubs } : null;
   // Izgara: boş kalan hücreler için örnek cevap
   const gridAnswers = room.grid ? room.grid.answers.map((a, i) => (room.grid.owners[i] ? null : a[0]?.name || null)) : null;
   for (const s of room.players) {
@@ -866,7 +886,9 @@ io.on('connection', socket => {
 
     const round = room.round;
     if (room.mode === 'gr') return ack?.({ ok: false });
-    const answers = await room.answersReady; // cevaplar henüz gelmediyse bekle
+    // Cevaplar Wikidata'dan henüz gelmediyse en fazla 10 sn bekle; gelmezse oyuncuya "tekrar gönder" de
+    const answers = await Promise.race([room.answersReady, new Promise(r => setTimeout(() => r('slow'), 10_000))]);
+    if (answers === 'slow') { room.lastGuess[uid] = 0; return ack?.({ ok: false, error: 'still_loading' }); }
     if (!answers || room.phase !== 'play' || room.round !== round) return ack?.({ ok: false });
     room.attempts[uid] = (room.attempts[uid] || 0) + 1;
 
