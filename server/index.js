@@ -22,6 +22,7 @@ import { createBilling, PREMIUM_PRODUCT } from './billing.js';
 
 const PORT = Number(process.env.PORT) || 3000;
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
+const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET || '';
 const PICK_MS = 25_000;
 const COUNTDOWN_MS = 3_000;        // seçimler bitince 3-2-1
 const ROUND_MS = 90_000;
@@ -200,7 +201,48 @@ app.use(express.static(fileURLToPath(new URL('../public', import.meta.url)), {
   setHeaders: (res, file) => { if (file.endsWith('sw.js')) res.setHeader('Cache-Control', 'no-cache'); },
 }));
 app.use('/api', (_req, res, next) => { res.setHeader('Access-Control-Allow-Origin', '*'); next(); });
-app.get('/api/config', (_req, res) => res.json({ googleClientId: GOOGLE_CLIENT_ID }));
+app.get('/api/config', (_req, res) => res.json({ googleClientId: GOOGLE_CLIENT_ID, googleWebFlow: !!(GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET) }));
+
+// ---------- Tarayıcıyla Google girişi (Android uygulaması) ----------
+// Telefondaki Google sistemi (Credential Manager) imza parmak izi (SHA-1) tam eşleşmezse sadece "iptal edildi" der.
+// Bu yöntem SHA-1'e bağlı değil: uygulama girişi telefonun tarayıcısında açar, Google buraya döner, sunucu
+// tek kullanımlık bir kod üretip uygulamaya (matchballer://auth) geri yollar; uygulama kodu oturuma çevirir.
+// Gerekenler: GOOGLE_CLIENT_SECRET (web istemcisinin gizli anahtarı) ve Google Cloud'da web istemcisine eklenmiş
+// yönlendirme adresi: https://<sunucu>/auth/google/callback
+const oauthCodes = new Map(); // tek kullanımlık kod -> { userId, at }
+const publicBase = req => (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+const webOAuth = req => new OAuth2Client(GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, `${publicBase(req)}/auth/google/callback`);
+app.get('/auth/google/start', (req, res) => {
+  if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) return res.status(503).send('Google girişi sunucuda ayarlı değil');
+  const state = String(req.query.state || '').replace(/[^\w-]/g, '').slice(0, 64);
+  res.redirect(webOAuth(req).generateAuthUrl({ scope: ['openid', 'profile'], state, prompt: 'select_account' }));
+});
+const backToApp = (res, params) => {
+  const url = `matchballer://auth?${new URLSearchParams(params)}`;
+  res.type('html').send(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Match Baller</title><body style="font-family:system-ui;background:#1f7a3a;color:#fff;text-align:center;padding:48px 20px">
+<h2>Match Baller</h2><p>Uygulamaya dönülüyor… / Returning to the app…</p>
+<p><a href="${url}" style="display:inline-block;background:#ffd23f;color:#0e2414;padding:14px 22px;border-radius:12px;font-weight:700;text-decoration:none">Uygulamaya dön / Open the app</a></p>
+<script>location.href=${JSON.stringify(url)}</script></body>`);
+};
+app.get('/auth/google/callback', async (req, res) => {
+  const state = String(req.query.state || '').replace(/[^\w-]/g, '').slice(0, 64);
+  if (!req.query.code) return backToApp(res, { error: String(req.query.error || 'cancelled').slice(0, 40), state });
+  try {
+    const client = webOAuth(req);
+    const { tokens } = await client.getToken(String(req.query.code));
+    const ticket = await client.verifyIdToken({ idToken: tokens.id_token, audience: GOOGLE_CLIENT_ID });
+    const p = ticket.getPayload();
+    const user = upsertUser(`g:${p.sub}`, safeName(p.name || 'Oyuncu'), p.picture);
+    for (const [c, v] of oauthCodes) if (Date.now() - v.at > 5 * 60 * 1000) oauthCodes.delete(c);
+    const code = randomBytes(24).toString('base64url');
+    oauthCodes.set(code, { userId: user.id, at: Date.now() });
+    backToApp(res, { code, state });
+  } catch (err) {
+    console.error('Google tarayıcı girişi:', err.message);
+    backToApp(res, { error: 'failed', state });
+  }
+});
 // Tanılama: hangi sunucu ayarlarının yapıldığını gösterir (değerleri değil, sadece var/yok)
 app.get('/api/status', (_req, res) => res.json({
   billing: billing.configured(), rewardSsv: REWARD_SSV, googleLogin: !!GOOGLE_CLIENT_ID,
@@ -659,6 +701,12 @@ io.on('connection', socket => {
         if (!id || !users[id]) throw new Error('Oturum süresi doldu');
         user = users[id];
         token = payload.sessionToken;
+      } else if (payload?.oauthCode) {
+        // Tarayıcıyla Google girişinden dönen tek kullanımlık kod (2 dakika geçerli)
+        const entry = oauthCodes.get(String(payload.oauthCode));
+        oauthCodes.delete(String(payload.oauthCode));
+        if (!entry || Date.now() - entry.at > 2 * 60 * 1000 || !users[entry.userId]) throw new Error('Giriş kodunun süresi doldu');
+        user = users[entry.userId];
       } else if (payload?.googleCredential) {
         if (!googleClient) throw new Error('Google girişi sunucuda ayarlı değil');
         const ticket = await googleClient.verifyIdToken({ idToken: payload.googleCredential, audience: GOOGLE_CLIENT_ID });
