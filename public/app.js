@@ -155,6 +155,47 @@ $('guest-form').addEventListener('submit', async e => {
   await login({ guestId, name });
 });
 
+// Android'de Google butonu (yerel ve tarayıcı yöntemi aynı görünür)
+function googleButton(onClick) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'btn btn-white btn-google';
+  btn.innerHTML = '<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9 3.6l6.7-6.7C35.6 2.4 30.2 0 24 0 14.6 0 6.6 5.4 2.6 13.3l7.8 6C12.3 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.4-4.7 7.1l7.3 5.7c4.3-4 7.1-9.9 7.1-17.3z"/><path fill="#FBBC05" d="M10.4 28.7c-.5-1.4-.8-3-.8-4.7s.3-3.3.8-4.7l-7.8-6C.9 16.6 0 20.2 0 24s.9 7.4 2.6 10.7l7.8-6z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.3-5.7c-2 1.4-4.7 2.3-8.6 2.3-6.3 0-11.7-4.1-13.6-9.8l-7.8 6C6.6 42.6 14.6 48 24 48z"/></svg><span></span>';
+  btn.querySelector('span').textContent = t('google_continue');
+  btn.addEventListener('click', onClick);
+  $('google-btn').replaceChildren(btn);
+}
+
+// Tarayıcıyla Google girişi: SHA-1 ayarına bağlı değil. Giriş telefonun tarayıcısında (Custom Tab) açılır,
+// sunucu tek kullanımlık kodla uygulamaya matchballer://auth?code=… adresinden geri döner.
+let oauthState = null;
+function setupBrowserGoogle() {
+  loginDiag.mode = 'tarayıcı';
+  googleButton(async () => {
+    $('login-error').textContent = '';
+    oauthState = crypto.randomUUID().replace(/-/g, '');
+    const url = `${API || location.origin}/auth/google/start?state=${oauthState}`;
+    try {
+      if (Plugins.Browser) await Plugins.Browser.open({ url });
+      else window.open(url, '_system');
+    } catch (e) { loginDiag.error = String(e?.message || e).slice(0, 200); }
+  });
+}
+if (NATIVE && Plugins.App) {
+  Plugins.App.addListener('appUrlOpen', async ({ url }) => {
+    if (!String(url).startsWith('matchballer://auth')) return;
+    Plugins.Browser?.close?.().catch(() => {});
+    const q = new URL(url.replace('matchballer://', 'https://x/')).searchParams;
+    if (!q.get('code') || q.get('state') !== oauthState) {
+      loginDiag.error = q.get('error') || 'durum eşleşmedi';
+      if (q.get('error') !== 'access_denied' && q.get('error') !== 'cancelled') $('login-error').textContent = `${t('login_failed')} (${loginDiag.error})`;
+      return;
+    }
+    oauthState = null;
+    await login({ oauthCode: q.get('code') });
+  });
+}
+
 async function setupNativeGoogle(clientId) {
   const SocialLogin = Plugins.SocialLogin;
   loginDiag.mode = SocialLogin ? 'native' : 'eklenti yok';
@@ -163,12 +204,7 @@ async function setupNativeGoogle(clientId) {
   // skipAuthOnlyAuthorizationAfterSignIn: sadece kimlik (idToken) lazım; standart ana ekranlı uygulamalarda ek yetkilendirme adımı takılabiliyor
   try { await SocialLogin.initialize({ google: { webClientId: clientId, skipAuthOnlyAuthorizationAfterSignIn: true } }); }
   catch (e) { loginDiag.error = `initialize: ${String(e?.message || e).slice(0, 200)}`; }
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.className = 'btn btn-white btn-google';
-  btn.innerHTML = '<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9 3.6l6.7-6.7C35.6 2.4 30.2 0 24 0 14.6 0 6.6 5.4 2.6 13.3l7.8 6C12.3 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.4-4.7 7.1l7.3 5.7c4.3-4 7.1-9.9 7.1-17.3z"/><path fill="#FBBC05" d="M10.4 28.7c-.5-1.4-.8-3-.8-4.7s.3-3.3.8-4.7l-7.8-6C.9 16.6 0 20.2 0 24s.9 7.4 2.6 10.7l7.8-6z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.3-5.7c-2 1.4-4.7 2.3-8.6 2.3-6.3 0-11.7-4.1-13.6-9.8l-7.8 6C6.6 42.6 14.6 48 24 48z"/></svg><span></span>';
-  btn.querySelector('span').textContent = t('google_continue');
-  btn.addEventListener('click', async () => {
+  googleButton(async () => {
     try {
       // Ek izin (scope) istenmez: eklenti zaten e-posta, profil ve openid ister; ek izin ana ekranın değiştirilmesini gerektirir
       const res = await SocialLogin.login({ provider: 'google', options: {} });
@@ -181,15 +217,15 @@ async function setupNativeGoogle(clientId) {
       $('login-error').textContent = `${t('login_failed')} (${loginDiag.error})`;
     }
   });
-  $('google-btn').replaceChildren(btn);
 }
 
 async function setupGoogle() {
-  const { googleClientId: serverClientId } = await fetch(`${API}/api/config`).then(r => r.json());
+  const { googleClientId: serverClientId, googleWebFlow: webFlow } = await fetch(`${API}/api/config`).then(r => r.json());
   // Sunucudaki kimlik önce gelir: kimlik değişirse uygulamayı yeniden derlemeye gerek kalmaz
   const googleClientId = serverClientId || CFG.googleClientId;
   if (!googleClientId) { $('or-line').hidden = true; return; }
-  if (NATIVE) return setupNativeGoogle(googleClientId);
+  // Sunucuda tarayıcı yöntemi ayarlıysa onu kullan (SHA-1 sorunlarından etkilenmez), değilse telefonun yerel girişi
+  if (NATIVE) return webFlow ? setupBrowserGoogle() : setupNativeGoogle(googleClientId);
   await new Promise((resolve, reject) => {
     const s = document.createElement('script');
     s.src = 'https://accounts.google.com/gsi/client';
