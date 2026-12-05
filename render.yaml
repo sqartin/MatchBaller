@@ -22,9 +22,6 @@ services:
         sync: false
       - key: GOOGLE_CLIENT_ID
         sync: false
-      # Android'de tarayıcıyla Google girişi için web istemcisinin gizli anahtarı (Google Cloud → İstemciler → web istemcisi)
-      - key: GOOGLE_CLIENT_SECRET
-        sync: false
       - key: ANDROID_PACKAGE
         sync: false
       - key: ANDROID_SHA256
