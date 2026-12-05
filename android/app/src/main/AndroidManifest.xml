@@ -23,6 +23,14 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- Tarayıcıyla Google girişinden dönüş: matchballer://auth?code=… -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="matchballer" android:host="auth" />
+            </intent-filter>
+
         </activity>
 
         <!-- AdMob uygulama kimliği: build.gradle'daki admobAppId (ADMOB_APP_ID ortam değişkeni) -->

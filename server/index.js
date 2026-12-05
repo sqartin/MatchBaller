@@ -200,32 +200,59 @@ app.use(express.static(fileURLToPath(new URL('../public', import.meta.url)), {
   setHeaders: (res, file) => { if (file.endsWith('sw.js')) res.setHeader('Cache-Control', 'no-cache'); },
 }));
 app.use('/api', (_req, res, next) => { res.setHeader('Access-Control-Allow-Origin', '*'); next(); });
-app.get('/api/config', (_req, res) => res.json({ googleClientId: GOOGLE_CLIENT_ID }));
-// Tanılama: hangi sunucu ayarlarının yapıldığını gösterir (değerleri değil, sadece var/yok)
-app.get('/api/status', (_req, res) => res.json({
-  billing: billing.configured(), rewardSsv: REWARD_SSV, googleLogin: !!GOOGLE_CLIENT_ID,
-  adsTxt: !!process.env.ADMOB_PUBLISHER_ID, database: process.env.MONGODB_URI ? 'mongodb' : 'dosya',
-}));
-// AdMob: reklam envanteri doğrulaması (ADMOB_PUBLISHER_ID=pub-xxxxxxxxxxxxxxxx)
-app.get('/app-ads.txt', (_req, res) => {
-  const pub = process.env.ADMOB_PUBLISHER_ID;
-  if (!pub) return res.status(404).send('');
-  res.type('text/plain').send(`google.com, ${pub}, DIRECT, f08c47fec0942fa0\n`);
+app.get('/api/config', (_req, res) => res.json({ googleClientId: GOOGLE_CLIENT_ID, googleWebFlow: !!GOOGLE_CLIENT_ID }));
+
+// ---------- Tarayıcıyla Google girişi (Android uygulaması) ----------
+// Telefondaki Google sistemi (Credential Manager) imza parmak izi (SHA-1) tam eşleşmezse sadece "iptal edildi" der.
+// Bu yöntem SHA-1'e de, gizli anahtara da bağlı değil: uygulama bu sayfayı telefonun tarayıcısında açar, sayfa
+// web sitesindeki Google girişini (Google Identity Services) kullanır, sunucu kimliği doğrulayıp tek kullanımlık
+// kod üretir ve uygulamaya matchballer://auth?code=… ile geri döner. Sadece GOOGLE_CLIENT_ID ve web istemcisinde
+// yetkili JavaScript kaynağı olarak bu sunucunun adresi gerekir (web girişi için zaten gerekli).
+const oauthCodes = new Map(); // tek kullanımlık kod -> { userId, at }
+const cleanState = v => String(v || '').replace(/[^\w-]/g, '').slice(0, 64);
+app.get('/auth/google/start', (req, res) => {
+  if (!GOOGLE_CLIENT_ID) return res.status(503).send('Google girişi sunucuda ayarlı değil');
+  const state = cleanState(req.query.state);
+  res.type('html').send(`<!doctype html><html lang="tr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Match Baller – Google ile giriş</title>
+<script src="https://accounts.google.com/gsi/client" async></script>
+<style>body{margin:0;font-family:system-ui,sans-serif;background:#1f7a3a;color:#fff;text-align:center;padding:56px 20px}
+h1{font-size:28px;margin:0 0 8px}p{opacity:.9}#btn{display:inline-block;margin:24px 0}#msg{min-height:1.4em;font-weight:700}
+a.back{display:inline-block;margin-top:18px;background:#ffd23f;color:#0e2414;padding:12px 20px;border-radius:12px;font-weight:700;text-decoration:none}</style></head>
+<body><h1>Match Baller</h1><p>Google hesabınla giriş yap / Sign in with Google</p><div id="btn"></div><p id="msg"></p>
+<a class="back" href="matchballer://auth?error=cancelled&state=${state}">Uygulamaya dön / Back to app</a>
+<script>
+const state=${JSON.stringify(state)};
+async function done(r){
+  document.getElementById('msg').textContent='Giriş yapılıyor… / Signing in…';
+  try{
+    const res=await fetch('/auth/google/token',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({credential:r.credential,state})});
+    const j=await res.json();
+    if(!j.url) throw new Error(j.error||'failed');
+    location.href=j.url;
+  }catch(e){document.getElementById('msg').textContent='Giriş yapılamadı / Sign-in failed ('+e.message+')';}
+}
+window.onload=()=>{
+  google.accounts.id.initialize({client_id:${JSON.stringify(GOOGLE_CLIENT_ID)},callback:done,ux_mode:'popup'});
+  google.accounts.id.renderButton(document.getElementById('btn'),{theme:'filled_blue',size:'large',shape:'pill',text:'continue_with',width:280});
+  google.accounts.id.prompt();
+};
+</script></body></html>`);
 });
-// AdMob ödüllü reklam sunucu tarafı doğrulaması (SSV). AdMob panelinde reklam biriminin geri çağrı adresi:
-//   https://<sunucu>/api/admob/ssv
-app.get('/api/admob/ssv', async (req, res) => {
-  const raw = req.originalUrl.split('?')[1] || '';
-  if (!raw) return res.send('ok'); // AdMob panelindeki "adresi doğrula" isteği
+app.post('/auth/google/token', express.json({ limit: '8kb' }), async (req, res) => {
+  const state = cleanState(req.body?.state);
   try {
-    const params = await rewards.verifySsv(raw);
-    if (!params) return res.status(400).send('bad signature');
-    const r = rewards.grant(params.get('custom_data'));
-    if (!r.ok) console.log('SSV: bonus verilmedi', r.error);
-    res.send('ok');
+    if (!googleClient) throw new Error('not_configured');
+    const ticket = await googleClient.verifyIdToken({ idToken: String(req.body?.credential || ''), audience: GOOGLE_CLIENT_ID });
+    const p = ticket.getPayload();
+    const user = upsertUser(`g:${p.sub}`, safeName(p.name || 'Oyuncu'), p.picture);
+    for (const [c, v] of oauthCodes) if (Date.now() - v.at > 5 * 60 * 1000) oauthCodes.delete(c);
+    const code = randomBytes(24).toString('base64url');
+    oauthCodes.set(code, { userId: user.id, at: Date.now() });
+    res.json({ url: `matchballer://auth?${new URLSearchParams({ code, state })}` });
   } catch (err) {
-    console.error('SSV hatası:', err.message);
-    res.status(500).send('error');
+    console.error('Google tarayıcı girişi:', err.message);
+    res.status(400).json({ error: 'failed' });
   }
 });
 app.get('/api/teams', (_req, res) => res.type('json').send(teamsJson));
@@ -659,6 +686,12 @@ io.on('connection', socket => {
         if (!id || !users[id]) throw new Error('Oturum süresi doldu');
         user = users[id];
         token = payload.sessionToken;
+      } else if (payload?.oauthCode) {
+        // Tarayıcıyla Google girişinden dönen tek kullanımlık kod (2 dakika geçerli)
+        const entry = oauthCodes.get(String(payload.oauthCode));
+        oauthCodes.delete(String(payload.oauthCode));
+        if (!entry || Date.now() - entry.at > 2 * 60 * 1000 || !users[entry.userId]) throw new Error('Giriş kodunun süresi doldu');
+        user = users[entry.userId];
       } else if (payload?.googleCredential) {
         if (!googleClient) throw new Error('Google girişi sunucuda ayarlı değil');
         const ticket = await googleClient.verifyIdToken({ idToken: payload.googleCredential, audience: GOOGLE_CLIENT_ID });
