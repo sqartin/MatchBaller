@@ -255,6 +255,33 @@ app.post('/auth/google/token', express.json({ limit: '8kb' }), async (req, res) 
     res.status(400).json({ error: 'failed' });
   }
 });
+// Tanılama: hangi sunucu ayarlarının yapıldığını gösterir (değerleri değil, sadece var/yok)
+app.get('/api/status', (_req, res) => res.json({
+  billing: billing.configured(), rewardSsv: REWARD_SSV, googleLogin: !!GOOGLE_CLIENT_ID,
+  adsTxt: !!process.env.ADMOB_PUBLISHER_ID, database: process.env.MONGODB_URI ? 'mongodb' : 'dosya',
+}));
+// AdMob: reklam envanteri doğrulaması (ADMOB_PUBLISHER_ID=pub-xxxxxxxxxxxxxxxx)
+app.get('/app-ads.txt', (_req, res) => {
+  const pub = process.env.ADMOB_PUBLISHER_ID;
+  if (!pub) return res.status(404).send('');
+  res.type('text/plain').send(`google.com, ${pub}, DIRECT, f08c47fec0942fa0\n`);
+});
+// AdMob ödüllü reklam sunucu tarafı doğrulaması (SSV). AdMob panelinde reklam biriminin geri çağrı adresi:
+//   https://<sunucu>/api/admob/ssv
+app.get('/api/admob/ssv', async (req, res) => {
+  const raw = req.originalUrl.split('?')[1] || '';
+  if (!raw) return res.send('ok'); // AdMob panelindeki "adresi doğrula" isteği
+  try {
+    const params = await rewards.verifySsv(raw);
+    if (!params) return res.status(400).send('bad signature');
+    const r = rewards.grant(params.get('custom_data'));
+    if (!r.ok) console.log('SSV: bonus verilmedi', r.error);
+    res.send('ok');
+  } catch (err) {
+    console.error('SSV hatası:', err.message);
+    res.status(500).send('error');
+  }
+});
 app.get('/api/teams', (_req, res) => res.type('json').send(teamsJson));
 app.get('/api/countries', (_req, res) => res.sendFile(fileURLToPath(dataUrl('countries.json'))));
 
