@@ -1325,8 +1325,8 @@ async function openStore() {
   if (!p && !lives.premium) $('store-error').textContent = t('store_unavailable');
 }
 $('store-btn').addEventListener('click', openStore);
-async function activatePremium(token) {
-  const r = await emitT('premium:verify', { productId: 'premium', purchaseToken: token }, 20_000);
+async function activatePremium(purchase) {
+  const r = await emitT('premium:verify', { productId: 'premium', ...purchase }, 20_000);
   if (!r?.ok) {
     // Ödeme Google'da tamam ama sunucu şu an doğrulayamıyor: para kaybolmaz, sonra otomatik açılır
     const pending = ['store_unavailable', 'timeout', 'purchase_pending'].includes(r?.error);
@@ -1363,7 +1363,7 @@ async function restorePremium() {
   if (!storeAvailable() || lives.premium) return;
   const owned = await findOwnedPremium();
   if (!owned) return;
-  const r = await emitT('premium:verify', { productId: 'premium', purchaseToken: owned }, 20_000);
+  const r = await emitT('premium:verify', { productId: 'premium', ...owned }, 20_000);
   if (r?.ok) setLives(r.lives); else schedulePremiumRetry();
 }
 // Satın alınmış ama henüz doğrulanamamış Premium: uygulama açıkken 3 dakikada bir tekrar dene

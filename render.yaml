@@ -32,5 +32,9 @@ services:
       - key: REWARD_SSV
         sync: false
       # Premium satın almalarını Google Play'den doğrulamak için hizmet hesabı JSON anahtarı (PLAY_STORE.md, 8. adım)
+      # Premium satın alma doğrulaması (biri yeterli). En kolayı PLAY_LICENSE_KEY: Play Console → Para kazanma kurulumu →
+      # Lisanslama bölümündeki "Base64 ile kodlanmış RSA ortak anahtarı" (gizli değil).
+      - key: PLAY_LICENSE_KEY
+        sync: false
       - key: GOOGLE_PLAY_SERVICE_ACCOUNT
         sync: false

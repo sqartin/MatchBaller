@@ -23,8 +23,14 @@ export async function loadPremium() {
   } catch (e) { storeDiag.error = String(e?.message || e).slice(0, 200); return null; }
 }
 
+// Sunucuya gönderilecek satın alma bilgisi: anahtar + Google'ın imzaladığı veri (scripts/patch-billing.mjs)
+const proof = t => {
+  const purchaseToken = t?.purchaseToken || t?.transactionId;
+  return purchaseToken ? { purchaseToken, originalJson: t.originalJson, signature: t.signature } : null;
+};
+
 /**
- * Satın alma ekranını açar. Başarılıysa satın alma anahtarını döner (sunucu doğrulayacak).
+ * Satın alma ekranını açar. Başarılıysa satın alma bilgisini döner (sunucu doğrulayacak).
  * Kullanıcı vazgeçerse null.
  */
 export async function buyPremium() {
@@ -35,15 +41,15 @@ export async function buyPremium() {
     quantity: 1,
     ...(product?.offerToken ? { offerToken: product.offerToken } : {}),
   });
-  return t?.purchaseToken || t?.transactionId || null;
+  return proof(t);
 }
 
-/** Bu Google hesabıyla daha önce alınmış Premium varsa satın alma anahtarı */
+/** Bu Google hesabıyla daha önce alınmış Premium varsa satın alma bilgisi */
 export async function findOwnedPremium() {
   if (!NP) return null;
   try {
     const { purchases } = await NP.getPurchases({ productType: 'inapp' });
     const p = purchases?.find(x => x.productIdentifier === PREMIUM_ID && (x.purchaseState === undefined || String(x.purchaseState) === '1'));
-    return p?.purchaseToken || p?.transactionId || null;
+    return proof(p);
   } catch { return null; }
 }

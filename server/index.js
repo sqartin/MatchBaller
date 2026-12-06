@@ -784,10 +784,10 @@ io.on('connection', socket => {
   });
 
   // Premium satın alındı (ya da geri yükleniyor): Google Play'den doğrula
-  socket.on('premium:verify', async ({ productId = PREMIUM_PRODUCT, purchaseToken } = {}, ack) => {
+  socket.on('premium:verify', async ({ productId = PREMIUM_PRODUCT, purchaseToken, originalJson, signature } = {}, ack) => {
     const u = users[uidOf(socket)];
     if (!u) return ack?.({ ok: false, error: 'purchase_invalid' });
-    const r = await billing.verify(productId, purchaseToken);
+    const r = await billing.verify(productId, purchaseToken, { originalJson, signature });
     if (!r.ok) return ack?.(r);
     // Aynı satın alma tek hesapta geçerli: başka hesaptaysa bu hesaba taşınır
     const tokenHash = hashToken(purchaseToken);
