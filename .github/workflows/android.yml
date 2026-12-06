@@ -57,6 +57,10 @@ jobs:
       - name: Bağımlılıklar
         run: npm ci
 
+      # Satın alma eklentisi Android'de satın alma imzasını uygulamaya versin (sunucu doğrulaması için)
+      - name: Satın alma imzası düzeltmesi
+        run: node scripts/patch-billing.mjs
+
       # test-apk: reklam birimi kimlikleri verilmez -> build-app.mjs Google'ın TEST birimlerini kullanır
       - name: Web dosyaları (www/)
         run: npm run build:app
