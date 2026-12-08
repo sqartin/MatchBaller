@@ -2,6 +2,7 @@
 #
 # Çalıştırmak için: GitHub → Actions → "Android AAB" → Run workflow → paket türünü seç:
 #   - aab       : Play Console'a yüklenecek paket (gerçek reklamlar)
+#   - test-aab  : Play Console'a yüklenecek paket ama Google'ın TEST reklamlarıyla
 #   - test-apk  : telefona doğrudan kurmak için APK (Google'ın TEST reklamları; kendi telefonunda güvenle denenir)
 #
 # Gerekenler (GitHub → Settings → Secrets and variables → Actions):
@@ -17,7 +18,7 @@ on:
       paket:
         description: 'Paket türü'
         type: choice
-        options: ['aab', 'test-apk']
+        options: ['aab', 'test-aab', 'test-apk']
         default: 'aab'
   push:
     tags: ['v*']
@@ -101,6 +102,12 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: match-baller-aab-${{ github.run_number }}
+          path: android/app/build/outputs/bundle/release/app-release.aab
+
+      - if: env.PAKET == 'test-aab'
+        uses: actions/upload-artifact@v4
+        with:
+          name: match-baller-test-aab-${{ github.run_number }}
           path: android/app/build/outputs/bundle/release/app-release.aab
 
       - if: env.PAKET == 'test-apk'
