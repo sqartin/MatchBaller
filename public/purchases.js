@@ -26,6 +26,7 @@ export async function loadPremium() {
 // Sunucuya gönderilecek satın alma bilgisi: anahtar + Google'ın imzaladığı veri (scripts/patch-billing.mjs)
 const proof = t => {
   const purchaseToken = t?.purchaseToken || t?.transactionId;
+  storeDiag.signed = t ? (t.signature && t.originalJson ? 'var' : 'YOK') : storeDiag.signed;
   return purchaseToken ? { purchaseToken, originalJson: t.originalJson, signature: t.signature } : null;
 };
 
