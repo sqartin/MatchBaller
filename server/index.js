@@ -773,7 +773,13 @@ io.on('connection', socket => {
     const u = users[uidOf(socket)];
     if (!u) return ack?.({ ok: false, error: 'purchase_invalid' });
     const r = await billing.verify(productId, purchaseToken, { originalJson, signature });
-    if (!r.ok) return ack?.(r);
+    if (!r.ok) {
+      // Teşhis için: neden reddedildi, uygulama imzalı veriyi gönderdi mi (gizli bilgi yazılmaz)
+      let info = '';
+      try { const j = JSON.parse(originalJson || 'null'); if (j) info = ` paket=${j.packageName} ürün=${j.productId || j.productIds} durum=${j.purchaseState}`; } catch { info = ' originalJson okunamadı'; }
+      console.log(`Premium doğrulanamadı: ${r.error} imza=${signature ? 'var' : 'YOK'} veri=${originalJson ? 'var' : 'YOK'}${info}`);
+      return ack?.(r);
+    }
     // Aynı satın alma tek hesapta geçerli: başka hesaptaysa bu hesaba taşınır
     const tokenHash = hashToken(purchaseToken);
     for (const other of Object.values(users)) {

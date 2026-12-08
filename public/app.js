@@ -1121,6 +1121,7 @@ async function showDiag() {
     adsDiag.error ? `  HATA: ${adsDiag.error}` : '',
     `Hesap: ${state.account || 'misafir'}`,
     `Mağaza: eklenti=${storeDiag.plugin} faturalandırma=${storeDiag.billingSupported} ürünler=${storeDiag.products ?? '-'}`,
+    `  son doğrulama: ${storeDiag.lastVerify ?? '-'} · imza: ${storeDiag.signed ?? '-'}`,
     storeDiag.error ? `  HATA: ${storeDiag.error}` : '',
     `Sunucu: satın alma doğrulama=${server.billing ?? '?'} reklam doğrulama(SSV)=${server.rewardSsv ?? '?'}`,
   ].filter(Boolean).join('\n');
@@ -1271,7 +1272,8 @@ async function activatePremium(purchase) {
   if (!r?.ok) {
     // Ödeme Google'da tamam ama sunucu şu an doğrulayamıyor: para kaybolmaz, sonra otomatik açılır
     const pending = ['store_unavailable', 'timeout', 'purchase_pending'].includes(r?.error);
-    $('store-error').textContent = t(pending ? 'purchase_saved' : (r?.error || 'purchase_invalid'));
+    $('store-error').textContent = `${t(pending ? 'purchase_saved' : (r?.error || 'purchase_invalid'))} (${r?.error || '?'})`;
+    storeDiag.lastVerify = r?.error || '?';
     if (pending) schedulePremiumRetry();
     return false;
   }
@@ -1305,6 +1307,7 @@ async function restorePremium() {
   const owned = await findOwnedPremium();
   if (!owned) return;
   const r = await emitT('premium:verify', { productId: 'premium', ...owned }, 20_000);
+  storeDiag.lastVerify = r?.ok ? 'ok' : (r?.error || '?');
   if (r?.ok) setLives(r.lives); else schedulePremiumRetry();
 }
 // Satın alınmış ama henüz doğrulanamamış Premium: uygulama açıkken 3 dakikada bir tekrar dene
