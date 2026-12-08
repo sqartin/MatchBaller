@@ -23,12 +23,10 @@
     "@capacitor-community/admob": "^8.4.1",
     "@capacitor/android": "^8.6.2",
     "@capacitor/app": "^8.1.2",
-    "@capacitor/browser": "^8.0.4",
     "@capacitor/cli": "^8.6.2",
     "@capacitor/core": "^8.6.2",
     "@capacitor/haptics": "^8.0.2",
     "@capacitor/share": "^8.0.3",
-    "@capgo/capacitor-social-login": "^8.7.11",
     "@capgo/native-purchases": "^8.11.2"
   }
 }

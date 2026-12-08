@@ -1,4 +1,4 @@
-/* global io, google */
+/* global io */
 import { LANGS, t, setLang, getLang, pickInitialLang, applyI18n } from './i18n.js';
 import { createSfx } from './sfx.js';
 import {
@@ -7,7 +7,6 @@ import {
 } from './ads.js';
 import { storeAvailable, loadPremium, buyPremium, findOwnedPremium, storeDiag } from './purchases.js';
 import { adsDiag } from './ads.js';
-const loginDiag = { mode: null, clientId: null, error: null };
 const $ = id => document.getElementById(id);
 
 // Web'de sunucu aynı adreste; Android uygulamasında config.js içindeki adrese bağlanılır
@@ -57,8 +56,9 @@ function renderSettings() {
   $('toggle-sound').setAttribute('aria-checked', settings.sound);
   $('toggle-vibration').setAttribute('aria-checked', settings.vibration);
   $('account-group').hidden = !state.user;
+  $('save-account-form').hidden = !state.user || !!state.account;
   $('ads-group').hidden = !privacyOptionsAvailable();
-  if (state.user) $('account-line').textContent = t('signed_in_as', { name: state.user.name });
+  if (state.user) $('account-line').textContent = state.account ? t('signed_in_as', { name: state.account }) : t('guest_account_line', { name: state.user.name });
 }
 
 let settingsReturn = 'login';
@@ -129,10 +129,13 @@ async function login(payload, { silent = false } = {}) {
   const r = await emit('auth', { ...payload, clientNow: Date.now() });
   if (!r.ok) {
     if (payload.sessionToken) store.del('session');            // süresi dolmuş/iptal edilmiş anahtar
-    if (!silent) $('login-error').textContent = t(r.error === 'name_bad' ? 'name_bad' : 'login_failed');
+    const known = ['name_bad', 'username_invalid', 'username_taken', 'password_short', 'login_wrong', 'login_locked'];
+    if (!silent) $('login-error').textContent = t(known.includes(r.error) ? r.error : 'login_failed');
     return false;
   }
   state.user = r.user;
+  state.account = r.account || null;
+  $('acc-pass').value = '';
   setLives(r.lives);
   restorePremium();
   if (r.sessionToken) store.set('session', JSON.stringify({ token: r.sessionToken }));
@@ -155,90 +158,32 @@ $('guest-form').addEventListener('submit', async e => {
   await login({ guestId, name });
 });
 
-// Android'de Google butonu (yerel ve tarayıcı yöntemi aynı görünür)
-function googleButton(onClick) {
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.className = 'btn btn-white btn-google';
-  btn.innerHTML = '<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9 3.6l6.7-6.7C35.6 2.4 30.2 0 24 0 14.6 0 6.6 5.4 2.6 13.3l7.8 6C12.3 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.4-4.7 7.1l7.3 5.7c4.3-4 7.1-9.9 7.1-17.3z"/><path fill="#FBBC05" d="M10.4 28.7c-.5-1.4-.8-3-.8-4.7s.3-3.3.8-4.7l-7.8-6C.9 16.6 0 20.2 0 24s.9 7.4 2.6 10.7l7.8-6z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.3-5.7c-2 1.4-4.7 2.3-8.6 2.3-6.3 0-11.7-4.1-13.6-9.8l-7.8 6C6.6 42.6 14.6 48 24 48z"/></svg><span></span>';
-  btn.querySelector('span').textContent = t('google_continue');
-  btn.addEventListener('click', onClick);
-  $('google-btn').replaceChildren(btn);
+// ---------- Hesap: kullanıcı adı + şifre ----------
+async function accountSubmit(kind) {
+  const username = $('acc-user').value.trim();
+  const password = $('acc-pass').value;
+  $('login-error').textContent = '';
+  if (!username || !password) { $('login-error').textContent = t('fill_both'); return; }
+  const btn = $(kind === 'register' ? 'register-btn' : 'login-btn');
+  btn.disabled = true;
+  await login({ [kind]: { username, password } });
+  btn.disabled = false;
 }
+$('account-form').addEventListener('submit', e => { e.preventDefault(); accountSubmit('login'); });
+$('register-btn').addEventListener('click', () => accountSubmit('register'));
 
-// Tarayıcıyla Google girişi: SHA-1 ayarına bağlı değil. Giriş telefonun tarayıcısında (Custom Tab) açılır,
-// sunucu tek kullanımlık kodla uygulamaya matchballer://auth?code=… adresinden geri döner.
-let oauthState = null;
-function setupBrowserGoogle() {
-  loginDiag.mode = 'tarayıcı';
-  googleButton(async () => {
-    $('login-error').textContent = '';
-    oauthState = crypto.randomUUID().replace(/-/g, '');
-    const url = `${API || location.origin}/auth/google/start?state=${oauthState}`;
-    try {
-      if (Plugins.Browser) await Plugins.Browser.open({ url });
-      else window.open(url, '_system');
-    } catch (e) { loginDiag.error = String(e?.message || e).slice(0, 200); }
-  });
-}
-if (NATIVE && Plugins.App) {
-  Plugins.App.addListener('appUrlOpen', async ({ url }) => {
-    if (!String(url).startsWith('matchballer://auth')) return;
-    Plugins.Browser?.close?.().catch(() => {});
-    const q = new URL(url.replace('matchballer://', 'https://x/')).searchParams;
-    if (!q.get('code') || q.get('state') !== oauthState) {
-      loginDiag.error = q.get('error') || 'durum eşleşmedi';
-      if (q.get('error') !== 'access_denied' && q.get('error') !== 'cancelled') $('login-error').textContent = `${t('login_failed')} (${loginDiag.error})`;
-      return;
-    }
-    oauthState = null;
-    await login({ oauthCode: q.get('code') });
-  });
-}
-
-async function setupNativeGoogle(clientId) {
-  const SocialLogin = Plugins.SocialLogin;
-  loginDiag.mode = SocialLogin ? 'native' : 'eklenti yok';
-  loginDiag.clientId = clientId ? `${clientId.slice(0, 12)}…` : 'yok';
-  if (!SocialLogin) { $('or-line').hidden = true; return; }
-  // skipAuthOnlyAuthorizationAfterSignIn: sadece kimlik (idToken) lazım; standart ana ekranlı uygulamalarda ek yetkilendirme adımı takılabiliyor
-  try { await SocialLogin.initialize({ google: { webClientId: clientId, skipAuthOnlyAuthorizationAfterSignIn: true } }); }
-  catch (e) { loginDiag.error = `initialize: ${String(e?.message || e).slice(0, 200)}`; }
-  googleButton(async () => {
-    try {
-      // Ek izin (scope) istenmez: eklenti zaten e-posta, profil ve openid ister; ek izin ana ekranın değiştirilmesini gerektirir
-      const res = await SocialLogin.login({ provider: 'google', options: {} });
-      const idToken = res?.result?.idToken;
-      if (!idToken) loginDiag.error = 'idToken boş geldi';
-      if (idToken) await login({ googleCredential: idToken });
-    } catch (e) {
-      // Google'ın hata kodu (ör. 10 = DEVELOPER_ERROR: SHA-1 / paket adı Google Cloud'da kayıtlı değil)
-      loginDiag.error = String(e?.message || e?.code || e).slice(0, 200);
-      $('login-error').textContent = `${t('login_failed')} (${loginDiag.error})`;
-    }
-  });
-}
-
-async function setupGoogle() {
-  const { googleClientId: serverClientId, googleWebFlow: webFlow } = await fetch(`${API}/api/config`).then(r => r.json());
-  // Sunucudaki kimlik önce gelir: kimlik değişirse uygulamayı yeniden derlemeye gerek kalmaz
-  const googleClientId = serverClientId || CFG.googleClientId;
-  if (!googleClientId) { $('or-line').hidden = true; return; }
-  // Sunucuda tarayıcı yöntemi ayarlıysa onu kullan (SHA-1 sorunlarından etkilenmez), değilse telefonun yerel girişi
-  if (NATIVE) return webFlow ? setupBrowserGoogle() : setupNativeGoogle(googleClientId);
-  await new Promise((resolve, reject) => {
-    const s = document.createElement('script');
-    s.src = 'https://accounts.google.com/gsi/client';
-    s.onload = resolve; s.onerror = reject;
-    document.head.appendChild(s);
-  });
-  google.accounts.id.initialize({
-    client_id: googleClientId,
-    locale: getLang(),
-    callback: async ({ credential }) => { await login({ googleCredential: credential }); },
-  });
-  google.accounts.id.renderButton($('google-btn'), { theme: 'outline', size: 'large', shape: 'pill', text: 'continue_with', width: 300, locale: getLang() });
-}
+// Ayarlar: misafir hesabını kalıcı hesaba çevir
+$('save-account-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  $('save-error').textContent = '';
+  const r = await emit('account:create', { username: $('save-user').value.trim(), password: $('save-pass').value });
+  if (!r?.ok) { $('save-error').textContent = t(r?.error || 'login_failed'); return; }
+  state.account = r.user.name;
+  renderUser(r.user);
+  $('save-pass').value = '';
+  renderSettings();
+  sfx('pick'); buzz(30);
+});
 
 $('delete-account-btn').addEventListener('click', async () => {
   if (!confirm(t('delete_confirm'))) return;
@@ -246,7 +191,6 @@ $('delete-account-btn').addEventListener('click', async () => {
   if (!r?.ok) return;
   store.del('session');
   store.del('guestId');
-  if (window.google?.accounts) google.accounts.id.disableAutoSelect();
   state.user = null;
   alert(t('account_deleted'));
   show('login');
@@ -263,8 +207,6 @@ socket.on('account:deleted', () => {
 $('logout-btn').addEventListener('click', async () => {
   await emit('logout', { sessionToken: savedSession()?.token });
   store.del('session');
-  if (window.google?.accounts) google.accounts.id.disableAutoSelect();
-  if (NATIVE) Plugins.SocialLogin?.logout?.({ provider: 'google' }).catch(() => {});
   state.user = null;
   show('login');
 });
@@ -310,7 +252,7 @@ function renderUser(u) {
 async function goHome() {
   clearTimers();
   const r = await emit('profile');
-  if (r.ok) { renderUser(r.user); setLives(r.lives); }
+  if (r.ok) { renderUser(r.user); setLives(r.lives); state.account = r.account || null; }
   show('home');
 }
 async function goProfile() {
@@ -1177,8 +1119,7 @@ async function showDiag() {
     `  geçiş: ${adsDiag.interstitial ?? '-'}`,
     `  ödüllü: ${adsDiag.rewarded ?? '-'}`,
     adsDiag.error ? `  HATA: ${adsDiag.error}` : '',
-    `Google giriş: ${loginDiag.mode ?? 'web'} clientId=${loginDiag.clientId ?? '-'}`,
-    loginDiag.error ? `  HATA: ${loginDiag.error}` : '',
+    `Hesap: ${state.account || 'misafir'}`,
     `Mağaza: eklenti=${storeDiag.plugin} faturalandırma=${storeDiag.billingSupported} ürünler=${storeDiag.products ?? '-'}`,
     storeDiag.error ? `  HATA: ${storeDiag.error}` : '',
     `Sunucu: satın alma doğrulama=${server.billing ?? '?'} reklam doğrulama(SSV)=${server.rewardSsv ?? '?'}`,
@@ -1379,7 +1320,6 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && st
 socket.on('premium', r => setLives(r.lives));
 
 translatePage();
-setupGoogle().catch(() => {});
 if (!NATIVE && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 // Uygulamada gizlilik sayfası sunucudan açılır
 if (API) document.querySelectorAll('a[href="/privacy.html"], a[href="/terms.html"]').forEach(a => { a.href = `${API}${a.getAttribute('href')}`; });

@@ -68,7 +68,16 @@
       </div>
       <div class="panel login-panel">
         <p class="lede" data-i18n="tagline"></p>
-        <div id="google-btn" class="google-slot"></div>
+        <!-- Hesap: kullanıcı adı + şifre -->
+        <form id="account-form" class="stack" autocomplete="on">
+          <input id="acc-user" maxlength="16" autocomplete="username" autocapitalize="none" spellcheck="false" data-i18n-ph="username_ph" required>
+          <input id="acc-pass" type="password" maxlength="128" autocomplete="current-password" data-i18n-ph="password_ph" required>
+          <div class="btn-row">
+            <button class="btn btn-play btn-login" id="login-btn" type="submit" data-i18n="login_btn"></button>
+            <button class="btn btn-go" id="register-btn" type="button" data-i18n="register_btn"></button>
+          </div>
+          <p class="field-hint" data-i18n="account_hint"></p>
+        </form>
         <div class="or" id="or-line"><span data-i18n="or"></span></div>
         <form id="guest-form" class="stack">
           <label for="guest-name" class="field-label" data-i18n="guest_label"></label>
@@ -272,6 +281,14 @@
       <div class="panel settings-group" id="account-group" hidden>
         <h3 data-i18n="account"></h3>
         <p class="account-line" id="account-line"></p>
+        <!-- Misafir: hesap oluşturup ilerlemeyi koru -->
+        <form id="save-account-form" class="stack" hidden>
+          <p class="field-hint" data-i18n="save_account_hint"></p>
+          <input id="save-user" maxlength="16" autocomplete="username" autocapitalize="none" spellcheck="false" data-i18n-ph="username_ph" required>
+          <input id="save-pass" type="password" maxlength="128" autocomplete="new-password" data-i18n-ph="password_new_ph" required>
+          <button class="btn btn-go" data-i18n="save_account_btn"></button>
+          <p class="error" id="save-error" role="alert"></p>
+        </form>
         <button class="btn btn-white" id="logout-btn" data-i18n="logout"></button>
         <button class="link-danger" id="delete-account-btn" type="button" data-i18n="delete_account"></button>
       </div>

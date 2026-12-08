@@ -59,9 +59,9 @@ tablet.emit('queue:join', { mode: 'cc' });
 const health = await fetch(`${URL}/healthz`).then(r => r.text()).catch(() => 'ÇÖKTÜ');
 ok(health === 'ok', `sunucu ayakta: ${health}`);
 // Sunucunun herkese açık adresleri yerinde mi (bir düzenlemede yanlışlıkla silinmesinler)
-for (const path of ['/healthz', '/api/config', '/api/status', '/api/admob/ssv', '/privacy.html', '/terms.html', '/delete-account.html', '/auth/google/start?state=t']) {
+for (const path of ['/healthz', '/api/config', '/api/status', '/api/admob/ssv', '/privacy.html', '/terms.html', '/delete-account.html']) {
   const res = await fetch(`${URL}${path}`);
-  ok(res.status === 200 || (path === '/auth/google/start?state=t' && res.status === 503), `adres çalışıyor: ${path} (${res.status})`);
+  ok(res.status === 200, `adres çalışıyor: ${path} (${res.status})`);
 }
 const ads = await fetch(`${URL}/app-ads.txt`);
 // Testte sunucu ADMOB_PUBLISHER_ID=pub-test ile açılmalı

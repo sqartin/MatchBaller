@@ -95,7 +95,8 @@ function segments(tokens) {
 
 const norm = w => collapse(deleet(base(w))).replace(/[^\p{L}]/gu, '');
 const rootSet = [...new Set(ROOTS.map(norm).filter(r => r.length >= 3))];
-const wordSet = new Set(WORDS.map(norm).filter(Boolean));
+// Kısa kelimelerde harf tekrarı sadeleştirilmez: "ass" → "as" olursa İngilizce "as" gibi masum kelimeler engellenir
+const wordSet = new Set(WORDS.map(w => deleet(base(w)).replace(/[^\p{L}]/gu, '')).filter(Boolean));
 
 /** Ad uygunsa true */
 export function isCleanName(name) {
@@ -103,7 +104,7 @@ export function isCleanName(name) {
     for (const seg of segments(tokens)) {
       const c = collapse(seg);
       if (rootSet.some(r => seg.includes(r) || c.includes(r))) return false;
-      if (wordSet.has(seg) || wordSet.has(c)) return false;
+      if (wordSet.has(seg)) return false;
     }
   }
   return true;
