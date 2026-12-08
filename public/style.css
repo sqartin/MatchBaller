@@ -718,3 +718,10 @@ body.in-match #screen-grid { padding-top: calc(max(8px, env(safe-area-inset-top)
 .career-path li.locked .yrs { letter-spacing: .1em; }
 .lock-crest { width: 30px; height: 30px; font-size: 14px; --kit: 140; filter: grayscale(1); }
 .career-path li.reveal { animation: slide-in .45s cubic-bezier(.2,1.4,.4,1) both; }
+
+/* ---------- Hesap formu ---------- */
+#account-form input, #save-account-form input { height: 52px; }
+.btn-login { font-size: 22px; padding: 12px; }
+.field-hint { margin: 0; font-size: 13px; font-weight: 600; color: #5d7a64; text-align: center; }
+#save-account-form[hidden] { display: none; }
+#save-error { margin: 0; }

@@ -5,7 +5,6 @@ import { randomUUID, randomBytes, createHash } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 import { Server } from 'socket.io';
-import { OAuth2Client } from 'google-auth-library';
 import { getAnswers } from './wikidata.js';
 import { findPlayer, normalize } from './match.js';
 import { suggest, playerCount, reloadPlayers, randomFamous } from './players.js';
@@ -19,9 +18,9 @@ import { createRewards } from './rewards.js';
 import { isCleanName, safeName } from './profanity.js';
 import { livesState, hasLife, useLife } from './lives.js';
 import { createBilling, PREMIUM_PRODUCT } from './billing.js';
+import { createAccounts } from './accounts.js';
 
 const PORT = Number(process.env.PORT) || 3000;
-const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
 const PICK_MS = 25_000;
 const COUNTDOWN_MS = 3_000;        // seçimler bitince 3-2-1
 const ROUND_MS = 90_000;
@@ -96,6 +95,9 @@ const userStore = await createUserStore({ file: USERS_FILE, mongoUri: process.en
 let users = await userStore.load();
 // Eski kayıtlarda uygunsuz ad kaldıysa nötr bir adla değiştir
 for (const u of Object.values(users)) if (u.name && !isCleanName(u.name)) u.name = safeName(u.name);
+// Kullanıcı adı + şifre hesapları (bkz. server/accounts.js)
+const accounts = createAccounts(() => users);
+accounts.reindex();
 let saveTimer;
 const saveUsers = () => {
   clearTimeout(saveTimer);
@@ -112,7 +114,7 @@ const publicUser = u => {
   };
 };
 // Sadece oyuncunun kendisine gönderilen bilgi (canlar, sunucu saati)
-const privateState = u => ({ lives: livesState(u), serverNow: Date.now() });
+const privateState = u => ({ lives: livesState(u), serverNow: Date.now(), account: u.account?.username || null });
 
 // ---------- Saat kontrolü ----------
 // Canlar sunucu saatiyle hesaplandığı için telefonun saatini ileri almak can kazandırmaz. Yine de saati
@@ -155,7 +157,6 @@ function upsertUser(id, name, picture) {
   return users[id];
 }
 
-const googleClient = GOOGLE_CLIENT_ID ? new OAuth2Client(GOOGLE_CLIENT_ID) : null;
 
 // ---------- Oturum anahtarları ----------
 // Google ile giren kullanıcı her açılışta yeniden giriş yapmasın: sunucu rastgele bir anahtar verir,
@@ -200,64 +201,11 @@ app.use(express.static(fileURLToPath(new URL('../public', import.meta.url)), {
   setHeaders: (res, file) => { if (file.endsWith('sw.js')) res.setHeader('Cache-Control', 'no-cache'); },
 }));
 app.use('/api', (_req, res, next) => { res.setHeader('Access-Control-Allow-Origin', '*'); next(); });
-app.get('/api/config', (_req, res) => res.json({ googleClientId: GOOGLE_CLIENT_ID, googleWebFlow: !!GOOGLE_CLIENT_ID }));
+app.get('/api/config', (_req, res) => res.json({ accounts: true }));
 
-// ---------- Tarayıcıyla Google girişi (Android uygulaması) ----------
-// Telefondaki Google sistemi (Credential Manager) imza parmak izi (SHA-1) tam eşleşmezse sadece "iptal edildi" der.
-// Bu yöntem SHA-1'e de, gizli anahtara da bağlı değil: uygulama bu sayfayı telefonun tarayıcısında açar, sayfa
-// web sitesindeki Google girişini (Google Identity Services) kullanır, sunucu kimliği doğrulayıp tek kullanımlık
-// kod üretir ve uygulamaya matchballer://auth?code=… ile geri döner. Sadece GOOGLE_CLIENT_ID ve web istemcisinde
-// yetkili JavaScript kaynağı olarak bu sunucunun adresi gerekir (web girişi için zaten gerekli).
-const oauthCodes = new Map(); // tek kullanımlık kod -> { userId, at }
-const cleanState = v => String(v || '').replace(/[^\w-]/g, '').slice(0, 64);
-app.get('/auth/google/start', (req, res) => {
-  if (!GOOGLE_CLIENT_ID) return res.status(503).send('Google girişi sunucuda ayarlı değil');
-  const state = cleanState(req.query.state);
-  res.type('html').send(`<!doctype html><html lang="tr"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Match Baller – Google ile giriş</title>
-<script src="https://accounts.google.com/gsi/client" async></script>
-<style>body{margin:0;font-family:system-ui,sans-serif;background:#1f7a3a;color:#fff;text-align:center;padding:56px 20px}
-h1{font-size:28px;margin:0 0 8px}p{opacity:.9}#btn{display:inline-block;margin:24px 0}#msg{min-height:1.4em;font-weight:700}
-a.back{display:inline-block;margin-top:18px;background:#ffd23f;color:#0e2414;padding:12px 20px;border-radius:12px;font-weight:700;text-decoration:none}</style></head>
-<body><h1>Match Baller</h1><p>Google hesabınla giriş yap / Sign in with Google</p><div id="btn"></div><p id="msg"></p>
-<a class="back" href="matchballer://auth?error=cancelled&state=${state}">Uygulamaya dön / Back to app</a>
-<script>
-const state=${JSON.stringify(state)};
-async function done(r){
-  document.getElementById('msg').textContent='Giriş yapılıyor… / Signing in…';
-  try{
-    const res=await fetch('/auth/google/token',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({credential:r.credential,state})});
-    const j=await res.json();
-    if(!j.url) throw new Error(j.error||'failed');
-    location.href=j.url;
-  }catch(e){document.getElementById('msg').textContent='Giriş yapılamadı / Sign-in failed ('+e.message+')';}
-}
-window.onload=()=>{
-  google.accounts.id.initialize({client_id:${JSON.stringify(GOOGLE_CLIENT_ID)},callback:done,ux_mode:'popup'});
-  google.accounts.id.renderButton(document.getElementById('btn'),{theme:'filled_blue',size:'large',shape:'pill',text:'continue_with',width:280});
-  google.accounts.id.prompt();
-};
-</script></body></html>`);
-});
-app.post('/auth/google/token', express.json({ limit: '8kb' }), async (req, res) => {
-  const state = cleanState(req.body?.state);
-  try {
-    if (!googleClient) throw new Error('not_configured');
-    const ticket = await googleClient.verifyIdToken({ idToken: String(req.body?.credential || ''), audience: GOOGLE_CLIENT_ID });
-    const p = ticket.getPayload();
-    const user = upsertUser(`g:${p.sub}`, safeName(p.name || 'Oyuncu'), p.picture);
-    for (const [c, v] of oauthCodes) if (Date.now() - v.at > 5 * 60 * 1000) oauthCodes.delete(c);
-    const code = randomBytes(24).toString('base64url');
-    oauthCodes.set(code, { userId: user.id, at: Date.now() });
-    res.json({ url: `matchballer://auth?${new URLSearchParams({ code, state })}` });
-  } catch (err) {
-    console.error('Google tarayıcı girişi:', err.message);
-    res.status(400).json({ error: 'failed' });
-  }
-});
 // Tanılama: hangi sunucu ayarlarının yapıldığını gösterir (değerleri değil, sadece var/yok)
 app.get('/api/status', (_req, res) => res.json({
-  billing: billing.configured(), rewardSsv: REWARD_SSV, googleLogin: !!GOOGLE_CLIENT_ID,
+  billing: billing.configured(), rewardSsv: REWARD_SSV, accounts: true,
   adsTxt: !!process.env.ADMOB_PUBLISHER_ID, database: process.env.MONGODB_URI ? 'mongodb' : 'dosya',
 }));
 // AdMob: reklam envanteri doğrulaması (ADMOB_PUBLISHER_ID=pub-xxxxxxxxxxxxxxxx)
@@ -713,18 +661,17 @@ io.on('connection', socket => {
         if (!id || !users[id]) throw new Error('Oturum süresi doldu');
         user = users[id];
         token = payload.sessionToken;
-      } else if (payload?.oauthCode) {
-        // Tarayıcıyla Google girişinden dönen tek kullanımlık kod (2 dakika geçerli)
-        const entry = oauthCodes.get(String(payload.oauthCode));
-        oauthCodes.delete(String(payload.oauthCode));
-        if (!entry || Date.now() - entry.at > 2 * 60 * 1000 || !users[entry.userId]) throw new Error('Giriş kodunun süresi doldu');
-        user = users[entry.userId];
-      } else if (payload?.googleCredential) {
-        if (!googleClient) throw new Error('Google girişi sunucuda ayarlı değil');
-        const ticket = await googleClient.verifyIdToken({ idToken: payload.googleCredential, audience: GOOGLE_CLIENT_ID });
-        const p = ticket.getPayload();
-        // Google adı kullanıcının seçtiği bir ad değil: uygunsuzsa nötr bir adla değiştir
-        user = upsertUser(`g:${p.sub}`, safeName(p.name || 'Oyuncu'), p.picture);
+      } else if (payload?.register) {
+        // Yeni hesap: kullanıcı adı + şifre
+        const { username, password } = payload.register;
+        user = upsertUser(`acct:${randomUUID()}`, String(username || '').trim().slice(0, 16) || 'Oyuncu', null);
+        const err = accounts.attach(user, username, password);
+        if (err) { delete users[user.id]; throw Object.assign(new Error(err), { code: err }); }
+        saveUsers();
+      } else if (payload?.login) {
+        const r = accounts.login(payload.login.username, payload.login.password);
+        if (r.error) throw Object.assign(new Error(r.error), { code: r.error });
+        user = r.user;
       } else if (payload?.botSecret === BOT_SECRET) {
         const id = `guest:${randomUUID()}`;
         botIds.add(id);
@@ -749,6 +696,16 @@ io.on('connection', socket => {
     } catch (err) {
       ack?.({ ok: false, error: err.code || err.message });
     }
+  });
+
+  // Misafir hesabını kalıcı hesaba çevir: ilerleme (kupa, Premium…) korunur, başka cihazdan da girilebilir
+  socket.on('account:create', ({ username, password } = {}, ack) => {
+    const u = users[uidOf(socket)];
+    if (!u || botIds.has(u.id) && !String(u.id).startsWith('guest:e2e-')) return ack?.({ ok: false, error: 'login_failed' });
+    const err = accounts.attach(u, username, password);
+    if (err) return ack?.({ ok: false, error: err });
+    saveUsers();
+    ack?.({ ok: true, user: publicUser(u) });
   });
 
   socket.on('logout', ({ sessionToken } = {}, ack) => {
@@ -779,6 +736,7 @@ io.on('connection', socket => {
       s.data.user = null;
       if (s !== socket) s.emit('account:deleted');
     }
+    accounts.remove(users[id]);
     delete users[id];
     indexSessions();
     saveUsers();
@@ -1035,7 +993,6 @@ process.on('unhandledRejection', err => console.error('Yakalanmamış söz:', er
 
 http.listen(PORT, () => {
   console.log(`Match Baller çalışıyor: http://localhost:${PORT} (${teams.length} kulüp, ${playerCount()} futbolcu)`);
-  if (!GOOGLE_CLIENT_ID) console.log('GOOGLE_CLIENT_ID yok: sadece misafir girişi açık.');
   keepAwake();
 });
 
