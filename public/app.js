@@ -139,7 +139,8 @@ async function login(payload, { silent = false } = {}) {
   setLives(r.lives);
   restorePremium();
   if (r.sessionToken) store.set('session', JSON.stringify({ token: r.sessionToken }));
-  await goHome();
+  // Arka planda yeniden bağlanınca (ör. ödeme penceresinden dönüş) oyuncuyu bulunduğu ekrandan atma
+  if (!silent || !$('screen-login').hidden) await goHome();
   // Davet linkiyle gelindiyse (…/?room=KOD) odaya otomatik katıl
   if (pendingRoom) { const code = pendingRoom; pendingRoom = null; joinRoom(code); }
   return true;
@@ -1271,7 +1272,7 @@ async function activatePremium(purchase) {
   const r = await emitT('premium:verify', { productId: 'premium', ...purchase }, 20_000);
   if (!r?.ok) {
     // Ödeme Google'da tamam ama sunucu şu an doğrulayamıyor: para kaybolmaz, sonra otomatik açılır
-    const pending = ['store_unavailable', 'timeout', 'purchase_pending'].includes(r?.error);
+    const pending = ['store_unavailable', 'timeout', 'purchase_pending', 'not_signed_in'].includes(r?.error);
     $('store-error').textContent = `${t(pending ? 'purchase_saved' : (r?.error || 'purchase_invalid'))} (${r?.error || '?'})`;
     storeDiag.lastVerify = r?.error || '?';
     if (pending) schedulePremiumRetry();

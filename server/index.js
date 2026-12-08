@@ -771,7 +771,8 @@ io.on('connection', socket => {
   // Premium satın alındı (ya da geri yükleniyor): Google Play'den doğrula
   socket.on('premium:verify', async ({ productId = PREMIUM_PRODUCT, purchaseToken, originalJson, signature } = {}, ack) => {
     const u = users[uidOf(socket)];
-    if (!u) return ack?.({ ok: false, error: 'purchase_invalid' });
+    // Ödeme penceresinden dönünce bağlantı yenilenmiş ve giriş henüz tamamlanmamış olabilir: uygulama tekrar dener
+    if (!u) return ack?.({ ok: false, error: 'not_signed_in' });
     const r = await billing.verify(productId, purchaseToken, { originalJson, signature });
     if (!r.ok) {
       // Teşhis için: neden reddedildi, uygulama imzalı veriyi gönderdi mi (gizli bilgi yazılmaz)
